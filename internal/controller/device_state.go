@@ -185,6 +185,7 @@ func (s *DeviceStateService) Register(mux *http.ServeMux) {
 	mux.Handle("POST /console/api/devices/{id}/sustainability-assessments", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.assessSustainability)))
 	mux.Handle("POST /console/api/devices/{id}/longevity-estimates", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.estimateLongevity)))
 	mux.Handle("POST /console/api/fleet/component-cohorts", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.aggregateComponentCohorts)))
+	mux.Handle("POST /console/api/fleet/component-batch-recommendations", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.recommendComponentBatches)))
 }
 
 // parseDeviceStateQuery requires an explicit deployment_id so a client cannot

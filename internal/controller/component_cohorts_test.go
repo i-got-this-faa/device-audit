@@ -292,6 +292,22 @@ ORDER BY id DESC LIMIT 1`,
 		h.ServeHTTP(w, r)
 		return w
 	}
+	postBatchRecommendation := func(h http.Handler, session, csrf, origin string, rawBody []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/console/api/fleet/component-batch-recommendations", bytes.NewReader(rawBody))
+		r.Header.Set("Content-Type", "application/json")
+		if session != "" {
+			r.AddCookie(&http.Cookie{Name: "__Host-device-audit-session", Value: session})
+		}
+		if csrf != "" {
+			r.Header.Set("X-CSRF-Token", csrf)
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
 
 	reqBody, _ := json.Marshal(contracts.ComponentCohortsRequestV1{
 		Schema:              contracts.ComponentCohortsRequestSchemaV1,
@@ -331,6 +347,52 @@ ORDER BY id DESC LIMIT 1`,
 	}
 	if err := report.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
+	}
+	if w := postBatchRecommendation(handler, "", "", "", reqBody); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated batch status = %d, want 401", w.Code)
+	}
+	batchResponse := postBatchRecommendation(handler, admin, adminCSRF, "https://console.example.test", reqBody)
+	if batchResponse.Code != http.StatusOK {
+		t.Fatalf("admin batch recommendation status = %d, want 200: %s", batchResponse.Code, batchResponse.Body.String())
+	}
+	var batch contracts.ComponentBatchRecommendationsV1
+	if err := json.Unmarshal(batchResponse.Body.Bytes(), &batch); err != nil {
+		t.Fatalf("unmarshal batch response: %v", err)
+	}
+	if err := batch.Validate(); err != nil {
+		t.Fatalf("batch Validate: %v", err)
+	}
+	var storageBatch *contracts.ComponentBatchRecommendationV1
+	for i := range batch.Recommendations {
+		if batch.Recommendations[i].ComponentModel == "Samsung PM9A3" {
+			storageBatch = &batch.Recommendations[i]
+			break
+		}
+	}
+	if storageBatch == nil || storageBatch.CurrentSamplingCoverage.Devices != 3 || storageBatch.CurrentSamplingCoverage.InsufficientlySampledDevices != 3 || storageBatch.Action != contracts.ComponentBatchRecommendationActionInsufficientEvidence {
+		t.Fatalf("batch did not preserve insufficient endpoint sampling evidence: %+v", storageBatch)
+	}
+
+	coveredStart := b.startDay.AddDate(0, 0, 4)
+	coveredBody, _ := json.Marshal(contracts.ComponentCohortsRequestV1{
+		Schema: contracts.ComponentCohortsRequestSchemaV1, WindowStart: coveredStart,
+		WindowEnd: coveredStart.AddDate(0, 0, 2), GroupBy: contracts.ComponentCohortGroupByComponent,
+	})
+	coveredResponse := postBatchRecommendation(handler, admin, adminCSRF, "https://console.example.test", coveredBody)
+	if coveredResponse.Code != http.StatusOK {
+		t.Fatalf("covered batch recommendation status = %d, want 200: %s", coveredResponse.Code, coveredResponse.Body.String())
+	}
+	var coveredBatch contracts.ComponentBatchRecommendationsV1
+	if err := json.Unmarshal(coveredResponse.Body.Bytes(), &coveredBatch); err != nil {
+		t.Fatalf("unmarshal covered batch response: %v", err)
+	}
+	if err := coveredBatch.Validate(); err != nil {
+		t.Fatalf("covered batch Validate: %v", err)
+	}
+	for _, recommendation := range coveredBatch.Recommendations {
+		if recommendation.ComponentModel == "Samsung PM9A3" && (recommendation.CurrentSamplingCoverage.Devices != 3 || recommendation.CurrentSamplingCoverage.MinimumSampledDaysPerDevice != 2 || recommendation.CurrentSamplingCoverage.InsufficientlySampledDevices != 0 || recommendation.Action != contracts.ComponentBatchRecommendationActionNoAction) {
+			t.Fatalf("adequately sampled quiet cohort did not return no_action: %+v", recommendation)
+		}
 	}
 
 	if report.Denominators.MissingInventoryDevices != 1 {

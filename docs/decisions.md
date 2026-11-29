@@ -1880,6 +1880,28 @@ explicitly in `denominators`.
 [validation](validation/component-cohorts-71.md).
 
 
+## FLEET02 #128 recommends evidence-backed batch maintenance or replacement
+
+The administrator-only `POST /console/api/fleet/component-batch-recommendations`
+consumes server-derived component cohorts and stored `device_evidence` sample
+days. It emits `component-batch-recommendations.v1` with exact windows,
+thresholds, denominators, evidence citations, and uncertainty. Maintenance
+requires a shared current failure and at least two-thirds per-device UTC-day
+coverage in the current window. Replacement also requires at least two failure
+days and two affected devices in both windows, a non-decreasing current rate,
+and sufficient baseline coverage. An empty failure window yields `no_action`
+only when sampling coverage is sufficient. Isolated, undersized, or under-
+sampled cohorts return `insufficient_evidence`.
+
+The coverage rule follows the provisional ML10 #106 rule; recurrence and rate
+thresholds are descriptive, not fleet-calibrated. Recommendations require
+operator review and never execute diagnostics, repairs, or package deployment.
+Opaque evidence citations omit device IDs and raw evidence. No release, legal,
+or measured fleet-accuracy claim follows from this contract.
+[Contract](../packages/contracts/component-batch-recommendations-v1.md),
+[validation](validation/component-batch-recommendations-128.md).
+
+
 ## WEB09 #125 inspects audit manifests live and persists validated lifecycle inputs
 
 The console adds administrator-only lifecycle editing and audit manifest
