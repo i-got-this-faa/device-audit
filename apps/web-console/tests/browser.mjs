@@ -500,6 +500,57 @@ try {
   const tamperText = await page.textContent("body");
   assert(tamperText.includes("digest_mismatch"));
   assert(tamperText.includes("Verification failed"));
+
+  // #129: the detail page calls the real verification route and shows distinct
+  // states. The browser test controller mounts no chain verifier, so the unmocked
+  // call must report that honestly instead of inventing a verdict.
+  await page.goto(origin + "/console/audit-manifests/man:browser:1");
+  const chainResult = page.locator("[data-chain-verify-result]");
+  await chainResult.locator("[data-verdict]").first().waitFor();
+  assert.equal(await chainResult.locator(".device-status").getAttribute("data-verdict"), "http-404");
+  assert.match(await chainResult.innerText(), /Manifest or verifier not found/);
+  assert.doesNotMatch(await chainResult.innerText(), /Finalized and verified/);
+  const verifyPath = url => decodeURIComponent(new URL(url).pathname) === "/console/api/audit-manifests/man:browser:1/anchor/verification";
+  const report = (verdict, reason, extra = {}) => ({
+    schema_version: "device-audit.audit-receipt-verification.v1", deployment_id: "dep", manifest_id: "man:browser:1",
+    commitment_id: "c".repeat(64), checked_at: "2026-11-29T12:00:00Z", verdict, reason, evidence_status: "verified",
+    anchor_state: "unverified", adapter_id: "base-sepolia", transaction_reference: null, chain_commitment_sha256: null,
+    finality_verified_at: null, scope: "integrity_only", endpoint_truthfulness: "not_established",
+    references: [{ reference_id: "ev:browser:tel", schema_version: "s", status: "verified", reason: "" }], ...extra,
+  });
+  const cases = [
+    ["verified", "Finalized and verified", "current", report("verified", "finalized", { anchor_state: "finalized", transaction_reference: "0x" + "ab".repeat(32), chain_commitment_sha256: "d".repeat(64), finality_verified_at: "2026-11-29T12:00:00Z" })],
+    ["pending", "Pending finality", "blocked", report("pending", "not_finalized")],
+    ["reverted", "Reverted", "denied", report("reverted", "reorganized")],
+    ["wrong_digest", "Digest mismatch", "denied", report("wrong_digest", "chain_commitment_differs")],
+    ["wrong_chain", "Wrong chain or contract", "denied", report("wrong_chain", "deployment_unverified")],
+    ["evidence_missing", "Evidence missing", "denied", report("evidence_missing", "record_missing", { evidence_status: "evidence_missing" })],
+    ["evidence_expired", "Evidence expired", "denied", report("evidence_expired", "retention_ended", { evidence_status: "evidence_expired" })],
+    ["evidence_invalid", "Evidence invalid", "denied", report("evidence_invalid", "bad_signature", { evidence_status: "invalid_signature" })],
+    ["unverified", "Not verified", "blocked", report("unverified", "node_unreachable")],
+  ];
+  const seenLabels = new Set();
+  for (const [verdict, label, state, body] of cases) {
+    await page.route(verifyPath, route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }));
+    await page.getByRole("button", { name: "Verify now" }).click();
+    await page.locator(`[data-chain-verify-result] [data-verdict="${verdict}"]`).waitFor();
+    const text = await chainResult.innerText();
+    assert.ok(text.includes(label), `${verdict} label`);
+    assert.equal(await chainResult.getAttribute("data-state"), state);
+    assert.ok(text.includes("integrity_only") && text.includes("not_established"));
+    assert.doesNotMatch(text, /private|signing_key|-----BEGIN/i);
+    seenLabels.add(label);
+  }
+  assert.equal(seenLabels.size, cases.length, "each verdict has a distinct label");
+  await page.unroute(verifyPath);
+  await page.route(verifyPath, route => route.abort());
+  await page.getByRole("button", { name: "Verify now" }).click();
+  await page.locator('[data-chain-verify-result] [data-verdict="network-error"]').waitFor();
+  await page.unroute(verifyPath);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await fits();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  console.log("PASS chain verification panel: unmounted verifier, nine distinct verdict states and network failure");
   console.log("PASS admin lifecycle analysis, validated inputs, refresh persistence, null/uncertainty preservation and audit manifest verification");
 
   const logoutRequest = page.waitForRequest(request => request.url().endsWith("/auth/logout"));

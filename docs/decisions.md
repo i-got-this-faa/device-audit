@@ -1968,3 +1968,13 @@ authenticated routes with bounded keyset pagination, explicit missing metadata
 and empty-group reporting, deduplicated diagnostic evidence without
 double-counting, and direct links to device diagnostic history, lifecycle
 reports, and audit manifests. [Validation](validation/console-fleet-hierarchy-53.md).
+
+
+## WEB10 #129 shows finality-aware chain verification in the audit manifest console
+
+The administrator-only audit manifest page calls the existing receipt
+verification route (`GET /console/api/audit-manifests/{id}/anchor/verification`)
+live from the browser and renders each CHAIN06 verdict with its own label,
+state and explanation. A missing or unmounted verifier is reported as an error,
+never as a verdict, and only report fields are rendered, so raw evidence and
+signer keys cannot reach the page. [Validation](validation/console-chain-verification-129.md).
