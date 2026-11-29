@@ -20,6 +20,7 @@ type ComponentCohortDeviceInput struct {
 	Inventory         contracts.InventoryV2
 	InventoryRevision uint64
 	ObservedAt        time.Time
+	SampleDays        []time.Time
 }
 
 // ComponentFailureObservation represents a single raw failure or diagnostic

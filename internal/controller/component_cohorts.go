@@ -428,6 +428,49 @@ WHERE d.deployment_id = $1 AND d.enrolled_at < $2`
 	return devices, nil
 }
 
+func (s *PostgresRepository) loadCohortSamplingDevices(ctx context.Context, windowStart, windowEnd time.Time, deviceFilter []string) ([]lifecycle.ComponentCohortDeviceInput, error) {
+	devices, err := s.loadCohortWindowDevices(ctx, windowEnd, deviceFilter)
+	if err != nil {
+		return nil, err
+	}
+	if len(devices) == 0 {
+		return devices, nil
+	}
+
+	query := `
+SELECT device_id, date_trunc('day', collected_at AT TIME ZONE 'UTC')
+FROM device_evidence
+WHERE deployment_id = $1 AND collected_at >= $2 AND collected_at < $3`
+	args := []any{s.deploymentID, windowStart.UTC(), windowEnd.UTC()}
+	if len(deviceFilter) > 0 {
+		query += ` AND device_id = ANY($4)`
+		args = append(args, deviceFilter)
+	}
+	query += ` GROUP BY device_id, date_trunc('day', collected_at AT TIME ZONE 'UTC') ORDER BY device_id, date_trunc('day', collected_at AT TIME ZONE 'UTC')`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, repositoryReadError(err)
+	}
+	defer rows.Close()
+
+	samplesByDevice := make(map[string][]time.Time)
+	for rows.Next() {
+		var deviceID string
+		var sampledDay time.Time
+		if err := rows.Scan(&deviceID, &sampledDay); err != nil {
+			return nil, repositoryReadError(err)
+		}
+		samplesByDevice[deviceID] = append(samplesByDevice[deviceID], sampledDay.UTC())
+	}
+	if err := rows.Err(); err != nil {
+		return nil, repositoryReadError(err)
+	}
+	for i := range devices {
+		devices[i].SampleDays = samplesByDevice[devices[i].DeviceID]
+	}
+	return devices, nil
+}
+
 type cohortAuditIndex struct {
 	bySHA     map[string][]cohortWindowAuditRef
 	byDiagSHA map[string][]cohortWindowAuditRef
@@ -812,6 +855,52 @@ func (s *DeviceStateService) aggregateComponentCohorts(w http.ResponseWriter, r 
 		return
 	}
 	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *DeviceStateService) recommendComponentBatches(w http.ResponseWriter, r *http.Request) {
+	if deploymentID := r.URL.Query().Get("deployment_id"); deploymentID != "" && deploymentID != s.repository.deploymentID {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown deployment"})
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	var req contracts.ComponentCohortsRequestV1
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid component cohort request JSON"})
+		return
+	}
+	report, err := s.repository.AggregateComponentCohorts(r.Context(), req)
+	if err != nil {
+		componentCohortsError(w, err)
+		return
+	}
+	currentDevices, err := s.repository.loadCohortSamplingDevices(r.Context(), req.WindowStart, req.WindowEnd, req.DeviceIDs)
+	if err != nil {
+		componentCohortsError(w, err)
+		return
+	}
+	var baselineDevices []lifecycle.ComponentCohortDeviceInput
+	if req.BaselineWindowStart != nil {
+		baselineDevices, err = s.repository.loadCohortSamplingDevices(r.Context(), *req.BaselineWindowStart, *req.BaselineWindowEnd, req.DeviceIDs)
+		if err != nil {
+			componentCohortsError(w, err)
+			return
+		}
+	}
+	coverage, err := lifecycle.BuildComponentBatchSamplingCoverage(report, req, currentDevices, baselineDevices)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cohort sampling coverage failed batch recommendation integrity checks"})
+		return
+	}
+	recommendations, err := lifecycle.RecommendComponentBatches(report, coverage)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cohort evidence failed batch recommendation integrity checks"})
+		return
+	}
+	writeJSON(w, http.StatusOK, recommendations)
 }
 
 func componentCohortsError(w http.ResponseWriter, err error) {

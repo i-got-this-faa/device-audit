@@ -534,6 +534,14 @@ covering shared failures, isolated incidents, duplicate report deduplication,
 failed diagnostic probe exclusion, missing component/group/model metadata,
 point-in-time inventory cutoffs, and tampered evidence rejection.
 
+## Component batch recommendations, FLEET02 #128
+
+[Validation](validation/component-batch-recommendations-128.md) records the
+versioned evidence-linked recommendation contract, the two-thirds UTC-day
+sample coverage calculation, recurrence policy, and administrator-only
+read-only endpoint. Thresholds remain provisional and are not calibrated to a
+fleet.
+
 ## Console audit reports and lifecycle workspace, WEB09 #125
 
 [Validation](validation/console-audit-lifecycle-125.md) records the migration
