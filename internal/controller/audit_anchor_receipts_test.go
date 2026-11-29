@@ -1,17 +1,24 @@
 package controller
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/contracts/policy"
+	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/audit"
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 // receiptTestNode is a ReceiptSource test double whose state the test sets.
@@ -235,5 +242,159 @@ func TestAuditAnchorReceiptsConvergeAcrossDelayOutageRevertAndRestart(t *testing
 	if _, err := b.repo.db.Exec(`INSERT INTO audit_anchor_receipts (deployment_id, transaction_reference, state, reason, observed_at) VALUES ($1,$2,'reverted','chain_unavailable',now())`,
 		b.repo.deploymentID, txFirst.TransactionReference); err == nil {
 		t.Fatal("reverted receipt with a non-revert reason accepted")
+	}
+}
+
+// CHAIN06 #127 against PostgreSQL: the verdict is recomputed from the stored
+// manifest, evidence and signed transaction plus the chain, never from the
+// stored anchor_state or receipt rows.
+func TestAuditReceiptVerificationRecomputesFromStoredEvidenceAndChain(t *testing.T) {
+	b := newAnchorTestBed(t)
+	ctx := context.Background()
+	a, store := b.anchorer(t)
+	first, err := a.Submit(ctx, b.first.Commitment, anchorActor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5a}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	trusted, independent := newReceiptTestNode(), newReceiptTestNode()
+	tracker, err := audit.NewReceiptTracker(anchorTestDeployment(), store, trusted, independent, b.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(manifest string, tr *audit.ReceiptTracker) contracts.AuditReceiptVerificationV1 {
+		t.Helper()
+		report, err := store.VerifyAuditReceipt(ctx, manifest, auditKey, tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.Scope != contracts.AuditVerificationScopeV1 || report.Truthfulness != contracts.AuditTruthfulnessV1 {
+			t.Fatalf("claimed more than integrity: %+v", report)
+		}
+		return report
+	}
+	want := func(r contracts.AuditReceiptVerificationV1, verdict contracts.AuditReceiptVerdictV1, reason string) {
+		t.Helper()
+		if r.Verdict != verdict || r.Reason != reason {
+			t.Fatalf("verdict (%s, %s), want (%s, %s): %+v", r.Verdict, r.Reason, verdict, reason, r)
+		}
+	}
+	var tx audit.AnchorTransaction
+	tracked, err := store.TrackedAnchorTransactions(ctx, policy.LocalAdapterID)
+	if err != nil || len(tracked) != 1 {
+		t.Fatalf("tracked %+v err=%v", tracked, err)
+	}
+	tx = tracked[0].Transaction
+
+	// Not yet on chain.
+	want(verify("manifest:anchor:1", tracker), contracts.AuditReceiptPending, audit.ReceiptReasonNotIncluded)
+	// A manifest that was never anchored.
+	want(verify("manifest:anchor:2", tracker), contracts.AuditReceiptUnverified, audit.VerifyReasonNoAnchorRequest)
+	if _, err := store.VerifyAuditReceipt(ctx, "manifest:absent", auditKey, tracker); !errors.Is(err, contracts.AuditManifestRejectionNotFound) {
+		t.Fatalf("unknown manifest: %v", err)
+	}
+
+	// Finalized on both nodes, but only the chain makes it verified: the stored rows say nothing yet.
+	trusted.include(tx, first.CommitmentID, first.ChainCommitmentSHA256, 40, 1)
+	trusted.finalized = 50
+	independent.include(tx, first.CommitmentID, first.ChainCommitmentSHA256, 40, 1)
+	independent.finalized = 50
+	if n := b.count(t, "audit_anchor_receipts"); n != 0 {
+		t.Fatalf("%d stored observations before verification", n)
+	}
+	got := verify("manifest:anchor:1", tracker)
+	want(got, contracts.AuditReceiptVerified, "")
+	if got.FinalityVerifiedAt == nil || !got.FinalityVerifiedAt.Equal(b.clock.Now().UTC()) || got.AnchorState != policy.AnchorFinalized ||
+		got.TransactionReference == nil || *got.TransactionReference != tx.TransactionReference {
+		t.Fatalf("verified report %+v", got)
+	}
+	if n := b.count(t, "audit_anchor_receipts"); n != 0 {
+		t.Fatalf("verification wrote %d observations", n)
+	}
+
+	// Another registry deployment is a different chain domain.
+	other := anchorTestDeployment()
+	other.Domain.RegistryAddress = "0x" + strings.Repeat("dd", 20)
+	otherTracker, err := audit.NewReceiptTracker(other, store, trusted, independent, b.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(verify("manifest:anchor:1", otherTracker), contracts.AuditReceiptWrongChain, audit.VerifyReasonRequestDomain)
+
+	// A stored success flag does not rescue a chain that holds another commitment.
+	trusted.anchors[first.CommitmentID] = strings.Repeat("9", 64)
+	trusted.receipts[tx.Hash].Logs[0].Data = fmt.Sprintf("0x%064x%s", 1, strings.Repeat("9", 64))
+	want(verify("manifest:anchor:1", tracker), contracts.AuditReceiptWrongDigest, audit.VerifyReasonChainDigest)
+	trusted.anchors[first.CommitmentID] = first.ChainCommitmentSHA256
+	trusted.receipts[tx.Hash].Logs[0].Data = fmt.Sprintf("0x%064x%s", 1, first.ChainCommitmentSHA256)
+	want(verify("manifest:anchor:1", tracker), contracts.AuditReceiptVerified, "")
+
+	// The stored chain commitment edited in the database is caught by recomputing it.
+	if _, err := b.repo.db.Exec(`ALTER TABLE audit_anchor_requests DISABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.repo.db.Exec(`UPDATE audit_anchor_requests SET chain_commitment_sha256=decode($1,'hex')`, strings.Repeat("ee", 32)); err != nil {
+		t.Fatal(err)
+	}
+	want(verify("manifest:anchor:1", tracker), contracts.AuditReceiptWrongDigest, audit.VerifyReasonRecordedDigest)
+	if _, err := b.repo.db.Exec(`UPDATE audit_anchor_requests SET chain_commitment_sha256=decode($1,'hex')`, first.ChainCommitmentSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.repo.db.Exec(`ALTER TABLE audit_anchor_requests ENABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
+
+	// A failed execution is reverted, whatever was stored before.
+	trusted.receipts[tx.Hash].Status = 0
+	want(verify("manifest:anchor:1", tracker), contracts.AuditReceiptReverted, policy.ReasonTransactionFailed)
+	trusted.receipts[tx.Hash].Status = 1
+
+	// Retention ended: the evidence can no longer be recomputed, so nothing is verified.
+	b.clock.Advance(100 * 24 * time.Hour)
+	want(verify("manifest:anchor:1", tracker), contracts.AuditReceiptEvidenceExpired, audit.VerifyReasonEvidenceNotVerified)
+}
+
+// The verification route is administrator-only, read-only and unavailable
+// until the receipt tracker and audit key are configured.
+func TestAuditReceiptVerificationRouteRequiresAdminAndConfiguration(t *testing.T) {
+	b := newAnchorTestBed(t)
+	a, store := b.anchorer(t)
+	service, err := NewAuditAnchorService(b.repo, store, a, b.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewAPI(Config{MaxDevices: 1, Auth: b.admin, AuditAnchors: service}).Handler()
+	admin, _ := b.addSession(t, "admin:verify-route", auth.RoleAdmin, 0)
+	viewer, _ := b.addSession(t, "viewer:verify-route", auth.RoleViewer, 0)
+	call := func(path, cookie string, want int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: "__Host-device-audit-session", Value: cookie})
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("GET %s: %d want %d: %s", path, w.Code, want, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	const path = "/console/api/audit-manifests/manifest:anchor:1/anchor/verification"
+	call(path, "", http.StatusUnauthorized)
+	call(path, viewer, http.StatusForbidden)
+	call(path, admin, http.StatusServiceUnavailable) // no tracker or audit key yet
+
+	tracker, err := audit.NewReceiptTracker(anchorTestDeployment(), store, newReceiptTestNode(), nil, b.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.UseReceiptTracker(tracker)
+	service.UseAuditKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5a}, ed25519.SeedSize)).Public().(ed25519.PublicKey))
+	call(path+"?x=1", admin, http.StatusBadRequest)
+	call("/console/api/audit-manifests/manifest:absent/anchor/verification", admin, http.StatusNotFound)
+	var report contracts.AuditReceiptVerificationV1
+	if err := json.Unmarshal(call(path, admin, http.StatusOK), &report); err != nil || report.Verdict != contracts.AuditReceiptUnverified ||
+		report.Reason != audit.VerifyReasonNoAnchorRequest || report.Truthfulness != contracts.AuditTruthfulnessV1 {
+		t.Fatalf("report %+v err=%v", report, err)
 	}
 }
