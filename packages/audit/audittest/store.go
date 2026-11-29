@@ -21,6 +21,7 @@ type MemoryAnchorStore struct {
 	requests map[string]audit.AnchorRequest // adapter/commitment ID
 	txs      []audit.AnchorTransaction
 	attempts []audit.AnchorAttempt
+	receipts []audit.ReceiptObservation
 }
 
 // NewMemoryAnchorStore returns an empty test store.
@@ -73,10 +74,12 @@ func (l *memoryLedger) NextNonce(writer string) (uint64, bool, error) {
 }
 
 func (l *memoryLedger) ReservedFeesSince(adapter string, since time.Time) (*big.Int, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
 	total := new(big.Int)
 	for _, tx := range l.all() {
 		if tx.AdapterID == adapter && !tx.CreatedAt.Before(since) {
-			total.Add(total, tx.ReservedFeeWei)
+			total.Add(total, audit.ChargedFee(tx, l.s.latestReceipt(tx.TransactionReference)))
 		}
 	}
 	return total, nil
@@ -178,3 +181,74 @@ func (s *MemoryAnchorStore) Transactions() []audit.AnchorTransaction {
 }
 
 var _ audit.AnchorStore = (*MemoryAnchorStore)(nil)
+var _ audit.ReceiptStore = (*MemoryAnchorStore)(nil)
+
+// latestReceipt must be called with mu held or from the adapter lock.
+func (s *MemoryAnchorStore) latestReceipt(reference string) *audit.ReceiptObservation {
+	var latest *audit.ReceiptObservation
+	for i := range s.receipts {
+		if s.receipts[i].TransactionReference == reference {
+			latest = &s.receipts[i]
+		}
+	}
+	if latest == nil {
+		return nil
+	}
+	copy := *latest
+	return &copy
+}
+
+func (s *MemoryAnchorStore) TrackedAnchorTransactions(_ context.Context, adapter string) ([]audit.TrackedTransaction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []audit.TrackedTransaction
+	for _, tx := range s.txs {
+		if tx.AdapterID != adapter {
+			continue
+		}
+		latest := s.latestReceipt(tx.TransactionReference)
+		if latest != nil && latest.Terminal() {
+			continue
+		}
+		t := audit.TrackedTransaction{Transaction: tx, Latest: latest}
+		for _, r := range s.requests {
+			if r.RequestID == tx.RequestID {
+				t.CommitmentID, t.ChainCommitmentSHA256 = r.Commitment.CommitmentID, r.ChainCommitmentSHA256
+			}
+		}
+		for _, o := range s.receipts {
+			if o.TransactionReference == tx.TransactionReference && o.BlockHash != nil {
+				hash := *o.BlockHash
+				t.LastInclusionHash = &hash
+			}
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func (s *MemoryAnchorStore) AppendReceiptObservation(_ context.Context, o audit.ReceiptObservation) (bool, error) {
+	if err := o.Validate(); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if latest := s.latestReceipt(o.TransactionReference); latest != nil && latest.Same(o) {
+		return false, nil
+	}
+	s.receipts = append(s.receipts, o)
+	return true, nil
+}
+
+// Receipts lists the observations of one transaction, in order.
+func (s *MemoryAnchorStore) Receipts(reference string) []audit.ReceiptObservation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []audit.ReceiptObservation
+	for _, o := range s.receipts {
+		if o.TransactionReference == reference {
+			out = append(out, o)
+		}
+	}
+	return out
+}

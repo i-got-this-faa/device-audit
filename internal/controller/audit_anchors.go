@@ -216,8 +216,18 @@ func (l *anchorLedger) NextNonce(writer string) (uint64, bool, error) {
 
 func (l *anchorLedger) ReservedFeesSince(adapterID string, since time.Time) (*big.Int, error) {
 	var total string
-	if err := l.tx.QueryRowContext(l.ctx, `SELECT coalesce(sum(reserved_fee_wei), 0)::text FROM audit_anchor_transactions
-		WHERE deployment_id=$1 AND adapter_id=$2 AND created_at >= $3`, l.deploymentID, adapterID, since.UTC()).Scan(&total); err != nil {
+	// The charge follows audit.ChargedFee: the reservation, or the settled fee
+	// once a finalized or mined failed receipt is observed, or nothing once
+	// the commitment is proven absent (CHAIN05 #126).
+	if err := l.tx.QueryRowContext(l.ctx, `SELECT coalesce(sum(CASE
+			WHEN r.state = 'reverted' AND r.reason = 'commitment_absent' THEN 0
+			WHEN r.settled_fee_wei IS NOT NULL AND (r.state = 'finalized' OR r.reason = 'transaction_failed') THEN r.settled_fee_wei
+			ELSE t.reserved_fee_wei END), 0)::text
+		FROM audit_anchor_transactions t
+		LEFT JOIN LATERAL (SELECT state, reason, settled_fee_wei FROM audit_anchor_receipts x
+			WHERE x.deployment_id=t.deployment_id AND x.transaction_reference=t.transaction_reference
+			ORDER BY x.observation_id DESC LIMIT 1) r ON true
+		WHERE t.deployment_id=$1 AND t.adapter_id=$2 AND t.created_at >= $3`, l.deploymentID, adapterID, since.UTC()).Scan(&total); err != nil {
 		return nil, repositoryUnavailable(err)
 	}
 	n, ok := new(big.Int).SetString(total, 10)
@@ -310,21 +320,24 @@ func (s *AuditAnchorStore) AnchorRequestsWithoutTransaction(ctx context.Context,
 // AuditAnchorRecordV1 is the console view of one anchor request. It carries
 // only opaque identifiers and submission outcomes, never the signed
 // transaction, its hash, the manifest, nonce or evidence. anchor_state is
-// never finalized here; finality and receipts come from #126.
+// finalized only when the newest receipt observation (CHAIN05 #126) is.
 type AuditAnchorRecordV1 struct {
-	SchemaVersion         string                 `json:"schema_version"`
-	ManifestID            string                 `json:"manifest_id"`
-	RequestID             string                 `json:"request_id"`
-	AdapterID             string                 `json:"adapter_id"`
-	EvidenceClass         string                 `json:"evidence_class"`
-	CommitmentID          string                 `json:"commitment_id"`
-	ChainCommitmentSHA256 string                 `json:"chain_commitment_sha256"`
-	TransactionReference  *string                `json:"transaction_reference"`
-	AnchorState           string                 `json:"anchor_state"`
-	LastOutcome           *string                `json:"last_outcome"`
-	RequestedAt           time.Time              `json:"requested_at"`
-	RequestedBy           contracts.ModelActorV1 `json:"requested_by"`
-	Attempts              []AuditAnchorAttemptV1 `json:"attempts"`
+	SchemaVersion         string  `json:"schema_version"`
+	ManifestID            string  `json:"manifest_id"`
+	RequestID             string  `json:"request_id"`
+	AdapterID             string  `json:"adapter_id"`
+	EvidenceClass         string  `json:"evidence_class"`
+	CommitmentID          string  `json:"commitment_id"`
+	ChainCommitmentSHA256 string  `json:"chain_commitment_sha256"`
+	TransactionReference  *string `json:"transaction_reference"`
+	AnchorState           string  `json:"anchor_state"`
+	// FinalityVerifiedAt is the local time finality was verified, never a block time.
+	FinalityVerifiedAt *time.Time             `json:"finality_verified_at"`
+	Receipts           []AuditAnchorReceiptV1 `json:"receipts"`
+	LastOutcome        *string                `json:"last_outcome"`
+	RequestedAt        time.Time              `json:"requested_at"`
+	RequestedBy        contracts.ModelActorV1 `json:"requested_by"`
+	Attempts           []AuditAnchorAttemptV1 `json:"attempts"`
 }
 
 type AuditAnchorAttemptV1 struct {
@@ -360,7 +373,8 @@ func (s *AuditAnchorStore) AuditAnchorRecord(ctx context.Context, manifestID, ad
 	record := AuditAnchorRecordV1{SchemaVersion: AuditAnchorRecordV1Version, ManifestID: manifestID, RequestID: request.RequestID,
 		AdapterID: request.AdapterID, EvidenceClass: evidenceClass, CommitmentID: request.Commitment.CommitmentID,
 		ChainCommitmentSHA256: request.ChainCommitmentSHA256, AnchorState: policy.AnchorUnverified, RequestedAt: request.CreatedAt,
-		RequestedBy: contracts.ModelActorV1{Issuer: request.RequestedBy.Issuer, Subject: request.RequestedBy.Subject}, Attempts: []AuditAnchorAttemptV1{}}
+		RequestedBy: contracts.ModelActorV1{Issuer: request.RequestedBy.Issuer, Subject: request.RequestedBy.Subject}, Attempts: []AuditAnchorAttemptV1{},
+		Receipts: []AuditAnchorReceiptV1{}}
 	var reference sql.NullString
 	err = r.db.QueryRowContext(ctx, `SELECT transaction_reference FROM audit_anchor_transactions WHERE deployment_id=$1 AND request_id=$2`,
 		r.deploymentID, request.RequestID).Scan(&reference)
@@ -369,7 +383,20 @@ func (s *AuditAnchorStore) AuditAnchorRecord(ctx context.Context, manifestID, ad
 	}
 	if reference.Valid {
 		value := reference.String
-		record.TransactionReference, record.AnchorState = &value, policy.AnchorPending
+		record.TransactionReference = &value
+		history, err := s.receiptHistory(ctx, value)
+		if err != nil {
+			return AuditAnchorRecordV1{}, err
+		}
+		record.AnchorState, record.FinalityVerifiedAt = anchorStateFromReceipts(history)
+		for _, o := range history {
+			view := AuditAnchorReceiptV1{State: o.State, ObservedAt: o.ObservedAt}
+			if o.Reason != "" {
+				reason := o.Reason
+				view.Reason = &reason
+			}
+			record.Receipts = append(record.Receipts, view)
+		}
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT outcome, transaction_reference, attempted_at FROM audit_anchor_attempts
 		WHERE deployment_id=$1 AND request_id=$2 ORDER BY attempt_id`, r.deploymentID, request.RequestID)
@@ -407,8 +434,12 @@ type AuditAnchorService struct {
 	repository *PostgresRepository
 	store      *AuditAnchorStore
 	anchorer   *audit.DurableAnchorer
+	receipts   *audit.ReceiptTracker
 	auth       *auth.Service
 }
+
+// UseReceiptTracker makes Run reconcile receipts after each resume (#126).
+func (s *AuditAnchorService) UseReceiptTracker(tracker *audit.ReceiptTracker) { s.receipts = tracker }
 
 func NewAuditAnchorService(repository *PostgresRepository, store *AuditAnchorStore, anchorer *audit.DurableAnchorer, consoleAuth *auth.Service) (*AuditAnchorService, error) {
 	if repository == nil || store == nil || anchorer == nil || consoleAuth == nil {
@@ -429,6 +460,11 @@ func (s *AuditAnchorService) Run(ctx context.Context, interval time.Duration) {
 	for {
 		if err := s.anchorer.Resume(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("audit anchor resume incomplete; signed transactions and requests remain stored", "error", err)
+		}
+		if s.receipts != nil {
+			if err := s.receipts.Reconcile(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("audit anchor receipt reconciliation incomplete; stored observations are unchanged", "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

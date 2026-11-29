@@ -9,6 +9,11 @@ keeps the gate open: the ML06 held-out evaluation fails four ML05 checks and no
 physical resource report exists. `tools/prediction-diagnostic-gate.sh` runs the
 22 named tests without skips and recomputes the verdict from recorded evidence.
 
+Follow-up: [CHAIN05 receipt tracking](validation/chain-receipts-126.md)
+records pending, finalized and reverted anchor receipts durably; finalized
+needs two nodes at the finalized head, and an outage or a pending or reverted
+transaction never reports final verification.
+
 Follow-up: [LIF03 longevity estimate](validation/longevity-122.md)
 estimates remaining life with `device-longevity.v1` from the stored hazard
 trend; sparse or contradictory histories give `insufficient_evidence`, and
