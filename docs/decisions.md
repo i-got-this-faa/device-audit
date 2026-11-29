@@ -1725,3 +1725,16 @@ reverts and replacements belong to #126 and verification to #127. The legacy
 `Commit`/`Verify` interface was replaced by `Submit`/`Resume` because nothing
 implemented it and a receipt with a `Finalized` flag invited a false claim.
 [Validation](validation/chain-anchorer-52.md).
+
+## INT03 #41 keeps the prediction and diagnostic gate open
+
+The gate verdict is computed, not written by hand.
+`tools/prediction-diagnostic-gate.sh` runs the named feature-parity, health,
+diagnostic and console tests (failing on any skip), then reads the stored ML06
+report and an optional physical ML05 resource report. It prints `closed` only
+when the held-out gate passes, a resource report passes and the browser suite
+ran. On 29 November the held-out report fails four checks and no physical
+resource run exists, so the gate is open; the software paths pass. A SMART
+collector, an eligible model and Windows-target runs are still needed before
+any prediction claim. [Record](validation/prediction-diagnostic-gate-41.md).
+
