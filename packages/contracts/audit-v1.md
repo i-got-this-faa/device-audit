@@ -150,3 +150,11 @@ Another owner's review of verification/finality semantics remains required befor
 consumers. No real chain, finality/reorganization test, durable resolver, retention
 or key rotation is exercised here. Contracts and synthetic fixtures establish no
 production anchoring, patent coverage or truth of endpoint measurements.
+
+## EVM domain binding, CHAIN07 #123
+
+Before registry submission apply the additive [chain encoding and Base receipt
+mapping](../../contracts/commitment-v1.md). `ChainCommitmentBytesV1` binds the
+existing blinded digest to chain/registry and ID; its SHA-256 is the on-chain
+value. Existing manifest commitments and v1 receipt digests retain CT09 meanings.
+The shared vectors and strict parser do not implement a chain adapter.

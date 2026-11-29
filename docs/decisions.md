@@ -1644,3 +1644,14 @@ failures decide before any reference, as in CT09. Every report states
 `integrity_only` and `not_established`: a valid signature never shows that an
 endpoint was truthful. Tombstones wait for the retention work in #132.
 
+## CHAIN07 #123 domain-binds CT09 commitments without rewriting manifests
+
+Use the [EVM v1 encoding](../contracts/commitment-v1.md) to hash the existing
+blinded signed-manifest commitment with a fixed version prefix, uint256 chain
+ID, 20-byte registry and opaque replay ID. Preserve CT09 ID/B semantics in
+stored manifests and receipts; registry state/events carry ID/C instead.
+This additive layer avoids changing signed records or publishing private nonce
+material. Base native receipts resolve through pinned deployment records and
+opaque local references, with CHAIN01 finality rules. Shared fixtures are
+specification evidence only. Review and actual EVM/adapter integration remain
+consumer merge gates; no live deployment is claimed.
