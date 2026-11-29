@@ -171,10 +171,9 @@ Before enabling mainnet, measure gas for deployment, grant/revoke and actual
 commitment insertion using the reviewed artifact; record current L1/L2/operator
 fee inputs, estimation time, signed byte size and estimated/actual ETH totals.
 Record signer/verifying-node hosting and multisig hardware/custody cost separately.
-The current repository has no bytecode or live quote, so no dollar cost or measured
-mainnet cost is claimed. Funding, provider contracts and deployment require a
-separate authorized operation. An operator may lower these ceilings; raising them
-requires a reviewed policy change.
+Mainnet cost and live quotes remain unmeasured. Funding, provider contracts and
+deployment require a separate authorized operation. An operator may lower these
+ceilings. Raising them requires a reviewed policy change.
 
 ## Machine-checked descriptor and observation rules
 
@@ -206,8 +205,9 @@ Passing these checks does not query Base, measure gas, or prove a transaction.
 
 ## Explicit limits
 
-This repository does not contain a chain adapter, signer service, funded
-account, or deployed registry. No live transaction, RPC query, contract
+The [commitment registry](README.md) has local EVM evidence under #48. The chain
+adapter, signer service, funded account and Base deployment remain open. No
+live transaction, RPC query, contract
 deployment, measured mainnet gas quote, or multisig/signer custody check was
 performed for #47. `packages/audit.Anchorer` remains an interface without an
 implementation. Local and Sepolia fixtures cannot satisfy release-network

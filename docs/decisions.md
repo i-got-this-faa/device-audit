@@ -1655,3 +1655,17 @@ material. Base native receipts resolve through pinned deployment records and
 opaque local references, with CHAIN01 finality rules. Shared fixtures are
 specification evidence only. Review and actual EVM/adapter integration remain
 consumer merge gates; no live deployment is claimed.
+
+## CHAIN02 #48 enforces append-only commitments and separates chain roles
+
+The non-upgradeable registry takes an explicit administrator and starts with
+zero authorized writers. An administrator grants and revokes writers and can
+transfer administration through nomination and acceptance. Version zero marks
+an unused ID, so all version 1 entries are immutable, including entries with a
+zero digest. The writer passes the CHAIN07 digest C and the registry stores and
+emits only version, ID and C as audit data. Verifiers independently recompute C
+using off-chain evidence and the pinned deployment domain.
+
+The [local EVM verification](../contracts/README.md#local-verification) checks
+the shared vectors, exact anchor event and observed failures. Base deployment,
+signer custody and native receipt resolution remain separate release evidence.

@@ -88,11 +88,12 @@ the CT09 synthetic signed manifest for Base, Sepolia and another registry.
 Regenerate with `python3 contracts/fixtures/commitment/generate.py`.
 `go test ./packages/contracts ./contracts/...` checks adapter encoding, strict
 parsing and independent contract-layout reconstruction. These are contract
-**specification fixtures**, not Solidity execution, RPC or deployment tests.
+**specification fixtures**. The [registry's local EVM suite](README.md#local-verification)
+also consumes these vectors and exercises the registry ABI.
 The existing policy observation fixtures cover the finality state table.
 
-Before enabling consumers, review this format/receipt mapping. Registry bytecode
-must then pass real EVM ABI/event, authorization, replay, rotation and reorg tests;
-the resolver must pass durable reference/domain and native receipt failure tests.
+Before enabling consumers, review this format/receipt mapping. Reorganization
+behavior and durable reference/domain and native receipt failure paths remain
+resolver gates.
 No signer, key custody, fees, live Base finality or production privacy behavior
 is established here. Continue to use CHAIN01's disabled descriptor and runbook.

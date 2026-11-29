@@ -159,7 +159,8 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 | --- | --- | --- | --- | --- |
 | Base chain release policy and descriptor | RQ-07 | Contract | [chain-policy-47](validation/chain-policy-47.md), [release-policy](../contracts/release-policy.md) | Any RPC call, compiled contract, deployment or transaction |
 | Audit manifests and opaque commitments | RQ-07 | Contract | [audit-v1](../packages/contracts/audit-v1.md) | Accounts, resolver, retention |
-| Smart contract and anchoring runtime | RQ-07 | Unsupported | `packages/audit` has no anchorer | — |
+| Opaque audit commitment registry | RQ-07 | Local lab | [CHAIN02 #48 local registry verification](../contracts/README.md#local-verification) | Base deployment, multisig custody, finality and receipt resolution |
+| Application anchoring runtime | RQ-07 | Unsupported | `packages/audit` has no anchorer | — |
 | Lifecycle recommendations, sustainability, longevity, fleet trends | RQ-08 | Contract | [lifecycle v2](#provisional-lifecycle-wire-contract-ct08-78) | Evaluator, calibrated model, aggregator |
 | External asset integration; independent network observer | RQ-11 | Unsupported | Blocked in [release-scope](roadmap/release-scope.md#conditional-scope-decisions) | — |
 | Endpoint Windows service host as LocalService (start, stop, restart, SCM recovery, refusals) | RQ-10, RQ-02 | Target hardware | [windows-service-26](validation/windows-service-26.md), 18 Nov, four runs; enrollment through the real controller handlers on PostgreSQL 18.1; SCM restart after a kill and after a non-crash exit | Delivery and spool (#27); reboot and power loss; a real collector failure in the service (tests only) |

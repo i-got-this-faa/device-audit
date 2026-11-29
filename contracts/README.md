@@ -8,32 +8,51 @@ descriptor in `release-policy.json` contains no deployed contract or account.
 also enforces the selected fee ceilings. Those checks are not chain evidence.
 `packages/audit.Anchorer` is the application-facing boundary.
 
-Initial contract requirements:
+## Commitment registry
 
-- Register authorized audit writers and support revocation/rotation.
-- Anchor a canonical, domain-separated evidence/report commitment with an
-  random opaque audit ID. CT09 #79 defines the
-  [versioned commitment encoding](../packages/contracts/audit-v1.md); policy
-  version and signed manifest metadata remain off-chain. Go/Python fixtures
-  check this format; a future chain runtime still needs interoperability tests.
-- Reject unauthorized submissions and replay/overwrite of an existing ID.
-- Emit a verifiable receipt and expose the commitment for later verification.
-- Distinguish submitted transactions from finalized evidence; handle reorgs
-  or the selected platform's equivalent.
-- Keep logs, serial numbers, hostnames and sensitive model artifacts off chain.
+[AuditCommitmentRegistry](src/AuditCommitmentRegistry.sol) implements CHAIN02
+#48. Its constructor takes an explicit administrator address and authorizes
+zero writers. Only that administrator can grant or revoke writers with
+`setWriter(address,bool)`. Administrator rotation requires nomination and
+acceptance by the nominated account. Nominating the zero address cancels a
+pending transfer. Active writers must be revoked before nomination, and the
+current and pending administrators cannot be granted writer access. The
+deployment policy requires a verified threshold multisig for administration.
 
-Test authorization, immutable commitments, replay, rotation, finality and
-off-chain digest verification before deploying a contract. Do not infer log
-truth from a hash, signature, contract transaction, or model output. No real
-chain account, signing key, deployment or transaction is created by the scaffold.
+The writer computes the CHAIN07 commitment C off-chain for the configured
+chain and registry, then submits `anchor(1,id,C)`. Only version 1 is accepted
+and every reused ID reverts. The public `anchors(id)` getter returns version
+and C, with version zero indicating an unused ID. The only audit event is
+`Anchored(uint8 version, bytes32 indexed id, bytes32 commitment)`. Role events
+expose chain account addresses. Keep raw evidence, device identifiers and
+the private inputs to the commitment off-chain. Receipt verification must
+recompute C from off-chain records in the pinned domain. See the
+[canonical encoding and Base receipt mapping](commitment-v1.md).
 
-CT09 #79 also defines off-chain pending/finalized/reverted receipt observations
-and evidence-verification states. The legacy `packages/audit.Anchorer` interface
-is unchanged and has no implementation. A consumer must adopt the versioned
-contracts explicitly; a receipt boolean or parsed fixture cannot establish
-finality. Real deployment, authorization/reorganization and signer-custody tests
-remain open. The selected policy does not implement the legacy interface.
+## Local verification
 
-CHAIN07 #123 specifies the [canonical EVM commitment and Base receipt mapping](commitment-v1.md).
-Shared contract-layout/adapter fixtures bind CT09 to chain ID and registry;
-actual EVM execution and native receipt resolver tests remain consumer gates.
+With Foundry v1.7.1, run from the repository root:
+
+```sh
+cd contracts
+forge fmt --check
+forge test -vv
+```
+
+The suite deploys the registry in Forge's EVM, checks the three shared CHAIN07
+vectors and asserts the exact event topics, data and public readback for a
+commitment bound to that local deployment. It also tests invalid versions,
+authorization, revocation, writer rotation, administrator transfer and replay.
+The zero chain ID and the maximum supported chain ID are exercised. Foundry's
+chain ID cheatcode rejects values above that maximum before contract execution.
+
+A separate local Anvil RPC run (chain ID 31337) deployed the registry with
+separate deployer, administrator and writer accounts. The authorized write in
+block 7 produced one matching event and a matching public read. Permission
+changes by the deployer and outsider reverted without logs, as did submissions
+by the outsider, unapproved writer and revoked writer, and a duplicate ID.
+
+CT09 defines off-chain receipt observations and evidence-verification states.
+The application `packages/audit.Anchorer`, durable native receipt resolution,
+and reorganization handling remain follow-up work. Base deployment, finality,
+fee measurement and multisig/signer custody remain outside this local evidence.
