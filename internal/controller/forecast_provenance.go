@@ -227,6 +227,9 @@ func (s *DeviceStateService) forecast(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *ModelRegistryService) forecastSource(w http.ResponseWriter, r *http.Request) {
+	if !s.checkModelQuery(w, r) {
+		return
+	}
 	source, err := s.repository.ForecastSourceForModel(r.Context(), r.PathValue("version"))
 	writeModelResult(w, source, false, err)
 }

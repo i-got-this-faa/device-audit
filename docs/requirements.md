@@ -150,7 +150,7 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 | --- | --- | --- | --- | --- |
 | PostgreSQL binding and migrations | RQ-02 | Local lab | [validation.md](validation.md#postgresql-binding-and-migrations-db01-19), PostgreSQL 17.11; `database` job | Backup/restore, TLS, least-privilege roles, retention |
 | Inventory revisions | RQ-08, RQ-09 | Local lab | [validation.md](validation.md#inventory-revisions-api03-97-27-october-2026) | Physical component identity |
-| Administrator OIDC sessions | RQ-09 | Fixture | [validation.md](validation.md#administrative-authentication-sec06-82), fake TLS issuer | A real identity provider |
+| Administrator OIDC sessions | RQ-09 | Fixture | [validation.md](validation.md#administrative-authentication-sec06-82), fake TLS issuer; consistent route/loader access policy in [access-policy-55](validation/access-policy-55.md) | A real identity provider |
 | Console shell and device views | RQ-09 | Fixture | [validation.md](validation.md#console-shell-web01-29-27-october-2026), [console-fixtures-99](validation/console-fixtures-99.md), Chromium 155 | Production fleet reads; Edge/Firefox; exports |
 | Independent controller fake | RQ-02 | Fixture | [validation.md](validation.md#independent-controller-fake-tst01-17) | — |
 

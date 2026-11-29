@@ -252,11 +252,29 @@ func (s *ModelRegistryService) Register(mux *http.ServeMux) {
 // modelRequestLimit fits a base64 artifact at the size budget plus its manifest.
 const modelRequestLimit = contracts.ModelArtifactMaxBytesV1/3*4 + 64<<10
 
+// checkModelQuery enforces the optional deployment_id and rejects unexpected query parameters.
+func (s *ModelRegistryService) checkModelQuery(w http.ResponseWriter, r *http.Request) bool {
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		setNoStoreHeaders(w)
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return false
+		}
+		http.Error(w, string(contracts.ModelRejectionInvalidRequest), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 // decodeModelRequest reads exactly one JSON object into target. The decoder
 // applies each contract type's strict UnmarshalJSON.
-func decodeModelRequest(w http.ResponseWriter, r *http.Request, limit int64, target any) bool {
+func (s *ModelRegistryService) decodeModelRequest(w http.ResponseWriter, r *http.Request, limit int64, target any) bool {
+	if !s.checkModelQuery(w, r) {
+		return false
+	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if err != nil || contentType != "application/json" {
+		setNoStoreHeaders(w)
 		http.Error(w, string(contracts.ModelRejectionInvalidRequest), http.StatusBadRequest)
 		return false
 	}
@@ -288,7 +306,7 @@ func sessionActor(w http.ResponseWriter, r *http.Request) (contracts.ModelActorV
 
 func (s *ModelRegistryService) upload(w http.ResponseWriter, r *http.Request) {
 	var upload contracts.ModelArtifactUploadV1
-	if !decodeModelRequest(w, r, modelRequestLimit, &upload) {
+	if !s.decodeModelRequest(w, r, modelRequestLimit, &upload) {
 		return
 	}
 	actor, ok := sessionActor(w, r)
@@ -300,32 +318,41 @@ func (s *ModelRegistryService) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *ModelRegistryService) artifact(w http.ResponseWriter, r *http.Request) {
+	if !s.checkModelQuery(w, r) {
+		return
+	}
 	record, err := s.repository.ModelArtifact(r.Context(), r.PathValue("version"))
 	writeModelResult(w, record, false, err)
 }
 
 func (s *ModelRegistryService) download(w http.ResponseWriter, r *http.Request) {
+	if !s.checkModelQuery(w, r) {
+		return
+	}
 	manifest, artifact, err := s.repository.ModelArtifactBytes(r.Context(), r.PathValue("version"))
 	if err != nil {
 		writeModelResult(w, nil, false, err)
 		return
 	}
 	digest, _ := hex.DecodeString(manifest.ArtifactSHA256)
+	setNoStoreHeaders(w)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Repr-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(digest)+":")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(artifact)
 }
 
 func (s *ModelRegistryService) references(w http.ResponseWriter, r *http.Request) {
+	if !s.checkModelQuery(w, r) {
+		return
+	}
 	refs, err := s.repository.ModelReferences(r.Context())
 	writeModelResult(w, refs, false, err)
 }
 
 func (s *ModelRegistryService) setReference(w http.ResponseWriter, r *http.Request) {
 	var request contracts.ModelReferenceRequestV1
-	if !decodeModelRequest(w, r, 16<<10, &request) {
+	if !s.decodeModelRequest(w, r, 16<<10, &request) {
 		return
 	}
 	actor, ok := sessionActor(w, r)
@@ -338,6 +365,7 @@ func (s *ModelRegistryService) setReference(w http.ResponseWriter, r *http.Reque
 
 // writeModelResult answers with the value, or with the stable refusal code.
 func writeModelResult(w http.ResponseWriter, value any, created bool, err error) {
+	setNoStoreHeaders(w)
 	var rejection contracts.ModelRejection
 	switch {
 	case err == nil && created:

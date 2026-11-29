@@ -257,7 +257,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/federated/{round}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("POST /console/devices/{device}/diagnostics", s.RequireFreshAdmin(http.HandlerFunc(s.requestDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/diagnostics/{assignment}/cancel", s.RequireFreshAdmin(http.HandlerFunc(s.cancelDiagnostic)))
-	mux.Handle("POST /console/devices/{device}/lifecycle", s.RequireRole(RoleAdmin, http.HandlerFunc(s.saveDeviceLifecycle)))
+	mux.Handle("POST /console/devices/{device}/lifecycle", s.RequireFreshAdmin(http.HandlerFunc(s.saveDeviceLifecycle)))
 	mux.Handle("GET /console/audit-manifests", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/audit-manifests/{manifest}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))

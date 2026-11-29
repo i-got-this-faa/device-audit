@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -834,19 +835,42 @@ func elevatedForecastCategories(pred contracts.PredictionV2, featureVersion stri
 	return out
 }
 
-func (s *DeviceStateService) aggregateComponentCohorts(w http.ResponseWriter, r *http.Request) {
-	if deploymentID := r.URL.Query().Get("deployment_id"); deploymentID != "" && deploymentID != s.repository.deploymentID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown deployment"})
-		return
+func decodeCohortRequest(w http.ResponseWriter, r *http.Request, deploymentID string, req *contracts.ComponentCohortsRequestV1) bool {
+	setNoStoreHeaders(w)
+	if _, err := parseScopedQuery(r, deploymentID, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "selected deployment is not available"})
+			return false
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid component cohort query"})
+		return false
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "application/json content type required"})
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	defer r.Body.Close()
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "component cohort request too large"})
+			return false
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
-		return
+		return false
 	}
-	var req contracts.ComponentCohortsRequestV1
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := json.Unmarshal(body, req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid component cohort request JSON"})
+		return false
+	}
+	return true
+}
+
+func (s *DeviceStateService) aggregateComponentCohorts(w http.ResponseWriter, r *http.Request) {
+	var req contracts.ComponentCohortsRequestV1
+	if !decodeCohortRequest(w, r, s.repository.deploymentID, &req) {
 		return
 	}
 	report, err := s.repository.AggregateComponentCohorts(r.Context(), req)
@@ -858,18 +882,8 @@ func (s *DeviceStateService) aggregateComponentCohorts(w http.ResponseWriter, r 
 }
 
 func (s *DeviceStateService) recommendComponentBatches(w http.ResponseWriter, r *http.Request) {
-	if deploymentID := r.URL.Query().Get("deployment_id"); deploymentID != "" && deploymentID != s.repository.deploymentID {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown deployment"})
-		return
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
-		return
-	}
 	var req contracts.ComponentCohortsRequestV1
-	if err := json.Unmarshal(body, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid component cohort request JSON"})
+	if !decodeCohortRequest(w, r, s.repository.deploymentID, &req) {
 		return
 	}
 	report, err := s.repository.AggregateComponentCohorts(r.Context(), req)
@@ -904,6 +918,7 @@ func (s *DeviceStateService) recommendComponentBatches(w http.ResponseWriter, r 
 }
 
 func componentCohortsError(w http.ResponseWriter, err error) {
+	setNoStoreHeaders(w)
 	switch {
 	case errors.Is(err, ErrComponentCohortsInvalid):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

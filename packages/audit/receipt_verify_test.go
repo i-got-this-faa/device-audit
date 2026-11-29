@@ -181,6 +181,17 @@ func TestVerifyReceiptReportsWrongChain(t *testing.T) {
 	b.trusted.chainID = 31337
 	b.trusted.code = "0x" + strings.Repeat("cd", 32)
 	wantVerdict(t, b.verify(t, b.input()), contracts.AuditReceiptWrongChain, ReceiptReasonDeploymentUnverified)
+
+	// A different adapter, writer, or mismatched request ID cannot verify an indirect receipt.
+	wrongAdapter := b.input()
+	wrongAdapter.Request.AdapterID = "other-adapter"
+	wantVerdict(t, b.verify(t, wrongAdapter), contracts.AuditReceiptWrongChain, VerifyReasonRequestDomain)
+	wrongWriter := b.input()
+	wrongWriter.Transaction.Writer = "0x" + strings.Repeat("aa", 20)
+	wantVerdict(t, b.verify(t, wrongWriter), contracts.AuditReceiptWrongChain, VerifyReasonRequestDomain)
+	wrongTxReq := b.input()
+	wrongTxReq.Transaction.RequestID = "anchor-req:" + strings.Repeat("00", 16)
+	wantVerdict(t, b.verify(t, wrongTxReq), contracts.AuditReceiptWrongDigest, VerifyReasonRequestIdentity)
 }
 
 func TestVerifyReceiptReportsRevertedReceipts(t *testing.T) {

@@ -84,7 +84,7 @@ func (s *PostgresRepository) StoreAuditEvidence(ctx context.Context, request con
 	if err := repositoryCommit(tx); err != nil {
 		return contracts.AuditEvidenceV1{}, false, err
 	}
-	meta, _, err := s.auditEvidence(ctx, s.db, request.EvidenceID, false)
+	meta, _, err := s.auditEvidence(ctx, s.db, request.EvidenceID, "", false)
 	return meta, true, err
 }
 
@@ -100,7 +100,7 @@ func (s *PostgresRepository) sameAuditEvidence(ctx context.Context, q dbQueryer,
 	if err != nil {
 		return contracts.AuditEvidenceV1{}, false, repositoryUnavailable(err)
 	}
-	meta, _, err := s.auditEvidence(ctx, q, storedID, false)
+	meta, _, err := s.auditEvidence(ctx, q, storedID, "", false)
 	if err != nil {
 		return contracts.AuditEvidenceV1{}, false, err
 	}
@@ -113,7 +113,7 @@ func (s *PostgresRepository) sameAuditEvidence(ctx context.Context, q dbQueryer,
 
 // AuditEvidenceMetadata returns one record's metadata, never its bytes.
 func (s *PostgresRepository) AuditEvidenceMetadata(ctx context.Context, evidenceID string) (contracts.AuditEvidenceV1, error) {
-	meta, _, err := s.auditEvidence(ctx, s.db, evidenceID, false)
+	meta, _, err := s.auditEvidence(ctx, s.db, evidenceID, "", false)
 	return meta, err
 }
 
@@ -122,12 +122,9 @@ func (s *PostgresRepository) AuditEvidenceMetadata(ctx context.Context, evidence
 // device is refused without revealing its bytes or owner. Bytes that no longer
 // match their digest are never served, and nothing is served after retention.
 func (s *PostgresRepository) AuditEvidenceContent(ctx context.Context, evidenceID, scopeDeviceID string) (contracts.AuditEvidenceV1, []byte, error) {
-	meta, content, err := s.auditEvidence(ctx, s.db, evidenceID, true)
+	meta, content, err := s.auditEvidence(ctx, s.db, evidenceID, scopeDeviceID, true)
 	if err != nil {
 		return contracts.AuditEvidenceV1{}, nil, err
-	}
-	if scopeDeviceID != "" && scopeDeviceID != meta.DeviceID {
-		return contracts.AuditEvidenceV1{}, nil, contracts.AuditEvidenceRejectionWrongScope
 	}
 	if !s.now().UTC().Before(meta.RetentionExpiresAt) {
 		return contracts.AuditEvidenceV1{}, nil, contracts.AuditEvidenceRejectionExpired
@@ -135,9 +132,12 @@ func (s *PostgresRepository) AuditEvidenceContent(ctx context.Context, evidenceI
 	return meta, content, nil
 }
 
-func (s *PostgresRepository) auditEvidence(ctx context.Context, q dbQueryer, evidenceID string, withContent bool) (contracts.AuditEvidenceV1, []byte, error) {
+func (s *PostgresRepository) auditEvidence(ctx context.Context, q dbQueryer, evidenceID, scopeDeviceID string, withContent bool) (contracts.AuditEvidenceV1, []byte, error) {
 	if !repositoryIDPattern.MatchString(evidenceID) {
 		return contracts.AuditEvidenceV1{}, nil, contracts.AuditEvidenceRejectionNotFound
+	}
+	if scopeDeviceID != "" && !repositoryIDPattern.MatchString(scopeDeviceID) {
+		return contracts.AuditEvidenceV1{}, nil, contracts.AuditEvidenceRejectionInvalidRequest
 	}
 	meta := contracts.AuditEvidenceV1{SchemaVersion: contracts.AuditEvidenceV1Version, DeploymentID: s.deploymentID, EvidenceID: evidenceID}
 	var kind string
@@ -153,6 +153,9 @@ func (s *PostgresRepository) auditEvidence(ctx context.Context, q dbQueryer, evi
 	}
 	if err != nil {
 		return contracts.AuditEvidenceV1{}, nil, repositoryUnavailable(err)
+	}
+	if scopeDeviceID != "" && scopeDeviceID != meta.DeviceID {
+		return contracts.AuditEvidenceV1{}, nil, contracts.AuditEvidenceRejectionWrongScope
 	}
 	// Bytes changed at rest are refused rather than served.
 	if sum := sha256.Sum256(content); size != len(content) || hex.EncodeToString(sum[:]) != hex.EncodeToString(digest) {
@@ -191,7 +194,7 @@ func (s *PostgresRepository) telemetryAuditSource(ctx context.Context, q dbQuery
 		return auditSource{}, sourceReadError(err)
 	}
 	var envelope contracts.EvidenceEnvelopeV1
-	if err := json.Unmarshal(stored, &envelope); err != nil || envelope.DeviceID != request.DeviceID || envelope.Sequence != request.Sequence {
+	if err := json.Unmarshal(stored, &envelope); err != nil || envelope.DeploymentID != s.deploymentID || envelope.DeviceID != request.DeviceID || envelope.Sequence != request.Sequence {
 		return auditSource{}, contracts.AuditEvidenceRejectionUnavailable
 	}
 	signing, err := envelope.SigningBytes()
@@ -219,6 +222,8 @@ func (s *PostgresRepository) predictionAuditSource(ctx context.Context, q dbQuer
 	case record.Prediction == nil:
 		// An assessment made without telemetry has no prediction payload to keep.
 		return auditSource{}, contracts.AuditEvidenceRejectionSourceNotFound
+	case record.Prediction.DeviceID != request.DeviceID:
+		return auditSource{}, contracts.AuditEvidenceRejectionUnavailable
 	}
 	content, err := json.Marshal(record.Prediction)
 	if err != nil {
@@ -234,7 +239,7 @@ func (s *PostgresRepository) diagnosticAuditSource(ctx context.Context, q dbQuer
 		return auditSource{}, sourceReadError(err)
 	}
 	var result contracts.DiagnosticResultV1
-	if err := json.Unmarshal(stored, &result); err != nil || result.DeviceID != request.DeviceID || result.AssignmentID != request.AssignmentID {
+	if err := json.Unmarshal(stored, &result); err != nil || result.DeploymentID != s.deploymentID || result.DeviceID != request.DeviceID || result.AssignmentID != request.AssignmentID {
 		return auditSource{}, contracts.AuditEvidenceRejectionUnavailable
 	}
 	signing, err := result.SigningBytes()
@@ -274,11 +279,20 @@ func auditEvidenceStatus(err error) (int, string) {
 }
 
 func writeAuditEvidenceError(w http.ResponseWriter, err error) {
+	setNoStoreHeaders(w)
 	status, text := auditEvidenceStatus(err)
 	http.Error(w, text, status)
 }
 
 func (s *DeviceStateService) storeEvidence(w http.ResponseWriter, r *http.Request) {
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			writeAuditEvidenceError(w, contracts.AuditEvidenceRejectionWrongScope)
+			return
+		}
+		writeAuditEvidenceError(w, contracts.AuditEvidenceRejectionInvalidRequest)
+		return
+	}
 	var request contracts.AuditEvidenceStoreRequestV1
 	if !decodeAuditEvidenceRequest(w, r, &request) {
 		return
@@ -300,7 +314,17 @@ func (s *DeviceStateService) storeEvidence(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *DeviceStateService) evidenceMetadata(w http.ResponseWriter, r *http.Request) {
-	meta, err := s.repository.AuditEvidenceMetadata(r.Context(), r.PathValue("id"))
+	query, err := parseScopedQuery(r, s.repository.deploymentID, false, "device_id")
+	if err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			writeAuditEvidenceError(w, contracts.AuditEvidenceRejectionWrongScope)
+			return
+		}
+		writeAuditEvidenceError(w, contracts.AuditEvidenceRejectionInvalidRequest)
+		return
+	}
+	scope := query.Get("device_id")
+	meta, _, err := s.repository.auditEvidence(r.Context(), s.repository.db, r.PathValue("id"), scope, false)
 	if err != nil {
 		writeAuditEvidenceError(w, err)
 		return
@@ -309,22 +333,23 @@ func (s *DeviceStateService) evidenceMetadata(w http.ResponseWriter, r *http.Req
 }
 
 func (s *DeviceStateService) evidenceContent(w http.ResponseWriter, r *http.Request) {
-	scope := ""
-	for key, values := range r.URL.Query() {
-		if key != "device_id" || len(values) != 1 {
-			http.Error(w, string(contracts.AuditEvidenceRejectionInvalidRequest), http.StatusBadRequest)
+	query, err := parseScopedQuery(r, s.repository.deploymentID, false, "device_id")
+	if err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			writeAuditEvidenceError(w, contracts.AuditEvidenceRejectionWrongScope)
 			return
 		}
-		scope = values[0]
+		writeAuditEvidenceError(w, contracts.AuditEvidenceRejectionInvalidRequest)
+		return
 	}
+	scope := query.Get("device_id")
 	meta, content, err := s.repository.AuditEvidenceContent(r.Context(), r.PathValue("id"), scope)
 	if err != nil {
 		writeAuditEvidenceError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-store")
+	setNoStoreHeaders(w)
 	w.Header().Set("Repr-Digest", fmt.Sprintf("sha-256=:%s:", digestBase64(meta.SHA256)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(content)
@@ -338,11 +363,12 @@ func digestBase64(hexDigest string) string {
 // decodeAuditEvidenceRequest reads exactly one small JSON object.
 func decodeAuditEvidenceRequest(w http.ResponseWriter, r *http.Request, target *contracts.AuditEvidenceStoreRequestV1) bool {
 	invalid := func() bool {
+		setNoStoreHeaders(w)
 		http.Error(w, string(contracts.AuditEvidenceRejectionInvalidRequest), http.StatusBadRequest)
 		return false
 	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if err != nil || contentType != "application/json" {
 		return invalid()
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
@@ -350,6 +376,7 @@ func decodeAuditEvidenceRequest(w http.ResponseWriter, r *http.Request, target *
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(target); err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			setNoStoreHeaders(w)
 			http.Error(w, string(contracts.AuditEvidenceRejectionTooLarge), http.StatusRequestEntityTooLarge)
 			return false
 		}

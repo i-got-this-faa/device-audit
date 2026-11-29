@@ -108,8 +108,17 @@ func (s *RevocationService) Register(mux *http.ServeMux) {
 }
 
 func (s *RevocationService) revoke(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "expected revocation JSON without query parameters", http.StatusBadRequest)
+		return
+	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if err != nil || contentType != "application/json" {
 		http.Error(w, "expected revocation JSON without query parameters", http.StatusBadRequest)
 		return
 	}

@@ -49,7 +49,12 @@ func (s *DiagnosticService) Register(mux *http.ServeMux) {
 }
 
 func (s *DiagnosticService) create(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+	setNoStoreHeaders(w)
+	if _, err := parseScopedQuery(r, s.deployment, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "forbidden deployment scope", http.StatusForbidden)
+			return
+		}
 		http.Error(w, "unexpected query parameters", http.StatusBadRequest)
 		return
 	}
@@ -84,7 +89,13 @@ func (s *DiagnosticService) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *DiagnosticService) cancel(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+	setNoStoreHeaders(w)
+	q, err := parseScopedQuery(r, s.deployment, false, "device_id")
+	if err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "forbidden deployment scope", http.StatusForbidden)
+			return
+		}
 		http.Error(w, "unexpected query parameters", http.StatusBadRequest)
 		return
 	}
@@ -101,46 +112,52 @@ func (s *DiagnosticService) cancel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rec, err := s.repository.CancelDiagnosticAssignment(r.Context(), r.PathValue("id"), workflows.Actor(actor))
+	assignmentID := r.PathValue("id")
+	if scopeDeviceID := q.Get("device_id"); scopeDeviceID != "" {
+		existing, err := s.repository.DiagnosticAssignment(r.Context(), assignmentID)
+		if err != nil {
+			writeDiagnosticResult(w, existing, false, err)
+			return
+		}
+		if existing.DeviceID != scopeDeviceID {
+			writeDiagnosticResult(w, workflows.AssignmentRecord{}, false, workflows.ErrAssignmentUnauthorized)
+			return
+		}
+	}
+	rec, err := s.repository.CancelDiagnosticAssignment(r.Context(), assignmentID, workflows.Actor(actor))
 	writeDiagnosticResult(w, rec, false, err)
 }
 
 func (s *DiagnosticService) get(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	for k, vals := range q {
-		if k != "deployment_id" || len(vals) != 1 {
-			http.Error(w, "invalid query parameters", http.StatusBadRequest)
+	setNoStoreHeaders(w)
+	q, err := parseScopedQuery(r, s.deployment, true, "device_id")
+	if err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "forbidden deployment scope", http.StatusForbidden)
 			return
 		}
-	}
-	dep := q.Get("deployment_id")
-	if !repositoryIDPattern.MatchString(dep) {
-		http.Error(w, "valid deployment_id is required", http.StatusBadRequest)
-		return
-	}
-	if dep != s.deployment {
-		http.Error(w, "forbidden deployment scope", http.StatusForbidden)
+		http.Error(w, "valid deployment_id and query parameters are required", http.StatusBadRequest)
 		return
 	}
 	rec, err := s.repository.DiagnosticAssignment(r.Context(), r.PathValue("id"))
+	if err == nil {
+		if scopeDeviceID := q.Get("device_id"); scopeDeviceID != "" && rec.DeviceID != scopeDeviceID {
+			writeDiagnosticResult(w, workflows.AssignmentRecord{}, false, workflows.ErrAssignmentUnauthorized)
+			return
+		}
+	}
 	writeDiagnosticResult(w, rec, false, err)
 }
 
 func (s *DiagnosticService) listForDevice(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	for k, vals := range q {
-		if (k != "deployment_id" && k != "limit" && k != "after") || len(vals) != 1 {
-			http.Error(w, "invalid query parameters", http.StatusBadRequest)
+	setNoStoreHeaders(w)
+	q, err := parseScopedQuery(r, s.deployment, true, "limit", "after")
+	if err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "forbidden deployment scope", http.StatusForbidden)
 			return
 		}
-	}
-	dep := q.Get("deployment_id")
-	if !repositoryIDPattern.MatchString(dep) {
 		http.Error(w, "valid deployment_id is required", http.StatusBadRequest)
-		return
-	}
-	if dep != s.deployment {
-		http.Error(w, "forbidden deployment scope", http.StatusForbidden)
 		return
 	}
 	limit := diagnosticPageDefault
@@ -157,7 +174,7 @@ func (s *DiagnosticService) listForDevice(w http.ResponseWriter, r *http.Request
 }
 
 func writeDiagnosticResult(w http.ResponseWriter, value any, created bool, err error) {
-	w.Header().Set("Cache-Control", "no-store")
+	setNoStoreHeaders(w)
 	switch {
 	case err == nil && created:
 		writeJSON(w, http.StatusCreated, value)

@@ -160,4 +160,16 @@ func TestVerifyManifestReportsDistinctOutcomesAndIntegrityOnly(t *testing.T) {
 	if _, err := VerifyManifest(VerifyInput{}); err == nil {
 		t.Fatal("verified without a clock")
 	}
+
+	// Cross-deployment manifest and cross-device indirect reference isolation.
+	wrongDeploy := f.input()
+	wrongDeploy.ExpectedDeploymentID = "deployment:other"
+	if _, err := VerifyManifest(wrongDeploy); err == nil {
+		t.Fatal("expected wrong deployment scope manifest to be rejected")
+	}
+	wrongBoundDevice := f.input()
+	wrongBoundDevice.Bindings = map[string]Binding{reference: {DeviceID: "device:other"}}
+	if r := run("cross-device prediction binding", wrongBoundDevice, "digest_mismatch", contracts.AuditReferenceMalformed); r.References[0].Reason != "device_mismatch" {
+		t.Fatalf("expected device_mismatch reason, got %+v", r.References[0])
+	}
 }

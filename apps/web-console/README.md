@@ -334,13 +334,13 @@ viewer. Use a disposable browser profile that trusts the test certificate.
 
 ## Lifecycle & audit manifest routes, WEB09 #125
 
-- `GET/POST /console/devices/{device}/lifecycle`: administrator-only workspace
-  for editing validated `cost_age` inputs, sustainability scenario inputs,
-  evidence bindings, and longevity lookback windows stored in PostgreSQL
-  (`device_lifecycle_inputs`), rendering live `RecommendLifecycle`,
-  `AssessSustainability` (conservative intervals + factor set SHA-256),
-  `EstimateLongevity` (uncertainty bounds / `horizon_limited` lower bound + 0.8
-  nominal coverage), and live `VerifyAuditManifest` provenance.
+- `GET /console/devices/{device}/lifecycle`: administrator workspace
+  rendering saved `cost_age` inputs, sustainability scenario inputs,
+  evidence bindings, longevity lookback windows, and live `VerifyAuditManifest`
+  provenance. `POST /console/devices/{device}/lifecycle` requires fresh
+  administrator authentication (`RequireFreshAdmin`, 5-minute `auth_time`
+  window) and enforces non-leaking device-scoped evidence binding (`SEC04 #55`,
+  [validation](../../docs/validation/access-policy-55.md)).
 - `GET /console/audit-manifests` and `GET /console/audit-manifests/{manifest}`:
   administrator-only inspection of signed audit manifests, basis metadata, and
   live verification checks (`integrity_only`, `endpoint_truthfulness =
