@@ -35,6 +35,7 @@ type Page struct {
 	Diagnostics     *DiagnosticsView
 	Lifecycle       *LifecycleView
 	AuditManifests  *AuditManifestsView
+	Fleet           *FleetView
 	FederatedRounds *FederatedListView
 	FederatedRound  *FederatedRoundView
 }
@@ -66,7 +67,7 @@ func Render(w http.ResponseWriter, status int, page Page) error {
 	// the CSRF-protected logout. strict-origin still omits paths and queries.
 	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.WriteHeader(status)
 	_, err := buffer.WriteTo(w)
 	return err

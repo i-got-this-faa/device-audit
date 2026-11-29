@@ -6,10 +6,25 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
+
+// DeviceInventoryReader optionally supplies the latest durable component
+// inventory revision recorded for an enrolled device via the inventory API.
+type DeviceInventoryReader interface {
+	LatestDeviceInventory(ctx context.Context, deviceID string) (contracts.InventoryRecordV1, bool, error)
+}
+
+// InventoryComponentRow summarizes one recorded hardware component and whether model metadata is missing.
+type InventoryComponentRow struct {
+	ID           string `json:"id"`
+	Type         string `json:"type"`
+	Model        string `json:"model,omitempty"`
+	MissingModel bool   `json:"missing_model"`
+}
 
 var (
 	ErrDeviceNotFound     = errors.New("enrolled device not found")
@@ -79,6 +94,18 @@ type InventoryRow struct {
 	Sequence, LastSequence      uint64
 	HasSample                   bool
 	Sensors                     []Sensor
+	InventoryAware              bool
+	InventoryError              bool
+	HasInventory                bool
+	GroupID                     string
+	NetworkSegmentID            string
+	InventoryRevision           uint64
+	InventoryObservedAt         string
+	Components                  []InventoryComponentRow
+	MissingModelCount           int
+	FleetDeviceURL              string
+	FleetGroupURL               string
+	FleetSegmentURL             string
 }
 
 // InventoryView is the enrolled-device presentation. State is one of ready,
@@ -111,13 +138,50 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 		view.State = "not-configured"
 		return view, http.StatusOK, nil
 	}
-	var err error
+	var err, inventoryErr error
 	if view.IsDetail {
 		var state contracts.DeviceStateV1
 		if state, err = reader.DeviceState(ctx, deviceID); err == nil {
 			row := inventoryRow(state, now)
+			row.FleetDeviceURL = "/console/fleet?scope=device&device_id=" + url.QueryEscape(state.DeviceID)
+			if invReader, ok := reader.(DeviceInventoryReader); ok {
+				rev, found, invErr := invReader.LatestDeviceInventory(ctx, state.DeviceID)
+				row.InventoryAware = true
+				if invErr != nil {
+					row.InventoryError = true
+					inventoryErr = invErr
+					found = false
+				}
+				if found {
+					row.HasInventory = true
+					row.InventoryRevision = rev.Revision
+					row.InventoryObservedAt = utc(rev.ObservedAt)
+					row.GroupID = rev.Inventory.GroupID
+					row.NetworkSegmentID = rev.Inventory.NetworkSegmentID
+					if row.GroupID != "" {
+						row.FleetGroupURL = "/console/fleet?scope=group&group_id=" + url.QueryEscape(row.GroupID)
+					}
+					if row.NetworkSegmentID != "" {
+						row.FleetSegmentURL = "/console/fleet?scope=network_segment&network_segment_id=" + url.QueryEscape(row.NetworkSegmentID)
+					}
+					for _, comp := range rev.Inventory.Components {
+						missing := strings.TrimSpace(comp.Model) == ""
+						if missing {
+							row.MissingModelCount++
+						}
+						row.Components = append(row.Components, InventoryComponentRow{
+							ID:           comp.ID,
+							Type:         comp.Type,
+							Model:        comp.Model,
+							MissingModel: missing,
+						})
+					}
+				}
+			}
 			view.Detail, view.State = &row, "ready"
-			return view, http.StatusOK, nil
+			// A failed inventory read is logged by the caller but does not
+			// discard the detail row.
+			return view, http.StatusOK, inventoryErr
 		}
 	} else {
 		var page contracts.DeviceStatePageV1

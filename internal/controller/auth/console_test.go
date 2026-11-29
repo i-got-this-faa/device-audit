@@ -288,6 +288,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.UseLifecycle(newBrowserLifecycleFixture(t, s.now))
 	s.federated = browserFederated{}
 	mux := app.Config.Handler.(*http.ServeMux)
+	registerBrowserFleetFixture(s, mux, devices)
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {
 		case "expire":
@@ -335,7 +336,7 @@ func TestConsoleBrowser(t *testing.T) {
 		t.Skip("run make browser-check with Node and a Chromium executable")
 	}
 	app := consoleBrowserFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "../../../apps/web-console/tests/browser.mjs", app.URL)
 	output, err := cmd.CombinedOutput()
@@ -343,6 +344,12 @@ func TestConsoleBrowser(t *testing.T) {
 		t.Fatalf("browser acceptance: %v\n%s", err, output)
 	}
 	t.Log(string(output))
+	fleetCmd := exec.CommandContext(ctx, "node", "../../../apps/web-console/tests/fleet_browser.mjs", app.URL)
+	fleetOut, err := fleetCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("fleet browser acceptance: %v\n%s", err, fleetOut)
+	}
+	t.Log(string(fleetOut))
 }
 
 func TestConsolePreview(t *testing.T) {

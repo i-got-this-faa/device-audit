@@ -34,7 +34,31 @@
 <p><a href="{{.URL}}/predictions">View health predictions and evidence →</a></p>
 <p><a href="{{.URL}}/diagnostics">Request and follow diagnostics →</a></p>
 <p><a href="{{.URL}}/lifecycle">Inspect audit reports and edit lifecycle inputs →</a></p>
+{{if .FleetDeviceURL}}<p><a href="{{.FleetDeviceURL}}">Inspect fleet trends, component cohorts, batch recommendations, and diagnostic history →</a></p>{{end}}
+{{if .InventoryAware}}
+<section aria-labelledby="inventory-hierarchy-heading">
+  <h3 id="inventory-hierarchy-heading">Hierarchy &amp; durable component inventory</h3>
+  <dl class="inventory-meta">
+    <div><dt>Group</dt><dd>{{if not .HasInventory}}—{{else if .GroupID}}<a href="{{.FleetGroupURL}}">{{.GroupID}}</a>{{else}}Unassigned{{end}}</dd></div>
+    <div><dt>Network segment</dt><dd>{{if not .HasInventory}}—{{else if .NetworkSegmentID}}<a href="{{.FleetSegmentURL}}">{{.NetworkSegmentID}}</a>{{else}}Unassigned{{end}}</dd></div>
+    <div><dt>Inventory revision</dt><dd>{{if .HasInventory}}Revision {{.InventoryRevision}} (<time>{{.InventoryObservedAt}}</time>){{else if .InventoryError}}Inventory could not be loaded; try again{{else}}No durable inventory revision recorded{{end}}</dd></div>
+    <div><dt>Components missing model</dt><dd>{{if .HasInventory}}{{.MissingModelCount}}{{else}}—{{end}}</dd></div>
+  </dl>
+  {{if .HasInventory}}
+    {{if .Components}}
+    <ul class="component-list">
+      {{range .Components}}
+      <li><strong>{{.Type}} · {{.ID}}</strong><span>Model: {{if .MissingModel}}Missing model metadata{{else}}{{.Model}}{{end}}</span></li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="supporting">Durable inventory contains zero component entries.</p>
+    {{end}}
+  {{end}}
+</section>
+{{else}}
 <p class="supporting">Component inventory metadata is read through the inventory API and is not shown here.</p>
+{{end}}
 </section>
 {{end}}
 {{else}}

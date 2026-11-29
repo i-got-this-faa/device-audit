@@ -297,6 +297,9 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		} else if consoleAuth != nil {
 			consoleAuth.UseLifecycle(repository.ConsoleLifecycle(auditPublicKey, nil))
 		}
+		if consoleAuth != nil {
+			consoleAuth.UseFleet(repository.ConsoleFleet())
+		}
 		revocation, err = controller.NewRevocationService(repository, consoleAuth)
 		if err != nil {
 			return err

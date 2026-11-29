@@ -1954,3 +1954,17 @@ kinds, `manifestBasis` binds evidence lookups by device ID, and `packages/audit`
 verifiers enforce deployment, device, adapter, writer, and request bindings.
 The routes remain scoped to the SEC06 synthetic OIDC role model until a real
 identity provider is integrated. [Validation](validation/access-policy-55.md).
+
+
+## WEB05 #53 completes fleet hierarchy component trends and diagnostic history views
+
+Adds `/console/fleet` (`GET /console/fleet`) plus authenticated PostgreSQL-backed
+hierarchy and diagnostic history endpoints (`GET /console/api/fleet/devices` and
+`GET /console/api/fleet/diagnostics`), wired alongside the admin-only
+component cohort and batch recommendation APIs (`FLEET01 #71`, `FLEET02 #128`),
+and enriches `/console/devices/{device}` via optional `DeviceInventoryReader`
+(`inventory_revisions`) links. Both SSR HTML and progressive JS query
+authenticated routes with bounded keyset pagination, explicit missing metadata
+and empty-group reporting, deduplicated diagnostic evidence without
+double-counting, and direct links to device diagnostic history, lifecycle
+reports, and audit manifests. [Validation](validation/console-fleet-hierarchy-53.md).
