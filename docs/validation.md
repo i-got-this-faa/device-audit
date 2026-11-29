@@ -569,3 +569,9 @@ Playwright checks (`make browser-check`, `apps/web-console/tests/browser.mjs`).
 panel on the audit manifest page that calls the CHAIN06 verification route and
 the Chromium checks (`make browser-check`) for each verdict, outage and error
 state.
+
+## Audit evidence retention and tombstones, SEC10 #132
+
+[Validation](validation/audit-retention-132.md) records the retention schedule,
+the tombstone store and delete guard (migration 020), and the PostgreSQL tests
+for clock boundary, interrupted and repeated runs and expired reporting.

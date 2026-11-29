@@ -459,11 +459,6 @@ func TestAuditManifestVerificationRecomputesEverythingAndDistinguishesFailures(t
 		`ALTER TABLE audit_manifest_evidence DISABLE TRIGGER audit_manifest_evidence_immutable`} {
 		exec(statement)
 	}
-	var constraint string
-	if err := b.db.QueryRow(`SELECT conname FROM pg_constraint WHERE conrelid='audit_manifest_evidence'::regclass AND confrelid='audit_evidence'::regclass`).Scan(&constraint); err != nil {
-		t.Fatal(err)
-	}
-	exec(`ALTER TABLE audit_manifest_evidence DROP CONSTRAINT ` + constraint)
 
 	// Edited: the stored row is rewritten together with its own digest column,
 	// so the store looks self-consistent. Only the signed manifest catches it.

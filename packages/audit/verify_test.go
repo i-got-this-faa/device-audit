@@ -173,3 +173,26 @@ func TestVerifyManifestReportsDistinctOutcomesAndIntegrityOnly(t *testing.T) {
 		t.Fatalf("expected device_mismatch reason, got %+v", r.References[0])
 	}
 }
+
+// SEC10 #132: purged evidence is reported expired, never verified, and a
+// tombstone never proves the contents it replaced.
+func TestVerifyManifestReportsTombstonedEvidenceAsExpiredNeverVerified(t *testing.T) {
+	f := newVerifyFixture(t)
+	reference := "evidence:prediction:1"
+	signed := f.manifest.Evidence[0].SHA256
+	check := func(name string, tombstone *Tombstone, want contracts.AuditReferenceStatusV1, wantReason string) {
+		t.Helper()
+		input := f.input()
+		input.Evidence[reference] = Evidence{Tombstone: tombstone}
+		report, err := VerifyManifest(input)
+		if err != nil || len(report.References) != 1 {
+			t.Fatalf("%s: %+v err=%v", name, report, err)
+		}
+		if got := report.References[0]; got.Status != want || got.Reason != wantReason || report.EvidenceStatus == "verified" {
+			t.Fatalf("%s: %+v overall=%s", name, got, report.EvidenceStatus)
+		}
+	}
+	check("tombstone of the signed digest", &Tombstone{RecordedSHA256: signed}, contracts.AuditReferenceExpired, "tombstoned_after_retention")
+	check("tombstone of another digest", &Tombstone{RecordedSHA256: strings.Repeat("0", 64)}, contracts.AuditReferenceMissing, "tombstone_digest_differs")
+	check("no tombstone", nil, contracts.AuditReferenceMissing, "no_record")
+}

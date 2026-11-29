@@ -149,6 +149,12 @@ func (s *PostgresRepository) auditEvidence(ctx context.Context, q dbQueryer, evi
 		Scan(&kind, &meta.EvidenceSchemaVersion, &meta.DeviceID, &meta.SourceReference, &digest, &size, &content,
 			&meta.StoredAt, &meta.RetentionExpiresAt, &meta.StoredBy.Issuer, &meta.StoredBy.Subject)
 	if errors.Is(err, sql.ErrNoRows) {
+		// Purged bytes are expired, not absent: the tombstone says so.
+		if tombstone, terr := s.auditEvidenceTombstone(ctx, q, evidenceID, scopeDeviceID); terr == nil && tombstone.EvidenceID != "" {
+			return contracts.AuditEvidenceV1{}, nil, contracts.AuditEvidenceRejectionExpired
+		} else if terr != nil && !errors.Is(terr, contracts.AuditEvidenceRejectionNotFound) {
+			return contracts.AuditEvidenceV1{}, nil, terr
+		}
 		return contracts.AuditEvidenceV1{}, nil, contracts.AuditEvidenceRejectionNotFound
 	}
 	if err != nil {

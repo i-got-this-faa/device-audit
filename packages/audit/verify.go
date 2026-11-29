@@ -18,6 +18,15 @@ type Evidence struct {
 	SchemaVersion   string
 	RetentionEndsAt time.Time
 	Content         []byte
+	// Tombstone, when set on a record that is not Found, says the bytes were
+	// purged at the end of retention (#132). It holds only the digest recorded
+	// before the purge and proves nothing about the deleted contents.
+	Tombstone *Tombstone
+}
+
+// Tombstone is the remembered metadata of purged evidence.
+type Tombstone struct {
+	RecordedSHA256 string
 }
 
 // VerifyInput is everything a verification needs. The verifier trusts only
@@ -135,6 +144,16 @@ func verifyReference(in VerifyInput, reference contracts.AuditEvidenceReferenceV
 	}
 	evidence, found := in.Evidence[reference.ReferenceID]
 	if !found || !evidence.Found {
+		// A tombstone shows the bytes were purged after retention. It does not
+		// show what they were, so the reference is reported expired, never
+		// verified. A tombstone that does not match the signed digest is not a
+		// record of this reference.
+		if found && evidence.Tombstone != nil {
+			if evidence.Tombstone.RecordedSHA256 == reference.SHA256 {
+				return result(contracts.AuditReferenceExpired, "tombstoned_after_retention")
+			}
+			return result(contracts.AuditReferenceMissing, "tombstone_digest_differs")
+		}
 		return result(contracts.AuditReferenceMissing, "no_record")
 	}
 	// Retention is judged before the bytes, as CT09 judges expiry before integrity.

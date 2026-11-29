@@ -100,6 +100,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	auditKeyFile := flags.String("audit-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs off-chain audit manifests; enables audit manifests")
 	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
 	chainDescriptorFile := flags.String("chain-descriptor-file", "", "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
+	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
 	diagnosticKeyFile := flags.String("diagnostic-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs controller diagnostic assignments; enables diagnostics")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -185,6 +186,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if err != nil {
 			return fmt.Errorf("enrollment repository startup failed: %w", err)
 		}
+	}
+	if repository != nil && *auditRetentionInterval > 0 {
+		retentionCtx, stopRetention := context.WithCancel(ctx)
+		defer stopRetention()
+		go repository.RunAuditRetention(retentionCtx, *auditRetentionInterval)
 	}
 	if authConfig.configured() {
 		if db == nil {

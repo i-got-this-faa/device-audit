@@ -1978,3 +1978,15 @@ live from the browser and renders each CHAIN06 verdict with its own label,
 state and explanation. A missing or unmounted verifier is reported as an error,
 never as a verdict, and only report fields are rendered, so raw evidence and
 signer keys cannot reach the page. [Validation](validation/console-chain-verification-129.md).
+
+
+## SEC10 #132 purges expired audit evidence behind explicit tombstones
+
+Raw `audit_evidence` bytes are deleted at exactly their `retention_expires_at`,
+by a scheduled controller run (default hourly, `--audit-retention-interval`),
+and only together with an immutable tombstone in one transaction; the database
+refuses other deletes. Manifests and their references are kept, so the manifest
+reference is no longer a foreign key to the evidence (migration 020 checks
+existence at insert instead). Verification reports tombstoned evidence as
+`expired`, never `verified`, because a tombstone cannot show what the bytes were.
+Backup, WAL and replica erasure remain out of scope. [Validation](validation/audit-retention-132.md).

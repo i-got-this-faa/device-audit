@@ -113,3 +113,37 @@ func (r AuditEvidenceStoreRequestV1) Validate(now time.Time) error {
 	}
 	return nil
 }
+
+const (
+	// AuditEvidenceTombstoneV1Version versions AuditEvidenceTombstoneV1.
+	AuditEvidenceTombstoneV1Version = "device-audit.audit-evidence-tombstone.v1"
+	// AuditEvidenceRetentionScheduleV1 names the documented retention schedule
+	// (SEC10 #132): raw evidence bytes are purged once the stored
+	// retention_expires_at instant is reached, never earlier.
+	AuditEvidenceRetentionScheduleV1 = "device-audit.audit-evidence-retention.v1"
+	// AuditEvidencePurgeReasonRetentionEnded is the only purge reason.
+	AuditEvidencePurgeReasonRetentionEnded = "retention_ended"
+)
+
+// AuditEvidenceTombstoneV1 is the explicit record left when the raw bytes of one
+// evidence object were purged at the end of retention. It carries the metadata
+// a signed manifest reference already holds and no content, source reference or
+// actor. RecordedSHA256 is the digest stored with the bytes at the time; the
+// bytes are gone, so a tombstone never proves what they were
+// (ContentsEstablished is always false).
+type AuditEvidenceTombstoneV1 struct {
+	SchemaVersion         string              `json:"schema_version"`
+	DeploymentID          string              `json:"deployment_id"`
+	EvidenceID            string              `json:"evidence_id"`
+	Kind                  AuditEvidenceKindV1 `json:"kind"`
+	EvidenceSchemaVersion string              `json:"evidence_schema_version"`
+	DeviceID              string              `json:"device_id"`
+	RecordedSHA256        string              `json:"recorded_sha256"`
+	SizeBytes             uint32              `json:"size_bytes"`
+	StoredAt              time.Time           `json:"stored_at"`
+	RetentionExpiresAt    time.Time           `json:"retention_expires_at"`
+	PurgedAt              time.Time           `json:"purged_at"`
+	Reason                string              `json:"reason"`
+	ScheduleVersion       string              `json:"schedule_version"`
+	ContentsEstablished   bool                `json:"contents_established"`
+}
