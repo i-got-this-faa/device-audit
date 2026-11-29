@@ -222,6 +222,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if diagnostics, err = controller.NewDiagnosticService(repository, consoleAuth, diagKey); err != nil {
 			return err
 		}
+		consoleAuth.UseDiagnostics(diagnostics.Console())
 	}
 	var auditManifests *controller.AuditManifestService
 	if *auditKeyFile != "" {

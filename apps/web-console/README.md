@@ -125,6 +125,32 @@ with a link to that sample in telemetry history. Failure states stay distinct:
 Real telemetry v2 omits SMART counters and the baseline model failed its gates, so current deployments are expected
 to show unknown health. See the [WEB03 validation record](../../docs/validation/console-predictions-39.md).
 
+## Diagnostics
+
+`/console/devices/{id}/diagnostics` (WEB08 [#111](https://github.com/i-got-this-faa/device-audit/issues/111)) lists one
+device's diagnostic assignments, oldest first, 50 at a time, from the same PostgreSQL store and signing key as the
+[diagnostics API](../../docs/validation/diagnostic-dispatch-109.md). It has no fixture mode. Viewers follow status;
+only administrators see the forms, and the server enforces that on every action.
+
+- `POST /console/devices/{id}/diagnostics` requests one probe. It needs a fresh administrator session (five minutes),
+  exact Origin and the form CSRF token. Only `storage_health.v1` (a component ID) and `system_errors.v1` (one of the
+  offered windows and event limits) are accepted. Unknown, repeated or unoffered fields are refused. Budgets (30 s,
+  64 KiB or 256 KiB) and the one-hour lifetime are fixed by the console, never taken from the browser. Nothing typed
+  becomes a command.
+- The form carries a server-generated `console:` assignment ID, so a double submission or replay queues one
+  assignment ("already submitted"). Changing a replayed form's fields is a 409 conflict.
+- `POST /console/devices/{id}/diagnostics/{assignment}/cancel` cancels a pending assignment at once, or asks a running
+  one to stop at the device's next poll. Finished or expired work is refused (409) with a notice, never shown as
+  cancelled. Another device's assignment is not found (404).
+- Success answers `303 See Other` back to the page with a fixed notice, so reloading never repeats an action.
+
+The page shows each assignment's probe and bounds, requester, issue and expiry times, deliveries, status history and the
+device-signed result with its evidence references. A failed probe is labelled as a probe failure, not a device finding.
+An expired assignment says no result is used. A result received after the deadline, for example after the device
+reconnected, is marked `Reported after deadline` and kept. Read failures (503), unknown devices (404) and bad
+parameters (400) show no rows and no forms. The page needs the controller's `--diagnostic-signing-key-file`;
+otherwise it says diagnostics are not configured. See the [WEB08 validation record](../../docs/validation/console-diagnostics-111.md).
+
 ## Device fixtures
 
 Open `/console/devices?fixture=live` after sign-in. The `live` scenario includes
@@ -224,7 +250,7 @@ This table records local evidence; it does not qualify a production IdP.
 | Forged email, group, organization, proxy identity or device header | Implemented: no header is read for roles; forged-header test passes |
 | Viewer reads fleet/device/findings/exports | Enrolled device list/detail implemented; workflow destination is an unavailable state; findings and exports remain absent |
 | Viewer performs admin action | Implemented for role bindings: 403 with no mutation |
-| Admin performs an allowlisted action | Role-binding management and device revocation require authentication within five minutes. Device revocation appends a durable audit record (#90); other actions have no durable audit event. No console page calls the revocation API yet |
+| Admin performs an allowlisted action | Role-binding management, device revocation and console diagnostic request/cancel require authentication within five minutes. Device revocation appends a durable audit record (#90); other actions have no durable audit event. No console page calls the revocation API yet |
 | Missing/invalid CSRF, foreign Origin or mutation over GET | Implemented and tested |
 | Exactly 15 minutes idle or eight hours since login | Implemented in memory-store HTTP tests; server, not cookie, controls it |
 | Role removed or identity revoked | Implemented: next request denied; server-side session is not authority |
