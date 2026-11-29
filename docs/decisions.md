@@ -1687,3 +1687,18 @@ half a replacement) are provisional review choices, not calibrated economics.
 Sustainability and longevity stay `insufficient_evidence` until LIF02 #121 and
 LIF03 #122 supply factors and an estimator. Recommendations are not stored or
 anchored and authorize no repair or configuration change.
+
+## WEB08 #111 requests and cancels diagnostics through server-rendered forms
+
+The console requests and cancels diagnostics with plain HTML forms handled by
+the console service, matching SRC04's progressive enhancement: they work
+without JavaScript, use the existing session, fresh-administrator, Origin and
+form CSRF checks, and answer with `303 See Other` so a reload never repeats an
+action. The handlers call the same repository operations and diagnostic
+signing key as the JSON diagnostics API. The form offers only the two
+allowlisted probes, a component ID or fixed window/limit choices, and the
+console fixes budgets and lifetime. A server-generated assignment ID makes a
+duplicate submission idempotent. Cancelling finished or expired work is refused
+rather than reported as cancelled. The browser suite uses an in-memory store
+with the same state rules; the PostgreSQL path is tested through the real
+handlers in `internal/controller`.

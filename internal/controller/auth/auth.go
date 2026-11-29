@@ -21,6 +21,7 @@ import (
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 type Role string
@@ -122,6 +123,9 @@ type Config struct {
 	// Devices reads enrolled devices for console pages. Nil means no
 	// deployment is configured; pages then say so instead of showing fixtures.
 	Devices webconsole.DeviceReader
+	// Diagnostics backs the per-device diagnostics page and its request and
+	// cancel forms. Nil means diagnostics are not configured.
+	Diagnostics webconsole.DiagnosticConsole
 }
 
 type Service struct {
@@ -138,6 +142,7 @@ type Service struct {
 	loginLifetime   time.Duration
 	requiredAMR     string
 	devices         webconsole.DeviceReader
+	diagnostics     webconsole.DiagnosticConsole
 }
 
 func NewService(cfg Config) (*Service, error) {
@@ -203,6 +208,7 @@ func NewService(cfg Config) (*Service, error) {
 		loginLifetime:   cfg.LoginLifetime,
 		requiredAMR:     strings.TrimSpace(cfg.RequiredAMR),
 		devices:         cfg.Devices,
+		diagnostics:     cfg.Diagnostics,
 	}, nil
 }
 
@@ -236,6 +242,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/devices/{device}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/devices/{device}/history", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/devices/{device}/predictions", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/devices/{device}/diagnostics", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("POST /console/devices/{device}/diagnostics", s.RequireFreshAdmin(http.HandlerFunc(s.requestDiagnostic)))
+	mux.Handle("POST /console/devices/{device}/diagnostics/{assignment}/cancel", s.RequireFreshAdmin(http.HandlerFunc(s.cancelDiagnostic)))
 	mux.Handle("GET /console/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/access", s.RequireRole(RoleAdmin, http.HandlerFunc(s.console)))
 	mux.Handle("GET /admin/role-bindings", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listBindings)))
@@ -481,7 +490,10 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		if deviceID := r.PathValue("device"); deviceID != "" {
-			if webconsole.IsDevicePredictionsPath(r.URL.Path) {
+			if webconsole.IsDeviceDiagnosticsPath(r.URL.Path) {
+				page.Title, page.Section = "Device diagnostics", "devices"
+				status = s.diagnosticsPage(r, &page, deviceID, current.Role)
+			} else if webconsole.IsDevicePredictionsPath(r.URL.Path) {
 				page.Title, page.Section = "Device predictions", "devices"
 				status = s.predictionsPage(r, &page, deviceID)
 			} else if webconsole.IsDeviceHistoryPath(r.URL.Path) {
@@ -531,6 +543,94 @@ func (s *Service) predictionsPage(r *http.Request, page *webconsole.Page, device
 	}
 	page.Predictions = predictions
 	return status
+}
+
+// diagnosticsPage reads the durable assignment store; it has no fixture mode.
+func (s *Service) diagnosticsPage(r *http.Request, page *webconsole.Page, deviceID string, role Role) int {
+	view, status, err := webconsole.DeviceDiagnostics(r.Context(), s.diagnostics, r.URL.Query(), deviceID, role == RoleAdmin, page.CSRFToken)
+	if err != nil {
+		s.logger.Error("console diagnostics read failed", "error", err)
+	}
+	page.Diagnostics = view
+	return status
+}
+
+// UseDiagnostics configures the diagnostics page after the diagnostic signing
+// key is loaded. Call it before Register.
+func (s *Service) UseDiagnostics(diagnostics webconsole.DiagnosticConsole) {
+	s.diagnostics = diagnostics
+}
+
+// requestDiagnostic accepts the console form, which the route middleware has
+// already checked for a fresh administrator session, Origin and CSRF.
+func (s *Service) requestDiagnostic(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("device")
+	if r.URL.RawQuery != "" || !webconsole.IsDeviceDiagnosticsPath(r.URL.Path) {
+		http.Error(w, "invalid diagnostic request", http.StatusBadRequest)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid diagnostic request", http.StatusBadRequest)
+		return
+	}
+	s.diagnosticAction(w, r, deviceID, func(actor webconsoleActor) (string, error) {
+		request, err := webconsole.ParseDiagnosticForm(r.PostForm, deviceID)
+		if err != nil {
+			return "", err
+		}
+		record, created, err := s.diagnostics.RequestDiagnostic(r.Context(), request, actor)
+		return webconsole.DiagnosticNotice(record, created, false), err
+	})
+}
+
+func (s *Service) cancelDiagnostic(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("device")
+	if r.URL.RawQuery != "" || !webconsole.IsDeviceDetailPath("/console/devices/"+deviceID) {
+		http.Error(w, "invalid diagnostic request", http.StatusBadRequest)
+		return
+	}
+	if err := r.ParseForm(); err != nil || len(r.PostForm) > 1 || (len(r.PostForm) == 1 && !r.PostForm.Has("_csrf")) {
+		http.Error(w, "invalid diagnostic request", http.StatusBadRequest)
+		return
+	}
+	s.diagnosticAction(w, r, deviceID, func(actor webconsoleActor) (string, error) {
+		record, err := s.diagnostics.CancelDiagnostic(r.Context(), deviceID, r.PathValue("assignment"), actor)
+		return webconsole.DiagnosticNotice(record, false, true), err
+	})
+}
+
+type webconsoleActor = contracts.ModelActorV1
+
+// diagnosticAction runs one action and answers with a See Other redirect to
+// the diagnostics page, so a reload never repeats it, or with the page and an
+// error notice when the store refuses it.
+func (s *Service) diagnosticAction(w http.ResponseWriter, r *http.Request, deviceID string, action func(webconsoleActor) (string, error)) {
+	current, ok := sessionFrom(r.Context())
+	if !ok {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	page := webconsole.Page{Title: "Device diagnostics", Section: "devices", Subject: current.Session.Subject,
+		Role: string(current.Role), CSRFToken: current.Session.CSRFToken,
+		ExpiresAt: minTime(current.Session.IdleExpiresAt, current.Session.AbsoluteExpiresAt).Format(time.RFC3339Nano)}
+	if s.diagnostics == nil {
+		page.Diagnostics, _, _ = webconsole.DeviceDiagnostics(r.Context(), nil, nil, deviceID, false, "")
+		s.renderPage(w, http.StatusServiceUnavailable, page)
+		return
+	}
+	notice, err := action(webconsoleActor{Issuer: current.Session.Issuer, Subject: current.Session.Subject})
+	if err != nil {
+		view, status, loadErr := webconsole.DiagnosticActionFailure(r.Context(), s.diagnostics, deviceID, true, page.CSRFToken, err)
+		if loadErr != nil {
+			s.logger.Error("console diagnostic action failed", "error", loadErr)
+		}
+		s.logger.Info("console diagnostic action refused", "resource", r.URL.Path, "subject", current.Session.Subject, "error", err)
+		page.Diagnostics = view
+		s.renderPage(w, status, page)
+		return
+	}
+	s.logger.Info("console diagnostic action", "resource", r.URL.Path, "subject", current.Session.Subject, "notice", notice)
+	http.Redirect(w, r, "/console/devices/"+url.PathEscape(deviceID)+"/diagnostics?notice="+notice, http.StatusSeeOther)
 }
 
 func (s *Service) renderPage(w http.ResponseWriter, status int, page webconsole.Page) {
@@ -810,7 +910,7 @@ func isConsolePage(target string) bool {
 	case "/console", "/console/devices", "/console/workflows", "/console/access":
 		return true
 	}
-	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target)
+	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target)
 }
 
 func allowedReturnToRequest(r *http.Request) string {

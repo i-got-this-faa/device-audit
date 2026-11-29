@@ -283,6 +283,8 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	store := s.store.(*memoryStore)
 	devices := &browserDevices{observed: map[string]time.Duration{}}
 	s.devices = devices
+	diagnostics := &browserDiagnostics{now: time.Now}
+	s.UseDiagnostics(diagnostics)
 	mux := app.Config.Handler.(*http.ServeMux)
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {
@@ -313,6 +315,8 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			devices.set(func() { devices.fail = false })
 		case "predictions-denied":
 			devices.set(func() { devices.denied = true })
+		case "diagnostic-lease", "diagnostic-fail", "diagnostic-late":
+			diagnostics.device(strings.TrimPrefix(r.PathValue("action"), "diagnostic-"))
 		case "predictions-restore":
 			devices.set(func() { devices.denied = false })
 		default:

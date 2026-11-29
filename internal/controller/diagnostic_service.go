@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/workflows"
 )
@@ -176,4 +178,51 @@ func writeDiagnosticResult(w http.ResponseWriter, value any, created bool, err e
 	default:
 		http.Error(w, "diagnostic store unavailable", http.StatusServiceUnavailable)
 	}
+}
+
+// Console gives the console's diagnostics page the same repository
+// operations and signing key as this API, with errors mapped to the console's
+// not-found and invalid cases.
+func (s *DiagnosticService) Console() webconsole.DiagnosticConsole {
+	return consoleDiagnostics{repository: s.forecasts, signer: s.signer}
+}
+
+type consoleDiagnostics struct {
+	repository *PostgresRepository
+	signer     ed25519.PrivateKey
+}
+
+func (c consoleDiagnostics) DeviceDiagnostics(ctx context.Context, deviceID, after string, limit int) (workflows.AssignmentListPage, error) {
+	page, err := c.repository.ListDeviceDiagnosticAssignments(ctx, deviceID, limit, after)
+	return page, consoleDeviceError(err)
+}
+
+func (c consoleDiagnostics) RequestDiagnostic(ctx context.Context, request workflows.AssignmentRequest, by workflows.Actor) (workflows.AssignmentRecord, bool, error) {
+	record, created, err := c.repository.CreateDiagnosticAssignment(ctx, request, c.signer, by)
+	return record, created, consoleDeviceError(err)
+}
+
+// CancelDiagnostic refuses another device's assignment as not found, so a
+// page for one device can never cancel work on another.
+func (c consoleDiagnostics) CancelDiagnostic(ctx context.Context, deviceID, assignmentID string, by workflows.Actor) (workflows.AssignmentRecord, error) {
+	record, err := c.repository.DiagnosticAssignment(ctx, assignmentID)
+	if err != nil {
+		return workflows.AssignmentRecord{}, consoleDeviceError(err)
+	}
+	if record.DeviceID != deviceID {
+		return workflows.AssignmentRecord{}, workflows.ErrAssignmentNotFound
+	}
+	record, err = c.repository.CancelDiagnosticAssignment(ctx, assignmentID, by)
+	if err != nil {
+		return record, consoleDeviceError(err)
+	}
+	// The store answers a cancel of finished work with the final record; the
+	// console reports that nothing was cancelled instead of a success.
+	switch record.Status {
+	case workflows.StatusCancelled, workflows.StatusCancelRequested:
+		return record, nil
+	case workflows.StatusExpired:
+		return record, workflows.ErrAssignmentExpired
+	}
+	return record, workflows.ErrAssignmentTerminal
 }

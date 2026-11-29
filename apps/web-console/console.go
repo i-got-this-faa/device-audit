@@ -32,6 +32,7 @@ type Page struct {
 	Inventory   *InventoryView
 	History     *HistoryView
 	Predictions *PredictionView
+	Diagnostics *DiagnosticsView
 }
 
 func RegisterAssets(mux *http.ServeMux) {

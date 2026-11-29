@@ -243,6 +243,21 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   console.log("PASS device predictions: model, horizon, explanation, evidence, unknown, stale, expired, denied, outage and unknown device");
 
+  // Diagnostics: a viewer follows status but is offered no action and is refused one.
+  await page.goto(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("link", { name: /Request and follow diagnostics/ }).click();
+  await heading("Device diagnostics");
+  assert.match(await page.locator("main").innerText(), /No diagnostics for this device/);
+  assert.equal(await page.getByRole("button", { name: "Request diagnostic" }).count(), 0);
+  assert.equal(await page.locator('main input[name="_csrf"]').count(), 0);
+  const viewerSession = await (await context.request.get(origin + "/auth/session")).json();
+  const viewerPost = await context.request.post(origin + "/console/devices/endpoint:browser-a/diagnostics", {
+    headers: { Origin: origin, "X-CSRF-Token": viewerSession.csrf_token, Accept: "text/html" },
+    form: { assignment_id: "console:viewer", probe_id: "storage_health.v1", component_id: "disk:0" }, maxRedirects: 0 });
+  assert.equal(viewerPost.status(), 403);
+  assert.equal((await page.goto(origin + "/console/devices/no-such-device/diagnostics")).status(), 404);
+  console.log("PASS viewer reads diagnostics without request or cancel actions; a viewer request is denied");
+
   await page.setViewportSize({ width: 320, height: 760 });
   for (const name of ["Workspace", "Devices", "Workflows"]) {
     const link = page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name, exact: true });
@@ -283,6 +298,72 @@ try {
   assert.equal(await page.locator('nav a[aria-current="page"]').innerText(), "Console access");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   console.log("PASS administrator navigation and protected role listing");
+
+  // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.
+  const diagnostics = origin + "/console/devices/endpoint:browser-a/diagnostics";
+  const statusOf = async id => page.locator(`li[data-assignment="${id}"]`).getAttribute("data-status");
+  const requestDiagnostic = async probe => {
+    await page.goto(diagnostics);
+    await heading("Device diagnostics");
+    const id = await page.locator('input[name="assignment_id"]').inputValue();
+    assert.match(id, /^console:[0-9a-f]{24}$/);
+    await page.getByRole("radio", { name: new RegExp(probe) }).check();
+    await page.getByRole("button", { name: "Request diagnostic" }).click();
+    await page.getByRole("status").waitFor();
+    return id;
+  };
+  const first = await requestDiagnostic("Recent system errors");
+  assert.equal(page.url(), diagnostics + "?notice=requested");
+  assert.match(await page.getByRole("status").innerText(), /Diagnostic requested/);
+  assert.equal(await statusOf(first), "pending");
+  assert.match(await page.locator(`li[data-assignment="${first}"]`).innerText(), /system_errors\.v1 \(Last 3600 seconds, at most 64 events\)/);
+  // Reloading after the redirect never resubmits; a replayed form queues nothing new.
+  await page.reload();
+  assert.equal(await page.locator("li[data-assignment]").count(), 1);
+  const adminSession = await (await context.request.get(origin + "/auth/session")).json();
+  const replay = await context.request.post(diagnostics, { headers: { Origin: origin, Accept: "text/html" }, maxRedirects: 0,
+    form: { _csrf: adminSession.csrf_token, assignment_id: first, probe_id: "system_errors.v1", lookback_seconds: "3600", max_entries: "64" } });
+  assert.equal(replay.status(), 303);
+  assert.equal(replay.headers().location, "/console/devices/endpoint:browser-a/diagnostics?notice=already-requested");
+  const shell = await context.request.post(diagnostics, { headers: { Origin: origin, Accept: "text/html" }, maxRedirects: 0,
+    form: { _csrf: adminSession.csrf_token, assignment_id: "console:shell", probe_id: "powershell", command: "whoami" } });
+  assert.equal(shell.status(), 400);
+  await page.reload();
+  assert.equal(await page.locator("li[data-assignment]").count(), 1);
+  await page.locator(`li[data-assignment="${first}"]`).getByRole("button", { name: "Cancel diagnostic" }).click();
+  await page.getByRole("status").waitFor();
+  assert.match(await page.getByRole("status").innerText(), /cancelled before the device received it/);
+  assert.equal(await statusOf(first), "cancelled");
+  assert.equal(await page.locator(`li[data-assignment="${first}"]`).getByRole("button", { name: "Cancel diagnostic" }).count(), 0);
+
+  const running = await requestDiagnostic("Storage health");
+  await control("diagnostic-lease");
+  await page.reload();
+  assert.equal(await statusOf(running), "leased");
+  await page.locator(`li[data-assignment="${running}"]`).getByRole("button", { name: "Cancel diagnostic" }).click();
+  await page.getByRole("status").waitFor();
+  assert.equal(await statusOf(running), "cancel_requested");
+
+  const failing = await requestDiagnostic("Storage health");
+  await control("diagnostic-fail");
+  await page.reload();
+  assert.equal(await statusOf(failing), "failed");
+  assert.match(await page.locator(`li[data-assignment="${failing}"]`).innerText(), /A failed probe is not a device fault finding/);
+  const late = await requestDiagnostic("Storage health");
+  await control("diagnostic-late");
+  await page.reload();
+  assert.equal(await statusOf(late), "succeeded");
+  assert.match(await page.locator(`li[data-assignment="${late}"]`).innerText(), /Reported after deadline[\s\S]*ref:browser:late/);
+  const finishedCancel = await context.request.post(`${diagnostics}/${failing}/cancel`, { headers: { Origin: origin, Accept: "text/html" }, maxRedirects: 0,
+    form: { _csrf: adminSession.csrf_token } });
+  assert.equal(finishedCancel.status(), 409);
+  assert.match(await finishedCancel.text(), /already finished/);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.reload();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "diagnostics overflow at 320px");
+  await page.screenshot({ path: resolve(artifacts, "diagnostics-mobile.png"), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  console.log("PASS admin requests, resubmits, cancels and follows diagnostics: pending, cancelled, cancel requested, failed probe and late report");
 
   const logoutRequest = page.waitForRequest(request => request.url().endsWith("/auth/logout"));
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
