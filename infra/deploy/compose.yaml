@@ -1,0 +1,92 @@
+# Self-hosted Device Audit controller, PostgreSQL and DERP relay for one
+# deployment. Every secret and address comes from the environment or from the
+# secrets and config directories; nothing here has a default for them. Docker
+# Compose stops with the variable name when a required value is missing.
+# See docs/operations/deployment.md.
+name: device-audit
+
+x-run-as: &run-as "${DEVICE_AUDIT_UID:-65532}:${DEVICE_AUDIT_GID:-65532}"
+
+services:
+  postgres:
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: device_audit
+      POSTGRES_DB: device_audit
+      POSTGRES_PASSWORD: ${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U device_audit -d device_audit"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  controller:
+    image: device-audit/controller:local
+    build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: controller}
+    restart: unless-stopped
+    user: *run-as
+    depends_on:
+      postgres: {condition: service_healthy}
+    command:
+      - --listen=0.0.0.0:8443
+      - --transport=mesh
+      - --mesh-state-dir=/state/mesh
+      - --derp-region-file=/config/derp-region.json
+      - --ack-key-file=/secrets/ack.key
+      - --tls-cert-file=/secrets/controller.crt
+      - --tls-key-file=/secrets/controller.key
+      - --model-publisher-key-file=/secrets/model-publisher.pub
+      - --audit-signing-key-file=/secrets/audit.key
+      - --diagnostic-signing-key-file=/secrets/diagnostic.key
+      - --chain-descriptor-file=/config/chain-descriptor.json
+    environment:
+      DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
+      DEVICE_AUDIT_DEPLOYMENT_ID: ${DEVICE_AUDIT_DEPLOYMENT_ID:?name this deployment}
+      DEVICE_AUDIT_PUBLIC_ORIGIN: ${DEVICE_AUDIT_PUBLIC_ORIGIN:?set the public HTTPS origin}
+      DEVICE_AUDIT_OIDC_ISSUER: ${DEVICE_AUDIT_OIDC_ISSUER:?set the OIDC issuer URL}
+      DEVICE_AUDIT_OIDC_CLIENT_ID: ${DEVICE_AUDIT_OIDC_CLIENT_ID:?set the OIDC client ID}
+      DEVICE_AUDIT_OIDC_CLIENT_SECRET: ${DEVICE_AUDIT_OIDC_CLIENT_SECRET:?set the OIDC client secret}
+      DEVICE_AUDIT_OIDC_REDIRECT_URL: ${DEVICE_AUDIT_OIDC_REDIRECT_URL:?set the OIDC callback URL}
+      DEVICE_AUDIT_BOOTSTRAP_ADMIN: ${DEVICE_AUDIT_BOOTSTRAP_ADMIN:?set the first administrator OIDC subject}
+      DEVICE_AUDIT_CHAIN_RPC_URL: ${DEVICE_AUDIT_CHAIN_RPC_URL:?set the trusted chain RPC URL}
+      DEVICE_AUDIT_CHAIN_SIGNER_URL: ${DEVICE_AUDIT_CHAIN_SIGNER_URL:?set the chain signer service URL}
+      # Empty keeps receipts pending: nothing is reported finalized without it.
+      DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL: ${DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL:-}
+    volumes:
+      - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
+      - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config:ro
+      - ${DEVICE_AUDIT_STATE_DIR:?set the controller state directory}:/state
+    ports:
+      - "${DEVICE_AUDIT_CONTROLLER_PORT:-443}:8443"
+    networks: [backend, edge]
+
+  relay:
+    image: device-audit/relay:local
+    build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: relay}
+    restart: unless-stopped
+    user: *run-as
+    command:
+      - --listen=:8443
+      - --hostname=${DEVICE_AUDIT_RELAY_HOSTNAME:?set the relay DNS name}
+      - --tls-cert=/secrets/relay.crt
+      - --tls-key=/secrets/relay.key
+      - --key-file=/secrets/relay-node.key
+      - --admission-file=/config/relay-admission.json
+    volumes:
+      - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
+      - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config:ro
+    ports:
+      - "${DEVICE_AUDIT_RELAY_PORT:-443}:8443"
+    networks: [edge]
+
+volumes:
+  postgres-data:
+
+networks:
+  # The database has no route out and no published port. The relay never joins it.
+  backend: {internal: true}
+  edge:

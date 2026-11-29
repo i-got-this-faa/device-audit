@@ -1,0 +1,11 @@
+.git
+.github
+.direnv
+.venv
+bin
+artifacts
+**/node_modules
+**/__pycache__
+**/*.key
+**/*.pem
+.env

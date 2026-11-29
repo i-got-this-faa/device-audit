@@ -54,3 +54,17 @@ func ListenLocal(address string) (net.Listener, error) {
 	}
 	return net.Listen("tcp", address)
 }
+
+// ListenPublic binds a literal IP address, including an unspecified one such
+// as 0.0.0.0, for a listener that carries its own TLS and authentication. A
+// host name is refused so a name lookup cannot change the bound interface.
+func ListenPublic(address string) (net.Listener, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if net.ParseIP(host) == nil {
+		return nil, fmt.Errorf("listener requires a literal IP address")
+	}
+	return net.Listen("tcp", address)
+}

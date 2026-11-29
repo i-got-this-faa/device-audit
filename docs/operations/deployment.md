@@ -1,0 +1,107 @@
+# Deploy the controller, database and relay
+
+This guide starts one self-hosted Device Audit deployment on a single Linux
+host with Docker Compose: the controller, PostgreSQL and the DERP relay. The
+files are in [`infra/deploy`](../../infra/deploy). Evidence for what was and
+was not tested is in [the OPS01 validation record](../validation/deployment-56.md).
+
+This is a software package, not a production qualification. It does not
+configure Windows endpoints, a signer service, a chain node, DNS, backups or
+firewalls, and it contains no secret.
+
+## What it starts
+
+| Service | Image | Network |
+| --- | --- | --- |
+| `postgres` | `postgres:17`, pinned by digest | Internal `backend` network only. No published port. |
+| `controller` | Built from this repository on a digest-pinned Go and distroless base | `backend` and `edge`. Publishes HTTPS on `DEVICE_AUDIT_CONTROLLER_PORT` (default 443). |
+| `relay` | Built from this repository on the same pinned base | `edge` only. Publishes DERP on `DEVICE_AUDIT_RELAY_PORT` (default 443). It has no database access and holds no application secret. |
+
+The controller runs the mesh transport with TLS and the deployment ID set. Only
+that mode binds beyond loopback, and its public listener omits the fixture
+telemetry, evidence and device routes. Device telemetry uses the mesh.
+
+## Start a new host
+
+1. Install Docker with Compose, `openssl`, and a TLS certificate and key for
+   the controller and a second pair for the relay hostname. Choose the OIDC
+   client, the model publisher key, and the chain descriptor
+   ([CHAIN01](../validation/chain-policy-47.md)) yourself. This guide does not
+   choose them.
+2. Copy `infra/deploy/.env.example` to `infra/deploy/.env` and fill every value.
+   Compose stops with the variable name when a required one is empty. Use a
+   URL-safe database password, such as `openssl rand -hex 24`.
+3. Create the three directories named in `.env`, then generate the node-local
+   keys and generated configuration. The script refuses to overwrite any file.
+
+   ```sh
+   set -a; . infra/deploy/.env; set +a
+   sh infra/deploy/bootstrap.sh
+   ```
+
+   It creates separate acknowledgement, audit-manifest and diagnostic Ed25519
+   keys, the relay key, the controller mesh identity, the relay admission file
+   and the DERP region file. Set `DEVICE_AUDIT_RELAY_CERT_NAME` first to pin a
+   self-signed or private-CA relay certificate.
+4. Add the files the script does not create.
+
+   | Directory | File |
+   | --- | --- |
+   | Secrets | `controller.crt`, `controller.key`, `relay.crt`, `relay.key`, `model-publisher.pub` |
+   | Config | `chain-descriptor.json` (an enabled descriptor) |
+
+   All files must be readable by `DEVICE_AUDIT_UID`:`DEVICE_AUDIT_GID` (default
+   65532). `relay-node.key` and the mesh state must stay private to that user.
+5. Start it and read the logs.
+
+   ```sh
+   docker compose -f infra/deploy/compose.yaml --env-file infra/deploy/.env up -d --build
+   docker compose -f infra/deploy/compose.yaml --env-file infra/deploy/.env logs controller
+   ```
+
+## Migrations, bootstrap and health
+
+- **Migration.** The controller applies the embedded forward-only migrations
+  under a database lock before it binds a listener. A failed migration, a
+  renamed applied migration or an unreachable database stops the controller with
+  the reason in its log. A restart applies nothing twice.
+  `GET /healthz` reports `database=connected` and the `schema_version`.
+- **Bootstrap.** `DEVICE_AUDIT_BOOTSTRAP_ADMIN` creates the first administrator
+  role binding only when the subject has none. It never changes an existing role.
+  Enrollment tokens are then issued by that administrator.
+- **Models.** `model-publisher.pub` is the trust root for model manifests. The
+  controller refuses to start the registry without a deployment ID, a database
+  and administrator sign-in.
+- **Chain.** The descriptor, `DEVICE_AUDIT_CHAIN_RPC_URL` and
+  `DEVICE_AUDIT_CHAIN_SIGNER_URL` are required and must be distinct HTTPS
+  addresses. Without `DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`, no receipt is
+  reported finalized. Chain commitments stay separate from device signatures and
+  from relay and mesh keys. Nothing on-chain contains raw logs or device IDs.
+- **Health.** `GET /healthz` also reports `auth`, `mesh`, enrollment, model
+  registry, audit manifests, diagnostics and `audit_anchoring`. It still reports
+  `mode=development` and `sample_storage=memory` for the unsigned fixture store;
+  durable evidence uses PostgreSQL regardless. Console and admin APIs return 401
+  to an anonymous caller.
+
+## After enrolling endpoints
+
+The relay admits only the network public keys in `relay-admission.json`, and
+bootstrap writes only the controller's key. Add each enrolled, non-revoked
+endpoint's key to the file; the relay rereads it on every client admission.
+
+## Operate
+
+- Back up the PostgreSQL volume, the secrets, the config and the state
+  directory together. The mesh state holds the controller's network identity.
+- Replace a certificate by replacing its file and restarting the service.
+- Compose passes the database password and OIDC client secret to the controller
+  as environment variables, so anyone who can run `docker inspect` can read them.
+  Restrict that access.
+- Rotation of the acknowledgement, audit, diagnostic and relay keys is not
+  implemented here.
+
+## Check a host
+
+`sh tools/deploy-smoke.sh` builds the images, generates throwaway secrets, starts
+the stack on ports 18443 and 18444, and checks health and each failure path
+listed in the validation record. It removes everything it creates.

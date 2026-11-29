@@ -10,7 +10,20 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/i-got-this-faa/device-audit/networking/mesh"
 )
+
+// listenController binds the administrator and bootstrap HTTPS listener. Only
+// the mesh transport with TLS and a configured deployment may bind beyond
+// loopback, because it serves adminOnly and none of the fixture routes. Every
+// other mode keeps the loopback-only development rule.
+func listenController(address, transport string, tlsEnabled, deployed bool) (net.Listener, error) {
+	if transport == "mesh" && tlsEnabled && deployed {
+		return mesh.ListenPublic(address)
+	}
+	return mesh.ListenLocal(address)
+}
 
 func serveTransports(ctx context.Context, admin net.Listener, handler http.Handler, application net.Listener, meshServer *http.Server) error {
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

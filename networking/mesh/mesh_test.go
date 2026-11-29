@@ -26,6 +26,22 @@ func TestDevelopmentBindingAndInvalidMesh(t *testing.T) {
 	}
 }
 
+func TestPublicBindingRequiresLiteralIP(t *testing.T) {
+	for _, address := range []string{":8080", "localhost:8080", "example.com:8080", "8080", ""} {
+		if listener, err := ListenPublic(address); err == nil {
+			listener.Close()
+			t.Fatalf("accepted %q", address)
+		}
+	}
+	for _, address := range []string{"0.0.0.0:0", "127.0.0.1:0", "[::]:0"} {
+		listener, err := ListenPublic(address)
+		if err != nil {
+			t.Fatalf("%s: %v", address, err)
+		}
+		listener.Close()
+	}
+}
+
 func TestBoundedCloseReturnsWhenTeardownHangs(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)

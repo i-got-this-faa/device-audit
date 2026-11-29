@@ -23,3 +23,25 @@ func TestAdminHTTPSExcludesDeviceApplicationPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestControllerListensBeyondLoopbackOnlyForDeployedTLSMesh(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		transport            string
+		tlsEnabled, deployed bool
+		wantListen           bool
+	}{
+		{"loopback transport", "loopback", true, true, false},
+		{"mesh without TLS", "mesh", false, true, false},
+		{"mesh without deployment", "mesh", true, false, false},
+		{"deployed TLS mesh", "mesh", true, true, true},
+	} {
+		listener, err := listenController("0.0.0.0:0", tc.transport, tc.tlsEnabled, tc.deployed)
+		if listener != nil {
+			listener.Close()
+		}
+		if (err == nil) != tc.wantListen {
+			t.Errorf("%s: err=%v, want listen=%v", tc.name, err, tc.wantListen)
+		}
+	}
+}

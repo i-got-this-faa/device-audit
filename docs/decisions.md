@@ -1923,3 +1923,20 @@ outputs into zero values. Every audit manifest load runs live
 `integrity_only` verification from `endpoint_truthfulness = not_established`,
 and rendering `403 Forbidden` denied views for non-administrator sessions.
 [Validation](validation/console-audit-lifecycle-125.md).
+
+
+## OPS01 #56 packages a single-host Compose deployment
+
+`infra/deploy` starts the controller, PostgreSQL and the DERP relay from images
+pinned by digest. Compose has no default for any secret, address or identity,
+and the database has no published port or route out. The controller applies its
+embedded forward-only migrations before it binds a listener and aborts visibly
+on a migration, database, key, descriptor or chain-address error.
+
+The controller now binds a non-loopback literal IP only with the mesh transport,
+TLS and a deployment ID, the mode that excludes the fixture routes. A
+container's published port needs this; every other mode keeps the loopback-only
+rule. The package does not select a signer service, an OIDC provider or a
+production chain, and it does not claim availability, key rotation or
+reproducibility across hosts.
+[Guide](operations/deployment.md), [validation](validation/deployment-56.md).
