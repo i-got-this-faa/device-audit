@@ -325,7 +325,33 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 		}
 	}
 
-	// 4. Invalid submission renders 400 with submitted form preserved, without mutating saved inputs.
+	// 4. Stale admin session, cross-device indirect reference, and invalid submission are refused safely.
+	staleAdmin, staleCSRF := b.addSession(t, "admin:life-stale", auth.RoleAdmin, 6*time.Minute)
+	if wStale := reqPage(handler2, http.MethodPost, "/console/devices/device:life-full/lifecycle", validForm, staleAdmin, staleCSRF); wStale.Code != http.StatusForbidden {
+		t.Fatalf("stale admin lifecycle POST = %d, want 403", wStale.Code)
+	}
+	foreignEvReq := contracts.AuditEvidenceStoreRequestV1{
+		SchemaVersion:      contracts.AuditEvidenceStoreV1Version,
+		EvidenceID:         "ev:life:sparse-tel",
+		Kind:               contracts.AuditEvidenceTelemetry,
+		DeviceID:           "device:life-sparse",
+		Sequence:           2,
+		RetentionExpiresAt: retention,
+	}
+	if _, _, err := b.repo.StoreAuditEvidence(ctx, foreignEvReq, actor); err != nil {
+		t.Fatalf("store foreign evidence: %v", err)
+	}
+	crossForm := url.Values{
+		"_csrf":                 {adminCSRF},
+		"telemetry_evidence_id": {"ev:life:sparse-tel"},
+		"longevity_window_days": {"30"},
+	}
+	wCross := reqPage(handler2, http.MethodPost, "/console/devices/device:life-full/lifecycle", crossForm, admin, adminCSRF)
+	if wCross.Code != http.StatusBadRequest || strings.Contains(wCross.Body.String(), "device:life-sparse") {
+		t.Fatalf("cross-device evidence bind = %d leaked=%v body=%s", wCross.Code, strings.Contains(wCross.Body.String(), "device:life-sparse"), wCross.Body.String())
+	}
+
+	// Invalid submission renders 400 with submitted form preserved, without mutating saved inputs.
 	invalidForm := url.Values{
 		"_csrf":       {adminCSRF},
 		"currency":    {"BAD"},

@@ -190,33 +190,10 @@ func (s *DeviceStateService) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/fleet/diagnostics", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.fleetDiagnostics)))
 }
 
-// parseDeviceStateQuery requires an explicit deployment_id so a client cannot
+// parseQuery requires an explicit deployment_id so a client cannot
 // read another deployment by accident; only the listed keys are accepted.
 func (s *DeviceStateService) parseQuery(r *http.Request, allowed ...string) (url.Values, error) {
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return nil, ErrDeviceStateInvalid
-	}
-	for key, values := range query {
-		if len(values) != 1 {
-			return nil, ErrDeviceStateInvalid
-		}
-		known := false
-		for _, name := range allowed {
-			known = known || key == name
-		}
-		if !known {
-			return nil, ErrDeviceStateInvalid
-		}
-	}
-	deployment, ok := query["deployment_id"]
-	if !ok || deployment[0] == "" {
-		return nil, ErrDeviceStateInvalid
-	}
-	if deployment[0] != s.repository.deploymentID {
-		return nil, ErrDeviceStateScope
-	}
-	return query, nil
+	return parseScopedQuery(r, s.repository.deploymentID, true, allowed...)
 }
 
 func (s *DeviceStateService) list(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +232,7 @@ func (s *DeviceStateService) detail(w http.ResponseWriter, r *http.Request) {
 }
 
 func deviceStateError(w http.ResponseWriter, err error) {
+	setNoStoreHeaders(w)
 	switch {
 	case errors.Is(err, ErrDeviceStateScope):
 		http.Error(w, "selected deployment is not available", http.StatusForbidden)

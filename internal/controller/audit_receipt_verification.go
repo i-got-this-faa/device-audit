@@ -95,20 +95,20 @@ func (s *AuditAnchorStore) VerifyAuditReceipt(ctx context.Context, manifestID st
 }
 
 func (s *AuditAnchorService) verifyReceipt(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
-		http.Error(w, string(contracts.AuditManifestRejectionInvalidRequest), http.StatusBadRequest)
+	if !s.checkQuery(w, r) {
 		return
 	}
 	if s.receipts == nil || len(s.auditKey) != ed25519.PublicKeySize {
+		setNoStoreHeaders(w)
 		http.Error(w, "receipt_verification_unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	report, err := s.store.VerifyAuditReceipt(r.Context(), r.PathValue("id"), s.auditKey, s.receipts)
 	if err != nil {
+		setNoStoreHeaders(w)
 		status, text := auditManifestStatus(err)
 		http.Error(w, text, status)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, report)
 }

@@ -373,7 +373,7 @@ func nonNilChecks(values []contracts.ModelRegressionCheckV1) []contracts.ModelRe
 
 func (s *ModelRegistryService) submitEvaluation(w http.ResponseWriter, r *http.Request) {
 	var submission contracts.ModelEvaluationSubmissionV1
-	if !decodeModelRequest(w, r, contracts.ModelEvaluationMaxBytesV1/3*4+4<<10, &submission) {
+	if !s.decodeModelRequest(w, r, contracts.ModelEvaluationMaxBytesV1/3*4+4<<10, &submission) {
 		return
 	}
 	if submission.ModelVersion != r.PathValue("version") {
@@ -389,13 +389,16 @@ func (s *ModelRegistryService) submitEvaluation(w http.ResponseWriter, r *http.R
 }
 
 func (s *ModelRegistryService) evaluation(w http.ResponseWriter, r *http.Request) {
+	if !s.checkModelQuery(w, r) {
+		return
+	}
 	record, err := s.repository.ModelEvaluation(r.Context(), r.PathValue("version"))
 	writeModelResult(w, record, false, err)
 }
 
 func (s *ModelRegistryService) promote(w http.ResponseWriter, r *http.Request) {
 	var request contracts.ModelPromotionRequestV1
-	if !decodeModelRequest(w, r, 16<<10, &request) {
+	if !s.decodeModelRequest(w, r, 16<<10, &request) {
 		return
 	}
 	if request.ModelVersion != r.PathValue("version") {
@@ -411,6 +414,9 @@ func (s *ModelRegistryService) promote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *ModelRegistryService) promotion(w http.ResponseWriter, r *http.Request) {
+	if !s.checkModelQuery(w, r) {
+		return
+	}
 	record, err := s.repository.ModelPromotion(r.Context(), r.PathValue("version"))
 	writeModelResult(w, record, false, err)
 }

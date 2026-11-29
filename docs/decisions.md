@@ -1942,6 +1942,20 @@ reproducibility across hosts.
 [Guide](operations/deployment.md), [validation](validation/deployment-56.md).
 
 
+## SEC04 #55 applies consistent admin, device and tenant access policies
+
+Query-parameter parsing (`parseScopedQuery`), non-cacheable headers (`no-store`,
+`nosniff`), fresh-administrator step-up checks (`RequireFreshAdmin`), and
+cross-device indirect-reference isolation now apply consistently across
+history, diagnostic jobs, lifecycle and cohort reports, model artifacts, and
+audit evidence/manifest/anchor loaders and handlers. Cross-device evidence or
+assignment references fail without leaking foreign device identifiers or record
+kinds, `manifestBasis` binds evidence lookups by device ID, and `packages/audit`
+verifiers enforce deployment, device, adapter, writer, and request bindings.
+The routes remain scoped to the SEC06 synthetic OIDC role model until a real
+identity provider is integrated. [Validation](validation/access-policy-55.md).
+
+
 ## WEB05 #53 completes fleet hierarchy component trends and diagnostic history views
 
 Adds `/console/fleet` (`GET /console/fleet`) plus authenticated PostgreSQL-backed

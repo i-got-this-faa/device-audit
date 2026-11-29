@@ -645,20 +645,23 @@ func (a *LifecycleConsoleAdapter) verifyDeviceEvidenceBinding(ctx context.Contex
 	if evidenceID == nil || *evidenceID == "" {
 		return nil
 	}
-	var gotDevice, gotKind string
-	err := a.repo.db.QueryRowContext(ctx,
-		`SELECT device_id, kind FROM audit_evidence WHERE deployment_id = $1 AND evidence_id = $2`,
-		a.repo.deploymentID, *evidenceID,
-	).Scan(&gotDevice, &gotKind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: evidence %q was not found", webconsole.ErrLifecycleEvidenceMissing, *evidenceID)
-	}
+	meta, _, err := a.repo.AuditEvidenceContent(ctx, *evidenceID, deviceID)
 	if err != nil {
-		return repositoryReadError(err)
+		switch {
+		case errors.Is(err, contracts.AuditEvidenceRejectionWrongScope):
+			return fmt.Errorf("%w: audit evidence %q is outside this device scope", webconsole.ErrLifecycleEvidenceMissing, *evidenceID)
+		case errors.Is(err, contracts.AuditEvidenceRejectionNotFound):
+			return fmt.Errorf("%w: audit evidence %q was not found", webconsole.ErrLifecycleEvidenceMissing, *evidenceID)
+		case errors.Is(err, contracts.AuditEvidenceRejectionExpired):
+			return fmt.Errorf("%w: audit evidence %q retention has ended", webconsole.ErrLifecycleEvidenceMissing, *evidenceID)
+		case errors.Is(err, contracts.AuditEvidenceRejectionUnavailable):
+			return fmt.Errorf("%w: audit evidence %q failed integrity verification", webconsole.ErrLifecycleEvidenceMissing, *evidenceID)
+		default:
+			return err
+		}
 	}
-	if gotDevice != deviceID || gotKind != string(expectedKind) {
-		return fmt.Errorf("%w: evidence %q belongs to device %q (%s), want device %q (%s)",
-			webconsole.ErrLifecycleEvidenceMissing, *evidenceID, gotDevice, gotKind, deviceID, expectedKind)
+	if meta.Kind != expectedKind {
+		return fmt.Errorf("%w: audit evidence %q is incompatible with %s", webconsole.ErrLifecycleEvidenceMissing, *evidenceID, expectedKind)
 	}
 	return nil
 }

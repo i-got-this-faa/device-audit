@@ -333,8 +333,8 @@ ORDER BY id DESC LIMIT 1`,
 	if w := postCohort(handler, admin, adminCSRF, "https://console.example.test", []byte(`{"schema":"wrong"}`), ""); w.Code != http.StatusBadRequest {
 		t.Fatalf("bad request status = %d, want 400", w.Code)
 	}
-	if w := postCohort(handler, admin, adminCSRF, "https://console.example.test", reqBody, "?deployment_id=other"); w.Code != http.StatusNotFound {
-		t.Fatalf("wrong deployment status = %d, want 404", w.Code)
+	if w := postCohort(handler, admin, adminCSRF, "https://console.example.test", reqBody, "?deployment_id=other"); w.Code != http.StatusForbidden {
+		t.Fatalf("wrong deployment status = %d, want 403", w.Code)
 	}
 
 	w := postCohort(handler, admin, adminCSRF, "https://console.example.test", reqBody, "")

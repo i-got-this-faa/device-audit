@@ -79,7 +79,7 @@ func (r *ReceiptTracker) VerifyReceipt(ctx context.Context, in ReceiptVerifyInpu
 	if in.Request == nil {
 		return verdict(contracts.AuditReceiptUnverified, VerifyReasonNoAnchorRequest)
 	}
-	if in.RecordedDomain != r.deployment.Domain {
+	if in.Request.AdapterID != r.deployment.AdapterID || in.RecordedDomain != r.deployment.Domain {
 		return verdict(contracts.AuditReceiptWrongChain, VerifyReasonRequestDomain)
 	}
 	if in.Request.Commitment != in.Evidence.Commitment {
@@ -90,6 +90,12 @@ func (r *ReceiptTracker) VerifyReceipt(ctx context.Context, in ReceiptVerifyInpu
 	}
 	if in.Transaction == nil {
 		return verdict(contracts.AuditReceiptUnverified, VerifyReasonNoTransaction)
+	}
+	if in.Transaction.AdapterID != r.deployment.AdapterID || in.Transaction.Writer != r.deployment.Writer {
+		return verdict(contracts.AuditReceiptWrongChain, VerifyReasonRequestDomain)
+	}
+	if in.Transaction.RequestID != in.Request.RequestID {
+		return verdict(contracts.AuditReceiptWrongDigest, VerifyReasonRequestIdentity)
 	}
 	ref := in.Transaction.TransactionReference
 	out.TransactionReference = &ref

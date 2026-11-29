@@ -20,6 +20,9 @@ func (s *PostgresRepository) RecommendLifecycle(ctx context.Context, request con
 	if err := request.Validate(); err != nil {
 		return contracts.LifecycleRecommendationV1{}, err
 	}
+	if _, err := s.DeviceState(ctx, request.DeviceID); err != nil {
+		return contracts.LifecycleRecommendationV1{}, err
+	}
 	load := func(id string, kind contracts.AuditEvidenceKindV1) (contracts.AuditEvidenceV1, []byte, error) {
 		meta, content, err := s.AuditEvidenceContent(ctx, id, request.DeviceID)
 		if err != nil {
@@ -83,17 +86,31 @@ func lifecycleRecommendationStatus(err error) (int, string) {
 	if errors.As(err, &evidenceRejection) {
 		return auditEvidenceStatus(err)
 	}
+	switch {
+	case errors.Is(err, ErrDeviceStateScope):
+		return http.StatusForbidden, "selected deployment is not available"
+	case errors.Is(err, ErrDeviceStateInvalid):
+		return http.StatusBadRequest, string(contracts.LifecycleRejectionInvalidRequest)
+	case errors.Is(err, ErrRepositoryNotFound):
+		return http.StatusNotFound, "device not found"
+	}
 	return http.StatusServiceUnavailable, "lifecycle recommendation unavailable"
 }
 
 // recommendLifecycle serves POST /console/api/devices/{id}/lifecycle-recommendations.
 // The path device must match the request body's device.
 func (s *DeviceStateService) recommendLifecycle(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
 	invalid := func() {
 		http.Error(w, string(contracts.LifecycleRejectionInvalidRequest), http.StatusBadRequest)
 	}
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		status, text := lifecycleRecommendationStatus(err)
+		http.Error(w, text, status)
+		return
+	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if err != nil || contentType != "application/json" {
 		invalid()
 		return
 	}
@@ -119,6 +136,5 @@ func (s *DeviceStateService) recommendLifecycle(w http.ResponseWriter, r *http.R
 		http.Error(w, text, status)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, recommendation)
 }
