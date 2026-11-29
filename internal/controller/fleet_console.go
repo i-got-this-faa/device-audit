@@ -80,35 +80,16 @@ func (s *PostgresRepository) FleetDevices(ctx context.Context, q webconsole.Flee
 
 	rows, err := tx.QueryContext(ctx, `
 SELECT d.device_id, d.signing_key_id, d.enrolled_at, d.revoked_at,
-       ev.collected_at, ev.payload_bytes,
-       ir.revision, ir.observed_at, ir.inventory,
-       COALESCE(dg.diag_count, 0), dg.latest_issued, dlast.status
+       ir.revision, ir.observed_at, ir.inventory
 FROM device_enrollments d
-LEFT JOIN LATERAL (
-	SELECT collected_at, payload_bytes
-	FROM device_evidence
-	WHERE deployment_id = d.deployment_id AND device_id = d.device_id
-	ORDER BY sequence DESC LIMIT 1
-) ev ON true
 LEFT JOIN LATERAL (
 	SELECT revision, observed_at, inventory
 	FROM inventory_revisions
 	WHERE deployment_id = d.deployment_id AND device_id = d.device_id
 	ORDER BY revision DESC LIMIT 1
 ) ir ON true
-LEFT JOIN LATERAL (
-	SELECT count(*) AS diag_count, max(issued_at) AS latest_issued
-	FROM diagnostic_assignments da
-	WHERE da.deployment_id = d.deployment_id AND da.device_id = d.device_id
-) dg ON true
-LEFT JOIN LATERAL (
-	SELECT status
-	FROM diagnostic_assignments d2
-	WHERE d2.deployment_id = d.deployment_id AND d2.device_id = d.device_id
-	ORDER BY issued_at DESC, assignment_sequence DESC LIMIT 1
-) dlast ON true
 WHERE d.deployment_id = $1
-ORDER BY d.device_id ASC`, s.deploymentID)
+ORDER BY d.device_id COLLATE "C" ASC`, s.deploymentID)
 	if err != nil {
 		return webconsole.FleetDevicesResponse{}, repositoryUnavailable(err)
 	}
@@ -126,47 +107,25 @@ ORDER BY d.device_id ASC`, s.deploymentID)
 			deviceID, signingKeyID string
 			enrolledAt             time.Time
 			revokedAt              *time.Time
-			collectedAt            *time.Time
-			samplePayload          []byte
 			invRev                 *uint64
 			invObs                 *time.Time
 			invRaw                 []byte
-			diagCount              int
-			latestDiagAt           *time.Time
-			latestDiagStatus       *string
 		)
 		if err := rows.Scan(&deviceID, &signingKeyID, &enrolledAt, &revokedAt,
-			&collectedAt, &samplePayload,
 			&invRev, &invObs, &invRaw,
-			&diagCount, &latestDiagAt, &latestDiagStatus); err != nil {
+		); err != nil {
 			return webconsole.FleetDevicesResponse{}, repositoryUnavailable(err)
 		}
 
 		item := webconsole.FleetDeviceSummary{
-			DeviceID:        deviceID,
-			SigningKeyID:    signingKeyID,
-			EnrolledAt:      enrolledAt.UTC().Format(time.RFC3339),
-			DiagnosticCount: diagCount,
-			Components:      []webconsole.InventoryComponentRow{},
+			DeviceID:     deviceID,
+			SigningKeyID: signingKeyID,
+			EnrolledAt:   enrolledAt.UTC().Format(time.RFC3339),
+			Components:   []webconsole.InventoryComponentRow{},
 		}
 		if revokedAt != nil {
 			item.RevokedAt = revokedAt.UTC().Format(time.RFC3339)
 		}
-		if collectedAt != nil && len(samplePayload) > 0 {
-			item.HasSample = true
-			item.LastObservedAt = collectedAt.UTC().Format(time.RFC3339)
-			var tel contracts.TelemetryV2
-			if err := json.Unmarshal(samplePayload, &tel); err == nil {
-				item.FixtureSource = tel.Source != "endpoint"
-			}
-		}
-		if latestDiagAt != nil {
-			item.LatestDiagnosticAt = latestDiagAt.UTC().Format(time.RFC3339)
-		}
-		if latestDiagStatus != nil {
-			item.LatestDiagnosticStatus = *latestDiagStatus
-		}
-
 		if invRev != nil && invObs != nil {
 			var inv contracts.InventoryV2
 			if err := json.Unmarshal(invRaw, &inv); err != nil {
@@ -259,6 +218,9 @@ ORDER BY d.device_id ASC`, s.deploymentID)
 	if paged == nil {
 		paged = []webconsole.FleetDeviceSummary{}
 	}
+	if err := s.resolveFleetDevicePage(ctx, tx, paged); err != nil {
+		return webconsole.FleetDevicesResponse{}, err
+	}
 
 	resp := webconsole.FleetDevicesResponse{
 		SchemaVersion:    webconsole.FleetDevicesSchemaV1,
@@ -281,6 +243,79 @@ ORDER BY d.device_id ASC`, s.deploymentID)
 		Devices: paged,
 	}
 	return resp, nil
+}
+
+// resolveFleetDevicePage loads the latest telemetry payload and diagnostic
+// summary only for the devices on the selected page.
+func (s *PostgresRepository) resolveFleetDevicePage(ctx context.Context, tx *sql.Tx, paged []webconsole.FleetDeviceSummary) error {
+	if len(paged) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(paged))
+	index := make(map[string]int, len(paged))
+	for i, item := range paged {
+		ids = append(ids, item.DeviceID)
+		index[item.DeviceID] = i
+	}
+	rows, err := tx.QueryContext(ctx, `
+SELECT d.device_id, ev.collected_at, ev.payload_bytes,
+       COALESCE(dg.diag_count, 0), dg.latest_issued, dlast.status
+FROM device_enrollments d
+LEFT JOIN LATERAL (
+	SELECT collected_at, payload_bytes
+	FROM device_evidence
+	WHERE deployment_id = d.deployment_id AND device_id = d.device_id
+	ORDER BY sequence DESC LIMIT 1
+) ev ON true
+LEFT JOIN LATERAL (
+	SELECT count(*) AS diag_count, max(issued_at) AS latest_issued
+	FROM diagnostic_assignments da
+	WHERE da.deployment_id = d.deployment_id AND da.device_id = d.device_id
+) dg ON true
+LEFT JOIN LATERAL (
+	SELECT status
+	FROM diagnostic_assignments d2
+	WHERE d2.deployment_id = d.deployment_id AND d2.device_id = d.device_id
+	ORDER BY issued_at DESC, assignment_sequence DESC LIMIT 1
+) dlast ON true
+WHERE d.deployment_id = $1 AND d.device_id = ANY($2)`, s.deploymentID, ids)
+	if err != nil {
+		return repositoryUnavailable(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			deviceID         string
+			collectedAt      *time.Time
+			samplePayload    []byte
+			diagCount        int
+			latestDiagAt     *time.Time
+			latestDiagStatus *string
+		)
+		if err := rows.Scan(&deviceID, &collectedAt, &samplePayload, &diagCount, &latestDiagAt, &latestDiagStatus); err != nil {
+			return repositoryUnavailable(err)
+		}
+		item := &paged[index[deviceID]]
+		item.DiagnosticCount = diagCount
+		if collectedAt != nil && len(samplePayload) > 0 {
+			item.HasSample = true
+			item.LastObservedAt = collectedAt.UTC().Format(time.RFC3339)
+			var tel contracts.TelemetryV2
+			if err := json.Unmarshal(samplePayload, &tel); err == nil {
+				item.FixtureSource = tel.Source != "endpoint"
+			}
+		}
+		if latestDiagAt != nil {
+			item.LatestDiagnosticAt = latestDiagAt.UTC().Format(time.RFC3339)
+		}
+		if latestDiagStatus != nil {
+			item.LatestDiagnosticStatus = *latestDiagStatus
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return repositoryUnavailable(err)
+	}
+	return nil
 }
 
 // FleetDiagnostics returns bounded cursor-paginated diagnostic history across the
@@ -348,41 +383,9 @@ func (s *PostgresRepository) FleetDiagnostics(ctx context.Context, q webconsole.
 		}
 	}
 
-	manifestByDiag := map[string]string{}
-	manRows, err := tx.QueryContext(ctx, `
-SELECT ae.device_id, ae.source_ref, ae.content, ame.manifest_id
-FROM audit_evidence ae
-JOIN audit_manifest_evidence ame
-  ON ame.deployment_id = ae.deployment_id AND ame.reference_id = ae.evidence_id
-WHERE ae.deployment_id = $1 AND ae.kind = 'diagnostic'
-ORDER BY ame.manifest_id ASC`, s.deploymentID)
-	if err != nil {
-		return webconsole.FleetDiagnosticsResponse{}, repositoryUnavailable(err)
-	}
-	for manRows.Next() {
-		var devID, srcRef, manID string
-		var content []byte
-		if err := manRows.Scan(&devID, &srcRef, &content, &manID); err != nil {
-			manRows.Close()
-			return webconsole.FleetDiagnosticsResponse{}, repositoryUnavailable(err)
-		}
-		if srcRef != "" {
-			manifestByDiag[devID+"|"+srcRef] = manID
-		}
-		var dr contracts.DiagnosticResultV1
-		if json.Unmarshal(content, &dr) == nil && dr.AssignmentID != "" {
-			manifestByDiag[devID+"|"+dr.AssignmentID] = manID
-		}
-	}
-	if err := manRows.Err(); err != nil {
-		manRows.Close()
-		return webconsole.FleetDiagnosticsResponse{}, repositoryUnavailable(err)
-	}
-	manRows.Close()
-
 	rows, err := tx.QueryContext(ctx, `
 SELECT da.assignment_id, da.device_id, da.probe_id, da.arguments, da.status,
-       da.issued_at, da.terminal_at, dr.state, dr.reason, dr.evidence,
+       da.issued_at, da.terminal_at, dr.state, dr.reason,
        ir.inventory
 FROM diagnostic_assignments da
 LEFT JOIN diagnostic_results dr
@@ -404,13 +407,13 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 	for rows.Next() {
 		var (
 			assignmentID, deviceID, probeID, status string
-			argsRaw, evidenceRaw, invRaw            []byte
+			argsRaw, invRaw                         []byte
 			issuedAt                                time.Time
 			terminalAt                              *time.Time
 			resState, resReason                     *string
 		)
 		if err := rows.Scan(&assignmentID, &deviceID, &probeID, &argsRaw, &status,
-			&issuedAt, &terminalAt, &resState, &resReason, &evidenceRaw,
+			&issuedAt, &terminalAt, &resState, &resReason,
 			&invRaw); err != nil {
 			return webconsole.FleetDiagnosticsResponse{}, repositoryUnavailable(err)
 		}
@@ -440,43 +443,15 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 			compID = *args.ComponentID
 		}
 
-		var evList []contracts.DiagnosticEvidenceV1
-		if len(evidenceRaw) > 0 {
-			if err := json.Unmarshal(evidenceRaw, &evList); err != nil {
-				return webconsole.FleetDiagnosticsResponse{}, repositoryUnavailable(err)
-			}
-		}
-
-		// Deduplicate per assignment using lowercase SHA-256 so repeated identical
-		// evidence items on one result do not inflate counts.
-		seenLocal := map[string]struct{}{}
-		dedupRefs := make([]webconsole.FleetDiagnosticEvidenceRef, 0, len(evList))
-		for _, ev := range evList {
-			shaLower := strings.ToLower(ev.SHA256)
-			if _, dup := seenLocal[shaLower]; dup {
-				continue
-			}
-			seenLocal[shaLower] = struct{}{}
-			dedupRefs = append(dedupRefs, webconsole.FleetDiagnosticEvidenceRef{
-				ReferenceID: ev.ReferenceID,
-				SHA256:      shaLower,
-				SizeBytes:   int64(ev.SizeBytes),
-			})
-		}
-
 		entry := webconsole.FleetDiagnosticEntry{
-			AssignmentID:             assignmentID,
-			DeviceID:                 deviceID,
-			GroupID:                  groupID,
-			NetworkSegmentID:         segmentID,
-			ProbeID:                  probeID,
-			ComponentID:              compID,
-			Status:                   status,
-			IssuedAt:                 issuedAt.UTC().Format(time.RFC3339),
-			RawEvidenceCount:         len(evList),
-			DeduplicatedEvidence:     len(dedupRefs),
-			DuplicateEvidenceRemoved: len(evList) - len(dedupRefs),
-			Evidence:                 dedupRefs,
+			AssignmentID:     assignmentID,
+			DeviceID:         deviceID,
+			GroupID:          groupID,
+			NetworkSegmentID: segmentID,
+			ProbeID:          probeID,
+			ComponentID:      compID,
+			Status:           status,
+			IssuedAt:         issuedAt.UTC().Format(time.RFC3339),
 		}
 		if terminalAt != nil {
 			entry.TerminalAt = terminalAt.UTC().Format(time.RFC3339)
@@ -487,10 +462,6 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 		if resReason != nil {
 			entry.ResultReason = *resReason
 		}
-		if mid, ok := manifestByDiag[deviceID+"|"+assignmentID]; ok {
-			entry.ManifestID = mid
-		}
-
 		allScoped = append(allScoped, fleetDiagRow{
 			issuedAt: issuedAt.UTC(),
 			entry:    entry,
@@ -528,6 +499,9 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 	if paged == nil {
 		paged = []webconsole.FleetDiagnosticEntry{}
 	}
+	if err := s.resolveFleetDiagnosticPage(ctx, tx, paged); err != nil {
+		return webconsole.FleetDiagnosticsResponse{}, err
+	}
 
 	// Compute page-level unique evidence across (device_id, sha256) so two
 	// diagnostics citing the identical signed artifact for one device are not double-counted.
@@ -558,6 +532,108 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 		DuplicateEvidenceRemoved:  rawPageCount - uniquePageCount,
 		Diagnostics:               paged,
 	}, nil
+}
+
+// resolveFleetDiagnosticPage loads evidence and audit-manifest links only for
+// the assignments on the selected page, so paging cost does not scale with the
+// whole deployment's diagnostic history.
+func (s *PostgresRepository) resolveFleetDiagnosticPage(ctx context.Context, tx *sql.Tx, paged []webconsole.FleetDiagnosticEntry) error {
+	if len(paged) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(paged))
+	devices := make([]string, 0, len(paged))
+	for _, e := range paged {
+		ids = append(ids, e.AssignmentID)
+		devices = append(devices, e.DeviceID)
+	}
+	evidenceByAssignment := map[string][]byte{}
+	evRows, err := tx.QueryContext(ctx, `
+SELECT assignment_id, evidence FROM diagnostic_results
+WHERE deployment_id = $1 AND assignment_id = ANY($2)`, s.deploymentID, ids)
+	if err != nil {
+		return repositoryUnavailable(err)
+	}
+	for evRows.Next() {
+		var id string
+		var raw []byte
+		if err := evRows.Scan(&id, &raw); err != nil {
+			evRows.Close()
+			return repositoryUnavailable(err)
+		}
+		evidenceByAssignment[id] = raw
+	}
+	if err := evRows.Err(); err != nil {
+		evRows.Close()
+		return repositoryUnavailable(err)
+	}
+	evRows.Close()
+
+	manifestByDiag := map[string]string{}
+	manRows, err := tx.QueryContext(ctx, `
+SELECT ae.device_id, ae.source_ref, ae.content, ame.manifest_id
+FROM audit_evidence ae
+JOIN audit_manifest_evidence ame
+  ON ame.deployment_id = ae.deployment_id AND ame.reference_id = ae.evidence_id
+WHERE ae.deployment_id = $1 AND ae.kind = 'diagnostic' AND ae.device_id = ANY($2)
+ORDER BY ame.manifest_id ASC`, s.deploymentID, devices)
+	if err != nil {
+		return repositoryUnavailable(err)
+	}
+	for manRows.Next() {
+		var devID, srcRef, manID string
+		var content []byte
+		if err := manRows.Scan(&devID, &srcRef, &content, &manID); err != nil {
+			manRows.Close()
+			return repositoryUnavailable(err)
+		}
+		if srcRef != "" {
+			manifestByDiag[devID+"|"+srcRef] = manID
+		}
+		var dr contracts.DiagnosticResultV1
+		if json.Unmarshal(content, &dr) == nil && dr.AssignmentID != "" {
+			manifestByDiag[devID+"|"+dr.AssignmentID] = manID
+		}
+	}
+	if err := manRows.Err(); err != nil {
+		manRows.Close()
+		return repositoryUnavailable(err)
+	}
+	manRows.Close()
+
+	for i := range paged {
+		entry := &paged[i]
+		var evList []contracts.DiagnosticEvidenceV1
+		if raw := evidenceByAssignment[entry.AssignmentID]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &evList); err != nil {
+				return repositoryUnavailable(err)
+			}
+		}
+		// Deduplicate per assignment using lowercase SHA-256 so repeated
+		// identical evidence items on one result do not inflate counts.
+		seen := map[string]struct{}{}
+		refs := make([]webconsole.FleetDiagnosticEvidenceRef, 0, len(evList))
+		for _, ev := range evList {
+			sha := strings.ToLower(ev.SHA256)
+			if _, dup := seen[sha]; dup {
+				continue
+			}
+			seen[sha] = struct{}{}
+			refs = append(refs, webconsole.FleetDiagnosticEvidenceRef{
+				ReferenceID: ev.ReferenceID,
+				SHA256:      sha,
+				SizeBytes:   int64(ev.SizeBytes),
+			})
+		}
+		entry.RawEvidenceCount = len(evList)
+		entry.DeduplicatedEvidence = len(refs)
+		entry.DuplicateEvidenceRemoved = len(evList) - len(refs)
+		entry.Evidence = refs
+		if mid, ok := manifestByDiag[entry.DeviceID+"|"+entry.AssignmentID]; ok {
+			entry.ManifestID = mid
+		}
+	}
+	return nil
 }
 
 type fleetDiagRow struct {

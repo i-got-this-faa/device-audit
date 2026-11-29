@@ -514,7 +514,14 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 		page.AuditManifests, status = view, mstatus
 	case "/console/fleet":
 		page.Title, page.Section = "Fleet hierarchy & component trends", "fleet"
-		view, fstatus, err := webconsole.Fleet(r.Context(), s.fleet, r.URL.Query(), current.Role == RoleAdmin, s.now())
+		// Parse the raw query so a malformed filter is rejected rather than
+		// silently dropped (r.URL.Query discards unparsable pairs).
+		fleetQuery, qerr := url.ParseQuery(r.URL.RawQuery)
+		if qerr != nil {
+			page.Fleet, status = &webconsole.FleetView{State: "invalid", CanAdmin: current.Role == RoleAdmin}, http.StatusBadRequest
+			break
+		}
+		view, fstatus, err := webconsole.Fleet(r.Context(), s.fleet, fleetQuery, current.Role == RoleAdmin, s.now())
 		if err != nil {
 			s.logger.Error("console fleet hierarchy read failed", "error", err)
 		}

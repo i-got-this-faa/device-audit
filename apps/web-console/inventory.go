@@ -95,6 +95,7 @@ type InventoryRow struct {
 	HasSample                   bool
 	Sensors                     []Sensor
 	InventoryAware              bool
+	InventoryError              bool
 	HasInventory                bool
 	GroupID                     string
 	NetworkSegmentID            string
@@ -137,7 +138,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 		view.State = "not-configured"
 		return view, http.StatusOK, nil
 	}
-	var err error
+	var err, inventoryErr error
 	if view.IsDetail {
 		var state contracts.DeviceStateV1
 		if state, err = reader.DeviceState(ctx, deviceID); err == nil {
@@ -145,11 +146,12 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 			row.FleetDeviceURL = "/console/fleet?scope=device&device_id=" + url.QueryEscape(state.DeviceID)
 			if invReader, ok := reader.(DeviceInventoryReader); ok {
 				rev, found, invErr := invReader.LatestDeviceInventory(ctx, state.DeviceID)
-				if invErr != nil {
-					view.State = "error"
-					return view, http.StatusServiceUnavailable, invErr
-				}
 				row.InventoryAware = true
+				if invErr != nil {
+					row.InventoryError = true
+					inventoryErr = invErr
+					found = false
+				}
 				if found {
 					row.HasInventory = true
 					row.InventoryRevision = rev.Revision
@@ -177,7 +179,9 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 				}
 			}
 			view.Detail, view.State = &row, "ready"
-			return view, http.StatusOK, nil
+			// A failed inventory read is logged by the caller but does not
+			// discard the detail row.
+			return view, http.StatusOK, inventoryErr
 		}
 	} else {
 		var page contracts.DeviceStatePageV1

@@ -39,10 +39,10 @@
 <section aria-labelledby="inventory-hierarchy-heading">
   <h3 id="inventory-hierarchy-heading">Hierarchy &amp; durable component inventory</h3>
   <dl class="inventory-meta">
-    <div><dt>Group</dt><dd>{{if .GroupID}}<a href="{{.FleetGroupURL}}">{{.GroupID}}</a>{{else}}Unassigned{{end}}</dd></div>
-    <div><dt>Network segment</dt><dd>{{if .NetworkSegmentID}}<a href="{{.FleetSegmentURL}}">{{.NetworkSegmentID}}</a>{{else}}Unassigned{{end}}</dd></div>
-    <div><dt>Inventory revision</dt><dd>{{if .HasInventory}}Revision {{.InventoryRevision}} (<time>{{.InventoryObservedAt}}</time>){{else}}No durable inventory revision recorded{{end}}</dd></div>
-    <div><dt>Components missing model</dt><dd>{{.MissingModelCount}}</dd></div>
+    <div><dt>Group</dt><dd>{{if not .HasInventory}}—{{else if .GroupID}}<a href="{{.FleetGroupURL}}">{{.GroupID}}</a>{{else}}Unassigned{{end}}</dd></div>
+    <div><dt>Network segment</dt><dd>{{if not .HasInventory}}—{{else if .NetworkSegmentID}}<a href="{{.FleetSegmentURL}}">{{.NetworkSegmentID}}</a>{{else}}Unassigned{{end}}</dd></div>
+    <div><dt>Inventory revision</dt><dd>{{if .HasInventory}}Revision {{.InventoryRevision}} (<time>{{.InventoryObservedAt}}</time>){{else if .InventoryError}}Inventory could not be loaded; try again{{else}}No durable inventory revision recorded{{end}}</dd></div>
+    <div><dt>Components missing model</dt><dd>{{if .HasInventory}}{{.MissingModelCount}}{{else}}—{{end}}</dd></div>
   </dl>
   {{if .HasInventory}}
     {{if .Components}}

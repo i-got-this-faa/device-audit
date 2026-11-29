@@ -1,6 +1,6 @@
 {{define "fleet"}}
 <div class="device-detail"
-  data-fleet-console="true"
+  {{if eq .State "ready"}}data-fleet-console="true"{{end}}
   data-can-admin="{{if .CanAdmin}}true{{else}}false{{end}}"
   data-scope="{{.Scope}}"
   data-group-id="{{.GroupID}}"
@@ -69,7 +69,7 @@
         <label for="fleet-scope">
           Hierarchy scope
           <select id="fleet-scope" name="scope">
-            <option value="enterprise" {{if eq .Scope "enterprise"}}selected{{end}}>Enterprise (all enrolled)</option>
+            <option value="enterprise" {{if eq .Scope "enterprise"}}selected{{end}}>Enterprise (group/segment IDs below still narrow results)</option>
             <option value="group" {{if eq .Scope "group"}}selected{{end}}>Device group</option>
             <option value="network_segment" {{if eq .Scope "network_segment"}}selected{{end}}>Network segment</option>
             <option value="device" {{if eq .Scope "device"}}selected{{end}}>Single device</option>
@@ -150,14 +150,14 @@
     <section class="empty-state" data-empty-group="true">
       <span class="status">Empty scope</span>
       <h3>No enrolled devices match this group or segment</h3>
-      <p>The selected filter resolved to zero enrolled devices in PostgreSQL. This empty group is shown explicitly rather than falling back to the full fleet.</p>
+      <p>The selected filter resolved to zero enrolled devices. This empty group is shown explicitly rather than falling back to the full fleet.</p>
       <a href="/console/fleet">Return to enterprise view</a>
     </section>
     {{else if not .Devices}}
     <section class="empty-state">
       <span class="status">No page rows</span>
       <h3>No further devices on this page</h3>
-      <a href="/console/fleet">Return to first page</a>
+      <a href="{{.FirstPageURL}}">Return to first page</a>
     </section>
     {{else}}
     <ul class="device-list" aria-label="Hierarchy devices" data-fleet-devices-list>

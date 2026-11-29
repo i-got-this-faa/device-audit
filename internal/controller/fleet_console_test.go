@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,19 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 	if len(p2.Devices) != 2 || p2.NextAfter != nil {
 		t.Fatalf("unexpected fleet devices page 2: %+v", p2)
 	}
+	pageIDs := func(r webconsole.FleetDevicesResponse) []string {
+		ids := make([]string, 0, len(r.Devices))
+		for _, d := range r.Devices {
+			ids = append(ids, d.DeviceID)
+		}
+		return ids
+	}
+	if got, want := pageIDs(p1), []string{devWestA, devWestB}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("devices page 1 ids = %v, want %v", got, want)
+	}
+	if got, want := pageIDs(p2), []string{devEastNoModel, devNoInv}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("devices page 2 ids = %v, want %v", got, want)
+	}
 
 	// 3. Empty group scope & network segment scope filtering.
 	wEmpty := doReq("GET", "/console/api/fleet/devices?scope=group&group_id=group:empty", viewerCookie, "", "")
@@ -283,8 +297,20 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 		t.Fatalf("viewer HTML /console/fleet missing denied banner or next diagnostics pagination:\n%s", wHTMLViewer.Body.String())
 	}
 	wHTMLAdmin := doReq("GET", "/console/fleet?scope=group&group_id=group:west&limit=3", adminCookie, adminCSRF, "")
-	if wHTMLAdmin.Code != http.StatusOK || !strings.Contains(wHTMLAdmin.Body.String(), "storage") || !strings.Contains(wHTMLAdmin.Body.String(), "PM9A3") || !strings.Contains(wHTMLAdmin.Body.String(), man.ManifestID) {
-		t.Fatalf("admin HTML /console/fleet missing component cohorts or manifest link")
+	adminHTML := wHTMLAdmin.Body.String()
+	if wHTMLAdmin.Code != http.StatusOK || !strings.Contains(adminHTML, man.ManifestID) {
+		t.Fatalf("admin HTML /console/fleet missing manifest link")
+	}
+	cohortStart := strings.Index(adminHTML, "data-fleet-cohorts-section")
+	if cohortStart < 0 {
+		t.Fatalf("admin HTML /console/fleet missing cohort section")
+	}
+	cohortSection := adminHTML[cohortStart:]
+	if end := strings.Index(cohortSection, "</section>"); end >= 0 {
+		cohortSection = cohortSection[:end]
+	}
+	if !strings.Contains(cohortSection, "data-cohort-id=") || !strings.Contains(cohortSection, "PM9A3") {
+		t.Fatalf("admin cohort section has no expected cohort row:\n%s", cohortSection)
 	}
 	wDevice := doReq("GET", "/console/devices/"+devEastNoModel, viewerCookie, "", "")
 	if wDevice.Code != http.StatusOK || !strings.Contains(wDevice.Body.String(), "group:east") || !strings.Contains(wDevice.Body.String(), "Missing model metadata") {

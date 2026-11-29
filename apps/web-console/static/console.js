@@ -46,7 +46,7 @@ if (fleetRoot) {
   if (ds.limit) diagParams.set("limit", ds.limit);
   if (ds.diagAfter) diagParams.set("after", ds.diagAfter);
 
-  const syncFleetAPIs = async () => {
+  const syncDevices = async () => {
     try {
       const devRes = await fetch(`/console/api/fleet/devices?${params.toString()}`, {
         credentials: "same-origin",
@@ -63,6 +63,9 @@ if (fleetRoot) {
       setStatus("devices", "error", "GET /console/api/fleet/devices failed");
     }
 
+  };
+
+  const syncDiagnostics = async () => {
     try {
       const diagRes = await fetch(`/console/api/fleet/diagnostics?${diagParams.toString()}`, {
         credentials: "same-origin",
@@ -77,10 +80,9 @@ if (fleetRoot) {
     } catch {
       setStatus("diagnostics", "error", "GET /console/api/fleet/diagnostics failed");
     }
+  };
 
-    if (ds.canAdmin !== "true") {
-      return;
-    }
+  const syncAdminChecks = async () => {
 
     const csrfInput = document.querySelector('form[action="/auth/logout"] input[name="_csrf"]');
     const csrfToken = csrfInput ? csrfInput.value : "";
@@ -95,7 +97,7 @@ if (fleetRoot) {
     if (ds.groupId) reqBody.group_id = ds.groupId;
     if (ds.networkSegmentId) reqBody.network_segment_id = ds.networkSegmentId;
     if (ds.componentType) reqBody.component_type = ds.componentType;
-    if (ds.scope === "device" && ds.deviceId) reqBody.device_ids = [ds.deviceId];
+    if (ds.deviceId) reqBody.device_ids = [ds.deviceId];
 
     try {
       const cohortRes = await fetch("/console/api/fleet/component-cohorts", {
@@ -142,5 +144,7 @@ if (fleetRoot) {
     }
   };
 
-  syncFleetAPIs();
+  syncDevices();
+  syncDiagnostics();
+  if (ds.canAdmin === "true") syncAdminChecks();
 }

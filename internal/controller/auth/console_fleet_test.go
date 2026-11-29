@@ -155,7 +155,9 @@ func (f *browserFleetFixture) FleetDevices(_ context.Context, q webconsole.Fleet
 	var deviceFound bool
 
 	for _, id := range browserDeviceIDs {
+		f.devices.mu.Lock()
 		state := f.devices.state(id, now)
+		f.devices.mu.Unlock()
 		inv, hasInv := browserInventories[id]
 		item := webconsole.FleetDeviceSummary{
 			DeviceID:      id,

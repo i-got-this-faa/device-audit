@@ -322,6 +322,7 @@ type FleetView struct {
 	TotalMatching  int
 	Metadata       FleetMetadataSummary
 	Devices        []FleetDeviceViewRow
+	FirstPageURL   string
 	NextDevicesURL string
 	PagedDevices   bool
 
@@ -543,6 +544,7 @@ func Fleet(ctx context.Context, store FleetConsole, query url.Values, admin bool
 	view.TotalMatching = devResp.TotalMatching
 	view.Metadata = devResp.Metadata
 	view.PagedDevices = view.After != ""
+	view.FirstPageURL = fleetPageURL(view.Scope, view.GroupID, view.NetworkSegmentID, view.DeviceID, view.ComponentType, view.GroupBy, view.WindowDays, view.Limit, "", view.DiagAfter)
 	for _, grp := range devResp.Filters.Groups {
 		view.GroupLinks = append(view.GroupLinks, ScenarioLink{
 			Label:    grp,
@@ -656,7 +658,7 @@ func Fleet(ctx context.Context, store FleetConsole, query url.Values, admin bool
 		NetworkSegmentID:    view.NetworkSegmentID,
 		ComponentType:       view.ComponentType,
 	}
-	if view.Scope == FleetScopeDevice && view.DeviceID != "" {
+	if view.DeviceID != "" {
 		req.DeviceIDs = []string{view.DeviceID}
 	}
 	cohorts, batch, err := store.FleetCohortTrends(ctx, req)
