@@ -108,6 +108,7 @@ provenance alongside nullable risk/horizon states.
 [Forecast provenance v1](forecast-provenance-v1.md) defines `DeviceForecastV1` and `ForecastSourceV1` (`FED13 #118`): evaluated forecast provenance, freshness and explicit unavailable/stale states for workflow consumers.
 
 [Forecast-driven diagnostics v1](forecast-diagnostics-v1.md) defines the decisions and trace that launch bounded diagnostics from evaluated, fresh forecasts (`FED06 #70`).
+[Lifecycle recommendations v1](lifecycle-recommendations-v1.md) wraps one lifecycle v2 recommendation with its deterministic rationale and the stored evidence digests it cites (`LIF01 #46`).
 
 [Audit manifest signing v1](audit-manifests-v1.md) defines how the controller signs canonical manifests over stored evidence (`AUD02 #45`), and how a stored manifest is verified without trusting stored results (`AUD03 #120`).
 
