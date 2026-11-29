@@ -16,6 +16,7 @@
     <nav aria-label="Main navigation">
       <a href="/console" {{if eq .Section "overview"}}aria-current="page"{{end}}>Workspace</a>
       <a href="/console/devices" {{if eq .Section "devices"}}aria-current="page"{{end}}>Devices</a>
+      <a href="/console/fleet" {{if eq .Section "fleet"}}aria-current="page"{{end}}>Fleet trends</a>
       <a href="/console/workflows" {{if eq .Section "workflows"}}aria-current="page"{{end}}>Workflows</a>
       <a href="/console/federated" {{if eq .Section "federated"}}aria-current="page"{{end}}>Federated rounds</a>
       {{if eq .Role "admin"}}<a href="/console/audit-manifests" {{if eq .Section "audit_manifests"}}aria-current="page"{{end}}>Audit reports</a>{{end}}
@@ -46,6 +47,8 @@
     {{if .AuditManifests}}{{template "audit-manifests" .AuditManifests}}{{end}}
     {{else if eq .Section "federated"}}
     {{if .FederatedRound}}{{template "federated-round" .FederatedRound}}{{else}}{{template "federated-list" .FederatedRounds}}{{end}}
+    {{else if eq .Section "fleet"}}
+    {{if .Fleet}}{{template "fleet" .Fleet}}{{end}}
     {{else if eq .Section "workflows"}}
     <p class="intro">Follow read-only diagnostic work assigned to devices.</p>
     <section class="empty-state"><span class="status">Per device</span><h2>Diagnostics are requested from each device</h2><p>Open a device and choose "Request and follow diagnostics" to request an allowlisted read-only probe, cancel it and follow its result. Scheduled workflows are not available in this console yet.</p><a href="/console/devices">Open enrolled devices <span aria-hidden="true">→</span></a></section>

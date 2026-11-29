@@ -346,3 +346,19 @@ viewer. Use a disposable browser profile that trusts the test certificate.
   live verification checks (`integrity_only`, `endpoint_truthfulness =
   not_established`). Non-admin viewer requests render `403 Forbidden` access
   denied views; cleared/missing metrics never coerce `null` outputs to zero.
+
+## Fleet hierarchy, component trends & diagnostic history, WEB05 #53
+
+- `GET /console/fleet` (viewer or admin): renders enterprise, `group`,
+  `network_segment`, and `device` scopes with bounded keyset pagination, explicit
+  empty-group states, missing durable inventory/group/segment/component-model
+  accounting, deduplicated fleet diagnostic history, and progressive client sync
+  against `GET /console/api/fleet/devices`, `GET /console/api/fleet/diagnostics`,
+  `POST /console/api/fleet/component-cohorts`, and
+  `POST /console/api/fleet/component-batch-recommendations`.
+- Cohort and batch recommendation panels require administrator authentication;
+  viewer sessions receive an explicit access-denied panel (`403` on the POST
+  endpoints).
+- `/console/devices/{device}` inspects `DeviceInventoryReader` when wired to
+  surface durable `inventory_revisions`, missing-model flags, and links into
+  scoped fleet, diagnostic history, and lifecycle report pages.

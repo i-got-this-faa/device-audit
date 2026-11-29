@@ -1940,3 +1940,17 @@ rule. The package does not select a signer service, an OIDC provider or a
 production chain, and it does not claim availability, key rotation or
 reproducibility across hosts.
 [Guide](operations/deployment.md), [validation](validation/deployment-56.md).
+
+
+## WEB05 #53 completes fleet hierarchy component trends and diagnostic history views
+
+Adds `/console/fleet` (`GET /console/fleet`) plus authenticated PostgreSQL-backed
+hierarchy and diagnostic history endpoints (`GET /console/api/fleet/devices` and
+`GET /console/api/fleet/diagnostics`), wired alongside the admin-only
+component cohort and batch recommendation APIs (`FLEET01 #71`, `FLEET02 #128`),
+and enriches `/console/devices/{device}` via optional `DeviceInventoryReader`
+(`inventory_revisions`) links. Both SSR HTML and progressive JS query
+authenticated routes with bounded keyset pagination, explicit missing metadata
+and empty-group reporting, deduplicated diagnostic evidence without
+double-counting, and direct links to device diagnostic history, lifecycle
+reports, and audit manifests. [Validation](validation/console-fleet-hierarchy-53.md).

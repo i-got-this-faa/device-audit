@@ -129,6 +129,8 @@ type Config struct {
 	// Federated reads federated rounds for the console. Nil means no
 	// deployment is configured; the pages then say so.
 	Federated webconsole.FederatedReader
+	// Fleet backs enterprise, group, network-segment, and device hierarchy views.
+	Fleet webconsole.FleetConsole
 	// Lifecycle reads/edits validated device lifecycle inputs and verifies audit manifests.
 	Lifecycle webconsole.LifecycleConsole
 }
@@ -149,6 +151,7 @@ type Service struct {
 	devices         webconsole.DeviceReader
 	diagnostics     webconsole.DiagnosticConsole
 	federated       webconsole.FederatedReader
+	fleet           webconsole.FleetConsole
 	lifecycle       webconsole.LifecycleConsole
 }
 
@@ -217,6 +220,7 @@ func NewService(cfg Config) (*Service, error) {
 		devices:         cfg.Devices,
 		diagnostics:     cfg.Diagnostics,
 		federated:       cfg.Federated,
+		fleet:           cfg.Fleet,
 		lifecycle:       cfg.Lifecycle,
 	}, nil
 }
@@ -255,6 +259,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/devices/{device}/lifecycle", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/federated", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/federated/{round}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("POST /console/devices/{device}/diagnostics", s.RequireFreshAdmin(http.HandlerFunc(s.requestDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/diagnostics/{assignment}/cancel", s.RequireFreshAdmin(http.HandlerFunc(s.cancelDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/lifecycle", s.RequireRole(RoleAdmin, http.HandlerFunc(s.saveDeviceLifecycle)))
@@ -507,6 +512,13 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("console audit manifests read failed", "error", err)
 		}
 		page.AuditManifests, status = view, mstatus
+	case "/console/fleet":
+		page.Title, page.Section = "Fleet hierarchy & component trends", "fleet"
+		view, fstatus, err := webconsole.Fleet(r.Context(), s.fleet, r.URL.Query(), current.Role == RoleAdmin, s.now())
+		if err != nil {
+			s.logger.Error("console fleet hierarchy read failed", "error", err)
+		}
+		page.Fleet, status = view, fstatus
 	case "/console/access":
 		page.Title, page.Section = "Console access", "access"
 		bindings, err := s.store.Bindings(r.Context(), s.issuer)
@@ -615,6 +627,16 @@ func (s *Service) UseDiagnostics(diagnostics webconsole.DiagnosticConsole) {
 // the repository, audit public key, and factor set are loaded.
 func (s *Service) UseLifecycle(lifecycle webconsole.LifecycleConsole) {
 	s.lifecycle = lifecycle
+}
+
+// UseFleet configures the fleet hierarchy and component trend views.
+func (s *Service) UseFleet(fleet webconsole.FleetConsole) {
+	s.fleet = fleet
+}
+
+// UseDevices configures the enrolled device inventory reader after initialization.
+func (s *Service) UseDevices(devices webconsole.DeviceReader) {
+	s.devices = devices
 }
 
 func (s *Service) saveDeviceLifecycle(w http.ResponseWriter, r *http.Request) {
@@ -1016,10 +1038,10 @@ func allowedReturnTo(target string) bool {
 
 func isConsolePage(target string) bool {
 	switch target {
-	case "/console", "/console/devices", "/console/workflows", "/console/access":
+	case "/console", "/console/devices", "/console/workflows", "/console/access", "/console/fleet":
 		return true
 	}
-	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target)
+	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target) || webconsole.IsFleetPath(target)
 }
 
 func allowedReturnToRequest(r *http.Request) string {

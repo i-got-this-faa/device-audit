@@ -1,0 +1,327 @@
+{{define "fleet"}}
+<div class="device-detail"
+  data-fleet-console="true"
+  data-can-admin="{{if .CanAdmin}}true{{else}}false{{end}}"
+  data-scope="{{.Scope}}"
+  data-group-id="{{.GroupID}}"
+  data-network-segment-id="{{.NetworkSegmentID}}"
+  data-device-id="{{.DeviceID}}"
+  data-component-type="{{.ComponentType}}"
+  data-group-by="{{.GroupBy}}"
+  data-window-days="{{.WindowDays}}"
+  data-limit="{{.Limit}}"
+  data-after="{{.After}}"
+  data-diag-after="{{.DiagAfter}}"
+  data-window-start="{{.WindowStart}}"
+  data-window-end="{{.WindowEnd}}"
+  data-baseline-start="{{.BaselineStart}}"
+  data-baseline-end="{{.BaselineEnd}}">
+
+  <p class="intro">Fleet hierarchy across enterprise, group, network segment, and device scopes. Cohort trends and batch recommendations deduplicate repeated evidence, preserve missing component metadata and unpopulated groups explicitly, and link directly to diagnostic history and lifecycle reports.</p>
+
+  {{if eq .State "denied"}}
+  <section class="empty-state" data-state="denied" role="alert">
+    <span class="device-status" data-state="denied">Access denied</span>
+    <h2>Fleet scope access denied</h2>
+    <p>The requested tenant or deployment scope does not match this controller deployment.</p>
+    <a href="/console/fleet">Return to fleet overview</a>
+  </section>
+  {{else if eq .State "error"}}
+  <section class="empty-state" role="alert">
+    <span class="device-status" data-state="denied">Read error</span>
+    <h2>Fleet hierarchy could not be loaded</h2>
+    <p>The durable controller store could not be read. This is not an empty fleet or group. No trends are inferred.</p>
+    <a href="/console/fleet">Try again</a>
+  </section>
+  {{else if eq .State "not-configured"}}
+  <section class="empty-state">
+    <span class="device-status" data-state="unknown">Not configured</span>
+    <h2>Fleet hierarchy is not configured</h2>
+    <p>No repository is wired into this console instance.</p>
+  </section>
+  {{else if eq .State "not-found"}}
+  <section class="empty-state">
+    <h2>Device not found</h2>
+    <p>No enrolled device matched the requested device scope in this deployment.</p>
+    <a href="/console/fleet">Open enterprise fleet</a>
+  </section>
+  {{else if eq .State "invalid"}}
+  <section class="empty-state">
+    <h2>Fleet filter selection is not valid</h2>
+    <p>Check scope identifiers, window days (1-90), page size (1-100), and pagination cursors.</p>
+    <a href="/console/fleet">Reset fleet filters</a>
+  </section>
+  {{else}}
+
+  <nav class="fleet-breadcrumbs" aria-label="Fleet hierarchy scope">
+    <ul>
+      {{range .ScopeLinks}}<li><a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}
+      {{range .GroupLinks}}<li><a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>Group: {{.Label}}</a></li>{{end}}
+      {{range .SegmentLinks}}<li><a href="{{.URL}}" {{if .Selected}}aria-current="page"{{end}}>Segment: {{.Label}}</a></li>{{end}}
+      {{if and (eq .Scope "device") .DeviceID}}<li><a href="/console/fleet?scope=device&amp;device_id={{.DeviceID}}" aria-current="page">Device: {{.DeviceID}}</a></li>{{end}}
+    </ul>
+  </nav>
+
+  <section class="fleet-controls" aria-labelledby="fleet-filter-heading">
+    <h2 id="fleet-filter-heading">Hierarchy &amp; trend filters</h2>
+    <form class="diagnostic-form" method="get" action="/console/fleet" data-fleet-filter-form="true">
+      <div class="fleet-filter-grid">
+        <label for="fleet-scope">
+          Hierarchy scope
+          <select id="fleet-scope" name="scope">
+            <option value="enterprise" {{if eq .Scope "enterprise"}}selected{{end}}>Enterprise (all enrolled)</option>
+            <option value="group" {{if eq .Scope "group"}}selected{{end}}>Device group</option>
+            <option value="network_segment" {{if eq .Scope "network_segment"}}selected{{end}}>Network segment</option>
+            <option value="device" {{if eq .Scope "device"}}selected{{end}}>Single device</option>
+          </select>
+        </label>
+        <label for="fleet-group-id">
+          Group ID
+          <input id="fleet-group-id" name="group_id" list="fleet-groups-list" value="{{.GroupID}}" placeholder="e.g. group:west">
+          <datalist id="fleet-groups-list">{{range .Filters.Groups}}<option value="{{.}}">{{end}}</datalist>
+        </label>
+        <label for="fleet-segment-id">
+          Network segment ID
+          <input id="fleet-segment-id" name="network_segment_id" list="fleet-segments-list" value="{{.NetworkSegmentID}}" placeholder="e.g. seg:rack-a">
+          <datalist id="fleet-segments-list">{{range .Filters.NetworkSegments}}<option value="{{.}}">{{end}}</datalist>
+        </label>
+        <label for="fleet-device-id">
+          Device ID (for device scope)
+          <input id="fleet-device-id" name="device_id" value="{{.DeviceID}}" placeholder="e.g. endpoint:browser-a">
+        </label>
+        <label for="fleet-component-type">
+          Component type filter
+          <input id="fleet-component-type" name="component_type" list="fleet-components-list" value="{{.ComponentType}}" placeholder="e.g. storage">
+          <datalist id="fleet-components-list">{{range .Filters.ComponentTypes}}<option value="{{.}}">{{end}}</datalist>
+        </label>
+        <label for="fleet-group-by">
+          Cohort aggregation
+          <select id="fleet-group-by" name="group_by">
+            <option value="component" {{if eq .GroupBy "component"}}selected{{end}}>By component model</option>
+            <option value="group_and_component" {{if eq .GroupBy "group_and_component"}}selected{{end}}>By group and component</option>
+            <option value="segment_and_component" {{if eq .GroupBy "segment_and_component"}}selected{{end}}>By segment and component</option>
+          </select>
+        </label>
+        <label for="fleet-window-days">
+          Trend window (days, 1-90)
+          <input id="fleet-window-days" name="window_days" type="number" min="1" max="90" value="{{.WindowDays}}">
+        </label>
+        <label for="fleet-limit">
+          Page size (1-100)
+          <input id="fleet-limit" name="limit" type="number" min="1" max="100" value="{{.Limit}}">
+        </label>
+      </div>
+      <div class="fleet-actions">
+        <button type="submit">Apply hierarchy filter</button>
+        <a href="/console/fleet">Reset filters</a>
+      </div>
+    </form>
+  </section>
+
+  <section aria-labelledby="fleet-api-status-heading" class="fleet-api-status">
+    <h2 id="fleet-api-status-heading">Authenticated API provenance</h2>
+    <p class="supporting">Server-rendered results mirror the authenticated JSON endpoints; browser sessions with JavaScript enabled verify live API synchronization below.</p>
+    <dl class="inventory-meta">
+      <div><dt>Devices API</dt><dd data-api-devices-state="ssr">GET /console/api/fleet/devices (server-rendered; idle)</dd></div>
+      <div><dt>Diagnostics API</dt><dd data-api-diagnostics-state="ssr">GET /console/api/fleet/diagnostics (server-rendered; idle)</dd></div>
+      <div><dt>Cohorts API</dt><dd data-api-cohorts-state="{{if .CohortsDenied}}denied{{else}}ssr{{end}}">{{if .CohortsDenied}}403 administrator role required{{else}}POST /console/api/fleet/component-cohorts (server-rendered; idle){{end}}</dd></div>
+      <div><dt>Batch recommendations API</dt><dd data-api-batch-state="{{if .CohortsDenied}}denied{{else}}ssr{{end}}">{{if .CohortsDenied}}403 administrator role required{{else}}POST /console/api/fleet/component-batch-recommendations (server-rendered; idle){{end}}</dd></div>
+    </dl>
+  </section>
+
+  <section aria-labelledby="fleet-metadata-heading" class="metadata-gaps">
+    <h2 id="fleet-metadata-heading">Scope accounting &amp; missing component metadata</h2>
+    <dl class="inventory-meta">
+      <div><dt>Scope matches</dt><dd><span data-fleet-total-matching>{{.TotalMatching}}</span> enrolled device(s)</dd></div>
+      <div><dt>Enrolled / inventoried</dt><dd>{{.Metadata.EnrolledDevicesInScope}} enrolled · {{.Metadata.InventoriedDevicesInScope}} with durable inventory</dd></div>
+      <div><dt>Missing durable inventory</dt><dd data-missing-inventory>{{.Metadata.MissingInventoryDevices}}</dd></div>
+      <div><dt>Missing group attribution</dt><dd data-missing-group>{{.Metadata.MissingGroupDevices}}</dd></div>
+      <div><dt>Missing segment attribution</dt><dd data-missing-segment>{{.Metadata.MissingNetworkSegmentDevices}}</dd></div>
+      <div><dt>Components missing model</dt><dd data-missing-model>{{.Metadata.ComponentsWithoutModelCount}}</dd></div>
+    </dl>
+  </section>
+
+  <section aria-labelledby="fleet-devices-heading" data-fleet-devices-section>
+    <div class="device-title">
+      <h2 id="fleet-devices-heading">Enrolled devices in scope</h2>
+      {{if .EmptyGroup}}<span class="device-status" data-state="unknown">Empty group</span>{{end}}
+    </div>
+    {{if .EmptyGroup}}
+    <section class="empty-state" data-empty-group="true">
+      <span class="status">Empty scope</span>
+      <h3>No enrolled devices match this group or segment</h3>
+      <p>The selected filter resolved to zero enrolled devices in PostgreSQL. This empty group is shown explicitly rather than falling back to the full fleet.</p>
+      <a href="/console/fleet">Return to enterprise view</a>
+    </section>
+    {{else if not .Devices}}
+    <section class="empty-state">
+      <span class="status">No page rows</span>
+      <h3>No further devices on this page</h3>
+      <a href="/console/fleet">Return to first page</a>
+    </section>
+    {{else}}
+    <ul class="device-list" aria-label="Hierarchy devices" data-fleet-devices-list>
+      {{range .Devices}}
+      <li data-device="{{.DeviceID}}">
+        <div class="device-title">
+          <h3><a href="{{.DeviceURL}}">{{.DeviceID}}</a></h3>
+          {{if .RevokedAt}}<span class="device-status" data-state="denied">Revoked</span>{{end}}
+          {{if .FixtureSource}}<span class="device-status" data-state="stale">Fixture telemetry</span>{{end}}
+          {{if not .HasInventory}}<span class="device-status" data-state="unknown">Missing inventory</span>{{else if gt .MissingModelCount 0}}<span class="device-status" data-state="stale">{{.MissingModelCount}} component(s) missing model</span>{{end}}
+        </div>
+        <dl class="inventory-meta">
+          <div><dt>Group</dt><dd>{{if .GroupID}}<a href="{{.FleetGroupURL}}">{{.GroupID}}</a>{{else}}Unassigned (missing group metadata){{end}}</dd></div>
+          <div><dt>Network segment</dt><dd>{{if .NetworkSegmentID}}<a href="{{.FleetSegmentURL}}">{{.NetworkSegmentID}}</a>{{else}}Unassigned (missing segment metadata){{end}}</dd></div>
+          <div><dt>Inventory revision</dt><dd>{{if .HasInventory}}Revision {{.InventoryRevision}} (observed <time>{{.InventoryObservedAt}}</time>){{else}}No durable inventory recorded{{end}}</dd></div>
+          <div><dt>Diagnostics recorded</dt><dd>{{.DiagnosticCount}}{{if .LatestDiagnosticAt}} · latest {{.LatestDiagnosticStatus}} at <time>{{.LatestDiagnosticAt}}</time>{{end}}</dd></div>
+        </dl>
+        {{if .Components}}
+        <ul class="component-list">
+          {{range .Components}}
+          <li>
+            <strong>{{.Type}} · {{.ID}}</strong>
+            <span>Model: {{if .MissingModel}}Missing model metadata{{else}}{{.Model}}{{end}}</span>
+          </li>
+          {{end}}
+        </ul>
+        {{end}}
+        <p class="fleet-row-links">
+          <a href="{{.FleetDeviceURL}}">Scope fleet to device →</a> ·
+          <a href="{{.DiagnosticsURL}}">Diagnostic history →</a> ·
+          <a href="{{.LifecycleURL}}">Lifecycle &amp; audit reports →</a>
+        </p>
+      </li>
+      {{end}}
+    </ul>
+    {{if .NextDevicesURL}}<p><a href="{{.NextDevicesURL}}" data-next-devices-page>Next devices page →</a></p>{{end}}
+    {{end}}
+  </section>
+
+  <section aria-labelledby="fleet-cohorts-heading" data-fleet-cohorts-section>
+    <h2 id="fleet-cohorts-heading">Component cohorts &amp; batch recommendations</h2>
+    {{if .CohortsDenied}}
+    <div class="empty-state" data-state="denied" role="region" aria-label="Component cohorts access denied">
+      <span class="device-status" data-state="denied">Access denied</span>
+      <h3>Administrator access required for component cohorts and batch recommendations</h3>
+      <p>{{.CohortsNotice}}</p>
+    </div>
+    {{else}}
+    <dl class="inventory-meta">
+      <div><dt>Trend window (UTC)</dt><dd><time>{{.WindowStart}}</time> → <time>{{.WindowEnd}}</time></dd></div>
+      <div><dt>Baseline window (UTC)</dt><dd><time>{{.BaselineStart}}</time> → <time>{{.BaselineEnd}}</time></dd></div>
+      <div><dt>Cohort report status</dt><dd><code>{{.CohortStatus}}</code></dd></div>
+      <div><dt>Duplicate reports removed</dt><dd data-cohort-duplicates-removed>Current: {{.CohortDenominators.CurrentDuplicateReportsRemoved}} · Baseline: {{.CohortDenominators.BaselineDuplicateReportsRemoved}} (never double-counted)</dd></div>
+      <div><dt>Failed probes excluded</dt><dd>{{.CohortDenominators.FailedDiagnosticProbesExcluded}}</dd></div>
+      <div><dt>Batch recommendation policy</dt><dd><code>{{.BatchPolicyVersion}}</code> · status <code>{{.BatchStatus}}</code></dd></div>
+    </dl>
+    {{if .CohortReasons}}<p class="supporting">Cohort accounting notes: <code>{{range $i, $r := .CohortReasons}}{{if $i}}, {{end}}{{$r}}{{end}}</code></p>{{end}}
+
+    <h3>Component failure cohorts</h3>
+    {{if not .Cohorts}}
+    <p class="supporting">No modelled component cohorts matched this scope and window.</p>
+    {{else}}
+    <ol class="history-list" aria-label="Component cohorts">
+      {{range .Cohorts}}
+      <li data-cohort-id="{{.CohortID}}">
+        <div class="device-title">
+          <h4>{{.ComponentType}} · {{.ComponentModel}}</h4>
+          <span class="device-status" data-state="{{if eq .Status "complete"}}current{{else}}blocked{{end}}">{{.Status}} / {{.Classification}}</span>
+        </div>
+        <dl class="inventory-meta">
+          <div><dt>Cohort ID</dt><dd><code>{{.CohortID}}</code></dd></div>
+          {{if .GroupID}}<div><dt>Group</dt><dd>{{.GroupID}}</dd></div>{{end}}
+          {{if .NetworkSegmentID}}<div><dt>Network segment</dt><dd>{{.NetworkSegmentID}}</dd></div>{{end}}
+          <div><dt>Current incidence</dt><dd>{{.CurrentAffectedDevices}} affected / {{.InventoriedDevices}} inventoried ({{.ComponentInstances}} instance(s)) · {{.CurrentFailureRateText}}</dd></div>
+          <div><dt>Deduplicated current failures</dt><dd>{{.CurrentDeduplicatedFailures}} unique failures ({{.CurrentDuplicateReportsRemoved}} duplicate report(s) removed)</dd></div>
+          <div><dt>Baseline incidence</dt><dd>{{.BaselineAffectedDevices}} affected / {{.BaselineInventoriedDevices}} inventoried · {{.BaselineFailureRateText}} (delta: {{.ChangePercentagePointsText}})</dd></div>
+        </dl>
+        {{if .Evidence}}
+        <h5>Linked deduplicated evidence ({{len .Evidence}})</h5>
+        <ul class="log-refs">
+          {{range .Evidence}}
+          <li>
+            <code>{{.EvidenceID}}</code> ({{.Window}}, {{.SourceKind}}): <code>{{.SourceReference}}</code> · SHA-256 <code>{{.EvidenceSHA256}}</code> · merged {{.DuplicateReportCount}} duplicate(s) ·
+            <a href="{{.DeviceURL}}">{{.DeviceID}}</a> ·
+            <a href="{{.DiagnosticsURL}}">Diagnostics</a> ·
+            <a href="{{.LifecycleURL}}">Lifecycle</a>
+            {{if .ManifestURL}} · <a href="{{.ManifestURL}}">Manifest {{.ManifestID}}</a>{{end}}
+          </li>
+          {{end}}
+        </ul>
+        {{end}}
+      </li>
+      {{end}}
+    </ol>
+    {{end}}
+
+    <h3>Batch recommendations</h3>
+    {{if .BatchReasons}}<p class="supporting">Policy summary: {{range $i, $r := .BatchReasons}}{{if $i}}; {{end}}{{$r}}{{end}}</p>{{end}}
+    {{if not .BatchRecommendations}}
+    <p class="supporting">No batch recommendations produced for this scope.</p>
+    {{else}}
+    <ol class="history-list" aria-label="Batch recommendations">
+      {{range .BatchRecommendations}}
+      <li data-batch-id="{{.BatchID}}" data-cohort-id="{{.CohortID}}">
+        <div class="device-title">
+          <h4>{{.Action}} · {{.ComponentType}} {{.ComponentModel}}</h4>
+          <span class="device-status" data-state="{{if eq .Status "sufficient_evidence"}}current{{else}}blocked{{end}}">{{.Status}}</span>
+        </div>
+        <dl class="inventory-meta">
+          <div><dt>Batch ID</dt><dd><code>{{.BatchID}}</code></dd></div>
+          <div><dt>Affected devices</dt><dd>{{.AffectedDeviceCount}} · current rate {{.CurrentFailureRateText}} vs baseline {{.BaselineFailureRateText}} ({{.ChangePointsText}})</dd></div>
+          <div><dt>Failure days</dt><dd>Current {{.CurrentFailureDays}}d · Baseline {{.BaselineFailureDays}}d</dd></div>
+          <div><dt>Current sampling coverage</dt><dd>{{.CurrentCoverageText}}</dd></div>
+          <div><dt>Baseline sampling coverage</dt><dd>{{.BaselineCoverageText}}</dd></div>
+          <div><dt>Evidence citations</dt><dd>{{.EvidenceCount}} anonymized reference(s)</dd></div>
+        </dl>
+        {{if .Rationale}}<p class="supporting"><strong>Rationale:</strong> {{range $i, $r := .Rationale}}{{if $i}}; {{end}}{{$r}}{{end}}</p>{{end}}
+        {{if .Uncertainty}}<p class="supporting"><strong>Uncertainty:</strong> {{range $i, $u := .Uncertainty}}{{if $i}}; {{end}}{{$u}}{{end}}</p>{{end}}
+      </li>
+      {{end}}
+    </ol>
+    {{end}}
+    {{end}}
+  </section>
+
+  <section aria-labelledby="fleet-diagnostics-heading" data-fleet-diagnostics-section>
+    <h2 id="fleet-diagnostics-heading">Fleet diagnostic history</h2>
+    <dl class="inventory-meta">
+      <div><dt>Total matching diagnostics</dt><dd>{{.TotalDiagnostics}}</dd></div>
+      <div><dt>Evidence deduplication (page)</dt><dd data-diag-dedup-summary>{{.DiagDedupEvidenceCount}} unique evidence reference(s) from {{.DiagRawEvidenceCount}} raw citation(s) ({{.DiagDuplicateRemovedCount}} duplicate(s) removed)</dd></div>
+    </dl>
+    {{if not .Diagnostics}}
+    <section class="empty-state">
+      <span class="status">No diagnostics</span>
+      <h3>No diagnostics {{if .PagedDiagnostics}}before this cursor{{else}}in this scope{{end}}</h3>
+      <p>No diagnostic assignments matched the selected hierarchy scope.</p>
+    </section>
+    {{else}}
+    <ol class="history-list diagnostic-list" aria-label="Fleet diagnostic history" data-fleet-diagnostics-list>
+      {{range .Diagnostics}}
+      <li data-assignment="{{.AssignmentID}}" data-device="{{.DeviceID}}" data-status="{{.Status}}">
+        <div class="device-title">
+          <h3>{{.ProbeLabel}} · <a href="{{.DeviceURL}}">{{.DeviceID}}</a></h3>
+          <span class="device-status" data-state="{{.Status}}">{{.StatusLabel}}</span>
+        </div>
+        <dl class="inventory-meta">
+          <div><dt>Assignment</dt><dd><code>{{.AssignmentID}}</code>{{if .ComponentID}} (component <code>{{.ComponentID}}</code>){{end}}</dd></div>
+          <div><dt>Hierarchy</dt><dd>{{if .GroupID}}{{.GroupID}}{{else}}Unassigned group{{end}} · {{if .NetworkSegmentID}}{{.NetworkSegmentID}}{{else}}Unassigned segment{{end}}</dd></div>
+          <div><dt>Issued at</dt><dd><time>{{.IssuedAt}}</time></dd></div>
+          {{if .TerminalAt}}<div><dt>Finished at</dt><dd><time>{{.TerminalAt}}</time></dd></div>{{end}}
+          {{if .ResultState}}<div><dt>Device result</dt><dd>{{.ResultState}}{{if .ResultReason}} ({{.ResultReason}}){{end}}</dd></div>{{end}}
+          <div><dt>Evidence refs</dt><dd>{{.DeduplicatedEvidence}} unique ({{.DuplicateEvidenceRemoved}} duplicate(s) removed)</dd></div>
+        </dl>
+        <p class="fleet-row-links">
+          <a href="{{.DiagnosticsURL}}">Open device diagnostics →</a> ·
+          <a href="{{.LifecycleURL}}">Open lifecycle &amp; audit reports →</a>
+          {{if .ManifestURL}} · <a href="{{.ManifestURL}}">Verify manifest {{.ManifestID}} →</a>{{end}}
+        </p>
+      </li>
+      {{end}}
+    </ol>
+    {{if .NextDiagnosticsURL}}<p><a href="{{.NextDiagnosticsURL}}" data-next-diagnostics-page>Next diagnostics page →</a></p>{{end}}
+    {{end}}
+  </section>
+  {{end}}
+</div>
+{{end}}
