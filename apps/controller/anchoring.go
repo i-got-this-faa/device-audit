@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -68,5 +69,23 @@ func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *
 		return nil, err
 	}
 	service.UseReceiptTracker(tracker)
+	// OPS04 #135: the chain counts as available only when each configured node
+	// answers as the pinned chain, not merely when a port is open.
+	chainProbe := func(ctx context.Context) error {
+		for _, source := range []audit.ReceiptSource{trusted, independent} {
+			if source == nil {
+				continue
+			}
+			id, err := source.ChainID(ctx)
+			if err != nil {
+				return err
+			}
+			if id != deployment.Domain.ChainID {
+				return errors.New("chain node serves another chain")
+			}
+		}
+		return nil
+	}
+	service.UseChainProbe(chainProbe)
 	return service, nil
 }

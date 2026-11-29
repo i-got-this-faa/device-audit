@@ -346,6 +346,11 @@ func (s *PostgresRepository) Evidence(ctx context.Context, deviceID string, sequ
 }
 
 func repositoryUnavailable(err error) error {
+	// OPS04 #135: count storage failures for the operational alerts. A caller
+	// that went away is not a storage fault.
+	if !errors.Is(err, context.Canceled) {
+		storageErrors.Add(1)
+	}
 	return fmt.Errorf("%w: %w", ErrRepositoryUnavailable, err)
 }
 

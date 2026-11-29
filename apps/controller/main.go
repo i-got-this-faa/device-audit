@@ -11,10 +11,12 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"tailscale.com/tailcfg"
 )
 
 type environment struct {
@@ -101,6 +104,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
 	chainDescriptorFile := flags.String("chain-descriptor-file", "", "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
+	metricsTokenFile := flags.String("metrics-token-file", "", "file holding a bearer token (at least 24 bytes) that enables GET /metrics; without it /metrics is not served")
 	diagnosticKeyFile := flags.String("diagnostic-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs controller diagnostic assignments; enables diagnostics")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -315,6 +319,30 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	if err != nil {
 		return fmt.Errorf("listen failed: %w", err)
 	}
+	// OPS04 #135: live readiness, bounded metrics and alerts need the durable store.
+	var ops *controller.OpsHealthService
+	if repository != nil {
+		metricsToken := ""
+		if *metricsTokenFile != "" {
+			data, err := os.ReadFile(*metricsTokenFile)
+			if err != nil {
+				return errors.New("read --metrics-token-file")
+			}
+			metricsToken = string(data)
+		}
+		var err error
+		if ops, err = controller.NewOpsHealthService(repository, consoleAuth, metricsToken, controller.OpsThresholds{}); err != nil {
+			return err
+		}
+		if auditAnchors != nil {
+			if err := ops.AddProbe(controller.OpsDependencyChain, auditAnchors.ChainProbe); err != nil {
+				return err
+			}
+		}
+		opsCtx, stopOps := context.WithCancel(ctx)
+		defer stopOps()
+		go ops.Run(opsCtx, 30*time.Second)
+	}
 	api := controller.NewAPI(controller.Config{
 		MaxDevices:     1000,
 		DatabaseStatus: databaseStatus,
@@ -330,6 +358,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		AuditManifests: auditManifests,
 		AuditAnchors:   auditAnchors,
 		MeshStatus:     *transport,
+		Ops:            ops,
 	})
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
@@ -354,6 +383,12 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if err != nil {
 			listener.Close()
 			return err
+		}
+		if ops != nil {
+			if err := ops.AddProbe(controller.OpsDependencyRelay, relayProbe(region)); err != nil {
+				listener.Close()
+				return err
+			}
 		}
 		// Tailcat discovery needs the relay. A failed check is reported, not
 		// hidden; HTTPS enrollment and administration keep running.
@@ -542,4 +577,27 @@ func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *c
 		}
 	}
 	return nil, errors.New("console auth has no admin role binding; preprovision an admin subject; --bootstrap-admin only creates a missing binding and never changes an existing role")
+}
+
+// relayProbe reports whether the self-hosted DERP relay accepts a TCP
+// connection. It does not repeat the TLS and DERP ping of the startup check,
+// which needs the exclusive mesh state lock the running node holds.
+func relayProbe(region *tailcfg.DERPRegion) controller.OpsProbe {
+	node := region.Nodes[0]
+	host := node.HostName
+	if node.IPv4 != "" && node.IPv4 != "none" {
+		host = node.IPv4
+	}
+	port := node.DERPPort
+	if port == 0 {
+		port = 443
+	}
+	address := net.JoinHostPort(host, strconv.Itoa(port))
+	return func(ctx context.Context) error {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return errors.New("relay unreachable")
+		}
+		return conn.Close()
+	}
 }

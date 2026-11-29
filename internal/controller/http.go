@@ -37,6 +37,7 @@ type Config struct {
 	AuditManifests *AuditManifestService
 	AuditAnchors   *AuditAnchorService
 	MeshStatus     string
+	Ops            *OpsHealthService
 }
 
 type API struct {
@@ -56,6 +57,7 @@ type API struct {
 	auditManifests *AuditManifestService
 	auditAnchors   *AuditAnchorService
 	meshStatus     string
+	ops            *OpsHealthService
 }
 
 func NewAPI(cfg Config) *API {
@@ -87,6 +89,7 @@ func NewAPI(cfg Config) *API {
 		auditManifests: cfg.AuditManifests,
 		auditAnchors:   cfg.AuditAnchors,
 		meshStatus:     cfg.MeshStatus,
+		ops:            cfg.Ops,
 	}
 }
 
@@ -113,11 +116,24 @@ func (a *API) Handler() http.Handler {
 		if a.diagnostics != nil {
 			diagnostics = "configured"
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status":          "ok",
+		// OPS04 #135: with operational health configured the database state is
+		// live, not the value recorded at startup, so a dead dependency never
+		// reports ok.
+		status, code, database := "ok", http.StatusOK, a.database
+		if a.ops != nil {
+			ready, dependencies := a.ops.Ready(r.Context())
+			if !ready {
+				status, code = "degraded", http.StatusServiceUnavailable
+			}
+			if dependencies[OpsDependencyDatabase] == "failing" {
+				database = "unavailable"
+			}
+		}
+		writeJSON(w, code, map[string]any{
+			"status":          status,
 			"mode":            "development",
 			"sample_storage":  "memory",
-			"database":        a.database,
+			"database":        database,
 			"schema_version":  a.schema,
 			"auth":            a.authStatus,
 			"mesh":            a.meshStatus,
@@ -156,6 +172,9 @@ func (a *API) Handler() http.Handler {
 	}
 	if a.auditAnchors != nil {
 		a.auditAnchors.Register(mux)
+	}
+	if a.ops != nil {
+		a.ops.Register(mux)
 	}
 	return mux
 }
