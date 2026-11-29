@@ -12,9 +12,9 @@ import (
 )
 
 // configureAnchoring wires CHAIN03 #52. The descriptor must be enabled and
-// valid; the RPC and signer URLs come from the environment, never from the
+// valid; the RPC, signer and independent node URLs come from the environment, never from the
 // descriptor, manifests or requests, and are not logged.
-func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *auth.Service, descriptorFile, rpcURL, signerURL string) (*controller.AuditAnchorService, error) {
+func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *auth.Service, descriptorFile, rpcURL, signerURL, independentURL string) (*controller.AuditAnchorService, error) {
 	data, err := os.ReadFile(descriptorFile)
 	if err != nil {
 		return nil, errors.New("read --chain-descriptor-file")
@@ -38,6 +38,9 @@ func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *
 	if err != nil {
 		return nil, fmt.Errorf("chain signer: %w", err)
 	}
+	if independentURL != "" && (independentURL == rpcURL || independentURL == signerURL) {
+		return nil, errors.New("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL must name a different node from the RPC and signer URLs")
+	}
 	store, err := controller.NewAuditAnchorStore(repository, deployment.Domain)
 	if err != nil {
 		return nil, err
@@ -46,5 +49,24 @@ func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *
 	if err != nil {
 		return nil, err
 	}
-	return controller.NewAuditAnchorService(repository, store, anchorer, consoleAuth)
+	trusted := audit.NewEVMChain(rpc, deployment.Domain.ChainID)
+	var independent audit.ReceiptSource
+	if independentURL != "" {
+		independentRPC, err := audit.NewJSONRPC(independentURL, nil)
+		if err != nil {
+			return nil, fmt.Errorf("independent chain RPC: %w", err)
+		}
+		independent = audit.NewEVMChain(independentRPC, deployment.Domain.ChainID)
+	}
+	// CHAIN05 #126: without an independent node receipts stay pending.
+	tracker, err := audit.NewReceiptTracker(deployment, store, trusted, independent, nil)
+	if err != nil {
+		return nil, err
+	}
+	service, err := controller.NewAuditAnchorService(repository, store, anchorer, consoleAuth)
+	if err != nil {
+		return nil, err
+	}
+	service.UseReceiptTracker(tracker)
+	return service, nil
 }

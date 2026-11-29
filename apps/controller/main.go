@@ -40,6 +40,9 @@ type environment struct {
 	TLSKeyFile       string
 	ChainRPCURL      string
 	ChainSignerURL   string
+	// ChainIndependentRPCURL is the CHAIN01 independent node for receipt
+	// cross-checks (#126). Without it nothing is reported as finalized.
+	ChainIndependentRPCURL string
 }
 
 func main() {
@@ -51,19 +54,20 @@ func main() {
 
 func environmentFromOS() environment {
 	env := environment{
-		DatabaseURL:      os.Getenv("DEVICE_AUDIT_DATABASE_URL"),
-		OIDCIssuer:       os.Getenv("DEVICE_AUDIT_OIDC_ISSUER"),
-		OIDCClientID:     os.Getenv("DEVICE_AUDIT_OIDC_CLIENT_ID"),
-		OIDCClientSecret: os.Getenv("DEVICE_AUDIT_OIDC_CLIENT_SECRET"),
-		OIDCRedirectURL:  os.Getenv("DEVICE_AUDIT_OIDC_REDIRECT_URL"),
-		PublicOrigin:     os.Getenv("DEVICE_AUDIT_PUBLIC_ORIGIN"),
-		BootstrapAdmin:   os.Getenv("DEVICE_AUDIT_BOOTSTRAP_ADMIN"),
-		OIDCRequiredAMR:  "mfa",
-		DeploymentID:     os.Getenv("DEVICE_AUDIT_DEPLOYMENT_ID"),
-		TLSCertFile:      os.Getenv("DEVICE_AUDIT_TLS_CERT_FILE"),
-		TLSKeyFile:       os.Getenv("DEVICE_AUDIT_TLS_KEY_FILE"),
-		ChainRPCURL:      os.Getenv("DEVICE_AUDIT_CHAIN_RPC_URL"),
-		ChainSignerURL:   os.Getenv("DEVICE_AUDIT_CHAIN_SIGNER_URL"),
+		DatabaseURL:            os.Getenv("DEVICE_AUDIT_DATABASE_URL"),
+		OIDCIssuer:             os.Getenv("DEVICE_AUDIT_OIDC_ISSUER"),
+		OIDCClientID:           os.Getenv("DEVICE_AUDIT_OIDC_CLIENT_ID"),
+		OIDCClientSecret:       os.Getenv("DEVICE_AUDIT_OIDC_CLIENT_SECRET"),
+		OIDCRedirectURL:        os.Getenv("DEVICE_AUDIT_OIDC_REDIRECT_URL"),
+		PublicOrigin:           os.Getenv("DEVICE_AUDIT_PUBLIC_ORIGIN"),
+		BootstrapAdmin:         os.Getenv("DEVICE_AUDIT_BOOTSTRAP_ADMIN"),
+		OIDCRequiredAMR:        "mfa",
+		DeploymentID:           os.Getenv("DEVICE_AUDIT_DEPLOYMENT_ID"),
+		TLSCertFile:            os.Getenv("DEVICE_AUDIT_TLS_CERT_FILE"),
+		TLSKeyFile:             os.Getenv("DEVICE_AUDIT_TLS_KEY_FILE"),
+		ChainRPCURL:            os.Getenv("DEVICE_AUDIT_CHAIN_RPC_URL"),
+		ChainSignerURL:         os.Getenv("DEVICE_AUDIT_CHAIN_SIGNER_URL"),
+		ChainIndependentRPCURL: os.Getenv("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL"),
 	}
 	// An explicitly empty value disables local AMR enforcement; an unset value
 	// keeps the deployment default.
@@ -254,11 +258,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return errors.New("audit anchoring requires --audit-signing-key-file and audit manifests")
 		}
 		var err error
-		if auditAnchors, err = configureAnchoring(repository, consoleAuth, *chainDescriptorFile, defaults.ChainRPCURL, defaults.ChainSignerURL); err != nil {
+		if auditAnchors, err = configureAnchoring(repository, consoleAuth, *chainDescriptorFile, defaults.ChainRPCURL, defaults.ChainSignerURL, defaults.ChainIndependentRPCURL); err != nil {
 			return err
 		}
 		deployment := auditAnchors.Deployment()
-		slog.Info("durable audit anchoring configured; submissions are never reported as final", "adapter_id", deployment.AdapterID, "evidence_class", deployment.EvidenceClass)
+		slog.Info("durable audit anchoring configured; receipts are finalized only by the CHAIN01 checks on two nodes", "adapter_id", deployment.AdapterID, "evidence_class", deployment.EvidenceClass, "independent_node", defaults.ChainIndependentRPCURL != "")
 		anchorCtx, stopAnchoring := context.WithCancel(ctx)
 		defer stopAnchoring()
 		go auditAnchors.Run(anchorCtx, 5*time.Minute)

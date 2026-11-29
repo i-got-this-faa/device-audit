@@ -76,7 +76,7 @@ make cross-build
   secp256k1; the node rejects a wrong-sender nonce only indirectly. Writer
   authorization at inclusion is a receipt check (#126/#127).
 - Receipt states after broadcast, finality, reverts, reorganization, nonce
-  reconciliation, release of fee reservations and replacement transactions
-  belong to #126. Reservations are never released here, so the rolling budget
+  reconciliation and release of fee reservations are done in #126
+  ([validation](chain-receipts-126.md)); replacement transactions are not. Reservations are never released here, so the rolling budget
   is conservative. Receipt verification against recomputed evidence is #127.
 - Queue saturation bounds and alerting on stuck requests.

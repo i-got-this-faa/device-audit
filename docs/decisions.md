@@ -1797,3 +1797,29 @@ still say `longevity_not_assessed`.
 [Methodology](../packages/contracts/longevity-v1.md),
 [validation](validation/longevity-122.md).
 
+
+## CHAIN05 #126 finalizes a receipt only on two agreeing nodes at the finalized head
+
+A `ReceiptTracker` observes each stored signed anchor transaction and appends a
+receipt row (migration 018, immutable) whenever its state, reason or inclusion
+block changes. It follows the CHAIN01 algorithm: the trusted node must show a
+successful receipt in the canonical block, exactly the intended registry call
+and `Anchored` event, a writer authorized at that block and the stored
+commitment, and the block must be at or below its `finalized` head. An
+independent node (`DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`) must then agree on
+the block and have finalized it too. Without one, or while it is down, the
+transaction stays `pending` (`independent_source_unavailable`); disagreement or
+a receipt that is not the intended call is `unverified`. A node outage is
+`unverified` (`chain_unavailable`), never `reverted`, and a missing receipt is
+`pending` until a consumed nonce proves otherwise. `reverted` is only
+`transaction_failed` (mined with status 0), `reorganized` (it had been
+included, then lost its canonical block) or `commitment_absent` (nonce consumed
+elsewhere and the registry has no entry). The finality time is the local
+verification time, not a block time.
+
+A finalized or failed transaction replaces its worst-case fee reservation with
+the settled fee, and an absent commitment releases it; every other state keeps
+the reservation, so the rolling budget stays conservative. A reorganized
+transaction is not rebroadcast or replaced automatically: the policy requires
+nonce reconciliation and review first, so that stays an operator step.
+[Validation](validation/chain-receipts-126.md).
