@@ -178,6 +178,8 @@ func (s *DeviceStateService) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/audit-evidence/{id}", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.evidenceMetadata)))
 	mux.Handle("GET /console/api/audit-evidence/{id}/content", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.evidenceContent)))
 	mux.Handle("GET /console/api/devices/{id}/forecast", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.forecast)))
+	// Reads evidence bytes, so it is administrator-only like evidence content; it writes nothing.
+	mux.Handle("POST /console/api/devices/{id}/lifecycle-recommendations", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.recommendLifecycle)))
 }
 
 // parseDeviceStateQuery requires an explicit deployment_id so a client cannot

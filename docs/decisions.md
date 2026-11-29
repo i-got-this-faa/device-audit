@@ -1669,3 +1669,21 @@ using off-chain evidence and the pinned deployment domain.
 The [local EVM verification](../contracts/README.md#local-verification) checks
 the shared vectors, exact anchor event and observed failures. Base deployment,
 signer custody and native receipt resolution remain separate release evidence.
+
+## LIF01 #46 recommends only from stored, fresh, corroborated evidence
+
+Recommendations are computed per device by a pure policy,
+[`lifecycle-policy.v1`](../packages/contracts/lifecycle-recommendations-v1.md),
+over records the caller cites from the audit evidence store. The controller
+reads those bytes itself, so scope, retention and digest checks apply and the
+output cites each record's SHA-256. An at-risk prediction alone never yields
+repair, upgrade or replacement: a succeeded device-signed diagnostic result
+must also be cited. Stale, unknown or unbound predictions and missing cost or
+age inputs give `insufficient_evidence`; invalid inputs are refused. The
+output embeds lifecycle v2 so later batch reports can reuse it unchanged.
+
+Thresholds (retain below 0.2 risk, replace at 60 months or when repair costs
+half a replacement) are provisional review choices, not calibrated economics.
+Sustainability and longevity stay `insufficient_evidence` until LIF02 #121 and
+LIF03 #122 supply factors and an estimator. Recommendations are not stored or
+anchored and authorize no repair or configuration change.
