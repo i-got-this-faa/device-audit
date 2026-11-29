@@ -9,6 +9,12 @@ keeps the gate open: the ML06 held-out evaluation fails four ML05 checks and no
 physical resource report exists. `tools/prediction-diagnostic-gate.sh` runs the
 22 named tests without skips and recomputes the verdict from recorded evidence.
 
+Follow-up: [INT04 two-endpoint learning and audit gate, 29 November 2026](validation/two-endpoint-learning-audit-51.md)
+records fixture-backed federated, rollout, diagnostic, audit and lifecycle
+evidence. Its reproducible gate runs local contract verification and remains
+open until two-real-endpoint training and a passing verified rollout are
+recorded.
+
 Follow-up: [CHAIN06 receipt verification](validation/chain-receipt-verification-127.md)
 recomputes the manifest, evidence and chain commitment and checks the receipt
 on two nodes; wrong digest, wrong chain, reverted and unavailable or expired
