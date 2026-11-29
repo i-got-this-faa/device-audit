@@ -202,13 +202,13 @@ func (s *PostgresRepository) manifestBasis(ctx context.Context, meta contracts.A
 		if err != nil {
 			return item, contracts.AuditEvidenceRejectionUnavailable
 		}
-		if err := s.db.QueryRowContext(ctx, `SELECT rules_version FROM device_predictions WHERE deployment_id=$1 AND id=$2`,
-			s.deploymentID, predictionID).Scan(&item.MethodologyVersion); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT rules_version FROM device_predictions WHERE deployment_id=$1 AND id=$2 AND device_id=$3`,
+			s.deploymentID, predictionID, meta.DeviceID).Scan(&item.MethodologyVersion); err != nil {
 			return item, repositoryReadError(err)
 		}
 	case contracts.AuditEvidenceDiagnostic:
-		if err := s.db.QueryRowContext(ctx, `SELECT probe_id FROM diagnostic_assignments WHERE deployment_id=$1 AND assignment_id=$2`,
-			s.deploymentID, id).Scan(&item.MethodologyVersion); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT probe_id FROM diagnostic_assignments WHERE deployment_id=$1 AND assignment_id=$2 AND device_id=$3`,
+			s.deploymentID, id, meta.DeviceID).Scan(&item.MethodologyVersion); err != nil {
 			return item, repositoryReadError(err)
 		}
 	default:
@@ -341,12 +341,29 @@ func auditManifestStatus(err error) (int, string) {
 	return auditEvidenceStatus(err)
 }
 
+func (s *AuditManifestService) checkQuery(w http.ResponseWriter, r *http.Request) bool {
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		setNoStoreHeaders(w)
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return false
+		}
+		http.Error(w, string(contracts.AuditManifestRejectionInvalidRequest), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func (s *AuditManifestService) create(w http.ResponseWriter, r *http.Request) {
 	invalid := func() {
+		setNoStoreHeaders(w)
 		http.Error(w, string(contracts.AuditManifestRejectionInvalidRequest), http.StatusBadRequest)
 	}
+	if !s.checkQuery(w, r) {
+		return
+	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if err != nil || contentType != "application/json" {
 		invalid()
 		return
 	}
@@ -356,6 +373,7 @@ func (s *AuditManifestService) create(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&request); err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			setNoStoreHeaders(w)
 			http.Error(w, string(contracts.AuditEvidenceRejectionTooLarge), http.StatusRequestEntityTooLarge)
 			return
 		}
@@ -372,6 +390,7 @@ func (s *AuditManifestService) create(w http.ResponseWriter, r *http.Request) {
 	}
 	record, created, err := s.repository.CreateAuditManifest(r.Context(), request, s.signer, actor)
 	if err != nil {
+		setNoStoreHeaders(w)
 		status, text := auditManifestStatus(err)
 		http.Error(w, text, status)
 		return
@@ -380,30 +399,35 @@ func (s *AuditManifestService) create(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, status, record)
 }
 
 func (s *AuditManifestService) get(w http.ResponseWriter, r *http.Request) {
+	if !s.checkQuery(w, r) {
+		return
+	}
 	record, err := s.repository.AuditManifest(r.Context(), r.PathValue("id"))
 	if err != nil {
+		setNoStoreHeaders(w)
 		status, text := auditManifestStatus(err)
 		http.Error(w, text, status)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, record)
 }
 
 // commitment returns only the public commitment, which carries no nonce.
 func (s *AuditManifestService) commitment(w http.ResponseWriter, r *http.Request) {
+	if !s.checkQuery(w, r) {
+		return
+	}
 	record, err := s.repository.AuditManifest(r.Context(), r.PathValue("id"))
 	if err != nil {
+		setNoStoreHeaders(w)
 		status, text := auditManifestStatus(err)
 		http.Error(w, text, status)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, record.Commitment)
 }
 
@@ -445,7 +469,7 @@ func (s *PostgresRepository) auditVerifyInput(ctx context.Context, manifestID st
 	if json.Unmarshal(manifestJSON, &manifest) != nil {
 		return audit.VerifyInput{}, nil, contracts.AuditManifestRejectionUnavailable
 	}
-	input := audit.VerifyInput{Manifest: &manifest, AuditKey: auditKey, Now: s.now().UTC(),
+	input := audit.VerifyInput{ExpectedDeploymentID: s.deploymentID, Manifest: &manifest, AuditKey: auditKey, Now: s.now().UTC(),
 		Commitment: contracts.AuditCommitmentV1{SchemaVersion: contracts.AuditCommitmentV1Version, CommitmentID: hex.EncodeToString(commitmentID), CommitmentSHA256: hex.EncodeToString(commitmentSHA)},
 		Evidence:   map[string]audit.Evidence{}, Bindings: map[string]audit.Binding{}}
 	if manifest.Validate() != nil {
@@ -465,9 +489,9 @@ func (s *PostgresRepository) auditVerifyInput(ctx context.Context, manifestID st
 		var binding audit.Binding
 		var modelVersion sql.NullString
 		var modelDigest []byte
-		err = s.db.QueryRowContext(ctx, `SELECT model_version, model_sha256, methodology_version FROM audit_manifest_evidence
+		err = s.db.QueryRowContext(ctx, `SELECT device_id, model_version, model_sha256, methodology_version FROM audit_manifest_evidence
 			WHERE deployment_id=$1 AND manifest_id=$2 AND reference_id=$3`, s.deploymentID, manifestID, reference.ReferenceID).
-			Scan(&modelVersion, &modelDigest, &binding.MethodologyVersion)
+			Scan(&binding.DeviceID, &modelVersion, &modelDigest, &binding.MethodologyVersion)
 		switch {
 		case err == nil:
 			if modelVersion.Valid {
@@ -518,16 +542,15 @@ func verifyResultError(err, lookupErr error) error {
 }
 
 func (s *AuditManifestService) verify(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
-		http.Error(w, string(contracts.AuditManifestRejectionInvalidRequest), http.StatusBadRequest)
+	if !s.checkQuery(w, r) {
 		return
 	}
 	report, err := s.repository.VerifyAuditManifest(r.Context(), r.PathValue("id"), s.signer.Public().(ed25519.PublicKey))
 	if err != nil {
+		setNoStoreHeaders(w)
 		status, text := auditManifestStatus(err)
 		http.Error(w, text, status)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, report)
 }

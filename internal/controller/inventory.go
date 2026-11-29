@@ -6,7 +6,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
@@ -31,8 +30,13 @@ func (s *InventoryService) Register(mux *http.ServeMux) {
 }
 
 func (s *InventoryService) read(w http.ResponseWriter, r *http.Request) {
-	query, err := parseInventoryRevision(r)
+	setNoStoreHeaders(w)
+	query, err := parseInventoryRevision(r, s.repository.deploymentID)
 	if err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return
+		}
 		http.Error(w, "invalid revision query", http.StatusBadRequest)
 		return
 	}
@@ -44,17 +48,17 @@ func (s *InventoryService) read(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, record)
 }
 
-func parseInventoryRevision(r *http.Request) (uint64, error) {
-	// ParseQuery errors must not silently discard malformed query parameters.
-	query, err := url.ParseQuery(r.URL.RawQuery)
+func parseInventoryRevision(r *http.Request, deploymentID string) (uint64, error) {
+	// parseScopedQuery rejects malformed/unlisted parameters and foreign deployments.
+	query, err := parseScopedQuery(r, deploymentID, false, "revision")
 	if err != nil {
 		return 0, err
 	}
-	if len(query) == 0 && !r.URL.ForceQuery {
+	values, hasRevision := query["revision"]
+	if !hasRevision {
 		return 0, nil
 	}
-	values := query["revision"]
-	if len(query) != 1 || len(values) != 1 || values[0] == "" {
+	if values[0] == "" {
 		return 0, ErrInventoryInvalid
 	}
 	for _, c := range values[0] {
@@ -70,8 +74,17 @@ func parseInventoryRevision(r *http.Request) (uint64, error) {
 }
 
 func (s *InventoryService) update(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "expected inventory JSON without query parameters", http.StatusBadRequest)
+		return
+	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if err != nil || contentType != "application/json" {
 		http.Error(w, "expected inventory JSON without query parameters", http.StatusBadRequest)
 		return
 	}

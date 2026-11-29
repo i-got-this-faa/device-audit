@@ -191,6 +191,9 @@ func (s *PostgresRepository) ForecastDiagnosticTrace(ctx context.Context, device
 		if err != nil {
 			return contracts.ForecastDiagnosticTraceV1{}, err
 		}
+		if rec.DeploymentID != s.deploymentID || rec.DeviceID != deviceID {
+			return contracts.ForecastDiagnosticTraceV1{}, workflows.ErrAssignmentUnauthorized
+		}
 		out.Links[i].AssignmentStatus = string(rec.Status)
 		if rec.Result != nil {
 			state, reason := rec.Result.State, rec.Result.Reason
@@ -202,7 +205,12 @@ func (s *PostgresRepository) ForecastDiagnosticTrace(ctx context.Context, device
 }
 
 func (s *DiagnosticService) triggerForecast(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+	setNoStoreHeaders(w)
+	if _, err := parseScopedQuery(r, s.deployment, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "forbidden deployment scope", http.StatusForbidden)
+			return
+		}
 		http.Error(w, "unexpected query parameters", http.StatusBadRequest)
 		return
 	}
@@ -224,25 +232,18 @@ func (s *DiagnosticService) triggerForecast(w http.ResponseWriter, r *http.Reque
 		writeDiagnosticResult(w, nil, false, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *DiagnosticService) forecastTrace(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	for k, vals := range q {
-		if (k != "deployment_id" && k != "limit") || len(vals) != 1 {
-			http.Error(w, "invalid query parameters", http.StatusBadRequest)
+	setNoStoreHeaders(w)
+	q, err := parseScopedQuery(r, s.deployment, true, "limit")
+	if err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "forbidden deployment scope", http.StatusForbidden)
 			return
 		}
-	}
-	dep := q.Get("deployment_id")
-	if !repositoryIDPattern.MatchString(dep) {
 		http.Error(w, "valid deployment_id is required", http.StatusBadRequest)
-		return
-	}
-	if dep != s.deployment {
-		http.Error(w, "forbidden deployment scope", http.StatusForbidden)
 		return
 	}
 	limit := forecastTraceDefault

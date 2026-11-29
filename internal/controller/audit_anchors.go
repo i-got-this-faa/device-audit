@@ -477,8 +477,25 @@ func (s *AuditAnchorService) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
+func (s *AuditAnchorService) checkQuery(w http.ResponseWriter, r *http.Request) bool {
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		setNoStoreHeaders(w)
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return false
+		}
+		http.Error(w, string(contracts.AuditManifestRejectionInvalidRequest), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func (s *AuditAnchorService) submit(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength > 0 {
+	if !s.checkQuery(w, r) {
+		return
+	}
+	if r.ContentLength > 0 {
+		setNoStoreHeaders(w)
 		http.Error(w, string(contracts.AuditManifestRejectionInvalidRequest), http.StatusBadRequest)
 		return
 	}
@@ -522,22 +539,22 @@ func (s *AuditAnchorService) submit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *AuditAnchorService) get(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
-		http.Error(w, string(contracts.AuditManifestRejectionInvalidRequest), http.StatusBadRequest)
+	if !s.checkQuery(w, r) {
 		return
 	}
 	deployment := s.anchorer.Deployment()
 	view, err := s.store.AuditAnchorRecord(r.Context(), r.PathValue("id"), deployment.AdapterID, deployment.EvidenceClass)
 	if errors.Is(err, ErrRepositoryNotFound) {
+		setNoStoreHeaders(w)
 		http.Error(w, "anchor_not_requested", http.StatusNotFound)
 		return
 	}
 	if err != nil {
+		setNoStoreHeaders(w)
 		status, text := auditManifestStatus(err)
 		http.Error(w, text, status)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, view)
 }
 

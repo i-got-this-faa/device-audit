@@ -32,11 +32,20 @@ func (s *DeviceStateService) UseSustainabilityFactors(factors *lifecycle.FactorS
 
 // assessSustainability serves POST /console/api/devices/{id}/sustainability-assessments.
 func (s *DeviceStateService) assessSustainability(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
 	invalid := func() {
 		http.Error(w, string(contracts.SustainabilityRejectionInvalidRequest), http.StatusBadRequest)
 	}
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return
+		}
+		invalid()
+		return
+	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || contentType != "application/json" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if err != nil || contentType != "application/json" {
 		invalid()
 		return
 	}

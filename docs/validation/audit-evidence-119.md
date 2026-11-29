@@ -17,4 +17,4 @@ Adds `audit_evidence` (migration 014), `StoreAuditEvidence`, `AuditEvidenceMetad
 
 ## Not tested
 
-The corruption case removes the database guards in an isolated test database to simulate damage below the controller. Retention enforcement and tombstones are #132; access policy across jobs, reports and artifacts is #55; manifests are #45. Real endpoint telemetry carries no SMART counters, so predictions stored here are unknown assessments unless a model is active.
+The corruption case removes the database guards in an isolated test database to simulate damage below the controller. Retention enforcement and tombstones are #132; access policy across jobs, reports and artifacts is covered in #55 ([validation](access-policy-55.md)); manifests are #45. Real endpoint telemetry carries no SMART counters, so predictions stored here are unknown assessments unless a model is active.
