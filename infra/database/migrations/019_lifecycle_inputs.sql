@@ -1,0 +1,28 @@
+-- Saved validated lifecycle cost/age and sustainability scenario inputs per device.
+CREATE TABLE device_lifecycle_inputs (
+    deployment_id text NOT NULL,
+    device_id text NOT NULL,
+    currency text CHECK (currency IS NULL OR currency ~ '^[A-Z]{3}$'),
+    age_months double precision CHECK (age_months IS NULL OR (age_months >= 0 AND age_months::text NOT IN ('NaN', 'Infinity', '-Infinity'))),
+    repair_cost double precision CHECK (repair_cost IS NULL OR (repair_cost >= 0 AND repair_cost::text NOT IN ('NaN', 'Infinity', '-Infinity'))),
+    upgrade_cost double precision CHECK (upgrade_cost IS NULL OR (upgrade_cost >= 0 AND upgrade_cost::text NOT IN ('NaN', 'Infinity', '-Infinity'))),
+    replacement_cost double precision CHECK (replacement_cost IS NULL OR (replacement_cost >= 0 AND replacement_cost::text NOT IN ('NaN', 'Infinity', '-Infinity'))),
+    scenario_action text CHECK (scenario_action IS NULL OR scenario_action IN ('retain', 'repair', 'upgrade', 'replace')),
+    device_class text CHECK (device_class IS NULL OR length(device_class) BETWEEN 1 AND 128),
+    part_category text CHECK (part_category IS NULL OR length(part_category) BETWEEN 1 AND 128),
+    grid_region text CHECK (grid_region IS NULL OR length(grid_region) BETWEEN 1 AND 128),
+    horizon_months double precision CHECK (horizon_months IS NULL OR (horizon_months > 0 AND horizon_months::text NOT IN ('NaN', 'Infinity', '-Infinity'))),
+    current_energy_kwh_per_year double precision CHECK (current_energy_kwh_per_year IS NULL OR (current_energy_kwh_per_year >= 0 AND current_energy_kwh_per_year::text NOT IN ('NaN', 'Infinity', '-Infinity'))),
+    replacement_energy_kwh_per_year double precision CHECK (replacement_energy_kwh_per_year IS NULL OR (replacement_energy_kwh_per_year >= 0 AND replacement_energy_kwh_per_year::text NOT IN ('NaN', 'Infinity', '-Infinity'))),
+    telemetry_evidence_id text,
+    prediction_evidence_id text,
+    diagnostic_evidence_ids jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(diagnostic_evidence_ids) = 'array'),
+    longevity_window_days integer NOT NULL DEFAULT 30 CHECK (longevity_window_days >= 1 AND longevity_window_days <= 180),
+    updated_at timestamptz NOT NULL,
+    updated_by_issuer text NOT NULL CHECK (length(updated_by_issuer) BETWEEN 1 AND 2048),
+    updated_by_subject text NOT NULL CHECK (length(updated_by_subject) BETWEEN 1 AND 255),
+    PRIMARY KEY (deployment_id, device_id),
+    FOREIGN KEY (deployment_id, device_id) REFERENCES device_enrollments(deployment_id, device_id),
+    FOREIGN KEY (deployment_id, telemetry_evidence_id) REFERENCES audit_evidence(deployment_id, evidence_id),
+    FOREIGN KEY (deployment_id, prediction_evidence_id) REFERENCES audit_evidence(deployment_id, evidence_id)
+);

@@ -286,6 +286,21 @@ try {
   assert.equal((await page.goto(origin + "/console/devices/no-such-device/diagnostics")).status(), 404);
   console.log("PASS viewer reads diagnostics without request or cancel actions; a viewer request is denied");
 
+  // Viewer cannot inspect audit manifests or edit lifecycle inputs.
+  for (const deniedPath of ["/console/devices/endpoint:browser-a/lifecycle", "/console/audit-manifests", "/console/audit-manifests/man:browser:1"]) {
+    const resp = await page.goto(origin + deniedPath);
+    assert.equal(resp.status(), 403);
+    const body = await page.textContent("body");
+    assert(body.includes("access denied"), `expected denied state at ${deniedPath}`);
+    assert(!body.includes("Save and evaluate lifecycle"));
+  }
+  const viewerLifecyclePost = await page.request.post(origin + "/console/devices/endpoint:browser-a/lifecycle", {
+    headers: { Origin: origin },
+    form: { currency: "USD", age_months: "24" }
+  });
+  assert.equal(viewerLifecyclePost.status(), 403);
+  console.log("PASS viewer denied access to lifecycle editor and audit manifest reports");
+
   await page.setViewportSize({ width: 320, height: 760 });
   for (const name of ["Workspace", "Devices", "Workflows"]) {
     const link = page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name, exact: true });
@@ -394,6 +409,98 @@ try {
   await page.screenshot({ path: resolve(artifacts, "diagnostics-mobile.png"), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   console.log("PASS admin requests, resubmits, cancels and follows diagnostics: pending, cancelled, cancel requested, failed probe and late report");
+
+  // Admin lifecycle analysis & validated inputs + audit manifest verification workflow (#125 WEB09).
+  const sparseResp = await page.goto(origin + "/console/devices/endpoint:browser-b/lifecycle");
+  assert.equal(sparseResp.status(), 200);
+  const sparseText = await page.textContent("body");
+  assert(sparseText.includes("insufficient_evidence"));
+  assert(sparseText.includes("Not assessed"));
+  assert(sparseText.includes("Insufficient evidence"));
+  assert(!sparseText.includes("0.0%"));
+  assert(!sparseText.includes("0.00 kg CO2e"));
+  assert(!sparseText.includes("0.0 months"));
+
+  await page.goto(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("link", { name: /Inspect audit reports and edit lifecycle inputs/ }).click();
+  await page.waitForURL(origin + "/console/devices/endpoint:browser-a/lifecycle");
+
+  // Invalid inputs render 400 with submitted form text preserved.
+  await page.getByLabel("Currency (3 uppercase letters, e.g. USD)").fill("12");
+  await page.getByLabel("Device age (months)").fill("-5");
+  await page.getByLabel("Repair cost (major currency units)").fill("badcost");
+  const badSavePromise = page.waitForResponse(r => r.url().endsWith("/console/devices/endpoint:browser-a/lifecycle") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Save and evaluate lifecycle" }).click();
+  const badSaveResp = await badSavePromise;
+  assert.equal(badSaveResp.status(), 400);
+  const badText = await page.textContent("body");
+  assert(badText.includes("Submitted lifecycle inputs were rejected"));
+  assert.equal(await page.getByLabel("Device age (months)").inputValue(), "-5");
+  assert.equal(await page.getByLabel("Repair cost (major currency units)").inputValue(), "badcost");
+
+  // Valid inputs persist across PRG redirect and full browser reload, evaluating real metrics and provenance.
+  await page.getByLabel("Currency (3 uppercase letters, e.g. USD)").fill("USD");
+  await page.getByLabel("Device age (months)").fill("24");
+  await page.getByLabel("Repair cost (major currency units)").fill("120");
+  await page.getByLabel("Upgrade cost (major currency units)").fill("160");
+  await page.getByLabel("Replacement cost (major currency units)").fill("900");
+  await page.getByLabel("Stored telemetry audit evidence").selectOption("ev:browser:tel");
+  await page.getByLabel("Stored prediction audit evidence").selectOption("ev:browser:pred");
+  await page.getByLabel("Diagnostic audit evidence IDs (comma-separated, optional)").fill("ev:browser:diag");
+  await page.getByLabel("Longevity lookback window (days, 1–180)").fill("30");
+  await page.getByLabel("Scenario action").selectOption("repair");
+  await page.getByLabel("Device class").fill("laptop");
+  await page.getByLabel("Part category (for repair or upgrade)").fill("storage");
+  await page.getByLabel("Grid region").fill("test");
+  await page.getByLabel("Assessment horizon (months)").fill("24");
+  await page.getByLabel("Current annual energy (kWh/year)").fill("50");
+  await page.getByLabel("Replacement annual energy (kWh/year)").fill("40");
+  await Promise.all([
+    page.waitForURL(origin + "/console/devices/endpoint:browser-a/lifecycle?saved=1"),
+    page.getByRole("button", { name: "Save and evaluate lifecycle" }).click()
+  ]);
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await page.getByLabel("Currency (3 uppercase letters, e.g. USD)").inputValue(), "USD");
+  assert.equal(await page.getByLabel("Device age (months)").inputValue(), "24");
+  assert.equal(await page.getByLabel("Repair cost (major currency units)").inputValue(), "120");
+  assert.equal(await page.getByLabel("Replacement cost (major currency units)").inputValue(), "900");
+  assert.equal(await page.getByLabel("Device class").inputValue(), "laptop");
+
+  const fullText = await page.textContent("body");
+  assert(fullText.includes("lifecycle-policy.v1"));
+  assert(fullText.includes("device-sustainability.v1"));
+  assert(fullText.includes("82.3%"));
+  assert(fullText.includes("conservative range"));
+  assert(fullText.includes("device-longevity.v1"));
+  assert(fullText.includes("80% nominal coverage"));
+  assert(fullText.includes("ev:browser:tel"));
+  assert(fullText.includes("man:browser:1"));
+  assert(fullText.includes("integrity_only"));
+  assert(fullText.includes("not_established"));
+  await page.screenshot({ path: resolve(artifacts, "lifecycle-desktop.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 320, height: 760 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "lifecycle 320px overflow");
+  await page.screenshot({ path: resolve(artifacts, "lifecycle-mobile.png"), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // Audit manifest index & detail pages, including live tampered digest_mismatch state.
+  await page.goto(origin + "/console/audit-manifests");
+  const manifestsText = await page.textContent("body");
+  assert(manifestsText.includes("man:browser:1"));
+  assert(manifestsText.includes("man:browser:tampered"));
+  await page.getByRole("link", { name: "man:browser:1" }).click();
+  await page.waitForURL(origin + "/console/audit-manifests/man:browser:1");
+  const man1Text = await page.textContent("body");
+  assert(man1Text.includes("verified"));
+  assert(man1Text.includes("ev:browser:pred"));
+  assert(man1Text.includes("device-audit.health-rules.v1") || man1Text.includes("health-rules.v1"));
+
+  await page.goto(origin + "/console/audit-manifests/man:browser:tampered");
+  const tamperText = await page.textContent("body");
+  assert(tamperText.includes("digest_mismatch"));
+  assert(tamperText.includes("Verification failed"));
+  console.log("PASS admin lifecycle analysis, validated inputs, refresh persistence, null/uncertainty preservation and audit manifest verification");
 
   const logoutRequest = page.waitForRequest(request => request.url().endsWith("/auth/logout"));
   await page.getByRole("button", { name: "Sign out", exact: true }).click();

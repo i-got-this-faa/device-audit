@@ -524,3 +524,12 @@ needs `--fixture`; without it the agent refuses, and with it the agent prints
 
 **Cross-build.** `make cross-build` compiles Windows amd64 and macOS arm64
 endpoints. A successful build is never listed as a runtime result.
+
+## Console audit reports and lifecycle workspace, WEB09 #125
+
+[Validation](validation/console-audit-lifecycle-125.md) records the migration
+`019_lifecycle_inputs.sql` schema checks, server-rendered template unit tests
+(`apps/web-console/lifecycle_test.go`), PostgreSQL integration tests
+(`internal/controller/lifecycle_console_test.go`), auth & role-denial HTTP tests
+(`internal/controller/auth/console_lifecycle_test.go`), and end-to-end Chromium
+Playwright checks (`make browser-check`, `apps/web-console/tests/browser.mjs`).

@@ -145,3 +145,8 @@ dd { margin: 0; }
 .federated-metrics caption { text-align: left; font-weight: 600; padding-bottom: 0.25rem; }
 .federated-metrics th, .federated-metrics td { padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
 section[aria-labelledby^="round-"] dd, .federated-rounds dd, .federated-reasons li { overflow-wrap: anywhere; }
+
+.device-detail, .device-detail section, .diagnostic-form, .diagnostic-form fieldset, .diagnostic-form label { min-width: 0; max-width: 100%; }
+.diagnostic-form legend { max-width: 100%; overflow-wrap: anywhere; }
+.diagnostic-form input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), .diagnostic-form select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.device-detail code { overflow-wrap: anywhere; word-break: break-word; }

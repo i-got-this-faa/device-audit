@@ -129,6 +129,8 @@ type Config struct {
 	// Federated reads federated rounds for the console. Nil means no
 	// deployment is configured; the pages then say so.
 	Federated webconsole.FederatedReader
+	// Lifecycle reads/edits validated device lifecycle inputs and verifies audit manifests.
+	Lifecycle webconsole.LifecycleConsole
 }
 
 type Service struct {
@@ -147,6 +149,7 @@ type Service struct {
 	devices         webconsole.DeviceReader
 	diagnostics     webconsole.DiagnosticConsole
 	federated       webconsole.FederatedReader
+	lifecycle       webconsole.LifecycleConsole
 }
 
 func NewService(cfg Config) (*Service, error) {
@@ -214,6 +217,7 @@ func NewService(cfg Config) (*Service, error) {
 		devices:         cfg.Devices,
 		diagnostics:     cfg.Diagnostics,
 		federated:       cfg.Federated,
+		lifecycle:       cfg.Lifecycle,
 	}, nil
 }
 
@@ -248,10 +252,14 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/devices/{device}/history", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/devices/{device}/predictions", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/devices/{device}/diagnostics", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/devices/{device}/lifecycle", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/federated", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/federated/{round}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("POST /console/devices/{device}/diagnostics", s.RequireFreshAdmin(http.HandlerFunc(s.requestDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/diagnostics/{assignment}/cancel", s.RequireFreshAdmin(http.HandlerFunc(s.cancelDiagnostic)))
+	mux.Handle("POST /console/devices/{device}/lifecycle", s.RequireRole(RoleAdmin, http.HandlerFunc(s.saveDeviceLifecycle)))
+	mux.Handle("GET /console/audit-manifests", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/audit-manifests/{manifest}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/access", s.RequireRole(RoleAdmin, http.HandlerFunc(s.console)))
 	mux.Handle("GET /admin/role-bindings", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listBindings)))
@@ -492,6 +500,13 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("console federated rounds read failed", "error", err)
 		}
 		page.FederatedRounds, status = view, rstatus
+	case "/console/audit-manifests":
+		page.Title, page.Section = "Audit reports", "audit_manifests"
+		view, mstatus, err := webconsole.BuildAuditManifestsView(r.Context(), s.lifecycle, current.Role == RoleAdmin, s.now())
+		if err != nil {
+			s.logger.Error("console audit manifests read failed", "error", err)
+		}
+		page.AuditManifests, status = view, mstatus
 	case "/console/access":
 		page.Title, page.Section = "Console access", "access"
 		bindings, err := s.store.Bindings(r.Context(), s.issuer)
@@ -503,7 +518,14 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			page.Bindings = append(page.Bindings, webconsole.Binding{Subject: binding.Subject, Role: string(binding.Role)})
 		}
 	default:
-		if roundID := r.PathValue("round"); roundID != "" {
+		if manifestID := r.PathValue("manifest"); manifestID != "" {
+			page.Title, page.Section = "Audit manifest", "audit_manifests"
+			view, mstatus, err := webconsole.BuildAuditManifestDetailView(r.Context(), s.lifecycle, manifestID, current.Role == RoleAdmin, s.now())
+			if err != nil {
+				s.logger.Error("console audit manifest detail read failed", "manifest_id", manifestID, "error", err)
+			}
+			page.AuditManifests, status = view, mstatus
+		} else if roundID := r.PathValue("round"); roundID != "" {
 			page.Title, page.Section = "Federated round", "federated"
 			view, rstatus, err := webconsole.FederatedRound(r.Context(), s.federated, r.URL.Query(), roundID, current.Role == RoleAdmin)
 			if err != nil {
@@ -511,7 +533,14 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			}
 			page.FederatedRound, status = view, rstatus
 		} else if deviceID := r.PathValue("device"); deviceID != "" {
-			if webconsole.IsDeviceDiagnosticsPath(r.URL.Path) {
+			if webconsole.IsDeviceLifecyclePath(r.URL.Path) {
+				page.Title, page.Section = "Device lifecycle", "devices"
+				view, lstatus, err := webconsole.BuildDeviceLifecycleView(r.Context(), s.lifecycle, deviceID, r.URL.Query(), current.Role == RoleAdmin, page.CSRFToken, s.now())
+				if err != nil {
+					s.logger.Error("console lifecycle read failed", "device_id", deviceID, "error", err)
+				}
+				page.Lifecycle, status = view, lstatus
+			} else if webconsole.IsDeviceDiagnosticsPath(r.URL.Path) {
 				page.Title, page.Section = "Device diagnostics", "devices"
 				status = s.diagnosticsPage(r, &page, deviceID, current.Role)
 			} else if webconsole.IsDevicePredictionsPath(r.URL.Path) {
@@ -580,6 +609,65 @@ func (s *Service) diagnosticsPage(r *http.Request, page *webconsole.Page, device
 // key is loaded. Call it before Register.
 func (s *Service) UseDiagnostics(diagnostics webconsole.DiagnosticConsole) {
 	s.diagnostics = diagnostics
+}
+
+// UseLifecycle configures the device lifecycle and audit report pages after
+// the repository, audit public key, and factor set are loaded.
+func (s *Service) UseLifecycle(lifecycle webconsole.LifecycleConsole) {
+	s.lifecycle = lifecycle
+}
+
+func (s *Service) saveDeviceLifecycle(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("device")
+	if r.URL.RawQuery != "" || !webconsole.IsDeviceLifecyclePath(r.URL.Path) {
+		http.Error(w, "invalid lifecycle request", http.StatusBadRequest)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid lifecycle form", http.StatusBadRequest)
+		return
+	}
+	current, ok := sessionFrom(r.Context())
+	if !ok {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	page := webconsole.Page{
+		Title:     "Device lifecycle",
+		Section:   "devices",
+		Subject:   current.Session.Subject,
+		Role:      string(current.Role),
+		CSRFToken: current.Session.CSRFToken,
+		ExpiresAt: minTime(current.Session.IdleExpiresAt, current.Session.AbsoluteExpiresAt).Format(time.RFC3339Nano),
+	}
+	update, rawForm, errs := webconsole.ParseLifecycleInputForm(r.PostForm)
+	if len(errs) > 0 {
+		view, status, loadErr := webconsole.BuildLifecycleValidationErrorView(r.Context(), s.lifecycle, deviceID, true, page.CSRFToken, rawForm, errs, s.now())
+		if loadErr != nil {
+			s.logger.Error("console lifecycle validation fallback failed", "device_id", deviceID, "error", loadErr)
+		}
+		page.Lifecycle = view
+		s.renderPage(w, status, page)
+		return
+	}
+	if s.lifecycle == nil {
+		view, status, _ := webconsole.BuildDeviceLifecycleView(r.Context(), nil, deviceID, r.URL.Query(), true, page.CSRFToken, s.now())
+		page.Lifecycle = view
+		s.renderPage(w, status, page)
+		return
+	}
+	actor := webconsoleActor{Issuer: current.Session.Issuer, Subject: current.Session.Subject}
+	if _, err := s.lifecycle.SaveDeviceLifecycleInputs(r.Context(), deviceID, actor, update, s.now()); err != nil {
+		s.logger.Info("console lifecycle update refused", "device_id", deviceID, "subject", current.Session.Subject, "error", err)
+		view, status, loadErr := webconsole.BuildLifecycleActionFailureView(r.Context(), s.lifecycle, deviceID, page.CSRFToken, rawForm, err, s.now())
+		if loadErr != nil {
+			s.logger.Error("console lifecycle error reload failed", "device_id", deviceID, "error", loadErr)
+		}
+		page.Lifecycle = view
+		s.renderPage(w, status, page)
+		return
+	}
+	http.Redirect(w, r, "/console/devices/"+url.PathEscape(deviceID)+"/lifecycle?saved=1", http.StatusSeeOther)
 }
 
 // requestDiagnostic accepts the console form, which the route middleware has
@@ -931,7 +1019,7 @@ func isConsolePage(target string) bool {
 	case "/console", "/console/devices", "/console/workflows", "/console/access":
 		return true
 	}
-	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsFederatedPath(target)
+	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target)
 }
 
 func allowedReturnToRequest(r *http.Request) string {

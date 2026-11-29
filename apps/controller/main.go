@@ -244,11 +244,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if err != nil {
 			return err
 		}
-		auditKeyID, _ := contracts.SigningKeyIDV1(auditKey.Public().(ed25519.PublicKey))
+		auditPublicKey = auditKey.Public().(ed25519.PublicKey)
+		auditKeyID, _ := contracts.SigningKeyIDV1(auditPublicKey)
 		if auditKeyID == diagnosticKeyID {
 			return errors.New("--audit-signing-key-file must not reuse the diagnostic signing key")
 		}
-		auditPublicKey = auditKey.Public().(ed25519.PublicKey)
 		slog.Info("audit manifest key loaded", "controller_key_id", auditKeyID)
 		if auditManifests, err = controller.NewAuditManifestService(repository, consoleAuth, auditKey); err != nil {
 			return err
@@ -291,6 +291,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			}
 			deviceState.UseSustainabilityFactors(factors)
 			slog.Info("sustainability factor set loaded", "factor_set_version", factors.Set.FactorSetVersion, "sha256", factors.SHA256, "methodology_version", factors.Set.MethodologyVersion)
+			if consoleAuth != nil {
+				consoleAuth.UseLifecycle(repository.ConsoleLifecycle(auditPublicKey, factors))
+			}
+		} else if consoleAuth != nil {
+			consoleAuth.UseLifecycle(repository.ConsoleLifecycle(auditPublicKey, nil))
 		}
 		revocation, err = controller.NewRevocationService(repository, consoleAuth)
 		if err != nil {

@@ -18,6 +18,7 @@
       <a href="/console/devices" {{if eq .Section "devices"}}aria-current="page"{{end}}>Devices</a>
       <a href="/console/workflows" {{if eq .Section "workflows"}}aria-current="page"{{end}}>Workflows</a>
       <a href="/console/federated" {{if eq .Section "federated"}}aria-current="page"{{end}}>Federated rounds</a>
+      {{if eq .Role "admin"}}<a href="/console/audit-manifests" {{if eq .Section "audit_manifests"}}aria-current="page"{{end}}>Audit reports</a>{{end}}
       {{if eq .Role "admin"}}<a href="/console/access" {{if eq .Section "access"}}aria-current="page"{{end}}>Console access</a>{{end}}
     </nav>
     <div class="account">
@@ -40,7 +41,9 @@
     </div>
     <section class="availability"><h2>Available in this release</h2><p>Organization sign-in, protected navigation and enrolled device browsing are available. Device pages show each enrolled device's latest durable sample and its freshness. Synthetic fixture examples stay separately labelled. Diagnostic workflows are still being built.</p></section>
     {{else if eq .Section "devices"}}
-    {{if .Diagnostics}}{{template "diagnostics" .Diagnostics}}{{else if .Predictions}}{{template "predictions" .Predictions}}{{else if .History}}{{template "history" .History}}{{else if .Inventory}}{{template "inventory" .Inventory}}{{else}}{{template "devices" .Devices}}{{end}}
+    {{if .Lifecycle}}{{template "lifecycle" .Lifecycle}}{{else if .Diagnostics}}{{template "diagnostics" .Diagnostics}}{{else if .Predictions}}{{template "predictions" .Predictions}}{{else if .History}}{{template "history" .History}}{{else if .Inventory}}{{template "inventory" .Inventory}}{{else}}{{template "devices" .Devices}}{{end}}
+    {{else if eq .Section "audit_manifests"}}
+    {{if .AuditManifests}}{{template "audit-manifests" .AuditManifests}}{{end}}
     {{else if eq .Section "federated"}}
     {{if .FederatedRound}}{{template "federated-round" .FederatedRound}}{{else}}{{template "federated-list" .FederatedRounds}}{{end}}
     {{else if eq .Section "workflows"}}
