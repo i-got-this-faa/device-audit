@@ -65,10 +65,13 @@ shows only that the bounded probe ran and returned signed evidence; its content
 is not interpreted. The thresholds are provisional review choices, not
 calibrated economics.
 
-Sustainability and longevity are never estimated. No carbon factors or
-calibrated remaining-life model exist, so both carry `insufficient_evidence`
-with null quantities, and the rationale always lists `sustainability_not_assessed`
-and `longevity_not_assessed`.
+Sustainability and longevity are never estimated here. No calibrated
+remaining-life model exists, and the request carries none of the scenario
+inputs that [sustainability v1](sustainability-v1.md) needs (device class,
+grid region, horizon, energy). Both therefore carry `insufficient_evidence`
+with null quantities, and the rationale always lists
+`sustainability_not_assessed` and `longevity_not_assessed`. Sustainability is
+assessed separately through `/sustainability-assessments`.
 
 ## Output validation
 

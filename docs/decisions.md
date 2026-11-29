@@ -1750,3 +1750,26 @@ evaluation than the one before it, the whole round is denied rather than shown
 in part. Only administrators get the candidate artifact link, and the
 download route already requires the admin role.
 [Validation](validation/console-federated-49.md).
+
+## LIF02 #121 computes sustainability only from recorded factors
+
+Methodology `device-sustainability.v1` compares one device scenario with
+replacing the device now. It uses the same baseline as lifecycle v2
+`carbon-reduction.v1`. Every factor (device and part embodied carbon, device
+and part mass, grid intensity) comes from an operator file. Each factor has a
+fixed unit, a low/point/high range and a cited source. The repository ships no
+real factors, only a synthetic fixture. Any missing factor or input, or an
+incompatible methodology, gives `insufficient_evidence` with null outputs and
+a named reason; no default or nearest factor is used.
+
+Bounds come from interval arithmetic that treats baseline and scenario as
+independent. They are conservative ranges, not confidence intervals. A joint
+calculation would have to know which factors the two scenarios share, and a
+wider range does not overstate savings. Sustainability is a separate,
+read-only endpoint, and lifecycle recommendations still say
+`sustainability_not_assessed`. Embedding it would need new request fields
+(class, grid region, horizon, energy) in the lifecycle recommendation
+contract, which is a separate contract change.
+[Methodology](../packages/contracts/sustainability-v1.md),
+[validation](validation/sustainability-121.md).
+

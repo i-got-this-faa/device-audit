@@ -9,6 +9,10 @@ keeps the gate open: the ML06 held-out evaluation fails four ML05 checks and no
 physical resource report exists. `tools/prediction-diagnostic-gate.sh` runs the
 22 named tests without skips and recomputes the verdict from recorded evidence.
 
+Follow-up: [LIF02 sustainability carbon and e-waste assessment](validation/sustainability-121.md)
+computes `device-sustainability.v1` only from operator factors with cited
+sources, units and bounds; missing factors give `insufficient_evidence`.
+
 Follow-up: [WEB04 federated round inspection](validation/console-federated-49.md)
 shows rounds, participants, aggregation, held-out evaluation and promotion as
 separate stages, and denies a round whose stored evidence fails verification.

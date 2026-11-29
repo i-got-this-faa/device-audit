@@ -1,0 +1,12 @@
+{
+  "schema_version": "device-audit.sustainability-factors.v1",
+  "methodology_version": "device-sustainability.v1",
+  "factor_set_version": "synthetic-test.v1",
+  "factors": [
+    {"kind": "device_embodied_carbon", "subject": "device:laptop", "unit": "kg_co2e_per_unit", "value": {"low": 200, "point": 250, "high": 320}, "source": "synthetic test value; not a published factor"},
+    {"kind": "device_mass", "subject": "device:laptop", "unit": "kg_per_unit", "value": {"low": 1.8, "point": 2.0, "high": 2.3}, "source": "synthetic test value; not a published factor"},
+    {"kind": "part_embodied_carbon", "subject": "part:storage", "unit": "kg_co2e_per_unit", "value": {"low": 8, "point": 10, "high": 14}, "source": "synthetic test value; not a published factor"},
+    {"kind": "part_mass", "subject": "part:storage", "unit": "kg_per_unit", "value": {"low": 0.05, "point": 0.06, "high": 0.08}, "source": "synthetic test value; not a published factor"},
+    {"kind": "grid_carbon_intensity", "subject": "grid:test", "unit": "kg_co2e_per_kwh", "value": {"low": 0.3, "point": 0.4, "high": 0.5}, "source": "synthetic test value; not a published factor"}
+  ]
+}
