@@ -20,19 +20,21 @@ type Binding struct {
 }
 
 type Page struct {
-	Title       string
-	Section     string
-	Subject     string
-	Role        string
-	CSRFToken   string
-	ExpiresAt   string
-	Message     string
-	Bindings    []Binding
-	Devices     *DeviceView
-	Inventory   *InventoryView
-	History     *HistoryView
-	Predictions *PredictionView
-	Diagnostics *DiagnosticsView
+	Title           string
+	Section         string
+	Subject         string
+	Role            string
+	CSRFToken       string
+	ExpiresAt       string
+	Message         string
+	Bindings        []Binding
+	Devices         *DeviceView
+	Inventory       *InventoryView
+	History         *HistoryView
+	Predictions     *PredictionView
+	Diagnostics     *DiagnosticsView
+	FederatedRounds *FederatedListView
+	FederatedRound  *FederatedRoundView
 }
 
 func RegisterAssets(mux *http.ServeMux) {

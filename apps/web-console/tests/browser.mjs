@@ -243,6 +243,34 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   console.log("PASS device predictions: model, horizon, explanation, evidence, unknown, stale, expired, denied, outage and unknown device");
 
+  // Federated rounds: participants, dropout, failed aggregation, rejected candidate, denied evidence.
+  await page.goto(origin + "/console/devices");
+  await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Federated rounds", exact: true }).click();
+  await heading("Federated rounds");
+  assert.equal(await page.locator(".federated-rounds > li").count(), 3);
+  await page.getByRole("link", { name: "round:browser:rejected", exact: true }).click();
+  await heading("round:browser:rejected");
+  assert.equal(await page.locator(".federated-outcome-state").getAttribute("data-state"), "rejected");
+  const states = Object.fromEntries(await page.locator(".federated-participants > li").evaluateAll(rows => rows.map(row => [row.dataset.device, row.dataset.state])));
+  assert.deepEqual(states, { "endpoint:browser-a": "aggregated", "endpoint:browser-b": "aggregated", "endpoint:browser-c": "dropped", "endpoint:browser-d": "ineligible" });
+  assert.match(await page.locator("main").innerText(), /Aggregation success is not a promotion[\s\S]*Held-out evaluation failed[\s\S]*roc_auc[\s\S]*Candidate rejected/);
+  assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).count(), 0);
+  assert.match(await page.locator(".federated-artifact").innerText(), /Artifact access denied/);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await fits();
+  await page.screenshot({ path: resolve(artifacts, "federated-round-mobile.png"), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/console/federated/round:browser:short");
+  assert.equal(await page.locator(".federated-outcome-state").getAttribute("data-state"), "failed");
+  assert.match(await page.locator("main").innerText(), /minimum of 2 participants/);
+  assert.equal(await page.locator(".federated-metrics").count(), 0);
+  assert.equal((await page.goto(origin + "/console/federated/round:browser:denied")).status(), 502);
+  assert.match(await page.getByRole("alert").innerText(), /Evidence denied/);
+  assert.doesNotMatch(await page.locator("main").innerText(), /roc_auc|endpoint:browser-a/);
+  assert.equal((await page.goto(origin + "/console/federated/round:browser:missing")).status(), 404);
+  assert.equal((await page.goto(origin + "/console/federated?after=round:9")).status(), 400);
+  console.log("PASS federated rounds: participants, dropout, failed aggregation, failed evaluation, rejected promotion, denied evidence and viewer artifact denial");
+
   // Diagnostics: a viewer follows status but is offered no action and is refused one.
   await page.goto(origin + "/console/devices/endpoint:browser-a");
   await page.getByRole("link", { name: /Request and follow diagnostics/ }).click();
@@ -297,6 +325,8 @@ try {
   assert.match(await page.locator(".binding-list").innerText(), /viewer:browser/);
   assert.equal(await page.locator('nav a[aria-current="page"]').innerText(), "Console access");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.goto(origin + "/console/federated/round:browser:rejected");
+  assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.

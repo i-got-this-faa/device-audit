@@ -491,6 +491,7 @@ func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *c
 	// Assign only a non-nil repository: a typed nil would look configured.
 	if repository != nil {
 		authConfig.Devices = repository.ConsoleDevices()
+		authConfig.Federated = repository.ConsoleFederated()
 	}
 	service, err := auth.NewService(authConfig)
 	if err != nil {
