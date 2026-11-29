@@ -6,7 +6,8 @@ writer, threshold administrator and L1-derived finality. The disabled deployment
 descriptor in `release-policy.json` contains no deployed contract or account.
 `release-policy.schema.json` checks descriptor shape. `contracts/policy.Parse`
 also enforces the selected fee ceilings. Those checks are not chain evidence.
-`packages/audit.Anchorer` is the application-facing boundary.
+`packages/audit.Anchorer` is the application-facing boundary; CHAIN03 #52
+implements durable submission ([evidence](../docs/validation/chain-anchorer-52.md)).
 
 ## Commitment registry
 
@@ -94,6 +95,17 @@ CT09 defines off-chain receipt observations and evidence-verification states.
 The Anvil receipt checks run against a single node with a simulated finalized
 head. Live Base deployment, L1-derived finality with independent verification,
 RPC outages and source disagreement, durable CT09 receipt resolution/history,
-and operational reorganization recovery remain untested here. The application
-`packages/audit.Anchorer`, production fee measurement and multisig/signer
-custody remain follow-up work.
+and operational reorganization recovery remain untested here. Production fee
+measurement and multisig/signer custody remain follow-up work.
+
+### CHAIN03 durable submission
+
+`go test -race -tags=chain_integration -count=1 -v ./contracts/integration`
+also runs `TestDurableAnchorerSubmitsThroughRPCAndSigner`. It submits the
+CHAIN07 fixture commitment through `packages/audit.DurableAnchorer` with the
+production JSON-RPC chain client and the `eth_signTransaction` signer (Anvil's
+unlocked writer stands in for the signing service). It covers a fee-ceiling
+refusal before signing, a lost broadcast followed by a restart that rebroadcasts
+the stored bytes without signing, the mined event and state, a duplicate request
+that spends no nonce, an ID already on-chain and a revoked writer. See
+[chain-anchorer-52](../docs/validation/chain-anchorer-52.md).

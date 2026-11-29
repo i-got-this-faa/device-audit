@@ -209,8 +209,8 @@ The [commitment registry](README.md) has local EVM evidence under #48. The chain
 adapter, signer service, funded account and Base deployment remain open. No
 live transaction, RPC query, contract
 deployment, measured mainnet gas quote, or multisig/signer custody check was
-performed for #47. `packages/audit.Anchorer` remains an interface without an
-implementation. Local and Sepolia fixtures cannot satisfy release-network
+performed for #47. CHAIN03 #52 later implemented durable submission in
+`packages/audit.DurableAnchorer` against a local chain only. Local and Sepolia fixtures cannot satisfy release-network
 evidence. Before release, attach local/testnet authorization, replay, rotation,
 reorg, outage, and fee-cap runs against the reviewed artifact, then verify the
 selected mainnet deployment separately.

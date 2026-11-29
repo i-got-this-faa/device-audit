@@ -38,6 +38,8 @@ type environment struct {
 	DeploymentID     string
 	TLSCertFile      string
 	TLSKeyFile       string
+	ChainRPCURL      string
+	ChainSignerURL   string
 }
 
 func main() {
@@ -60,6 +62,8 @@ func environmentFromOS() environment {
 		DeploymentID:     os.Getenv("DEVICE_AUDIT_DEPLOYMENT_ID"),
 		TLSCertFile:      os.Getenv("DEVICE_AUDIT_TLS_CERT_FILE"),
 		TLSKeyFile:       os.Getenv("DEVICE_AUDIT_TLS_KEY_FILE"),
+		ChainRPCURL:      os.Getenv("DEVICE_AUDIT_CHAIN_RPC_URL"),
+		ChainSignerURL:   os.Getenv("DEVICE_AUDIT_CHAIN_SIGNER_URL"),
 	}
 	// An explicitly empty value disables local AMR enforcement; an unset value
 	// keeps the deployment default.
@@ -90,6 +94,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	tlsKeyFile := flags.String("tls-key-file", defaults.TLSKeyFile, "TLS private-key PEM file for the controller listener")
 	publisherKeyFile := flags.String("model-publisher-key-file", "", "PKIX PEM Ed25519 public key that model manifests must verify against; enables the model registry")
 	auditKeyFile := flags.String("audit-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs off-chain audit manifests; enables audit manifests")
+	chainDescriptorFile := flags.String("chain-descriptor-file", "", "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
 	diagnosticKeyFile := flags.String("diagnostic-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs controller diagnostic assignments; enables diagnostics")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -242,6 +247,21 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return err
 		}
 	}
+	var auditAnchors *controller.AuditAnchorService
+	if *chainDescriptorFile != "" {
+		if auditManifests == nil {
+			return errors.New("audit anchoring requires --audit-signing-key-file and audit manifests")
+		}
+		var err error
+		if auditAnchors, err = configureAnchoring(repository, consoleAuth, *chainDescriptorFile, defaults.ChainRPCURL, defaults.ChainSignerURL); err != nil {
+			return err
+		}
+		deployment := auditAnchors.Deployment()
+		slog.Info("durable audit anchoring configured; submissions are never reported as final", "adapter_id", deployment.AdapterID, "evidence_class", deployment.EvidenceClass)
+		anchorCtx, stopAnchoring := context.WithCancel(ctx)
+		defer stopAnchoring()
+		go auditAnchors.Run(anchorCtx, 5*time.Minute)
+	}
 	if repository != nil {
 		var err error
 		enrollment, err = controller.NewEnrollmentService(repository, consoleAuth)
@@ -278,6 +298,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		ModelRegistry:  modelRegistry,
 		Diagnostics:    diagnostics,
 		AuditManifests: auditManifests,
+		AuditAnchors:   auditAnchors,
 		MeshStatus:     *transport,
 	})
 	if tlsConfig != nil {

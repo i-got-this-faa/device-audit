@@ -1702,3 +1702,26 @@ duplicate submission idempotent. Cancelling finished or expired work is refused
 rather than reported as cancelled. The browser suite uses an in-memory store
 with the same state rules; the PostgreSQL path is tested through the real
 handlers in `internal/controller`.
+
+## CHAIN03 #52 submits through one durable request per commitment
+
+The Anchorer is a submission adapter, not a receipt resolver. Each adapter and
+CT09 commitment ID has exactly one stored request with a random retry ID; it
+must name a stored manifest's public commitment. One EIP-1559 `anchor(1,id,C)`
+transaction is signed per request and committed to PostgreSQL before broadcast,
+so a restart rebroadcasts the same bytes and nonce instead of signing again.
+A per-adapter advisory lock serializes nonce and fee allocation across
+controller processes. Deployment identity, writer authorization, the registry
+entry for the ID and the fee ceiling and rolling budget are checked before
+signing; refusals are appended as fixed outcomes and never produce a receipt.
+
+The writer key stays in a separate service reached by `eth_signTransaction`.
+The controller decodes the returned envelope and requires every signed field to
+equal the approved call. It cannot recover the sender without secp256k1, so
+writer authorization at inclusion stays a receipt check. Fee reservations are
+held until receipt reconciliation (#126) releases them, which errs toward
+refusing writes. Submission reports `unverified` or `pending` only; finality,
+reverts and replacements belong to #126 and verification to #127. The legacy
+`Commit`/`Verify` interface was replaced by `Submit`/`Resume` because nothing
+implemented it and a receipt with a `Finalized` flag invited a false claim.
+[Validation](validation/chain-anchorer-52.md).
