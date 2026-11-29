@@ -78,7 +78,11 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
   reported finalized. Chain commitments stay separate from device signatures and
   from relay and mesh keys. Nothing on-chain contains raw logs or device IDs.
 - **Health.** `GET /healthz` also reports `auth`, `mesh`, enrollment, model
-  registry, audit manifests, diagnostics and `audit_anchoring`. It still reports
+  registry, audit manifests, diagnostics and `audit_anchoring`. With a durable
+  database it checks live and returns `503` with `status=degraded` while a
+  dependency fails; `GET /readyz` gives the strict readiness answer, and
+  `--metrics-token-file` enables `/metrics`
+  ([metrics and alerts](health-metrics.md)). It still reports
   `mode=development` and `sample_storage=memory` for the unsigned fixture store;
   durable evidence uses PostgreSQL regardless. Console and admin APIs return 401
   to an anonymous caller.

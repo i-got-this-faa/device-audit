@@ -575,3 +575,9 @@ state.
 [Validation](validation/audit-retention-132.md) records the retention schedule,
 the tombstone store and delete guard (migration 020), and the PostgreSQL tests
 for clock boundary, interrupted and repeated runs and expired reporting.
+
+## Operational health, metrics and alerts, OPS04 #135
+
+[Validation](validation/ops-health-135.md) records the live readiness checks,
+the bounded metrics export, the alert thresholds and the failure-injection tests
+for database, relay, chain, storage, ingestion, round and anchor conditions.

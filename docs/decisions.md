@@ -1990,3 +1990,13 @@ reference is no longer a foreign key to the evidence (migration 020 checks
 existence at insert instead). Verification reports tombstoned evidence as
 `expired`, never `verified`, because a tombstone cannot show what the bytes were.
 Backup, WAL and replica erasure remain out of scope. [Validation](validation/audit-retention-132.md).
+
+
+## OPS04 #135 reports readiness from live checks and exports bounded alerts
+
+`/readyz` and `/healthz` check the database, relay and chain live, so a failed
+dependency reports not ready instead of the startup status. `/metrics` is
+served only behind a bearer token and uses fixed names and labels with no
+identifiers. Eight alerts have documented, provisional thresholds and are also
+exported as `device_audit_alert_firing`. Series that need the database are
+omitted, not zeroed, during an outage. [Validation](validation/ops-health-135.md).

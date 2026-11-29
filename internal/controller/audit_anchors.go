@@ -438,10 +438,22 @@ type AuditAnchorService struct {
 	receipts   *audit.ReceiptTracker
 	auditKey   ed25519.PublicKey
 	auth       *auth.Service
+	chainProbe func(context.Context) error
 }
 
 // UseReceiptTracker makes Run reconcile receipts after each resume (#126).
 func (s *AuditAnchorService) UseReceiptTracker(tracker *audit.ReceiptTracker) { s.receipts = tracker }
+
+// UseChainProbe sets the check OPS04 #135 reports as the chain dependency.
+func (s *AuditAnchorService) UseChainProbe(probe func(context.Context) error) { s.chainProbe = probe }
+
+// ChainProbe reports whether the chain node answers as the pinned deployment.
+func (s *AuditAnchorService) ChainProbe(ctx context.Context) error {
+	if s.chainProbe == nil {
+		return errors.New("no chain probe configured")
+	}
+	return s.chainProbe(ctx)
+}
 
 func NewAuditAnchorService(repository *PostgresRepository, store *AuditAnchorStore, anchorer *audit.DurableAnchorer, consoleAuth *auth.Service) (*AuditAnchorService, error) {
 	if repository == nil || store == nil || anchorer == nil || consoleAuth == nil {
