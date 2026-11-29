@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -435,6 +436,7 @@ type AuditAnchorService struct {
 	store      *AuditAnchorStore
 	anchorer   *audit.DurableAnchorer
 	receipts   *audit.ReceiptTracker
+	auditKey   ed25519.PublicKey
 	auth       *auth.Service
 }
 
@@ -451,6 +453,7 @@ func NewAuditAnchorService(repository *PostgresRepository, store *AuditAnchorSto
 func (s *AuditAnchorService) Register(mux *http.ServeMux) {
 	mux.Handle("POST /console/api/audit-manifests/{id}/anchor", s.auth.RequireFreshAdmin(http.HandlerFunc(s.submit)))
 	mux.Handle("GET /console/api/audit-manifests/{id}/anchor", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.get)))
+	mux.Handle("GET /console/api/audit-manifests/{id}/anchor/verification", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.verifyReceipt)))
 }
 
 // Run resumes stored work at start and then periodically, until ctx ends.

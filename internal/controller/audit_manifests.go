@@ -414,27 +414,42 @@ func (s *AuditManifestService) commitment(w http.ResponseWriter, r *http.Request
 // signature under the key enrolled for it. Nothing is written. The result
 // establishes integrity only, never the truthfulness of the endpoint.
 func (s *PostgresRepository) VerifyAuditManifest(ctx context.Context, manifestID string, auditKey ed25519.PublicKey) (contracts.AuditManifestVerificationV1, error) {
+	input, lookupErr, err := s.auditVerifyInput(ctx, manifestID, auditKey)
+	if err != nil {
+		return contracts.AuditManifestVerificationV1{}, err
+	}
+	report, err := audit.VerifyManifest(input)
+	if err := verifyResultError(err, *lookupErr); err != nil {
+		return contracts.AuditManifestVerificationV1{}, err
+	}
+	return report, nil
+}
+
+// auditVerifyInput reads the raw rows a verification recomputes from. The
+// returned pointer holds the first database error met while the verifier calls
+// back for device keys and assignments; check it after verifying.
+func (s *PostgresRepository) auditVerifyInput(ctx context.Context, manifestID string, auditKey ed25519.PublicKey) (audit.VerifyInput, *error, error) {
 	if !repositoryIDPattern.MatchString(manifestID) {
-		return contracts.AuditManifestVerificationV1{}, contracts.AuditManifestRejectionNotFound
+		return audit.VerifyInput{}, nil, contracts.AuditManifestRejectionNotFound
 	}
 	var commitmentID, commitmentSHA, manifestJSON []byte
 	err := s.db.QueryRowContext(ctx, `SELECT commitment_id, commitment_sha256, manifest FROM audit_manifests WHERE deployment_id=$1 AND manifest_id=$2`,
 		s.deploymentID, manifestID).Scan(&commitmentID, &commitmentSHA, &manifestJSON)
 	if errors.Is(err, sql.ErrNoRows) {
-		return contracts.AuditManifestVerificationV1{}, contracts.AuditManifestRejectionNotFound
+		return audit.VerifyInput{}, nil, contracts.AuditManifestRejectionNotFound
 	}
 	if err != nil {
-		return contracts.AuditManifestVerificationV1{}, repositoryUnavailable(err)
+		return audit.VerifyInput{}, nil, repositoryUnavailable(err)
 	}
 	var manifest contracts.AuditManifestV1
 	if json.Unmarshal(manifestJSON, &manifest) != nil {
-		return contracts.AuditManifestVerificationV1{}, contracts.AuditManifestRejectionUnavailable
+		return audit.VerifyInput{}, nil, contracts.AuditManifestRejectionUnavailable
 	}
 	input := audit.VerifyInput{Manifest: &manifest, AuditKey: auditKey, Now: s.now().UTC(),
 		Commitment: contracts.AuditCommitmentV1{SchemaVersion: contracts.AuditCommitmentV1Version, CommitmentID: hex.EncodeToString(commitmentID), CommitmentSHA256: hex.EncodeToString(commitmentSHA)},
 		Evidence:   map[string]audit.Evidence{}, Bindings: map[string]audit.Binding{}}
 	if manifest.Validate() != nil {
-		return contracts.AuditManifestVerificationV1{}, contracts.AuditManifestRejectionUnavailable
+		return audit.VerifyInput{}, nil, contracts.AuditManifestRejectionUnavailable
 	}
 	for _, reference := range manifest.Evidence {
 		var stored audit.Evidence
@@ -445,7 +460,7 @@ func (s *PostgresRepository) VerifyAuditManifest(ctx context.Context, manifestID
 			stored.Found, stored.RetentionEndsAt = true, stored.RetentionEndsAt.UTC()
 			input.Evidence[reference.ReferenceID] = stored
 		case !errors.Is(err, sql.ErrNoRows):
-			return contracts.AuditManifestVerificationV1{}, repositoryUnavailable(err)
+			return audit.VerifyInput{}, nil, repositoryUnavailable(err)
 		}
 		var binding audit.Binding
 		var modelVersion sql.NullString
@@ -461,16 +476,16 @@ func (s *PostgresRepository) VerifyAuditManifest(ctx context.Context, manifestID
 			}
 			input.Bindings[reference.ReferenceID] = binding
 		case !errors.Is(err, sql.ErrNoRows):
-			return contracts.AuditManifestVerificationV1{}, repositoryUnavailable(err)
+			return audit.VerifyInput{}, nil, repositoryUnavailable(err)
 		}
 	}
-	var lookupErr error
+	lookupErr := new(error)
 	input.DeviceKey = func(deviceID, signingKeyID string) (ed25519.PublicKey, bool) {
 		var key []byte
 		err := s.db.QueryRowContext(ctx, `SELECT public_key FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2 AND signing_key_id=$3`,
 			s.deploymentID, deviceID, signingKeyID).Scan(&key)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			lookupErr = repositoryUnavailable(err)
+			*lookupErr = repositoryUnavailable(err)
 		}
 		return ed25519.PublicKey(key), err == nil && len(key) == ed25519.PublicKeySize
 	}
@@ -479,23 +494,27 @@ func (s *PostgresRepository) VerifyAuditManifest(ctx context.Context, manifestID
 		err := s.db.QueryRowContext(ctx, `SELECT signed_assignment FROM diagnostic_assignments WHERE deployment_id=$1 AND assignment_id=$2`,
 			s.deploymentID, assignmentID).Scan(&signed)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			lookupErr = repositoryUnavailable(err)
+			*lookupErr = repositoryUnavailable(err)
 		}
 		var assignment contracts.DiagnosticAssignmentV1
 		return assignment, err == nil && json.Unmarshal(signed, &assignment) == nil
 	}
-	report, err := audit.VerifyManifest(input)
+	return input, lookupErr, nil
+}
+
+// verifyResultError maps a verifier or lookup failure to a controller error.
+func verifyResultError(err, lookupErr error) error {
 	if err == nil {
 		err = lookupErr
 	}
-	if err != nil {
-		var rejection contracts.AuditManifestRejection
-		if errors.As(err, &rejection) || errors.Is(err, ErrRepositoryUnavailable) {
-			return contracts.AuditManifestVerificationV1{}, err
-		}
-		return contracts.AuditManifestVerificationV1{}, contracts.AuditManifestRejectionUnavailable
+	if err == nil {
+		return nil
 	}
-	return report, nil
+	var rejection contracts.AuditManifestRejection
+	if errors.As(err, &rejection) || errors.Is(err, ErrRepositoryUnavailable) {
+		return err
+	}
+	return contracts.AuditManifestRejectionUnavailable
 }
 
 func (s *AuditManifestService) verify(w http.ResponseWriter, r *http.Request) {

@@ -111,3 +111,23 @@ always `unverified`: no chain state is consulted.
 A tombstone (an evidence record deleted but remembered) belongs to #132; until
 it exists, only an ended retention (`expired`) and an absent record (`missing`)
 can be reported, and tombstoned evidence will need its own reference status.
+
+## Receipt verification, CHAIN06 #127
+
+`GET /console/api/audit-manifests/{id}/anchor/verification` (administrator, no
+query) returns `AuditReceiptVerificationV1`
+(`device-audit.audit-receipt-verification.v1`). It runs the verification above,
+recomputes the chain commitment C in the controller's pinned domain from the
+recomputed CT09 commitment (`contracts/commitment-v1.md`), compares it with the
+stored anchor request, and applies the CHAIN01 confirmation algorithm to the
+recomputed values on the trusted and independent nodes. It writes nothing and
+reads no stored `anchor_state` or receipt row.
+
+`verdict` is `verified`, `wrong_digest`, `wrong_chain`, `reverted`,
+`evidence_missing`, `evidence_expired`, `evidence_invalid`, `pending` or
+`unverified`; `reason` is a stable code. Evidence is judged first. `verified`
+carries `finality_verified_at` (local time, not block time) and always states
+`scope: integrity_only` and `endpoint_truthfulness: not_established`: it shows
+that these bytes were signed and anchored, never that an endpoint observed or
+reported truthfully. The response carries only opaque identifiers. The route
+returns 503 until a receipt tracker and the audit public key are configured.

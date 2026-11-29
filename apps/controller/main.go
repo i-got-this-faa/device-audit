@@ -235,6 +235,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		consoleAuth.UseDiagnostics(diagnostics.Console())
 	}
 	var auditManifests *controller.AuditManifestService
+	var auditPublicKey ed25519.PublicKey
 	if *auditKeyFile != "" {
 		if repository == nil || consoleAuth == nil {
 			return errors.New("audit manifests require --deployment-id, a durable database and administrator authentication")
@@ -247,6 +248,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if auditKeyID == diagnosticKeyID {
 			return errors.New("--audit-signing-key-file must not reuse the diagnostic signing key")
 		}
+		auditPublicKey = auditKey.Public().(ed25519.PublicKey)
 		slog.Info("audit manifest key loaded", "controller_key_id", auditKeyID)
 		if auditManifests, err = controller.NewAuditManifestService(repository, consoleAuth, auditKey); err != nil {
 			return err
@@ -261,6 +263,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if auditAnchors, err = configureAnchoring(repository, consoleAuth, *chainDescriptorFile, defaults.ChainRPCURL, defaults.ChainSignerURL, defaults.ChainIndependentRPCURL); err != nil {
 			return err
 		}
+		auditAnchors.UseAuditKey(auditPublicKey)
 		deployment := auditAnchors.Deployment()
 		slog.Info("durable audit anchoring configured; receipts are finalized only by the CHAIN01 checks on two nodes", "adapter_id", deployment.AdapterID, "evidence_class", deployment.EvidenceClass, "independent_node", defaults.ChainIndependentRPCURL != "")
 		anchorCtx, stopAnchoring := context.WithCancel(ctx)

@@ -9,6 +9,11 @@ keeps the gate open: the ML06 held-out evaluation fails four ML05 checks and no
 physical resource report exists. `tools/prediction-diagnostic-gate.sh` runs the
 22 named tests without skips and recomputes the verdict from recorded evidence.
 
+Follow-up: [CHAIN06 receipt verification](validation/chain-receipt-verification-127.md)
+recomputes the manifest, evidence and chain commitment and checks the receipt
+on two nodes; wrong digest, wrong chain, reverted and unavailable or expired
+evidence are distinct verdicts, and none claims an endpoint told the truth.
+
 Follow-up: [CHAIN05 receipt tracking](validation/chain-receipts-126.md)
 records pending, finalized and reverted anchor receipts durably; finalized
 needs two nodes at the finalized head, and an outage or a pending or reverted

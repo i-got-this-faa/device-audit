@@ -201,6 +201,9 @@ func NewReceiptTracker(deployment AnchorDeployment, store ReceiptStore, trusted,
 	return &ReceiptTracker{deployment: deployment, store: store, trusted: trusted, independent: independent, now: now}, nil
 }
 
+// Deployment reports the pinned deployment the tracker checks against.
+func (r *ReceiptTracker) Deployment() AnchorDeployment { return r.deployment }
+
 // Reconcile observes every tracked transaction once and appends each changed
 // state. It is safe to repeat and to run from several processes.
 func (r *ReceiptTracker) Reconcile(ctx context.Context) error {

@@ -1823,3 +1823,33 @@ the reservation, so the rolling budget stays conservative. A reorganized
 transaction is not rebroadcast or replaced automatically: the policy requires
 nonce reconciliation and review first, so that stays an operator step.
 [Validation](validation/chain-receipts-126.md).
+
+## CHAIN06 #127 verifies a receipt by recomputing, not by reading stored success
+
+`GET /console/api/audit-manifests/{id}/anchor/verification` (administrators,
+read-only, never written to the database) answers one question freshly: does
+the chain show exactly the commitment this stored manifest's evidence yields?
+It runs the AUD03 manifest verification first (signature, commitment, every
+evidence digest, size, version and device signature), then derives the chain
+commitment C in the controller's pinned domain from the recomputed CT09
+commitment, and compares it with the stored request before asking the chain.
+The chain step is the CHAIN05 `Observe` algorithm applied to the recomputed
+values, so the stored `anchor_state`, receipt rows and request flags are never
+trusted: a stored `finalized` does not make a pending chain verified.
+
+The verdict is one of `verified`, `wrong_digest` (edited evidence, a stored
+commitment or chain commitment that differs from the recomputed one, or a
+registry holding another commitment under the ID), `wrong_chain` (a request
+stored for another chain or registry, or a node that is not the pinned
+deployment), `reverted` (`transaction_failed`, `reorganized`,
+`commitment_absent`), `evidence_missing`, `evidence_expired`,
+`evidence_invalid` (signature), `pending` or `unverified` (outage,
+disagreement, no anchor request). Evidence is judged before the chain: when it
+cannot be recomputed the chain result is not reported. `verified` states
+`scope: integrity_only` and `endpoint_truthfulness: not_established`; its
+finality time is the local verification time.
+
+A request stored for another domain is read without the submission-path
+domain filter so it is reported as `wrong_chain` rather than hidden. The route
+answers 503 until the receipt tracker and the audit public key are configured.
+[Validation](validation/chain-receipt-verification-127.md).
