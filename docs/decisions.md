@@ -1878,3 +1878,26 @@ missing model, unmatched component, and ambiguous multi-component reports
 explicitly in `denominators`.
 [Methodology](../packages/contracts/component-cohorts-v1.md),
 [validation](validation/component-cohorts-71.md).
+
+
+## WEB09 #125 inspects audit manifests live and persists validated lifecycle inputs
+
+The console adds administrator-only lifecycle editing and audit manifest
+inspection at `/console/devices/{device}/lifecycle`,
+`/console/audit-manifests`, and `/console/audit-manifests/{manifest}`. Validated
+per-device cost, age, sustainability scenario, and audit evidence selections
+persist in PostgreSQL (`device_lifecycle_inputs`, migration
+`019_lifecycle_inputs.sql`) via CSRF- and Origin-checked `POST -> 303 See Other`
+redirects so refreshes and controller restarts preserve saved inputs.
+
+Invalid submissions return `400 Bad Request`, preserve the operator's submitted
+form strings for correction, and leave previously saved inputs untouched. When
+required inputs, operator sustainability factors, or longevity trend points are
+absent or contradicted, pages display explicit `insufficient_evidence`, `Not
+assessed`, `Insufficient evidence`, or `horizon_limited` states with methodology
+versions and conservative/nominal (`0.8`) interval notices, never coercing `null`
+outputs into zero values. Every audit manifest load runs live
+`VerifyAuditManifest` verification without caching verdicts, separating
+`integrity_only` verification from `endpoint_truthfulness = not_established`,
+and rendering `403 Forbidden` denied views for non-administrator sessions.
+[Validation](validation/console-audit-lifecycle-125.md).

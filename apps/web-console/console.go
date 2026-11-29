@@ -33,6 +33,8 @@ type Page struct {
 	History         *HistoryView
 	Predictions     *PredictionView
 	Diagnostics     *DiagnosticsView
+	Lifecycle       *LifecycleView
+	AuditManifests  *AuditManifestsView
 	FederatedRounds *FederatedListView
 	FederatedRound  *FederatedRoundView
 }

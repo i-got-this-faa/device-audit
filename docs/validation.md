@@ -533,3 +533,12 @@ and PostgreSQL controller integration tests (`internal/controller/component_coho
 covering shared failures, isolated incidents, duplicate report deduplication,
 failed diagnostic probe exclusion, missing component/group/model metadata,
 point-in-time inventory cutoffs, and tampered evidence rejection.
+
+## Console audit reports and lifecycle workspace, WEB09 #125
+
+[Validation](validation/console-audit-lifecycle-125.md) records the migration
+`019_lifecycle_inputs.sql` schema checks, server-rendered template unit tests
+(`apps/web-console/lifecycle_test.go`), PostgreSQL integration tests
+(`internal/controller/lifecycle_console_test.go`), auth & role-denial HTTP tests
+(`internal/controller/auth/console_lifecycle_test.go`), and end-to-end Chromium
+Playwright checks (`make browser-check`, `apps/web-console/tests/browser.mjs`).

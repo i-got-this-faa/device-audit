@@ -331,3 +331,18 @@ viewer. Use a disposable browser profile that trusts the test certificate.
 - Deploy behind the HTTPS proxy with operator-owned TLS, client secret and
   database credentials. No production browser or identity claim is established
   by this scaffold.
+
+## Lifecycle & audit manifest routes, WEB09 #125
+
+- `GET/POST /console/devices/{device}/lifecycle`: administrator-only workspace
+  for editing validated `cost_age` inputs, sustainability scenario inputs,
+  evidence bindings, and longevity lookback windows stored in PostgreSQL
+  (`device_lifecycle_inputs`), rendering live `RecommendLifecycle`,
+  `AssessSustainability` (conservative intervals + factor set SHA-256),
+  `EstimateLongevity` (uncertainty bounds / `horizon_limited` lower bound + 0.8
+  nominal coverage), and live `VerifyAuditManifest` provenance.
+- `GET /console/audit-manifests` and `GET /console/audit-manifests/{manifest}`:
+  administrator-only inspection of signed audit manifests, basis metadata, and
+  live verification checks (`integrity_only`, `endpoint_truthfulness =
+  not_established`). Non-admin viewer requests render `403 Forbidden` access
+  denied views; cleared/missing metrics never coerce `null` outputs to zero.
