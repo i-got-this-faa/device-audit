@@ -52,7 +52,48 @@ block 7 produced one matching event and a matching public read. Permission
 changes by the deployer and outsider reverted without logs, as did submissions
 by the outsider, unapproved writer and revoked writer, and a duplicate ID.
 
+### CHAIN04 replay and receipt evidence
+
+With Forge and Anvil v1.7.1 on PATH, run from the repository root on a system
+with Unix sockets:
+
+```sh
+go test -race -tags=chain_integration -count=1 -v ./contracts/integration
+```
+
+The suite starts disposable Anvil chains (31337 and 31338), deploys the compiled
+registry and uses the CHAIN07 fixture and Go encoder to exercise mined receipts
+and historical state:
+
+- Identical and altered replays, including a replay by a replacement writer,
+  mined with status zero and no logs. The original commitment survived. A
+  revoked writer could not reserve a fresh ID. The newly authorized writer
+  could submit the original ID and digest for that fresh commitment in a new
+  transaction.
+- Anvil rejected the original signed transaction on the second chain for
+  chain ID mismatch. The destination had no receipt or entry. A locally bound
+  digest for the same ID could finalize in each deployment. Resubmitting the
+  source digest for an occupied ID reverted in both the other registry and the
+  other chain. An authorized first write with a foreign digest could be mined,
+  but the receipt checks found a digest conflict in the destination domain
+  and assigned no evidence receipt.
+- Successful inclusion stayed pending at `latest` and `safe`, and passed the
+  local receipt checks at the `finalized` boundary, including writer
+  authorization at the inclusion block. Failed execution stayed
+  `reverted/transaction_failed` after its block fell below the finalized head.
+  Restoring a pre-inclusion snapshot and mining a replacement block removed the
+  original receipt and state, producing `reverted/reorganized` for the
+  previously observed inclusion.
+
+For #124, all three Anvil tests and all six Forge tests passed. The run also
+passed `forge fmt --check`, `make check`, `make cross-build`, `make model-check`
+and `make contract-check` (367 golden vectors and 81 wire cases). The Python
+checks used the pinned test requirements.
+
 CT09 defines off-chain receipt observations and evidence-verification states.
-The application `packages/audit.Anchorer`, durable native receipt resolution,
-and reorganization handling remain follow-up work. Base deployment, finality,
-fee measurement and multisig/signer custody remain outside this local evidence.
+The Anvil receipt checks run against a single node with a simulated finalized
+head. Live Base deployment, L1-derived finality with independent verification,
+RPC outages and source disagreement, durable CT09 receipt resolution/history,
+and operational reorganization recovery remain untested here. The application
+`packages/audit.Anchorer`, production fee measurement and multisig/signer
+custody remain follow-up work.
