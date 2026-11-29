@@ -4,6 +4,11 @@ Follow-up: the [measured release capability matrix, CAP01 #58](requirements.md#m
 classifies every claimed capability by where its evidence was measured. How to
 reproduce each class is [below](#reproducing-the-capability-matrix-cap01-58).
 
+Follow-up: [OPS01 Compose deployment, 29 November 2026](validation/deployment-56.md)
+starts the controller, database and relay from pinned images and records the
+health, closed surfaces and abort paths that `tools/deploy-smoke.sh` checks.
+It uses no live chain, OIDC provider or second host.
+
 Follow-up: [INT03 prediction and diagnostic acceptance gate, 29 November 2026](validation/prediction-diagnostic-gate-41.md)
 keeps the gate open: the ML06 held-out evaluation fails four ML05 checks and no
 physical resource report exists. `tools/prediction-diagnostic-gate.sh` runs the

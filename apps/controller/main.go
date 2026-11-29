@@ -302,7 +302,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return err
 		}
 	}
-	listener, err := mesh.ListenLocal(*address)
+	listener, err := listenController(*address, *transport, tlsConfig != nil, repository != nil)
 	if err != nil {
 		return fmt.Errorf("listen failed: %w", err)
 	}
