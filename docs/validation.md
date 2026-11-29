@@ -9,6 +9,11 @@ keeps the gate open: the ML06 held-out evaluation fails four ML05 checks and no
 physical resource report exists. `tools/prediction-diagnostic-gate.sh` runs the
 22 named tests without skips and recomputes the verdict from recorded evidence.
 
+Follow-up: [LIF03 longevity estimate](validation/longevity-122.md)
+estimates remaining life with `device-longevity.v1` from the stored hazard
+trend; sparse or contradictory histories give `insufficient_evidence`, and
+nothing past the supported horizon is reported except a lower bound.
+
 Follow-up: [LIF02 sustainability carbon and e-waste assessment](validation/sustainability-121.md)
 computes `device-sustainability.v1` only from operator factors with cited
 sources, units and bounds; missing factors give `insufficient_evidence`.

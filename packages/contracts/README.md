@@ -112,6 +112,8 @@ provenance alongside nullable risk/horizon states.
 
 [Sustainability assessment v1](sustainability-v1.md) records methodology `device-sustainability.v1`: carbon and e-waste against replacement, with operator factors, explicit units, conservative bounds and `insufficient_evidence` for any missing factor or input (`LIF02 #121`).
 
+[Longevity estimate v1](longevity-v1.md) records methodology `device-longevity.v1`: remaining life in hours and months from the stored prediction hazard trend and diagnostic outcomes, with nominal bounds, a supported horizon and `insufficient_evidence` for sparse or contradictory histories (`LIF03 #122`).
+
 [Audit manifest signing v1](audit-manifests-v1.md) defines how the controller signs canonical manifests over stored evidence (`AUD02 #45`), and how a stored manifest is verified without trusting stored results (`AUD03 #120`).
 
 [Audit evidence store v1](audit-evidence-v1.md) defines the bounded, immutable off-chain store of signed telemetry, prediction and diagnostic evidence (`AUD01 #119`).
