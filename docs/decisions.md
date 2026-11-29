@@ -1773,3 +1773,27 @@ contract, which is a separate contract change.
 [Methodology](../packages/contracts/sustainability-v1.md),
 [validation](validation/sustainability-121.md).
 
+## LIF03 #122 extrapolates the stored hazard trend only as far as it was observed
+
+Methodology `device-longevity.v1` turns each stored known-health prediction
+into a constant hazard over its horizon, fits a linear hazard trend and solves
+the cumulative hazard for the 10%, 50% and 90% failure quantiles, with two
+standard errors on each fitted parameter for the bounds. No calibrated
+remaining-life model or labelled failure data exists, so the coverage (0.8) is
+nominal under the model's assumptions and is labelled as such.
+
+The active health model forecasts 168 hours ahead. A trend extrapolated far
+beyond what was observed would claim a precision the evidence does not have,
+so the supported horizon is the trend span plus the newest prediction's
+horizon. Past it only a lower bound is reported (`horizon_limited`); no output
+is a calendar date. Predictions from different models are not combined into
+one trend, and a trend whose residual spread exceeds its mean hazard is
+treated as contradictory. As in lifecycle-policy.v1, an at-risk or rising
+hazard needs a succeeded bounded diagnostic in the window; probe content is
+not interpreted. Usage enters only through the health model's telemetry
+features: a separate usage factor would be an uncalibrated guess.
+Longevity is a separate read-only endpoint, and lifecycle recommendations
+still say `longevity_not_assessed`.
+[Methodology](../packages/contracts/longevity-v1.md),
+[validation](validation/longevity-122.md).
+

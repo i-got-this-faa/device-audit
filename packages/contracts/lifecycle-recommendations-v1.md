@@ -71,7 +71,8 @@ inputs that [sustainability v1](sustainability-v1.md) needs (device class,
 grid region, horizon, energy). Both therefore carry `insufficient_evidence`
 with null quantities, and the rationale always lists
 `sustainability_not_assessed` and `longevity_not_assessed`. Sustainability is
-assessed separately through `/sustainability-assessments`.
+assessed separately through `/sustainability-assessments`, and longevity through
+`/longevity-estimates` ([longevity v1](longevity-v1.md)).
 
 ## Output validation
 
