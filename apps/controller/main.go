@@ -94,6 +94,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	tlsKeyFile := flags.String("tls-key-file", defaults.TLSKeyFile, "TLS private-key PEM file for the controller listener")
 	publisherKeyFile := flags.String("model-publisher-key-file", "", "PKIX PEM Ed25519 public key that model manifests must verify against; enables the model registry")
 	auditKeyFile := flags.String("audit-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs off-chain audit manifests; enables audit manifests")
+	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
 	chainDescriptorFile := flags.String("chain-descriptor-file", "", "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
 	diagnosticKeyFile := flags.String("diagnostic-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs controller diagnostic assignments; enables diagnostics")
 	if err := flags.Parse(args); err != nil {
@@ -275,6 +276,14 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		deviceState, err = controller.NewDeviceStateService(repository, consoleAuth)
 		if err != nil {
 			return err
+		}
+		if *sustainabilityFactorsFile != "" {
+			factors, err := loadSustainabilityFactors(*sustainabilityFactorsFile)
+			if err != nil {
+				return err
+			}
+			deviceState.UseSustainabilityFactors(factors)
+			slog.Info("sustainability factor set loaded", "factor_set_version", factors.Set.FactorSetVersion, "sha256", factors.SHA256, "methodology_version", factors.Set.MethodologyVersion)
 		}
 		revocation, err = controller.NewRevocationService(repository, consoleAuth)
 		if err != nil {

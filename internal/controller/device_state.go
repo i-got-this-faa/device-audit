@@ -14,6 +14,7 @@ import (
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/lifecycle"
 )
 
 var (
@@ -157,8 +158,9 @@ func consoleDeviceError(err error) error {
 
 // DeviceStateService serves the viewer-scoped fleet inventory.
 type DeviceStateService struct {
-	repository *PostgresRepository
-	auth       *auth.Service
+	repository     *PostgresRepository
+	auth           *auth.Service
+	sustainability *lifecycle.FactorSet
 }
 
 func NewDeviceStateService(repository *PostgresRepository, consoleAuth *auth.Service) (*DeviceStateService, error) {
@@ -180,6 +182,7 @@ func (s *DeviceStateService) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/devices/{id}/forecast", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.forecast)))
 	// Reads evidence bytes, so it is administrator-only like evidence content; it writes nothing.
 	mux.Handle("POST /console/api/devices/{id}/lifecycle-recommendations", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.recommendLifecycle)))
+	mux.Handle("POST /console/api/devices/{id}/sustainability-assessments", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.assessSustainability)))
 }
 
 // parseDeviceStateQuery requires an explicit deployment_id so a client cannot
