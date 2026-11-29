@@ -285,6 +285,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.devices = devices
 	diagnostics := &browserDiagnostics{now: time.Now}
 	s.UseDiagnostics(diagnostics)
+	s.federated = browserFederated{}
 	mux := app.Config.Handler.(*http.ServeMux)
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {

@@ -126,6 +126,9 @@ type Config struct {
 	// Diagnostics backs the per-device diagnostics page and its request and
 	// cancel forms. Nil means diagnostics are not configured.
 	Diagnostics webconsole.DiagnosticConsole
+	// Federated reads federated rounds for the console. Nil means no
+	// deployment is configured; the pages then say so.
+	Federated webconsole.FederatedReader
 }
 
 type Service struct {
@@ -143,6 +146,7 @@ type Service struct {
 	requiredAMR     string
 	devices         webconsole.DeviceReader
 	diagnostics     webconsole.DiagnosticConsole
+	federated       webconsole.FederatedReader
 }
 
 func NewService(cfg Config) (*Service, error) {
@@ -209,6 +213,7 @@ func NewService(cfg Config) (*Service, error) {
 		requiredAMR:     strings.TrimSpace(cfg.RequiredAMR),
 		devices:         cfg.Devices,
 		diagnostics:     cfg.Diagnostics,
+		federated:       cfg.Federated,
 	}, nil
 }
 
@@ -243,6 +248,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/devices/{device}/history", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/devices/{device}/predictions", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/devices/{device}/diagnostics", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/federated", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/federated/{round}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("POST /console/devices/{device}/diagnostics", s.RequireFreshAdmin(http.HandlerFunc(s.requestDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/diagnostics/{assignment}/cancel", s.RequireFreshAdmin(http.HandlerFunc(s.cancelDiagnostic)))
 	mux.Handle("GET /console/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
@@ -478,6 +485,13 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 		status = s.devicePage(r, &page, "")
 	case "/console/workflows":
 		page.Title, page.Section = "Workflows", "workflows"
+	case "/console/federated":
+		page.Title, page.Section = "Federated rounds", "federated"
+		view, rstatus, err := webconsole.FederatedRounds(r.Context(), s.federated, r.URL.Query())
+		if err != nil {
+			s.logger.Error("console federated rounds read failed", "error", err)
+		}
+		page.FederatedRounds, status = view, rstatus
 	case "/console/access":
 		page.Title, page.Section = "Console access", "access"
 		bindings, err := s.store.Bindings(r.Context(), s.issuer)
@@ -489,7 +503,14 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			page.Bindings = append(page.Bindings, webconsole.Binding{Subject: binding.Subject, Role: string(binding.Role)})
 		}
 	default:
-		if deviceID := r.PathValue("device"); deviceID != "" {
+		if roundID := r.PathValue("round"); roundID != "" {
+			page.Title, page.Section = "Federated round", "federated"
+			view, rstatus, err := webconsole.FederatedRound(r.Context(), s.federated, r.URL.Query(), roundID, current.Role == RoleAdmin)
+			if err != nil {
+				s.logger.Error("console federated round read failed", "error", err)
+			}
+			page.FederatedRound, status = view, rstatus
+		} else if deviceID := r.PathValue("device"); deviceID != "" {
 			if webconsole.IsDeviceDiagnosticsPath(r.URL.Path) {
 				page.Title, page.Section = "Device diagnostics", "devices"
 				status = s.diagnosticsPage(r, &page, deviceID, current.Role)
@@ -910,7 +931,7 @@ func isConsolePage(target string) bool {
 	case "/console", "/console/devices", "/console/workflows", "/console/access":
 		return true
 	}
-	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target)
+	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsFederatedPath(target)
 }
 
 func allowedReturnToRequest(r *http.Request) string {

@@ -138,3 +138,10 @@ dd { margin: 0; }
 .diagnostic-form button { justify-self: start; }
 .diagnostic-cancel { margin-top: 12px; }
 .diagnostic-evidence li, .diagnostic-list dd { overflow-wrap: anywhere; }
+/* WEB04 #49 federated rounds */
+.device-status[data-state="failed"], .device-status[data-state="rejected"], .device-status[data-state="dropped"], .device-status[data-state="denied"], .device-status[data-state="fail"], .device-status[data-state="cancelled"] { color: #8a2c22; border-color: #b0473a; }
+.device-status[data-state="blocked"], .device-status[data-state="not-run"], .device-status[data-state="undecided"], .device-status[data-state="candidate"], .device-status[data-state="excluded"] { color: #6b5414; border-color: #b9962f; }
+.federated-metrics { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0.75rem 0; font-variant-numeric: tabular-nums; }
+.federated-metrics caption { text-align: left; font-weight: 600; padding-bottom: 0.25rem; }
+.federated-metrics th, .federated-metrics td { padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
+section[aria-labelledby^="round-"] dd, .federated-rounds dd, .federated-reasons li { overflow-wrap: anywhere; }

@@ -1738,3 +1738,15 @@ resource run exists, so the gate is open; the software paths pass. A SMART
 collector, an eligible model and Windows-target runs are still needed before
 any prediction claim. [Record](validation/prediction-diagnostic-gate-41.md).
 
+## WEB04 #49 shows federated rounds stage by stage
+
+The console reads federated rounds directly from the repository, using the
+same server-side, role-checked pattern as the prediction pages. It does not add
+a JSON API. Each stage (round, participants, aggregation, held-out evaluation,
+promotion) has its own state, so a successful aggregation can never read as a
+promotion. Only a stored promotion record can show "Promoted". If any stored
+stage fails its digest check, or a later stage names a different artifact or
+evaluation than the one before it, the whole round is denied rather than shown
+in part. Only administrators get the candidate artifact link, and the
+download route already requires the admin role.
+[Validation](validation/console-federated-49.md).
