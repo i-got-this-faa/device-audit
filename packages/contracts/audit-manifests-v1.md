@@ -108,9 +108,14 @@ reported truthfully, and prediction records are controller-made and carry no
 device signature, so only their digest and shape are checked. `anchor_state` is
 always `unverified`: no chain state is consulted.
 
-A tombstone (an evidence record deleted but remembered) belongs to #132; until
-it exists, only an ended retention (`expired`) and an absent record (`missing`)
-can be reported, and tombstoned evidence will need its own reference status.
+A tombstone (an evidence record purged at the end of retention, see
+[audit-evidence-v1](audit-evidence-v1.md#retention-sec10-132)) is reported as
+`expired` with reason `tombstoned_after_retention`, never as `verified` and not
+as a separate status, because it cannot show what the deleted bytes were. A
+tombstone whose recorded digest differs from the signed reference is reported
+`missing` (`tombstone_digest_differs`). A manifest never outlives its evidence,
+so a purged record normally appears here only as the manifest-level
+`evidence_expired`.
 
 ## Receipt verification, CHAIN06 #127
 

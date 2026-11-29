@@ -86,7 +86,7 @@ telemetry ingestion remains separate work.
 - `014_audit_evidence.sql` adds immutable `audit_evidence`: bounded snapshots of
   one device-signed telemetry envelope, prediction or diagnostic result with
   owner device, SHA-256 (checked against the bytes by the database) and
-  retention time. Edits and deletes are refused until #132 defines retention.
+  retention time. Edits are refused, and a delete only follows a tombstone (020).
 - `015_forecast_diagnostic_triggers.sql` adds immutable
   `forecast_diagnostic_triggers`: one row links an evaluated forecast (device,
   assessment time, category, model and evaluation digests) to the signed
@@ -97,6 +97,12 @@ telemetry ingestion remains separate work.
   blinding nonce and public commitment digest) and one row per referenced
   evidence record, with its digest, size, model and methodology versions. A
   manifest ID names one manifest; a different request for it is refused.
+- `020_audit_evidence_retention.sql` adds immutable `audit_evidence_tombstones`.
+  The `audit_evidence` delete guard now allows a delete only for a row whose
+  exact tombstone exists, dated at or after the end of retention. The
+  `audit_manifest_evidence` foreign key to `audit_evidence` is replaced by an
+  insert-time existence check so manifest references outlive purged bytes, and a
+  purged evidence ID cannot be stored again.
 - A PostgreSQL advisory lock serializes concurrent migration runs.
 - Each migration runs in one transaction. A failed migration rolls back and
   leaves the previous ledger version in place.

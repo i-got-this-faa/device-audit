@@ -485,6 +485,16 @@ func (s *PostgresRepository) auditVerifyInput(ctx context.Context, manifestID st
 			input.Evidence[reference.ReferenceID] = stored
 		case !errors.Is(err, sql.ErrNoRows):
 			return audit.VerifyInput{}, nil, repositoryUnavailable(err)
+		default:
+			var recorded []byte
+			err := s.db.QueryRowContext(ctx, `SELECT sha256 FROM audit_evidence_tombstones WHERE deployment_id=$1 AND evidence_id=$2`,
+				s.deploymentID, reference.ReferenceID).Scan(&recorded)
+			switch {
+			case err == nil:
+				input.Evidence[reference.ReferenceID] = audit.Evidence{Tombstone: &audit.Tombstone{RecordedSHA256: hex.EncodeToString(recorded)}}
+			case !errors.Is(err, sql.ErrNoRows):
+				return audit.VerifyInput{}, nil, repositoryUnavailable(err)
+			}
 		}
 		var binding audit.Binding
 		var modelVersion sql.NullString
