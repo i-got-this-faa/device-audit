@@ -33,3 +33,7 @@ is unchanged and has no implementation. A consumer must adopt the versioned
 contracts explicitly; a receipt boolean or parsed fixture cannot establish
 finality. Real deployment, authorization/reorganization and signer-custody tests
 remain open. The selected policy does not implement the legacy interface.
+
+CHAIN07 #123 specifies the [canonical EVM commitment and Base receipt mapping](commitment-v1.md).
+Shared contract-layout/adapter fixtures bind CT09 to chain ID and registry;
+actual EVM execution and native receipt resolver tests remain consumer gates.
