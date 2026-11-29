@@ -1855,6 +1855,31 @@ answers 503 until the receipt tracker and the audit public key are configured.
 [Validation](validation/chain-receipt-verification-127.md).
 
 
+## FLEET01 #71 aggregates deduplicated component failure cohorts from durable inventory
+
+Component failure cohort aggregation joins enrolled devices with point-in-time
+`inventory_revisions` observed strictly before the requested window cutoff,
+reading durable `(component_type, component_model)` and optional `group_id` or
+`network_segment_id` without falling back to list indices or device IDs.
+Corroborated failure observations come from forecast-triggered diagnostics,
+diagnostic assignments corroborated by `degraded` or `critical` predictions,
+and elevated fault predictions; failed diagnostic probes (`state != succeeded`)
+are excluded and counted separately so probe outages never appear as hardware
+failures.
+
+Reports deduplicate repeated deliveries on `(window, device_id, component_id,
+evidence_sha256)` while merging `manifest_id`, `assignment_id`, and
+`prediction_id` provenance across collapsed duplicates. Cohort rate calculations
+keep numerators and denominators inspectable, classify single-device failures as
+`isolated_incident` rather than `shared_failure`, require at least
+`min_cohort_devices` (default 2) before emitting failure percentages or
+percentage-point deltas, and tally missing inventory, missing group/segment,
+missing model, unmatched component, and ambiguous multi-component reports
+explicitly in `denominators`.
+[Methodology](../packages/contracts/component-cohorts-v1.md),
+[validation](validation/component-cohorts-71.md).
+
+
 ## WEB09 #125 inspects audit manifests live and persists validated lifecycle inputs
 
 The console adds administrator-only lifecycle editing and audit manifest

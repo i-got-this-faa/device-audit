@@ -525,6 +525,15 @@ needs `--fixture`; without it the agent refuses, and with it the agent prints
 **Cross-build.** `make cross-build` compiles Windows amd64 and macOS arm64
 endpoints. A successful build is never listed as a runtime result.
 
+## Component failure cohorts, FLEET01 #71
+
+[Validation](validation/component-cohorts-71.md) records the `component-cohorts-v1`
+contract validation, pure aggregator tests (`packages/lifecycle/cohorts_test.go`),
+and PostgreSQL controller integration tests (`internal/controller/component_cohorts_test.go`)
+covering shared failures, isolated incidents, duplicate report deduplication,
+failed diagnostic probe exclusion, missing component/group/model metadata,
+point-in-time inventory cutoffs, and tampered evidence rejection.
+
 ## Console audit reports and lifecycle workspace, WEB09 #125
 
 [Validation](validation/console-audit-lifecycle-125.md) records the migration
