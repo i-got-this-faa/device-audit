@@ -315,3 +315,13 @@ opaque reason reference and the durable record the controller stores. Actor,
 deployment, receiver time and enrollment digest are server-controlled. Shared
 schema, Go and Python fixtures run through `make contract-check` before the
 controller consumer.
+
+## Component cohorts v1, FLEET01 #71
+
+[Component cohorts v1](component-cohorts-v1.md) defines the request and
+report contracts (`device-audit.component-cohorts-request.v1` and
+`device-audit.component-cohorts.v1`) for aggregating deduplicated cross-device
+component failures by durable `(component_type, component_model)` and optional
+group or network segment over bounded non-overlapping windows, preserving
+nullable rates and unattributed denominator tallies, plus projection onto
+`lifecycle-v2` `ComponentTrendV2` slices. Go only; no Python reader yet.
