@@ -35,6 +35,7 @@ type Config struct {
 	ModelRegistry  *ModelRegistryService
 	Diagnostics    *DiagnosticService
 	AuditManifests *AuditManifestService
+	AuditAnchors   *AuditAnchorService
 	MeshStatus     string
 }
 
@@ -53,6 +54,7 @@ type API struct {
 	models         *ModelRegistryService
 	diagnostics    *DiagnosticService
 	auditManifests *AuditManifestService
+	auditAnchors   *AuditAnchorService
 	meshStatus     string
 }
 
@@ -83,6 +85,7 @@ func NewAPI(cfg Config) *API {
 		models:         cfg.ModelRegistry,
 		diagnostics:    cfg.Diagnostics,
 		auditManifests: cfg.AuditManifests,
+		auditAnchors:   cfg.AuditAnchors,
 		meshStatus:     cfg.MeshStatus,
 	}
 }
@@ -102,6 +105,10 @@ func (a *API) Handler() http.Handler {
 		if a.auditManifests != nil {
 			auditManifests = "configured"
 		}
+		auditAnchors := "not_configured"
+		if a.auditAnchors != nil {
+			auditAnchors = a.auditAnchors.anchorer.Deployment().EvidenceClass
+		}
 		diagnostics := "not_configured"
 		if a.diagnostics != nil {
 			diagnostics = "configured"
@@ -118,6 +125,7 @@ func (a *API) Handler() http.Handler {
 			"model_registry":  modelRegistry,
 			"diagnostics":     diagnostics,
 			"audit_manifests": auditManifests,
+			"audit_anchoring": auditAnchors,
 		})
 	})
 	mux.HandleFunc("POST /v1/telemetry", a.ingest)
@@ -145,6 +153,9 @@ func (a *API) Handler() http.Handler {
 	}
 	if a.auditManifests != nil {
 		a.auditManifests.Register(mux)
+	}
+	if a.auditAnchors != nil {
+		a.auditAnchors.Register(mux)
 	}
 	return mux
 }
