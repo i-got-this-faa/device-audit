@@ -561,3 +561,11 @@ fleet.
 (`internal/controller/lifecycle_console_test.go`), auth & role-denial HTTP tests
 (`internal/controller/auth/console_lifecycle_test.go`), and end-to-end Chromium
 Playwright checks (`make browser-check`, `apps/web-console/tests/browser.mjs`).
+
+
+## Console chain receipt and finality verification, WEB10 #129
+
+[Validation](validation/console-chain-verification-129.md) records the browser
+panel on the audit manifest page that calls the CHAIN06 verification route and
+the Chromium checks (`make browser-check`) for each verdict, outage and error
+state.

@@ -158,3 +158,8 @@ section[aria-labelledby^="round-"] dd, .federated-rounds dd, .federated-reasons 
 .fleet-row-links { font-size: .9rem; overflow-wrap: anywhere; }
 .fleet-api-status, .metadata-gaps { margin-top: 24px; }
 
+
+/* WEB10 #129 chain receipt verification */
+.chain-verification [data-chain-verify-result] { margin-top: 12px; }
+.chain-verification .device-status[data-state="checking"], .chain-verification .device-status[data-state="idle"] { color: var(--muted); }
+.chain-references { padding-left: 1.2em; overflow-wrap: anywhere; font-size: .9rem; }

@@ -43,6 +43,15 @@
     <div><dt>Anchor status</dt><dd><code>{{.Detail.Row.AnchorState}}</code>{{if .Detail.Row.AnchorSummary}} ({{.Detail.Row.AnchorSummary}}){{end}}</dd></div>
   </dl>
 
+  <section class="chain-verification" data-chain-verification="true" data-manifest-id="{{.Detail.Row.ManifestID}}" aria-labelledby="chain-verification-heading">
+    <h3 id="chain-verification-heading">Chain receipt and finality</h3>
+    <p class="supporting">Runs a fresh server-side check: the manifest and its evidence are recomputed, the chain commitment is recomputed in the pinned contract domain, and the receipt is read from the trusted and an independent node. Stored anchor results are not used. The result concerns this manifest only and shows no raw evidence or signing keys.</p>
+    <p><button type="button" data-chain-verify-button>Verify now</button></p>
+    <div data-chain-verify-result data-state="idle" aria-live="polite">
+      <noscript>Chain verification needs JavaScript to call the verification service.</noscript>
+    </div>
+  </section>
+
   <h3>Basis and reference verification</h3>
   <table class="federated-metrics">
     <caption>Signed evidence basis and live reference checks</caption>

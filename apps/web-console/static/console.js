@@ -148,3 +148,109 @@ if (fleetRoot) {
   syncDiagnostics();
   if (ds.canAdmin === "true") syncAdminChecks();
 }
+
+// Finality-aware chain receipt verification for one audit manifest (#129).
+// Every verdict has its own label, class and explanation. Only fields that
+// the verification API marks as public are rendered, always via textContent.
+const chainRoot = document.querySelector('[data-chain-verification="true"]');
+if (chainRoot) {
+  const button = chainRoot.querySelector("[data-chain-verify-button]");
+  const out = chainRoot.querySelector("[data-chain-verify-result]");
+  const manifestId = chainRoot.dataset.manifestId;
+  const verdicts = {
+    verified: ["Finalized and verified", "current", "The evidence was recomputed, the commitment matches and two nodes agree it is finalized on chain. This shows integrity and finality only, not that an endpoint reported truthfully."],
+    pending: ["Pending finality", "blocked", "The anchor is not final yet. It may still finalize; refresh later. Nothing is verified."],
+    reverted: ["Reverted", "denied", "The anchoring transaction failed, was reorganized away or can no longer land. The manifest is not anchored."],
+    wrong_digest: ["Digest mismatch", "denied", "A recomputed digest differs from the recorded or on-chain commitment. Do not rely on this anchor."],
+    wrong_chain: ["Wrong chain or contract", "denied", "The anchor request or node does not match the pinned chain and registry contract."],
+    evidence_missing: ["Evidence missing", "denied", "The manifest or a referenced record is absent, so the commitment cannot be recomputed."],
+    evidence_expired: ["Evidence expired", "denied", "The manifest or a record is past retention, so its bytes cannot be recomputed. The receipt is not shown as verified."],
+    evidence_invalid: ["Evidence invalid", "denied", "A manifest or device signature does not verify, or its signer is unknown."],
+    unverified: ["Not verified", "blocked", "The chain could not be checked or nodes disagree, or no anchor was requested. No verdict is implied."],
+  };
+  const httpStates = {
+    401: ["Session ended", "Sign in again to run verification."],
+    403: ["Not permitted", "Administrator access is required to run chain verification."],
+    404: ["Manifest or verifier not found", "The manifest does not exist, or this controller does not serve chain verification. No result is shown."],
+    503: ["Verification not configured", "This controller has no chain receipt verifier configured, so no chain result is available."],
+  };
+  const row = (label, value) => {
+    const div = document.createElement("div");
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    const code = document.createElement("code");
+    code.textContent = value;
+    dd.append(code);
+    div.append(dt, dd);
+    return div;
+  };
+  const show = (state, label, text, extra) => {
+    out.replaceChildren();
+    out.dataset.state = state;
+    const badge = document.createElement("span");
+    badge.className = "device-status";
+    badge.dataset.state = state;
+    badge.dataset.verdict = label.key || "";
+    badge.textContent = label.text;
+    const p = document.createElement("p");
+    p.textContent = text;
+    out.append(badge, p);
+    if (extra) out.append(extra);
+  };
+  const render = (data) => {
+    const [text, state, explain] = verdicts[data.verdict] || ["Unrecognized result", "blocked", "The service returned a verdict this console does not recognise, so nothing is verified."];
+    const dl = document.createElement("dl");
+    dl.className = "inventory-meta";
+    dl.append(row("Verdict", `${data.verdict}${data.reason ? ` (${data.reason})` : ""}`));
+    dl.append(row("Off-chain evidence", data.evidence_status || "unknown"));
+    dl.append(row("Anchor state", data.anchor_state || "unverified"));
+    dl.append(row("Chain adapter", data.adapter_id || "none"));
+    dl.append(row("Commitment ID", data.commitment_id || "none"));
+    dl.append(row("Chain commitment", data.chain_commitment_sha256 || "not computed"));
+    dl.append(row("Transaction", data.transaction_reference || "none"));
+    dl.append(row("Finality verified at", data.finality_verified_at ? new Date(data.finality_verified_at).toISOString() : "not finalized"));
+    dl.append(row("Checked at", data.checked_at || "unknown"));
+    dl.append(row("Scope", `${data.scope || "integrity_only"} · endpoint truthfulness ${data.endpoint_truthfulness || "not_established"}`));
+    const wrap = document.createElement("div");
+    wrap.append(dl);
+    const refs = Array.isArray(data.references) ? data.references : [];
+    if (refs.length) {
+      const ul = document.createElement("ul");
+      ul.className = "chain-references";
+      for (const ref of refs) {
+        const li = document.createElement("li");
+        li.textContent = `${ref.reference_id}: ${ref.status}${ref.reason ? ` (${ref.reason})` : ""}`;
+        ul.append(li);
+      }
+      wrap.append(ul);
+    }
+    show(state, { text, key: data.verdict }, explain, wrap);
+  };
+  let run = 0;
+  const verify = async () => {
+    const mine = ++run;
+    button.disabled = true;
+    show("checking", { text: "Checking…", key: "checking" }, "Contacting the verification service. Chain nodes are read live, so this can take a moment.");
+    try {
+      const res = await fetch(`/console/api/audit-manifests/${encodeURIComponent(manifestId)}/anchor/verification`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (mine !== run) return;
+      if (!res.ok) {
+        const [text, explain] = httpStates[res.status] || [`Verification failed (HTTP ${res.status})`, "The verification service returned an error. No result is shown."];
+        show(res.status === 503 ? "blocked" : "denied", { text, key: `http-${res.status}` }, explain);
+      } else {
+        render(await res.json());
+      }
+    } catch {
+      if (mine === run) show("denied", { text: "Verification unreachable", key: "network-error" }, "The verification request failed. No result is shown; try again.");
+    } finally {
+      if (mine === run) button.disabled = false;
+    }
+  };
+  button.addEventListener("click", verify);
+  verify();
+}
