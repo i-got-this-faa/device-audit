@@ -85,23 +85,79 @@ func enableFixtureBackupPrivileges(t *testing.T) {
 	}
 }
 
-func fixturePrivateFile(t *testing.T, path string, descriptor *windows.SECURITY_DESCRIPTOR) *os.File {
+func fixtureBackupRead(t *testing.T, path string) *os.File {
 	t.Helper()
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var attrs *windows.SecurityAttributes
-	access, creation := uint32(windows.GENERIC_READ), uint32(windows.OPEN_EXISTING)
-	if descriptor != nil {
-		attrs = &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
-		access, creation = windows.GENERIC_WRITE, windows.CREATE_NEW
-	}
-	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, attrs, creation, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		t.Fatalf("open private fixture file %s (create=%t): %v", filepath.Base(path), descriptor != nil, err)
+		t.Fatalf("open private fixture file %s for backup: %v", filepath.Base(path), err)
 	}
 	return os.NewFile(uintptr(handle), path)
+}
+
+// The fixture writes one mesh bootstrap file while the worker is stopped.
+// Backup and restore privileges allow opening the private directory's security
+// descriptor, but creating a new child also needs FILE_ADD_FILE on the parent.
+func provisionFixtureMeshAddress(t *testing.T, dir, serviceSID, address string) {
+	t.Helper()
+	dirName, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(dirName, windows.READ_CONTROL|windows.WRITE_DAC,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatalf("open private fixture directory for provisioning: %v", err)
+	}
+	defer windows.CloseHandle(handle)
+	const daclInfo = windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
+	original, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalACL, _, err := original.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisioning, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + serviceSID + ")(A;OICI;RC;;;OW)(A;;0x2;;;BA)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisioningACL, _, err := provisioning.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, daclInfo, nil, nil, provisioningACL, nil); err != nil {
+		t.Fatalf("permit fixture file creation: %v", err)
+	}
+	defer func() {
+		if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, daclInfo, nil, nil, originalACL, nil); err != nil {
+			t.Fatalf("restore private fixture directory ACL: %v", err)
+		}
+	}()
+
+	path := filepath.Join(dir, "mesh-address")
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	fileHandle, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, attrs, windows.CREATE_NEW, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatalf("create private mesh fixture file: %v", err)
+	}
+	file := os.NewFile(uintptr(fileHandle), path)
+	_, err = file.WriteString(address)
+	if err := errors.Join(err, file.Close()); err != nil {
+		t.Fatalf("write private mesh fixture file: %v", err)
+	}
 }
 
 func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, signingKey ed25519.PublicKey, enrollments func() int32) {
@@ -120,7 +176,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, 
 	identityDir := filepath.Join(root, "identity")
 	readPrivate := func(name string) []byte {
 		t.Helper()
-		file := fixturePrivateFile(t, filepath.Join(identityDir, name), nil)
+		file := fixtureBackupRead(t, filepath.Join(identityDir, name))
 		defer file.Close()
 		data, err := io.ReadAll(file)
 		if err != nil {
@@ -195,15 +251,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + sid.String() + ")(A;;RC;;;OW)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := fixturePrivateFile(t, filepath.Join(identityDir, "mesh-address"), sd)
-	_, err = address.WriteString(node.Addr())
-	if err := errors.Join(err, address.Close()); err != nil {
-		t.Fatal(err)
-	}
+	provisionFixtureMeshAddress(t, identityDir, sid.String(), node.Addr())
 	configPath := filepath.Join(root, "service.json")
 	cfg, err := loadServiceConfig(configPath)
 	if err != nil {
