@@ -61,4 +61,4 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 - evidence class chain is missing: B-13 is open
 - evidence class restore is missing: B-15 is open
 - evidence class restore is missing: B-20 is open
-- task snapshot a5f67dec8c22 and evidence commit 95c3168ea904 differ
+- task snapshot 0bc49e7d1479 and evidence commit 95c3168ea904 differ
