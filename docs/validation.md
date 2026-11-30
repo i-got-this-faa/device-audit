@@ -610,3 +610,103 @@ interrupted-rotation checks. A real tunnel rejoin and power loss were not run.
 [Validation](validation/service-uninstall-137.md) records keep and purge of
 local keys, model and queued evidence, repeated and offline uninstall, and
 reinstall when the controller has ended admission.
+
+## Installed endpoint pressure, TST07 #139
+
+Local tests exercise the signed service pipeline with injected sensor and
+inference failures. Physical Windows qualification is pending. The tests
+and the pressure script leave the [ML05 policy](../models/evaluation/ml05-policy.json)
+and the wire contracts unchanged.
+
+| Workload | Limits to record | Expected failure behavior |
+| --- | --- | --- |
+| TEL08 sampling | Use 60 s per source and per emission for concurrent inference measurements. Keep the declared 2% of one core and 64 MiB RSS ceilings. Record OS peak RSS, source reads, misses, deadlines and null reasons. Process CPU excludes collector children. | A denied source stays null with `permission_denied`. An absent provider stays null with `sensor_unavailable`, or `not_applicable` for hardware that does not apply. Other sources keep producing signed snapshots. |
+| ML08 inference | 16 MiB artifact, 64 MiB peak working set, 250 ms CPU per prediction, 200 ms p95, 1 s maximum accepted latency and 2 s timeout. Require 30 predictions at least one hour apart and at most 1 s additional sweep start delay at 60 s cadence. | A worker budget failure or timeout produces `unknown` / `model_unavailable`. A verified worker without complete features produces `unknown` / `insufficient_evidence`. Signed sampling continues in both cases. |
+| FED08 training | One logical processor, below-normal priority, 256 MiB peak working set, 600 s or the round deadline, and at least 24 h between attempts. Require AC, and if a battery is present require a known charge of at least 20% with neither low nor critical flags. | Low power refuses launch or aborts work. Cancellation, timeout and resource-limit errors leave no completed signed update. A started attempt retains its cadence reservation. |
+
+### Run on a physical Windows endpoint
+
+1. Use a dedicated test endpoint on the [ML05 target hardware](../models/evaluation/README.md)
+   and the [signed package installer](../packaging/windows/README.md) with a
+   test controller. Record the package source commit and image SHA-256.
+   Configure all eight TEL08 sources with 60 s intervals and emissions,
+   retaining the source deadlines and declared budget from the
+   [sampling setup](validation/sampling-94.md). Use a model-bearing package
+   with an eligible signed model and matching evaluation report to enable
+   service inference. Record that prerequisite as blocked if it is absent.
+   Run an AC baseline first. For denied and missing conditions, confirm the
+   actual provider result under LocalService. Use a test configuration or
+   hardware with an observed missing provider and a denied provider. Do
+   not relabel an empty or absent provider as a denial.
+2. In an elevated PowerShell 7 console with the service running, start the
+   pressure window. Choose CPU worker count and memory allocation to fit
+   the test machine. Use zero for both values to capture baseline counters.
+   Repeat with known low battery (below 20%) and record
+   AC status and observed percentage. If a condition cannot be induced,
+   record it as untested.
+
+   ```powershell
+   pwsh -File tools/service/Measure-EndpointPressure.ps1 `
+     -Report .\tst07-ac-pressure.json -CpuWorkers 8 -MemoryMiB 2048 -Seconds 720
+   ```
+
+   Wait for the script to announce an open window. The JSON records UTC
+   bounds, observed worker CPU and working sets, host free RAM, and the
+   service PID and process counters. A completed window means the service
+   stayed up with the same PID and the load workers were observed. Compare
+   actual CPU and available memory with the baseline before attributing
+   any workload result to pressure. Use enough time to observe signed
+   snapshots before, during and after the attempt. The report samples
+   process counters every five seconds. It does not supply collector
+   child accounting or precise sweep start delay.
+3. In another console during the window, run the [FED08 staging command](../apps/endpoint-agent/README.md#budgeted-federated-update-staging-fed08-113)
+   from the installed binary. [Enroll a separate test identity](../apps/endpoint-agent/README.md#enroll-and-inspect)
+   under the interactive training account and admit it to the open round.
+   The live service holds its private state directory open. On AC,
+   retain the timing, CPU and peak working set from the staging report.
+   Record job affinity and priority while the worker is alive when
+   verifying the enforced limits. For a separate attempt, unplug AC while
+   the worker is still active or cancel with Ctrl+C and record the exit
+   and absence of a new `federated-update-*.json`. A run that finishes
+   before the action is not a cancellation trial. Repeat with low
+   battery at launch and require an explicit error and no new update.
+   Use eligible attempts at the existing cadence. Keep staging local.
+4. Capture signed telemetry from the test spool or controller and the
+   health summaries from the service log over the same UTC window.
+   Check for continued snapshots after each inference failure and
+   training refusal or cancellation. Verify the null values and exact
+   missing reasons on wire metrics and known readings from unrelated
+   sources. Stop the test service cleanly to flush the sampling report.
+   Record counts and categories, the measured limits and any failures.
+   Keep raw device evidence in the private test environment.
+5. Current telemetry lacks the SMART inputs for scored inference. Use the
+   [ML08 worker probe and resource gate](../tools/inference/README.md)
+   with complete reviewed input to measure the isolated worker alongside
+   sampling. Record worker usage separately from the service counters.
+   A short pressure window and the Windows CPU, memory and hang fault
+   tests exercise containment. The full 30-prediction series under the
+   prescribed cadence is still required for an ML05 resource decision.
+   Record which attempts overlapped training using their UTC bounds.
+   Do not count a fixture artifact or a different process token as
+   installed-service qualification.
+6. Shut down the test installation using the
+   [PKG04 retention procedure](validation/service-uninstall-137.md) after
+   recording the test results. Use the intended keep or purge policy for
+   those test credentials and evidence.
+
+### Local checks
+
+`TestInferenceFailureDoesNotStopSignedServiceSampling` verifies signed
+snapshots with denied GPU, missing thermal and absent battery while CPU
+and memory continue. It ties unknown predictions back to signed evidence
+after injected CPU, memory, timeout and cancellation errors, then checks
+the insufficient-input result. `TestStageFederatedTraining` verifies the
+staging boundary with low power at launch, during fitting and before
+publication, and with injected budget or cancellation failures. Those
+attempts return an error and leave no completed update. The Windows power
+policy and job tests remain the checks for Windows-specific enforcement.
+
+Pending physical evidence includes LocalService sensor denial and absence
+under real load, a real low-battery refusal and in-flight abort, worker
+accounting during overlap, and the scored ML05 inference series. No
+resource measurements for those conditions are recorded here.
