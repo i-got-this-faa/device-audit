@@ -8,6 +8,9 @@ including the cumulative update, and the package commits. See the
 [release platform matrix](../roadmap/release-scope.md#endpoint-platform-matrix)
 for the scope of the claim.
 
+For an enrolled endpoint with collection, delivery or model failures, see
+[endpoint troubleshooting](endpoint-troubleshooting.md).
+
 ## Prepare and verify the release
 
 1. Use a clean, restorable machine or image and a dedicated test admission.

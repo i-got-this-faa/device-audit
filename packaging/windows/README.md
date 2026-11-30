@@ -232,3 +232,7 @@ after confirming no installer is using it.
 Use the [TST09 procedure and coverage record](../../docs/validation/windows-lifecycle-141.md)
 to exercise the signed packages and retention policies on the selected
 physical target.
+
+For a running or previously enrolled installation, use
+[endpoint troubleshooting](../../docs/operations/endpoint-troubleshooting.md)
+to diagnose sensor, spool, identity, model and relay failures.
