@@ -44,7 +44,7 @@ func restoreStack(t *testing.T, s *stack) *stack {
 	must(t, os.MkdirAll(filepath.Join(s.root, "backups"), 0o700))
 	backupDir := filepath.Join(s.root, "backups", "one")
 	s.run(s.bins.backup, nil, "backup", "--out", backupDir, "--secrets-dir", s.secrets, "--config-dir", s.config, "--state-dir", s.state,
-		"--passphrase-file", passphrase, "--database-url-file", urlFile, "--pg-bin-dir", bin)
+		"--passphrase-file", passphrase, "--database-url-file", urlFile, "--pg-bin-dir", bin, "--journal-dir", s.journal)
 	s.run(s.bins.backup, nil, "verify", "--backup", backupDir, "--passphrase-file", passphrase)
 
 	// A wrong passphrase must stop the restore before it touches the database.
@@ -59,6 +59,8 @@ func restoreStack(t *testing.T, s *stack) *stack {
 	r.root = filepath.Join(s.root, "restored")
 	r.logs = filepath.Join(r.root, "logs")
 	r.secrets, r.config, r.state = filepath.Join(r.root, "secrets"), filepath.Join(r.root, "config"), filepath.Join(r.root, "state")
+	// The restored controller continues the journal the old one wrote.
+	r.journal = s.journal
 	must(t, os.MkdirAll(r.logs, 0o700))
 	parsed, err := url.Parse(s.dbURL)
 	must(t, err)
@@ -66,7 +68,7 @@ func restoreStack(t *testing.T, s *stack) *stack {
 	restoreURL := filepath.Join(r.root, "database-url")
 	writeFile(t, restoreURL, []byte(r.dbURL), 0o600)
 	out := s.run(s.bins.backup, nil, "restore", "--backup", backupDir, "--secrets-dir", r.secrets, "--config-dir", r.config, "--state-dir", r.state,
-		"--passphrase-file", passphrase, "--database-url-file", restoreURL, "--pg-bin-dir", bin)
+		"--passphrase-file", passphrase, "--database-url-file", restoreURL, "--pg-bin-dir", bin, "--journal-dir", s.journal)
 	var report map[string]any
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatalf("restore report is not JSON: %v: %s", err, out)

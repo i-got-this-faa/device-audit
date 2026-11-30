@@ -16,6 +16,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -284,21 +285,32 @@ func contains(haystack, needle string) bool { return strings.Contains(haystack, 
 
 var _ = context.Background
 
-// admitRelayKey adds an enrolled endpoint's network public key to the relay
-// admission file, the operator step in docs/operations/deployment.md. The relay
-// rereads the file on every client admission.
-func (s *stack) admitRelayKey(networkKey string) {
+// waitRelayAdmission waits for the controller to publish a change to the relay
+// admission file: an enrolled endpoint's network key is added without an operator
+// edit (SEC13 #312), and a revoked endpoint's key is removed.
+func (s *stack) waitRelayAdmission(networkKey string, want bool) {
 	s.t.Helper()
 	path := filepath.Join(s.config, "relay-admission.json")
-	data, err := os.ReadFile(path)
-	must(s.t, err)
-	var admission struct {
-		Version string   `json:"version"`
-		Keys    []string `json:"network_public_keys"`
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		data, err := os.ReadFile(path)
+		must(s.t, err)
+		var admission struct {
+			Version string   `json:"version"`
+			Keys    []string `json:"network_public_keys"`
+		}
+		must(s.t, json.Unmarshal(data, &admission))
+		if slices.Contains(admission.Keys, networkKey) == want {
+			if !slices.Contains(admission.Keys, s.meshKey) {
+				s.t.Fatal("the controller's own mesh key left the relay admission file")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("relay admission file did not reach admitted=%v for %s: %s", want, networkKey, data)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	must(s.t, json.Unmarshal(data, &admission))
-	admission.Keys = append(admission.Keys, networkKey)
-	must(s.t, os.WriteFile(path, mustJSON(s.t, admission), 0o600))
 }
 
 // installMeshAddress copies the controller's private mesh address into the

@@ -225,6 +225,7 @@ func (s *PostgresRepository) RetireDevice(ctx context.Context, request DeviceLif
 	if err := repositoryCommit(tx); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
+	s.admissionChanged()
 	return event, true, nil
 }
 
@@ -278,6 +279,7 @@ func (s *PostgresRepository) RemoveDevice(ctx context.Context, request DeviceLif
 	if err := repositoryCommit(tx); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
+	s.admissionChanged()
 	return event, true, nil
 }
 

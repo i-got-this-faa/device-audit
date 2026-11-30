@@ -17,7 +17,7 @@ A backup is one directory of sealed files and a signed manifest.
 | --- | --- | --- |
 | `database.dump.sealed` | A `pg_dump` custom-format dump of the whole `public` schema | Everything below that lives in PostgreSQL |
 | `secrets.tar.sealed` | The secrets directory: acknowledgement, audit, diagnostic and relay keys, model publisher key, TLS files | Key material under the secret-handling policy |
-| `config.tar.sealed` | The config directory: chain descriptor, DERP region, relay admission | Configuration the controller needs to start |
+| `config.tar.sealed` | The config directory: chain descriptor, DERP region, relay admission (written by the controller, which republishes it from the restored database at startup) | Configuration the controller needs to start |
 | `state.tar.sealed` | The controller state directory, including the mesh identity | Durable network identity |
 | `manifest.json`, `manifest.json.mac` | Inventory, digests and the signature over them | |
 

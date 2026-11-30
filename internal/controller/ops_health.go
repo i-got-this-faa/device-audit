@@ -31,6 +31,8 @@ const (
 	OpsDependencyDatabase = "database"
 	OpsDependencyRelay    = "relay"
 	OpsDependencyChain    = "chain"
+	// OpsDependencyRelayAdmission is the controller-written relay admission file.
+	OpsDependencyRelayAdmission = "relay_admission"
 )
 
 // Alert IDs, the only values of the alert label. Each has a runbook entry in
@@ -39,6 +41,7 @@ const (
 	AlertDatabaseUnavailable   = "database_unavailable"
 	AlertRelayUnavailable      = "relay_unavailable"
 	AlertChainUnavailable      = "chain_unavailable"
+	AlertRelayAdmissionStale   = "relay_admission_stale"
 	AlertStorageErrors         = "storage_errors"
 	AlertIngestionLag          = "ingestion_lag"
 	AlertRoundFailures         = "federated_round_failures"
@@ -182,7 +185,7 @@ func NewOpsHealthService(repository *PostgresRepository, consoleAuth *auth.Servi
 // which bounds the dependency label.
 func (s *OpsHealthService) AddProbe(name string, probe OpsProbe) error {
 	switch name {
-	case OpsDependencyDatabase, OpsDependencyRelay, OpsDependencyChain:
+	case OpsDependencyDatabase, OpsDependencyRelay, OpsDependencyChain, OpsDependencyRelayAdmission:
 	default:
 		return fmt.Errorf("unknown operational dependency %q", name)
 	}
@@ -256,7 +259,7 @@ func (s *OpsHealthService) Evaluate(ctx context.Context) OpsSnapshot {
 			snap.Dependencies[r.name] = "ok"
 		}
 	}
-	for _, name := range []string{OpsDependencyDatabase, OpsDependencyRelay, OpsDependencyChain} {
+	for _, name := range []string{OpsDependencyDatabase, OpsDependencyRelay, OpsDependencyChain, OpsDependencyRelayAdmission} {
 		if _, configured := s.probes[name]; !configured {
 			snap.Dependencies[name] = "not_configured"
 		}
@@ -395,6 +398,7 @@ func (s *OpsHealthService) alerts(snap OpsSnapshot) []OpsAlert {
 	return []OpsAlert{
 		dependency(OpsDependencyDatabase, AlertDatabaseUnavailable, "critical", "PostgreSQL did not answer a ping within three seconds."),
 		dependency(OpsDependencyRelay, AlertRelayUnavailable, "critical", "The DERP relay did not accept a connection within three seconds."),
+		dependency(OpsDependencyRelayAdmission, AlertRelayAdmissionStale, "critical", "The relay admission file could not be published, so the relay may still admit a revoked, retired or superseded device key."),
 		dependency(OpsDependencyChain, AlertChainUnavailable, "warning", "The chain node did not answer, or serves another chain than the pinned deployment."),
 		{ID: AlertStorageErrors, Severity: "warning", Firing: snap.StorageErrorsInWindow >= uint64(t.StorageErrorCount),
 			Summary: fmt.Sprintf("At least %d storage errors within %s.", t.StorageErrorCount, t.StorageErrorWindow)},

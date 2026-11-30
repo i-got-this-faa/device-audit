@@ -57,8 +57,9 @@ broken.
 
 Enroll an endpoint by issuing one bootstrap token per device
 ([enrollment](../../infra/enrollment/README.md#issue-and-redeem-one-credential),
-[Windows install](windows-endpoint.md)), then add its network public key to
-`relay-admission.json`. The relay rereads that file on each admission.
+[Windows install](windows-endpoint.md)). The controller adds its network public
+key to `relay-admission.json` itself; no manual edit. The relay rereads that file
+on each admission. Check `relay_admission` in `/readyz` stays `ok`.
 
 ## 2. Back up, restore and drill
 
@@ -125,9 +126,13 @@ After a revoke or retire:
 
 1. Confirm the record: actor, `reason_reference`, time. `GET .../lifecycle-history`
    shows it and the ended key.
-2. Remove the device's network public key from `relay-admission.json`. The
-   controller refuses the device at once, but **the relay file is static and is
-   not updated for you**, and an open tunnel is cut only on the peer's next
+2. The controller removes the device's network public key from
+   `relay-admission.json` within moments of the commit. Confirm the key is gone
+   from the file and that `/readyz` reports `relay_admission` as `ok`. If the
+   `relay_admission_stale` alert fires, the relay still holds the previous file:
+   remove the key by hand, then fix the write (see
+   [health](health-metrics.md)). An already open relay session is cut only when
+   the peer next reconnects; an open tunnel to the controller is cut on its next
    request.
 3. Confirm refusal: the device's next sample is rejected (`revoked_key`) and its
    mesh requests get `403`.

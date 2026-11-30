@@ -62,6 +62,8 @@ type PostgresRepository struct {
 	manifestRandom io.Reader
 	// journal, when set, records revocations outside the database (SEC12 #311).
 	journal *revocationjournal.Journal
+	// admission republishes the relay admission file after a change (SEC13 #312).
+	admission *RelayAdmission
 }
 
 type EnrollmentChallenge struct {

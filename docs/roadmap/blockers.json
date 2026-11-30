@@ -413,11 +413,12 @@
     "severity": "P0",
     "kind": "p0_decision",
     "title": "Revocation, relay admission and key rotation gaps.",
-    "detail": "Open issues #311-#314 each state they block release. #311 is fixed (a restore re-applies the revocation journal; limit: a journal lost with the host). Still open: relay admission is not updated on revoke or rotation, no operator path starts key rotation, and device lifecycle types lack shared contracts.",
+    "detail": "Open issues #311-#314 each state they block release. #311 (restore re-applies the revocation journal; limit: a journal lost with the host) and #312 (the controller republishes relay admission on revoke, retire, rotate and enroll; limit: a failed write leaves the previous file until the alert is handled) are fixed. Still open: no operator path starts key rotation, and device lifecycle types lack shared contracts.",
     "evidence": [
       "docs/operations/runbooks.md",
       "docs/validation/identity-rotation-130.md",
-      "docs/validation/revocation-journal-311.md"
+      "docs/validation/revocation-journal-311.md",
+      "docs/validation/relay-admission-312.md"
     ],
     "owner": "Both developers (REL01 #68 joint review)",
     "closes_when": "Each issue is fixed with evidence or its limit is accepted in the release notes by both developers.",

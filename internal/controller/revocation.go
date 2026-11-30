@@ -88,6 +88,7 @@ func (s *PostgresRepository) RevokeDevice(ctx context.Context, request contracts
 	if err := repositoryCommit(tx); err != nil {
 		return contracts.DeviceRevocationV1{}, false, err
 	}
+	s.admissionChanged()
 	return record, true, nil
 }
 

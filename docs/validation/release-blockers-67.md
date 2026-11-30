@@ -32,9 +32,8 @@ work beyond a small fix, so the issue's rebaseline rule applies.
 - ~~A restore re-admits a device revoked after the backup, and restores a console
   role removed after it.~~ Fixed by [#311](revocation-journal-311.md): a restore
   re-applies an external revocation journal. Limit: a journal lost with the host.
-- Revocation does not update the static `relay-admission.json`; the controller
-  refuses the device but the relay still admits its network key until an
-  operator removes it.
+- ~~Revocation does not update the static `relay-admission.json`.~~ Fixed by
+  [#312](relay-admission-312.md): the controller republishes the file.
 - No operator command starts device key rotation, and controller key rotation is
   not implemented.
 - The device lifecycle (retire, remove, history) request and record types are

@@ -484,6 +484,7 @@ func (s *PostgresRepository) CompleteNetworkRotation(ctx context.Context, peer s
 	if err := repositoryCommit(tx); err != nil {
 		return contracts.IdentityRotationReceiptV1{}, false, err
 	}
+	s.admissionChanged()
 	return receipt, true, nil
 }
 
