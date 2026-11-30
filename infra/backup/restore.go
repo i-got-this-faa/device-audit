@@ -36,6 +36,10 @@ type Report struct {
 	Counters        []Counter        `json:"counters_verified"`
 	Artifacts       []ArtifactRecord `json:"model_artifacts_verified"`
 	Files           map[string]int   `json:"files_installed"`
+	// SessionsRevoked and LoginTransactionsClosed count console credentials that
+	// were live in the backup and are closed by the restore.
+	SessionsRevoked         int64 `json:"console_sessions_revoked"`
+	LoginTransactionsClosed int64 `json:"console_login_transactions_closed"`
 }
 
 func targetPrepared(path string) error {
@@ -164,6 +168,14 @@ func Restore(ctx context.Context, options RestoreOptions) (report *Report, err e
 		return nil, err
 	}
 
+	// The backup holds console sessions and login transactions that were live when
+	// it was taken. Restoring them would let a stolen session cookie or an
+	// in-flight sign-in work on the new host. Close them after the inventory has
+	// been verified, so the verification still compares the backup's own rows.
+	if err := closeConsoleCredentials(ctx, db, report); err != nil {
+		return nil, err
+	}
+
 	var installed []string
 	rollback := func() {
 		for _, name := range installed {
@@ -256,6 +268,32 @@ func verifyRestored(ctx context.Context, db *sql.DB, manifest Manifest) (*Report
 		report.Rows += table.Rows
 	}
 	return report, nil
+}
+
+// closeConsoleCredentials revokes every live console session and consumes every
+// open login transaction in the restored database, in one transaction.
+func closeConsoleCredentials(ctx context.Context, db *sql.DB, report *Report) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	sessions, err := tx.ExecContext(ctx, `UPDATE console_sessions SET revoked_at = now() WHERE revoked_at IS NULL`)
+	if err != nil {
+		return fmt.Errorf("revoke restored console sessions: %w", err)
+	}
+	logins, err := tx.ExecContext(ctx, `UPDATE console_login_transactions SET consumed_at = now() WHERE consumed_at IS NULL`)
+	if err != nil {
+		return fmt.Errorf("close restored login transactions: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if report.SessionsRevoked, err = sessions.RowsAffected(); err != nil {
+		return err
+	}
+	report.LoginTransactionsClosed, err = logins.RowsAffected()
+	return err
 }
 
 // emptyRestoredDatabase returns a database that this tool just filled, and

@@ -64,8 +64,12 @@ objects in another schema is refused.
   wrong passphrase or an edited manifest is rejected before anything is read.
 - **Keys and sessions are in scope.** The secrets component holds the controller's
   signing keys. The database dump also holds console session, login transaction and
-  bootstrap token rows, which are restored with it. Treat a backup and its passphrase with the
-  same care as the host. Revoke sessions after a restore you did not plan.
+  bootstrap token rows. Treat a backup and its passphrase with the same care as
+  the host. A restore revokes every live console session and closes every open
+  login transaction after it verifies the inventory, so a stolen session cookie
+  from the old host does not work on the new one, and reports both counts
+  (`console_sessions_revoked`, `console_login_transactions_closed`). Bootstrap
+  tokens are not touched; they expire within ten minutes of issue.
 - **Chain keys are not here.** The chain signer service and its key are separate
   from this deployment and are not backed up by this tool.
 - **No raw logs or device identifiers go on-chain.** Backup and restore touch no
@@ -176,4 +180,4 @@ major version for both.
   passphrase.
 - Rotation of the acknowledgement, audit, diagnostic and relay keys is still not
   implemented (see [deployment](deployment.md)).
-- Restored console sessions keep their original expiry.
+- Administrators sign in again after a restore. Their role bindings are restored, so a role removed after the backup returns until you remove it again.
