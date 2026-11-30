@@ -7,7 +7,7 @@ set -eu
 GO=${GO:-go}
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
-E2E_ARTIFACT_DIR=${E2E_ARTIFACT_DIR:-artifacts/e2e}
+E2E_ARTIFACT_DIR=${E2E_ARTIFACT_DIR:-$(pwd)/artifacts/e2e}
 export E2E_ARTIFACT_DIR DEVICE_AUDIT_E2E=1 TEST_DATABASE_URL
 if ! "$GO" test -race -count=1 -v -timeout=20m ./tools/e2e >"$out" 2>&1; then
 	cat "$out" >&2
