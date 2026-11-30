@@ -747,3 +747,12 @@ Pending physical evidence includes LocalService sensor denial and absence
 under real load, a real low-battery refusal and in-flight abort, worker
 accounting during overlap, and the scored ML05 inference series. No
 resource measurements for those conditions are recorded here.
+
+## Full spool restart and recovery, TST08 #140
+
+[The recovery procedure and ledger](validation/spool-recovery-140.md) cover
+partition, overflow, storage failure, process restart, ordered reconnect and
+loss accounting. The automated run uses Linux fixture sensors, real local
+spool files, subprocesses, Tailcat through DERP, and PostgreSQL. Installed
+Windows LocalService, volume exhaustion, reboot and physical-device recovery
+timing still require a lab run.
