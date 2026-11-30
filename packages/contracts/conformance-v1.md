@@ -15,7 +15,7 @@ own development flake:
 nix develop --command make contract-check check cross-build demo
 ```
 
-Without Nix, a standalone checkout needs Go 1.27.1, Make, Python 3.12+ and the
+Without Nix, a standalone checkout needs Go 1.27.4, Make, Python 3.12+ and the
 pinned test dependencies described in the root README. The Nix shell versions
 are recorded in `flake.lock`; see [dependency profiles](../../nix/README.md).
 No new production dependency or Python signature library is introduced.
