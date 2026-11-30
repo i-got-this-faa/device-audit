@@ -777,3 +777,12 @@ The [72-hour procedure and validation ledger](validation/endpoint-soak-59.md)
 cover service memory, queue growth, signed telemetry gaps, recovery counts,
 and workload evidence for inference, diagnostics and local training. Physical
 Windows qualification is pending.
+
+## Release authorization boundaries and evidence integrity, SEC05 #62
+
+The [review record](validation/security-boundaries-62.md) lists the probes for
+admin, tenant and device boundaries, token expiry, replay, key rotation,
+artifact tampering and contract authorization, with one fixed finding (stale
+administrator sessions on five console POST routes). `make security-boundary-gate`
+reruns them. It is a source-level review with fixture endpoints, not a probe of a
+deployed release candidate.

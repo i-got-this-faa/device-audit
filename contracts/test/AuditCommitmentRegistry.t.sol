@@ -12,6 +12,7 @@ interface Vm {
 
     function chainId(uint256 newChainId) external;
     function prank(address sender) external;
+    function assume(bool condition) external pure;
     function expectRevert(bytes calldata revertData) external;
     function recordLogs() external;
     function getRecordedLogs() external returns (Log[] memory);
@@ -201,6 +202,38 @@ contract AuditCommitmentRegistryTest {
         registry.setWriter(WRITER, false);
         expectUnauthorizedAnchor(WRITER);
         expectUnauthorizedAnchor(SUCCESSOR);
+    }
+
+    /// SEC05 #62: no address outside the role set can anchor or change roles, whatever it passes.
+    function testFuzzUnauthorizedCallersCannotAnchorOrChangeRoles(address caller, uint8 version, bytes32 id, bytes32 digest)
+        public
+    {
+        vm.assume(caller != ADMIN && caller != WRITER);
+        authorize(WRITER, true);
+        vm.expectRevert(abi.encodeWithSelector(AuditCommitmentRegistry.UnauthorizedWriter.selector, caller));
+        vm.prank(caller);
+        registry.anchor(version, id, digest);
+        expectUnauthorizedAdministrator(caller);
+        registry.setWriter(caller, true);
+        expectUnauthorizedAdministrator(caller);
+        registry.nominateAdministrator(caller);
+        require(!registry.authorizedWriters(caller), "outsider became a writer");
+        require(registry.administrator() == ADMIN && registry.pendingAdministrator() == address(0), "roles changed");
+        assertAnchor(id, 0, bytes32(0));
+    }
+
+    /// SEC05 #62: revoking and re-authorizing a writer never lets it replace or shadow a prior anchor.
+    function testReauthorizedWriterCannotOverwriteAnExistingAnchor() public {
+        authorize(WRITER, true);
+        vm.prank(WRITER);
+        registry.anchor(1, ID, DIGEST);
+        authorize(WRITER, false);
+        expectUnauthorizedAnchor(WRITER);
+        authorize(WRITER, true);
+        vm.expectRevert(abi.encodeWithSelector(AuditCommitmentRegistry.CommitmentExists.selector, ID));
+        vm.prank(WRITER);
+        registry.anchor(1, ID, bytes32(uint256(DIGEST) + 1));
+        assertAnchor(ID, 1, DIGEST);
     }
 
     function testRejectsInvalidDeploymentAndWriteDomains() public {

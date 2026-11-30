@@ -2114,3 +2114,17 @@ or release-chain deployment keeps it open. Local Anvil receipt verification is
 reported as development evidence and never as release-chain success. No scope
 was added or removed. Networking identity, device signatures and chain
 commitments stay separate. [Validation](validation/product-failure-gate-60.md).
+
+## SEC05 release authorization review (#62)
+
+Every HTTP route the controller registers has a reviewed authorization class in
+`internal/controller/security_review_test.go`. A new route, a removed route, or a
+wrapper weaker than its class fails the test, and every state-changing console
+route must require an administrator who authenticated within five minutes. The
+review found that five console POST routes (lifecycle recommendations,
+sustainability assessments, longevity estimates, component cohorts and batch
+recommendations) accepted a stale administrator session. They now require a
+fresh one, matching the SEC04 record and the HTML lifecycle form. The review is
+a source-level check with fixture endpoints, so it does not replace a probe of a
+deployed release candidate. Networking identity, device signatures and chain
+commitments stay separate. [Validation](validation/security-boundaries-62.md).

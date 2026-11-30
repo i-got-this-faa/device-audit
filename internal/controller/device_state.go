@@ -181,12 +181,13 @@ func (s *DeviceStateService) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/audit-evidence/{id}/content", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.evidenceContent)))
 	mux.Handle("GET /console/api/audit-evidence/{id}/tombstone", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.evidenceTombstone)))
 	mux.Handle("GET /console/api/devices/{id}/forecast", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.forecast)))
-	// Reads evidence bytes, so it is administrator-only like evidence content; it writes nothing.
-	mux.Handle("POST /console/api/devices/{id}/lifecycle-recommendations", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.recommendLifecycle)))
-	mux.Handle("POST /console/api/devices/{id}/sustainability-assessments", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.assessSustainability)))
-	mux.Handle("POST /console/api/devices/{id}/longevity-estimates", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.estimateLongevity)))
-	mux.Handle("POST /console/api/fleet/component-cohorts", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.aggregateComponentCohorts)))
-	mux.Handle("POST /console/api/fleet/component-batch-recommendations", s.auth.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.recommendComponentBatches)))
+	// These read evidence bytes and record assessments, so like the HTML lifecycle form they need a
+	// fresh administrator session (SEC05 #62 finding SEC05-F1).
+	mux.Handle("POST /console/api/devices/{id}/lifecycle-recommendations", s.auth.RequireFreshAdmin(http.HandlerFunc(s.recommendLifecycle)))
+	mux.Handle("POST /console/api/devices/{id}/sustainability-assessments", s.auth.RequireFreshAdmin(http.HandlerFunc(s.assessSustainability)))
+	mux.Handle("POST /console/api/devices/{id}/longevity-estimates", s.auth.RequireFreshAdmin(http.HandlerFunc(s.estimateLongevity)))
+	mux.Handle("POST /console/api/fleet/component-cohorts", s.auth.RequireFreshAdmin(http.HandlerFunc(s.aggregateComponentCohorts)))
+	mux.Handle("POST /console/api/fleet/component-batch-recommendations", s.auth.RequireFreshAdmin(http.HandlerFunc(s.recommendComponentBatches)))
 	mux.Handle("GET /console/api/fleet/devices", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.fleetDevices)))
 	mux.Handle("GET /console/api/fleet/diagnostics", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.fleetDiagnostics)))
 }

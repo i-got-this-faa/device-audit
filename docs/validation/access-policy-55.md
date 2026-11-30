@@ -27,6 +27,10 @@ Applies consistent administrator, fresh-administrator, viewer, tenant deployment
 | Model registry & mesh downloads (`/console/api/models*`, `/console/api/model-references`, `/v1/models/*`) | Wrong `deployment_id` `403`, viewer `/artifact` `403`, unapproved candidate `404` by indirect SHA-256 on mesh | `TestRouteAccessPolicyAndIsolationMatrix`, `TestModelRegistryRejectsUnauthorizedAndTamperedArtifacts` |
 | Audit evidence, manifests, anchors & receipts (`/console/api/audit-evidence*`, `/console/api/audit-manifests*`, `VerifyManifest`, `VerifyReceipt`) | Viewer content/manifest/anchor `403`, wrong `deployment_id` `403`, cross-device indirect `evidence_id` `403`/`device_mismatch`, receipt field mismatch rejection | `TestRouteAccessPolicyAndIsolationMatrix`, `TestVerifyManifestReportsDistinctOutcomesAndIntegrityOnly`, `TestVerifyReceiptReportsWrongChain` |
 
+## Correction
+
+The lifecycle recommendation, sustainability, longevity, cohort and batch recommendation JSON routes were registered with an administrator check only until the [SEC05 review](security-boundaries-62.md) (finding SEC05-F1). They now use `RequireFreshAdmin`, as this record always stated.
+
 ## Limitations
 
 - Authorization policies here operate on the synthetic OIDC session and role model defined in `SEC06 #82`; integration with a production IdP and fine-grained per-device RBAC claims (beyond deployment and role scoping) remain future work.
