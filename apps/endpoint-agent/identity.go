@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -48,6 +49,7 @@ type identityStore struct {
 	root      *os.Root
 	unlock    func()
 	principal string
+	mu        sync.Mutex
 }
 
 func (s *identityStore) close() { s.unlock(); s.root.Close() }
@@ -110,6 +112,11 @@ func (s *identityStore) readBounded(name string, limit int64) ([]byte, error) {
 }
 
 func (s *identityStore) load(create bool) (*identity, error) {
+	// An accepted rotation is installed before any new identity can be created.
+	// A crash after acceptance must not mint a replacement or keep the old one.
+	if _, err := s.finishAcceptedRotation(); err != nil {
+		return nil, err
+	}
 	data, err := s.read(keyFile)
 	if errors.Is(err, os.ErrNotExist) && create {
 		// A receipt without keys is damage, not first provisioning.

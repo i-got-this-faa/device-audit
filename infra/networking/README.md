@@ -8,7 +8,10 @@ pinned upstream server, not Shepherd's placeholder relay executable. Neither
 is a qualified production deployment yet.
 
 DERP relays encrypted WireGuard traffic; it does not authenticate application
-requests or validate device reports. Verify authentication/rate-limit options
+requests, validate device reports, or rotate device signing keys. Network-key
+rotation is an application admission change, recorded in
+[identity-rotation-130](../../docs/validation/identity-rotation-130.md), and it
+does not change the relay. Verify authentication/rate-limit options
 against the exact upstream revision. Direct UDP, relay-only and offline modes
 need separate integration evidence. Production bootstrap requires HTTPS and
 authenticated enrollment; do not expose the development controller publicly.

@@ -31,13 +31,15 @@ Revoking a retired device is 409 `device is retired`.
   complete only once none of that device's evidence bytes remain. It deletes
   nothing and runs after each retention pass.
 - **Revoke** (SEC09) now also ends the key's history as `revoked`.
-- **Rotate** is not built. Re-enrollment under a new identity is #130, so every
-  device has one key in its history.
+- **Rotate** is NET06 #130. This issue's own tests still see one key, because
+  they do not rotate. The later history and the superseded-key rule are in
+  [identity-rotation-130](identity-rotation-130.md).
 
 ## Guards in the database
 
 Triggers refuse to clear or change `revoked_at` once set, to change a device's
-signing key, to end a key history row twice or change another column, to
+signing key except inside the NET06 transaction that sets
+`device_audit.signing_rotation=admit`, to end a key history row twice or change another column, to
 delete or edit lifecycle events, and to edit or delete cleanup rows beyond
 completing one. A removal needs a revoked device and a retirement needs a device
 that is not removed. Migration 021 backfills key history from existing
@@ -57,7 +59,8 @@ and key history for a device revoked before retirement.
 
 ## Not tested or not done
 
-- Signing-key rotation and re-enrollment (#130).
+- Signing and network rotation. Those checks are in
+  [identity-rotation-130](identity-rotation-130.md), not in this issue's run.
 - Deleting raw telemetry samples (`device_evidence`): prediction history
   references them, and that is separate work. Only audit evidence has a cleanup schedule.
 - A real identity provider, a real tunnel, a console page for these actions

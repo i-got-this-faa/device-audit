@@ -172,7 +172,8 @@ func aclBytes(acl *windows.ACL) []byte {
 	return bytes.Clone(unsafe.Slice((*byte)(unsafe.Pointer(acl)), size))
 }
 
-func syncDirectory(_ *os.Root) error { return nil } // Windows flushes each file; no Unix directory-fsync equivalent.
+func syncDir(string) error           { return nil } // Windows flushes each file; no Unix directory-fsync equivalent.
+func syncDirectory(_ *os.Root) error { return nil }
 
 func protectKeys(plain []byte) ([]byte, error)  { return dpapi(plain, false) }
 func unprotectKeys(data []byte) ([]byte, error) { return dpapi(data, true) }

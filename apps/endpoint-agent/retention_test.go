@@ -148,6 +148,44 @@ func TestLocalRetentionRefusesRunningWorkerAndForeignFiles(t *testing.T) {
 	}
 }
 
+func TestPurgeRemovesRotationJournalWithKeys(t *testing.T) {
+	configPath, _, _ := writeRetentionFixture(t, false)
+	cfg := readRetentionConfig(t, configPath)
+	payload := []byte("sealed-journal")
+	var purged []string
+	for _, name := range []string{rotationJournalFile, rotationJournalTemp, keyFile + ".tmp", receiptFile + ".tmp"} {
+		path := filepath.Join(cfg.StateDir, name)
+		if err := os.WriteFile(path, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		purged = append(purged, path)
+	}
+	keptPath, _, _ := writeRetentionFixture(t, false)
+	keptJournal := filepath.Join(readRetentionConfig(t, keptPath).StateDir, rotationJournalFile)
+	if err := os.WriteFile(keptJournal, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyLocalRetention(keptPath, retentionKeep); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(keptJournal); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("keep changed the rotation journal: %v %q", err, got)
+	}
+	if _, err := applyLocalRetention(configPath, retentionPurge); err != nil {
+		t.Fatal(err)
+	}
+	purged = append(purged, keyPath(t, configPath))
+	for _, path := range purged {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("purge left %s: %v", path, err)
+		}
+	}
+	decision, err := planReinstall(configPath)
+	if err != nil || decision != reinstallEnroll {
+		t.Fatalf("reinstall after purged journal: %s %v", decision, err)
+	}
+}
+
 func TestRetentionHoldsSpoolLockUntilFinished(t *testing.T) {
 	configPath, _, _ := writeRetentionFixture(t, false)
 	cfg := readRetentionConfig(t, configPath)

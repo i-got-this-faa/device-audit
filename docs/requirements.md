@@ -142,9 +142,9 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 | Controller verification before ingestion | RQ-02 | Local lab | [evidence-verification-24](validation/evidence-verification-24.md), 17 Nov, Linux, PostgreSQL 17.11 | Rejections over a real tunnel; durable audit table |
 | Replay rejection and signed acknowledgements | RQ-02 | Local lab | [replay-acknowledgements-89](validation/replay-acknowledgements-89.md), Linux, PostgreSQL 17.11 | Acknowledgement-key rotation; Windows controller; deployed database |
 | Device revocation authority and audit record | RQ-02 | Local lab | [device-revocation-90](validation/device-revocation-90.md), 18 Nov, Linux, PostgreSQL 17.11 | Real IdP; rejection over a real tunnel; relay admission export; Windows controller |
-| Device retirement, removal and signing-key history | RQ-02 | Local lab | [device-retirement-133](validation/device-retirement-133.md), Linux, PostgreSQL 16 | Real IdP; a real tunnel; signing-key rotation (#130); deleting raw telemetry samples |
+| Device retirement, removal and signing-key history | RQ-02 | Local lab | [device-retirement-133](validation/device-retirement-133.md), Linux, PostgreSQL 16 | Real IdP; a real tunnel; deleting raw telemetry samples. Rotation is recorded separately in [identity-rotation-130](validation/identity-rotation-130.md) |
 | Durable signed spool and retry | RQ-02 | Local lab | [spool-drain-96](validation/spool-drain-96.md), Linux, PostgreSQL 18.7 | Installed LocalService delivery, NAT/WAN and power loss |
-| Identity rotation and re-enrollment | RQ-02 | Unsupported | Open in #130 | — |
+| Identity rotation and re-enrollment | RQ-02 | Local lab | [identity-rotation-130](validation/identity-rotation-130.md), 30 Nov 2026, Linux, PostgreSQL 16.15 | Real Tailcat rejoin; the 90-second NET03 partition; Windows DPAPI; power loss; a real IdP; relay admission export; reinstatement |
 
 ### Controller, storage and console
 
@@ -169,7 +169,7 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 | Endpoint Windows service host as LocalService (start, stop, restart, SCM recovery, refusals) | RQ-10, RQ-02 | Target hardware | [windows-service-26](validation/windows-service-26.md), 18 Nov, four runs; enrollment through the real controller handlers on PostgreSQL 18.1; SCM restart after a kill and after a non-crash exit | Delivery and spool (#27); reboot and power loss; a real collector failure in the service (tests only) |
 | Signed Windows package and state-preserving upgrade | RQ-10 | Implementation | [Windows package runbook](../packaging/windows/README.md), PKG01 #57 and PKG03 #136; PKG04 #137 keep-or-purge uninstall and reinstall ([validation](validation/service-uninstall-137.md)) | Physical Windows SCM uninstall, service-host reinstall and a live retired device; reboot and power-loss qualification; release #68 |
 
-Open dependencies of this matrix (#138, #51, #130) and later evidence must
+Open dependencies of this matrix (#138, #51) and later evidence must
 update the affected rows. A row moves class only when a dated record with its
 environment exists.
 

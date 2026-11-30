@@ -38,12 +38,16 @@ or establish sensor truth. The mesh handler signs acknowledgements (#89).
    the signed identity with high-water mark 1. Challenge consumption commits in
    that same transaction. Conflicting device/key bindings never replace an
    enrollment. These internal signing-only operations grant no network admission.
-   No key rotation or re-enrollment operation exists. Bootstrap uses the same
+   Signing and network rotation are separate operations (`RotateSigningKey`,
+   `BeginNetworkRotation`, `CompleteNetworkRotation`) and never clear
+   revocation. Bootstrap uses the same
    transaction-local signing implementation rather than an independently
    committing `Enroll` call.
 3. After authenticating and authorizing the peer, #24/#89 call `AcceptEvidence`.
    It locks the enrolled device row, rejects a revoked binding, verifies the
-   evidence v1 envelope using the stored key, and checks the high-water mark.
+   evidence v1 envelope using the current key, or a key still present in
+   `device_key_history` when the request is an exact stored replay, and checks
+   the high-water mark. A historical key cannot append a sequence.
    An exact retry at a consumed sequence returns the original stored receive
    time if the digest matches the row. A new request must pass the clock check
    after locking. Evidence and the new mark commit together before the

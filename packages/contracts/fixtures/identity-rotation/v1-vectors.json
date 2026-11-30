@@ -1,0 +1,203 @@
+{
+  "vectors": [
+    {
+      "name": "signing rotation",
+      "payload": {
+        "schema_version": "device-audit.signing-rotation.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "sequence": 2,
+        "issued_at": "2026-10-24T12:00:00Z",
+        "expires_at": "2026-10-24T12:10:00Z",
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "new_public_key": "5555555555555555555555555555555555555555555555555555555555555555",
+        "new_signing_key_id": "ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c",
+        "network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "network rotation start",
+      "payload": {
+        "schema_version": "device-audit.network-rotation-start.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "sequence": 2,
+        "issued_at": "2026-10-24T12:00:00Z",
+        "expires_at": "2026-10-24T12:10:00Z",
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59",
+        "new_network_public_key": "4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "network rotation completion",
+      "payload": {
+        "schema_version": "device-audit.network-rotation.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "sequence": 2,
+        "issued_at": "2026-10-24T12:00:00Z",
+        "expires_at": "2026-10-24T12:10:00Z",
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "challenge_id": "1212121212121212121212121212121212121212121212121212121212121212",
+        "network_public_key": "4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d",
+        "network_proof": "3434343434343434343434343434343434343434343434343434343434343434"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "network rotation challenge",
+      "payload": {
+        "schema_version": "device-audit.network-rotation-challenge.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "sequence": 2,
+        "challenge_id": "1212121212121212121212121212121212121212121212121212121212121212",
+        "network_public_key": "4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d",
+        "previous_network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59",
+        "network_challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "expires_at": "2026-10-24T12:10:00Z",
+        "controller_key_id": "ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9",
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "accepted signing receipt",
+      "payload": {
+        "schema_version": "device-audit.identity-rotation-receipt.v1",
+        "status": "accepted",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "kind": "signing",
+        "controller_key_id": "ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9",
+        "request_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "sequence": 2,
+        "signing_key_id": "ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c",
+        "previous_signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59",
+        "previous_network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59",
+        "last_sequence": 2,
+        "rotated_at": "2026-10-24T12:00:00Z",
+        "rejection_reason": null,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "rejected network receipt",
+      "payload": {
+        "schema_version": "device-audit.identity-rotation-receipt.v1",
+        "status": "rejected",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "kind": "network",
+        "controller_key_id": "ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9",
+        "request_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "sequence": 2,
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "previous_signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "network_public_key": "4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d",
+        "previous_network_public_key": "4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d",
+        "last_sequence": null,
+        "rotated_at": "",
+        "rejection_reason": "revoked_key",
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "accepted receipt that does not rotate the signing key",
+      "payload": {
+        "schema_version": "device-audit.identity-rotation-receipt.v1",
+        "status": "accepted",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "kind": "signing",
+        "controller_key_id": "ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9",
+        "request_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "sequence": 2,
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "previous_signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59",
+        "previous_network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59",
+        "last_sequence": 2,
+        "rotated_at": "2026-10-24T12:00:00Z",
+        "rejection_reason": null,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "signing rotation with a trailing newline in issued_at",
+      "payload": {
+        "schema_version": "device-audit.signing-rotation.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "sequence": 2,
+        "issued_at": "2026-10-24T12:00:00Z\n",
+        "expires_at": "2026-10-24T12:10:00Z",
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "new_public_key": "5555555555555555555555555555555555555555555555555555555555555555",
+        "new_signing_key_id": "ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c",
+        "network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "rejected receipt with a zero last sequence",
+      "payload": {
+        "schema_version": "device-audit.identity-rotation-receipt.v1",
+        "status": "rejected",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "kind": "network",
+        "controller_key_id": "ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9",
+        "request_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "sequence": 2,
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "previous_signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "network_public_key": "4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d",
+        "previous_network_public_key": "4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d",
+        "last_sequence": 0,
+        "rotated_at": "",
+        "rejection_reason": "revoked_key",
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "signing rotation without a signature",
+      "payload": {
+        "schema_version": "device-audit.signing-rotation.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "device:fixture",
+        "signing_key_id": "ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+        "sequence": 2,
+        "issued_at": "2026-10-24T12:00:00Z",
+        "expires_at": "2026-10-24T12:10:00Z",
+        "new_public_key": "5555555555555555555555555555555555555555555555555555555555555555",
+        "new_signing_key_id": "ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c",
+        "network_public_key": "e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59"
+      },
+      "valid": false,
+      "schema_valid": false
+    }
+  ]
+}

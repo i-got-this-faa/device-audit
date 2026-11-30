@@ -569,7 +569,7 @@ func TestRepositoryWaitingWriterCancellationAndExpiry(t *testing.T) {
 			waitRepositoryCondition(t, func(ctx context.Context) (bool, error) {
 				var waiting bool
 				err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-					WHERE datname=current_database() AND query LIKE 'SELECT public_key%'
+					WHERE datname=current_database() AND query LIKE 'SELECT signing_key_id, public_key%'
 					AND wait_event_type='Lock')`).Scan(&waiting)
 				return waiting, err
 			})

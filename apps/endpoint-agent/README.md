@@ -71,8 +71,10 @@ not qualify DPAPI, DACL inheritance, disk durability or LocalService execution.
 
 ## Failure and recovery
 
-Keys, pending scope and admission receipt are created exclusively and never
-overwritten. Missing keys next to scope/receipt, partial creation, corruption,
+The first enrollment creates keys, pending scope and the admission receipt
+exclusively. NET06 replaces those files only after `rotation.journal` holds a
+verified acceptance and the replacement sequence. Missing keys next to
+scope/receipt, partial creation, corruption,
 bad permissions, mismatched scope, invalid challenge, wrong-key proofs and
 mismatched receipts fail closed. A failed initial write can leave a partial file;
 this deliberately blocks retries rather than replacing identity. Restart reuses
@@ -83,8 +85,11 @@ A dropped admission response is uncertain. A consumed-token rejection cannot
 establish whether a previous request committed. Keep the entire state directory,
 stop retrying, and reconcile with an authorized operator. Do not delete keys,
 reset permissions or issue a replacement identity as an automatic recovery step.
-Receipt reconciliation, key rotation, revocation, backup/restore and deletion are
-separate work. Local rollback of the public receipt is not remote de-admission.
+Receipt reconciliation after a lost enrollment response, revocation,
+backup/restore and deletion remain separate work. Signing and network rotation
+are local to this process and are recorded in
+[identity-rotation-130](../../docs/validation/identity-rotation-130.md). Local
+rollback of the public receipt is not remote de-admission.
 The receipt is not a signed acknowledgement or blockchain evidence. No endpoint
 identifier, raw telemetry or private material is written on-chain.
 
@@ -317,8 +322,10 @@ which is also how retirement ends admission, writes
 restarting. `Uninstall-EndpointService.ps1` keeps local keys, the model and
 queued evidence unless `-PurgeState` or `-Retention purge` is given. Purge
 removes model files only from the installed image's `model` directory. It
-refuses to purge a directory that holds anything but the endpoint's own
-entries, and it does not contact the controller. See
+also removes `rotation.journal`, which holds the next key seeds, so a later
+start cannot reinstall a purged identity. Keep leaves that journal. Purge
+refuses a directory that holds anything but the endpoint's own entries, and
+it does not contact the controller. See
 [service-uninstall-137.md](../../docs/validation/service-uninstall-137.md).
 This is a development install, not the signed release installer (#57). See
 [windows-service-26.md](../../docs/validation/windows-service-26.md).

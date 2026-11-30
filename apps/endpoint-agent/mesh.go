@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -65,6 +66,8 @@ type meshEvidenceSender struct {
 	controllerKey ed25519.PublicKey
 	client        mesh.Client
 	preflight     bool
+	keys          [][]byte
+	keyIndex      int
 }
 
 func newMeshEvidenceSender(store *identityStore, id *identity, serverKey, regionFile string, controllerKey ed25519.PublicKey) (*meshEvidenceSender, error) {
@@ -72,12 +75,21 @@ func newMeshEvidenceSender(store *identityStore, id *identity, serverKey, region
 	if err != nil {
 		return nil, err
 	}
-	client, err := mesh.NewClient(cfg)
+	keys, err := store.meshNetworkKeys(id)
 	if err != nil {
 		clear(cfg.NetworkPrivateKey)
 		return nil, err
 	}
-	return &meshEvidenceSender{config: cfg, client: client, controllerKey: controllerKey, preflight: true}, nil
+	cfg.NetworkPrivateKey = keys[0]
+	client, err := mesh.NewClient(cfg)
+	if err != nil {
+		clear(cfg.NetworkPrivateKey)
+		for _, key := range keys {
+			clear(key)
+		}
+		return nil, err
+	}
+	return &meshEvidenceSender{config: cfg, client: client, controllerKey: controllerKey, preflight: true, keys: keys}, nil
 }
 
 func admittedMeshConfig(store *identityStore, id *identity, serverKey, regionFile string) (mesh.ClientConfig, error) {
@@ -106,9 +118,35 @@ func (s *meshEvidenceSender) close() {
 		s.client.Close()
 	}
 	clear(s.config.NetworkPrivateKey)
+	for _, key := range s.keys {
+		clear(key)
+	}
 }
 
 func (s *meshEvidenceSender) send(ctx context.Context, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+	ack, err := s.sendOnce(ctx, data, envelope)
+	if err == nil || s.keyIndex+1 >= len(s.keys) || !meshAdmissionDenied(err) {
+		return ack, err
+	}
+	// A committed network rotation admits the replacement key. The stored key
+	// is the fallback while that commit is still absent. A superseded key is
+	// not used once the replacement session is admitted.
+	s.keyIndex++
+	if s.client != nil {
+		s.client.Close()
+		s.client = nil
+	}
+	clear(s.config.NetworkPrivateKey)
+	s.config.NetworkPrivateKey = append([]byte(nil), s.keys[s.keyIndex]...)
+	s.preflight = true
+	return s.sendOnce(ctx, data, envelope)
+}
+
+func meshAdmissionDenied(err error) bool {
+	return errors.Is(err, errDeliveryBlocked) && strings.Contains(err.Error(), "HTTP 403")
+}
+
+func (s *meshEvidenceSender) sendOnce(ctx context.Context, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
 	if err := s.connect(ctx); err != nil {
 		return contracts.AcknowledgementV1{}, err
 	}

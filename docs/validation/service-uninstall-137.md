@@ -13,7 +13,8 @@ in this environment.
 writes `retention.json` beside the service configuration. The record names
 the policy and the three classes. It has no device identifier, key, log
 line or evidence bytes. Keep leaves the classes in place. Purge deletes
-classified files only: identity keys and admission, model slots and the
+classified files only: identity keys and admission, `rotation.journal`
+and its temporary file (they hold the next key seeds), model slots and the
 known files in the installed image's `model` directory, and queued spool,
 diagnostic and federated update files. That model directory is the `model`
 folder beside `endpoint-agent.exe`, or beside the install root when the
@@ -69,6 +70,7 @@ This does not clear `revoked_at` or a retirement record on the controller.
 | `revoked_key` is an ended admission; other blocked deliveries are not | Pass |
 | An ended admission refuses reinstall, survives keep, and the service pipeline does not sample | Pass |
 | Purge of an ended identity removes the key material and the marker and plans a new enrollment | Pass |
+| Purge removes `rotation.journal` with the keys; keep leaves it | Pass |
 | The retention record and the ended-admission marker contain no device identifier or private key | Pass |
 
 ## Not run

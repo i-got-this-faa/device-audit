@@ -78,3 +78,12 @@ restart, admission and HTTPS separation behavior is recorded in
 deployed DERP, physical devices and external IdP qualification remain open.
 Neither lab implements #73/#75's bootstrap authorization or device-evidence
 signature consumers.
+
+## NET06 identity rotation
+
+Application signing keys and Tailcat network keys rotate separately. The
+controller admits the new key and keeps the old one for evidence that key
+already signed. A superseded or revoked network key is no longer a tunnel
+peer. The endpoint journal and the PostgreSQL guards are recorded in
+[identity-rotation-130](../docs/validation/identity-rotation-130.md). This is
+not a Tailcat rejoin test and it does not put device identifiers on a chain.

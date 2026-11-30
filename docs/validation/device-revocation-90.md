@@ -75,8 +75,8 @@ Linux x86_64, Go 1.27.3, a disposable PostgreSQL 17.11 cluster on loopback,
 - An open tunnel is not cut when the revocation commits; it is cut on the
   peer's next request. The relay admission file is static and is not updated.
 - A real IdP. Sessions are synthetic test rows.
-- Reinstatement, key rotation and re-enrollment (#130). No console page calls
-  the revocation route yet.
+- Reinstatement. NET06 #130 rotates a device that is still admitted and does
+  not clear `revoked_at`. No console page calls the revocation route yet.
 - Windows controller hosting, a deployed PostgreSQL host and off-host backup
   restore. Restoring a backup taken before a revocation re-admits the device
   until the revocation is repeated.

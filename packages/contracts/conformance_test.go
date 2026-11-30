@@ -85,6 +85,16 @@ func readContractWire(vector contractWireVector) (string, error) {
 		value = &FeatureVectorV1{}
 	case ModelManifestV1Version:
 		value = &ModelManifestV1{}
+	case SigningRotationV1Version:
+		value = &SigningRotationV1{}
+	case NetworkRotationStartV1Version:
+		value = &NetworkRotationStartV1{}
+	case NetworkRotationV1Version:
+		value = &NetworkRotationV1{}
+	case NetworkRotationChallengeV1Version:
+		value = &NetworkRotationChallengeV1{}
+	case IdentityRotationReceiptV1Version:
+		value = &IdentityRotationReceiptV1{}
 	default:
 		return "", fmt.Errorf("unregistered reader %s", vector.ReaderVersion)
 	}

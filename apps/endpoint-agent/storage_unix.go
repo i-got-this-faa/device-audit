@@ -69,6 +69,18 @@ func checkPrivateFile(f *os.File, _ string) error {
 	return nil
 }
 
+func syncDir(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return errors.New("open identity directory for sync")
+	}
+	defer f.Close()
+	if f.Sync() != nil {
+		return errors.New("sync identity directory")
+	}
+	return nil
+}
+
 func syncDirectory(root *os.Root) error {
 	f, err := root.Open(".")
 	if err != nil {

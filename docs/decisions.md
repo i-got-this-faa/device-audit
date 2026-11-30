@@ -722,8 +722,8 @@ We chose to reuse `device_enrollments.revoked_at` as the only admission flag,
 because tunnel admission, per-request peer checks and locked ingestion already
 read it. Migration 006 adds `device_revocation_events` as the durable audit
 record. It holds one row per enrollment and is written in the same transaction
-as the flag. Revocation is permanent. Reinstating a device would need a new
-enrollment and key rotation (#130), which this work does not add.
+as the flag. Revocation is permanent. NET06 #130 rotates the keys of a device
+that is still admitted; it does not clear `revoked_at` or reinstate one.
 
 Revocation takes the device row lock that `AcceptEvidence` takes. We rely on
 that lock rather than an application mutex or a stricter isolation level. A
@@ -2024,9 +2024,41 @@ the SEC10 retention job, never before each record's retention ends, and manifest
 and their references are untouched. A database trigger refuses to restore
 admission or change a device's signing key, and key history, lifecycle events
 and cleanup rows can each be ended or completed once and never deleted. Repeats
-return the original record. Signing-key rotation is not built, because
-re-enrollment under a new identity is #130, so each device has one key in its
-history. [Validation](validation/device-retirement-133.md).
+return the original record. NET06 #130 later rotates a still-admitted device
+without clearing that history: the old key is ended `superseded` and stays
+reserved. [Validation](validation/device-retirement-133.md).
+
+## NET06 #130 rotates signing and network identities independently
+
+A device has one current Ed25519 signing key and one current X25519 network
+key. Rotating one does not rotate the other, does not rewind `last_sequence`,
+and does not clear `revoked_at`. Migration 022 keeps every signing key in
+`device_key_history` and every network key in `device_network_key_history`.
+The current row is the live key. Older rows stay and are the verification key
+for evidence they already signed. A new sequence from a superseded signing key
+is `key_mismatch`.
+
+The database allows a signing-key or network-key change only inside the
+rotation transaction, through `device_audit.signing_rotation` or
+`device_audit.network_rotation`. A direct update, a delete, or a reuse of a
+superseded key is refused. Revoke, retire and remove also end the open network
+key. The acknowledgement key that signs the rotation receipt is neither the
+device key, the tunnel key, nor a chain key. No rotation record is written on
+a chain.
+
+The endpoint commits the next sequence and the exact request in
+`rotation.journal` before it replaces `identity.keys`. A crash after the
+sequence commit retries that request and does not reserve the value again. A
+crash after the controller accepts, but before the key files move, is finished
+by the next load. A verified rejection keeps the old keys and the consumed
+sequence. An unverified error is retried, because a forged denial after a
+commit must not strand the device on a key the controller has already
+replaced. A lost network-rotation response is retried on the session that is
+still open. After that session is gone, a new session tries the replacement
+network key from the journal first and uses the stored key only when the
+replacement key is not yet the binding. The stored key cannot open a session
+once it has been superseded, and it still cannot send any other request.
+[Validation](validation/identity-rotation-130.md).
 
 ## OPS03 #134 backs up with one snapshot, always encrypted, and installs files only after the database verifies
 
