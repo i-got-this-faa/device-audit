@@ -361,10 +361,21 @@ def audit_python_vulnerabilities(out):
 
 def audit_secrets(out):
     scanner = tool_path("gitleaks")
+    # The report directory holds scanner output, not repository content. Scanning
+    # it would report the advisories' own example strings.
+    config = out / "gitleaks-config.toml"
+    try:
+        relative = out.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        relative = None
+    allow = ""
+    if relative:
+        allow = "[[allowlists]]\ndescription = 'audit report directory'\npaths = ['^" + re.escape(relative) + "/']\n"
+    config.write_text("[extend]\nuseDefault = true\n" + allow)
     findings = {}
     for mode, args in (("git", ["git", "."]), ("dir", ["dir", "."])):
         report = out / f"gitleaks-{mode}.json"
-        proc = run([scanner, *args, "--no-banner", "--redact", "-f", "json", "-r", str(report)], check=False)
+        proc = run([scanner, *args, "--no-banner", "--redact", "-f", "json", "-r", str(report), "-c", str(config)], check=False)
         if proc.returncode not in (0, 1):
             raise AuditError(f"gitleaks {mode}: {proc.stderr.strip()[-300:]}")
         for leak in json.loads(report.read_text() or "[]"):
@@ -612,7 +623,9 @@ def print_summary(summary):
     for item in summary["checks_not_run"]:
         print(f"  not run: {item['check']}: {item['reason']}")
     for finding in summary["findings"]:
-        print(f"  {finding['disposition']:>16}  {finding['id']}")
+        print(f"  {finding['disposition']:>16}  {finding['id']}  {finding['version']}")
+        if finding["disposition"] in ("untriaged", "release_blocking") and finding["kind"] == "vulnerability":
+            print(f"                      {finding['detail']}")
     for name in ("untriaged", "release_blocking", "stale_triage_entries"):
         for ident in summary[name]:
             print(f"  {name.upper()}: {ident}")

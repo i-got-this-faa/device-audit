@@ -12,3 +12,4 @@ node_modules/
 *.key
 *.pem
 /tools/probes/results/
+/release-audit-report/
