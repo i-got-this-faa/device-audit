@@ -150,9 +150,9 @@ contract, cross-build or unsupported.
   conformance nor legal coverage.
 
 The [API reference](docs/operations/api-reference.md) documents every controller
-route with its authentication, errors and version rules. Its examples are
-executed against the handlers by `go test`; routes it marks `listed` were read
-from the code and not run.
+route with its authentication, errors and version rules. `go test` runs every
+route but `GET /auth/login` in-process and holds each row to the statuses it
+answered; only the named examples also compare full response bodies.
 
 ## Repository
 

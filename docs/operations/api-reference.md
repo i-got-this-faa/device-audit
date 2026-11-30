@@ -16,10 +16,16 @@ wire contracts behind each body are in [`packages/contracts`](../../packages/con
   fails if a registered route is undocumented, a documented route is not
   registered, or an example below differs from what the handler returns
   ([how it is checked](#how-this-reference-is-checked)).
-- Only the routes marked `executed` in the last column were run against a
-  handler. The others are `listed`: their route, role, status codes and error
-  text were read from the code and are checked for existence only. Their
-  bodies are defined by the linked contract documents, not re-verified here.
+- Every route except `GET /auth/login` was run in-process against its real
+  handler (and PostgreSQL where it needs one). The last column lists the exact
+  statuses each route answered. That is weaker than it sounds for most rows:
+  the sweep proves who is refused (`401`, `403`), which documented error
+  statuses occur, and for most `GET` routes that a seeded request answers
+  `200`. Only the named examples below also compare the full response body
+  and message text; every other body is defined by the linked contract
+  documents and was not compared field by field.
+- `listed` means the route was not run. Only `GET /auth/login` is listed: it
+  needs a reachable identity provider.
 - Telemetry accepted by `POST /v1/telemetry` is a **fixture** held in memory. It
   is not a device measurement. Real evidence arrives only over the mesh
   listener as a signed envelope.
@@ -145,37 +151,38 @@ text and the device must keep its signed envelope and retry.
 ## Route reference
 
 Columns: method; path; listener; authentication; success status; error statuses
-beyond the shared `401` and `403` rules above; and evidence. `executed` names the
-checked examples that follow. `listed` means the route, role and statuses come
-from reading the handler and nothing here ran it.
+beyond the shared `401` and `403` rules above; and evidence. `executed:` lists
+every status the route answered in the test run, followed by the checked
+examples below that cover it. Console pages also answer `302` to an
+unauthenticated browser. `listed` means nothing ran the route.
 
 ### Health, readiness and metrics
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/healthz` | console | none | 200 JSON; `503` with `status: degraded` when a configured dependency fails | none | executed: `healthz` |
-| GET | `/readyz` | console | none | 200 `{"status":"ready","dependencies":{…}}` | 503 `not_ready` | listed |
-| GET | `/metrics` | console | metrics bearer | 200 `text/plain; version=0.0.4` | 401 with `WWW-Authenticate` | listed |
-| GET | `/console/api/ops/health` | console | admin session | 200 JSON snapshot | 503 | listed |
+| GET | `/healthz` | console | none | 200 JSON; `503` with `status: degraded` when a configured dependency fails | none | executed: 200 · examples: `healthz` |
+| GET | `/readyz` | console | none | 200 `{"status":"ready","dependencies":{…}}` | 503 `not_ready` | executed: 200 |
+| GET | `/metrics` | console | metrics bearer | 200 `text/plain; version=0.0.4` | 401 with `WWW-Authenticate` | executed: 200 401 |
+| GET | `/console/api/ops/health` | console | admin session | 200 JSON snapshot | 503 | executed: 200 401 403 |
 
 ### Fixture API (loopback only, unauthenticated)
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/v1/telemetry` | console | none | 202 | 400 invalid body; 503 device limit | executed: `telemetry-accepted`, `telemetry-invalid`, `telemetry-device-limit` |
-| GET | `/v1/devices/{id}` | console | none | 200 | 404 | executed: `device-read`, `device-unknown` |
+| POST | `/v1/telemetry` | console | none | 202 | 400 invalid body; 503 device limit | executed: 202 400 503 · examples: `telemetry-accepted`, `telemetry-invalid`, `telemetry-device-limit` |
+| GET | `/v1/devices/{id}` | console | none | 200 | 404 | executed: 200 404 · examples: `device-read`, `device-unknown` |
 
 ### Sign-in and administration
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/auth/login` | console | none | 302 to the identity provider | 400 `invalid login return path`; 500 | listed |
-| GET | `/auth/callback` | console | none (login cookie and `state`) | 303 to the original page | 400 `provider_error`, `missing_state_or_code` and other login rejections | listed |
-| GET | `/auth/session` | console | session | 200 JSON | 401 | executed: `auth-session` |
-| POST | `/auth/logout` | console | session, CSRF | 303 to `/signed-out` | 401, 403, 503 | listed |
-| GET | `/signed-out` | console | none | 200 HTML | none | listed |
-| GET | `/admin/role-bindings` | console | admin session | 200 JSON | 503 | executed: `role-bindings`, `role-bindings-forbidden` |
-| POST | `/admin/role-bindings` | console | fresh admin | 201 JSON binding | 400 `subject and role are required`; 409 `cannot remove the last admin`; 503 | listed |
+| GET | `/auth/callback` | console | none (login cookie and `state`) | 303 to the original page | 400 `provider_error`, `missing_state_or_code` and other login rejections | executed: 400 |
+| GET | `/auth/session` | console | session | 200 JSON | 401 | executed: 200 401 · examples: `auth-session` |
+| POST | `/auth/logout` | console | session, CSRF | 303 to `/signed-out` | 401, 403, 503 | executed: 303 401 |
+| GET | `/signed-out` | console | none | 200 HTML | none | executed: 200 |
+| GET | `/admin/role-bindings` | console | admin session | 200 JSON | 503 | executed: 200 401 403 · examples: `role-bindings`, `role-bindings-forbidden` |
+| POST | `/admin/role-bindings` | console | fresh admin | 201 JSON binding | 400 `subject and role are required`; 409 `cannot remove the last admin`; 503 | executed: 201 400 401 403 |
 
 ### Console pages and exports
 
@@ -184,26 +191,26 @@ navigation to `/auth/login`. They are not an API contract.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/console` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/devices` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/devices/{device}` | console | viewer | 200 HTML | 401, 404 | listed |
-| GET | `/console/devices/{device}/history` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/devices/{device}/predictions` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/devices/{device}/diagnostics` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/devices/{device}/lifecycle` | console | viewer | 200 HTML | 401 | listed |
-| POST | `/console/devices/{device}/diagnostics` | console | fresh admin, form | 303 back to the page | 400 `invalid diagnostic request` | listed |
-| POST | `/console/devices/{device}/diagnostics/{assignment}/cancel` | console | fresh admin, form | 303 | 400 | listed |
-| POST | `/console/devices/{device}/lifecycle` | console | fresh admin, form | 303 | 400 `invalid lifecycle form` | listed |
-| GET | `/console/federated` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/federated/{round}` | console | viewer | 200 HTML | 401, 404 | listed |
-| GET | `/console/fleet` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/audit-manifests` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/audit-manifests/{manifest}` | console | viewer | 200 HTML | 401, 404 | listed |
-| GET | `/console/workflows` | console | viewer | 200 HTML | 401 | listed |
-| GET | `/console/access` | console | admin | 200 HTML | 403 | listed |
-| GET | `/console/exports/devices/{device}/lifecycle` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | listed |
-| GET | `/console/exports/audit-manifests` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | listed |
-| GET | `/console/assets/{name}` | console | none | 200 static asset | 404 | listed |
+| GET | `/console` | console | viewer | 200 HTML | 401 | executed: 200 302 |
+| GET | `/console/devices` | console | viewer | 200 HTML | 401 | executed: 200 302 |
+| GET | `/console/devices/{device}` | console | viewer | 200 HTML | 401, 404 | executed: 302 |
+| GET | `/console/devices/{device}/history` | console | viewer | 200 HTML | 401 | executed: 302 |
+| GET | `/console/devices/{device}/predictions` | console | viewer | 200 HTML | 401 | executed: 302 |
+| GET | `/console/devices/{device}/diagnostics` | console | viewer | 200 HTML | 401 | executed: 302 |
+| GET | `/console/devices/{device}/lifecycle` | console | viewer | 200 HTML | 401 | executed: 302 |
+| POST | `/console/devices/{device}/diagnostics` | console | fresh admin, form | 303 back to the page | 400 `invalid diagnostic request` | executed: 401 403 |
+| POST | `/console/devices/{device}/diagnostics/{assignment}/cancel` | console | fresh admin, form | 303 | 400 | executed: 401 403 |
+| POST | `/console/devices/{device}/lifecycle` | console | fresh admin, form | 303 | 400 `invalid lifecycle form` | executed: 401 403 |
+| GET | `/console/federated` | console | viewer | 200 HTML | 401 | executed: 302 |
+| GET | `/console/federated/{round}` | console | viewer | 200 HTML | 401, 404 | executed: 302 |
+| GET | `/console/fleet` | console | viewer | 200 HTML | 401 | executed: 200 302 |
+| GET | `/console/audit-manifests` | console | viewer | 200 HTML | 401 | executed: 200 302 |
+| GET | `/console/audit-manifests/{manifest}` | console | viewer | 200 HTML | 401, 404 | executed: 302 |
+| GET | `/console/workflows` | console | viewer | 200 HTML | 401 | executed: 200 302 |
+| GET | `/console/access` | console | admin | 200 HTML | 403 | executed: 200 302 403 |
+| GET | `/console/exports/devices/{device}/lifecycle` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | executed: 401 403 |
+| GET | `/console/exports/audit-manifests` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | executed: 200 401 403 |
+| GET | `/console/assets/{name}` | console | none | 200 static asset | 404 | executed: 200 404 |
 
 Exports are bounded and mark expired evidence; the limits and the browser-free
 tests are in [console exports](../validation/console-exports-131.md).
@@ -214,77 +221,77 @@ All use the viewer role and require `deployment_id`.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
-| GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: `console-device-detail`, `console-device-unknown` |
-| GET | `/console/api/devices/{id}/history` | console | viewer | 200 | 400; 403; 404; 503 | listed |
-| GET | `/console/api/devices/{id}/predictions` | console | viewer | 200 | 400; 403; 404; 500 evidence integrity; 503 | listed |
-| GET | `/console/api/devices/{id}/predictions/latest` | console | viewer | 200 | 400; 403; 404; 500; 503 | listed |
-| GET | `/console/api/devices/{id}/forecast` | console | viewer | 200 | 400; 403; 404; 503 | listed |
-| GET | `/console/api/devices/{id}/inventory` | console | viewer | 200 inventory record; optional `revision` | 400; 403; 404; 503 | listed |
-| PUT | `/console/api/devices/{id}/inventory` | console | fresh admin | 201 record | 400; 404; 409 revision conflict or revoked device; 503 | listed |
-| GET | `/console/api/devices/{id}/lifecycle-history` | console | viewer | 200 | 400; 404; 503 | listed |
-| GET | `/console/api/devices/{id}/forecast-diagnostics` | console | viewer | 200 trace | 400; 403; 404; 503 | listed |
-| GET | `/console/api/devices/{id}/diagnostics/assignments` | console | viewer | 200 page | 400; 403; 503 | listed |
-| GET | `/console/api/fleet/devices` | console | viewer | 200 page | 400; 403; 503 | listed |
-| GET | `/console/api/fleet/diagnostics` | console | viewer | 200 page | 400; 403; 503 | listed |
+| GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: 200 400 401 403 · examples: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
+| GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: 200 401 404 · examples: `console-device-detail`, `console-device-unknown` |
+| GET | `/console/api/devices/{id}/history` | console | viewer | 200 | 400; 403; 404; 503 | executed: 200 400 401 403 |
+| GET | `/console/api/devices/{id}/predictions` | console | viewer | 200 | 400; 403; 404; 500 evidence integrity; 503 | executed: 200 401 |
+| GET | `/console/api/devices/{id}/predictions/latest` | console | viewer | 200 | 400; 403; 404; 500; 503 | executed: 200 401 404 |
+| GET | `/console/api/devices/{id}/forecast` | console | viewer | 200 | 400; 403; 404; 503 | executed: 200 401 |
+| GET | `/console/api/devices/{id}/inventory` | console | viewer | 200 inventory record; optional `revision` | 400; 403; 404; 503 | executed: 200 401 404 |
+| PUT | `/console/api/devices/{id}/inventory` | console | fresh admin | 201 record | 400; 404; 409 revision conflict or revoked device; 503 | executed: 400 401 403 |
+| GET | `/console/api/devices/{id}/lifecycle-history` | console | viewer | 200 | 400; 404; 503 | executed: 200 401 404 |
+| GET | `/console/api/devices/{id}/forecast-diagnostics` | console | viewer | 200 trace | 400; 403; 404; 503 | executed: 200 401 |
+| GET | `/console/api/devices/{id}/diagnostics/assignments` | console | viewer | 200 page | 400; 403; 503 | executed: 200 401 |
+| GET | `/console/api/fleet/devices` | console | viewer | 200 page | 400; 403; 503 | executed: 200 401 |
+| GET | `/console/api/fleet/diagnostics` | console | viewer | 200 page | 400; 403; 503 | executed: 200 401 |
 
 ### Device lifecycle and revocation
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/console/api/devices/{id}/revocation` | console | fresh admin | 201 new record; 200 repeat returns the original | 400; 404 `enrolled device not found`; 409 retired or no revocation record; 503 uncertain | executed: `revocation-created`, `revocation-repeated`, `revocation-forbidden-viewer`, `revocation-forbidden-csrf`, `revocation-unknown-device` |
-| POST | `/console/api/devices/{id}/retirement` | console | fresh admin | 201; 200 repeat | 400; 404; 409 state does not allow; 503 | listed |
-| POST | `/console/api/devices/{id}/removal` | console | fresh admin | 201; 200 repeat | 400; 404; 409; 503 | listed |
+| POST | `/console/api/devices/{id}/revocation` | console | fresh admin | 201 new record; 200 repeat returns the original | 400; 404 `enrolled device not found`; 409 retired or no revocation record; 503 uncertain | executed: 200 201 400 401 403 404 · examples: `revocation-created`, `revocation-repeated`, `revocation-forbidden-viewer`, `revocation-forbidden-csrf`, `revocation-unknown-device` |
+| POST | `/console/api/devices/{id}/retirement` | console | fresh admin | 201; 200 repeat | 400; 404; 409 state does not allow; 503 | executed: 400 401 403 |
+| POST | `/console/api/devices/{id}/removal` | console | fresh admin | 201; 200 repeat | 400; 404; 409; 503 | executed: 400 401 403 |
 
 ### Evidence, assessments and fleet analysis
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/console/api/audit-evidence` | console | fresh admin | 201 stored; 200 existing | 400; 403 wrong scope; 404; 409; 413; 500; 503 | listed |
-| GET | `/console/api/audit-evidence/{id}` | console | viewer | 200 metadata | 400; 404; 503 | listed |
-| GET | `/console/api/audit-evidence/{id}/content` | console | admin | 200 JSON with a `Repr-Digest` header | 400; 403 wrong scope; 404; 410 once retention expired the content (read the tombstone); 500; 503 | listed |
-| GET | `/console/api/audit-evidence/{id}/tombstone` | console | viewer | 200 | 404 | listed |
-| POST | `/console/api/devices/{id}/lifecycle-recommendations` | console | fresh admin | 200 or 201 | 400; 404; 409; 503 | listed |
-| POST | `/console/api/devices/{id}/sustainability-assessments` | console | fresh admin | 200 or 201 | 400; 404; 409; 503 | listed |
-| POST | `/console/api/devices/{id}/longevity-estimates` | console | fresh admin | 200 or 201 | 400; 404; 409; 503 | listed |
-| POST | `/console/api/fleet/component-cohorts` | console | fresh admin | 200 | 400; 503 | listed |
-| POST | `/console/api/fleet/component-batch-recommendations` | console | fresh admin | 200 | 400; 503 | listed |
+| POST | `/console/api/audit-evidence` | console | fresh admin | 201 stored; 200 existing | 400; 403 wrong scope; 404; 409; 413; 500; 503 | executed: 400 401 403 |
+| GET | `/console/api/audit-evidence/{id}` | console | viewer | 200 metadata | 400; 404; 503 | executed: 200 401 404 |
+| GET | `/console/api/audit-evidence/{id}/content` | console | admin | 200 JSON with a `Repr-Digest` header | 400; 403 wrong scope; 404; 410 once retention expired the content (read the tombstone); 500; 503 | executed: 200 401 403 |
+| GET | `/console/api/audit-evidence/{id}/tombstone` | console | viewer | 200 | 404 | executed: 401 404 |
+| POST | `/console/api/devices/{id}/lifecycle-recommendations` | console | fresh admin | 200 or 201 | 400; 404; 409; 503 | executed: 400 401 403 |
+| POST | `/console/api/devices/{id}/sustainability-assessments` | console | fresh admin | 200 or 201 | 400; 404; 409; 503 | executed: 400 401 403 |
+| POST | `/console/api/devices/{id}/longevity-estimates` | console | fresh admin | 200 or 201 | 400; 404; 409; 503 | executed: 400 401 403 |
+| POST | `/console/api/fleet/component-cohorts` | console | fresh admin | 200 | 400; 503 | executed: 400 401 403 |
+| POST | `/console/api/fleet/component-batch-recommendations` | console | fresh admin | 200 | 400; 503 | executed: 400 401 403 |
 
 ### Diagnostics
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/console/api/diagnostics/assignments` | console | fresh admin | 201 new; 200 deduplicated | 400; 403; 409; 413; 503 | listed |
-| POST | `/console/api/diagnostics/assignments/{id}/cancel` | console | fresh admin | 200 | 400 body must be empty or `{}`; 404; 409; 503 | listed |
-| GET | `/console/api/diagnostics/assignments/{id}` | console | viewer | 200 | 404; 503 | listed |
-| POST | `/console/api/devices/{id}/forecast-diagnostics` | console | fresh admin | 201 or 200 | 400; 409; 503 | listed |
+| POST | `/console/api/diagnostics/assignments` | console | fresh admin | 201 new; 200 deduplicated | 400; 403; 409; 413; 503 | executed: 400 401 403 |
+| POST | `/console/api/diagnostics/assignments/{id}/cancel` | console | fresh admin | 200 | 400 body must be empty or `{}`; 404; 409; 503 | executed: 401 403 404 |
+| GET | `/console/api/diagnostics/assignments/{id}` | console | viewer | 200 | 404; 503 | executed: 200 401 404 |
+| POST | `/console/api/devices/{id}/forecast-diagnostics` | console | fresh admin | 201 or 200 | 400; 409; 503 | executed: 200 401 403 |
 
 ### Model registry
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/console/api/models` | console | fresh admin | 201 artifact record | 400; 403 key or signature; 409 version conflict; 413; 422; 503 | listed |
-| GET | `/console/api/models/{version}` | console | viewer | 200 | 404 | listed |
-| GET | `/console/api/models/{version}/artifact` | console | admin | 200 `application/octet-stream` | 404 | listed |
-| POST | `/console/api/models/{version}/evaluation` | console | fresh admin | 201 or 200 | 400; 409; 503 | listed |
-| GET | `/console/api/models/{version}/evaluation` | console | viewer | 200 | 404 | listed |
-| POST | `/console/api/models/{version}/promotion` | console | fresh admin | 201 or 200 | 409 not approved or not a candidate; 503 | listed |
-| GET | `/console/api/models/{version}/promotion` | console | viewer | 200 | 404 | listed |
-| GET | `/console/api/models/{version}/forecast-source` | console | viewer | 200 | 404 | listed |
-| GET | `/console/api/model-references` | console | viewer | 200 | 503 | listed |
-| PUT | `/console/api/model-references/{slot}` | console | fresh admin | 200 or 201 | 400; 409; 503 | listed |
+| POST | `/console/api/models` | console | fresh admin | 201 artifact record | 400; 403 key or signature; 409 version conflict; 413; 422; 503 | executed: 400 401 403 |
+| GET | `/console/api/models/{version}` | console | viewer | 200 | 404 | executed: 200 401 404 |
+| GET | `/console/api/models/{version}/artifact` | console | admin | 200 `application/octet-stream` | 404 | executed: 200 401 403 |
+| POST | `/console/api/models/{version}/evaluation` | console | fresh admin | 201 or 200 | 400; 409; 503 | executed: 401 403 |
+| GET | `/console/api/models/{version}/evaluation` | console | viewer | 200 | 404 | executed: 200 401 |
+| POST | `/console/api/models/{version}/promotion` | console | fresh admin | 201 or 200 | 409 not approved or not a candidate; 503 | executed: 401 403 |
+| GET | `/console/api/models/{version}/promotion` | console | viewer | 200 | 404 | executed: 200 401 |
+| GET | `/console/api/models/{version}/forecast-source` | console | viewer | 200 | 404 | executed: 200 401 |
+| GET | `/console/api/model-references` | console | viewer | 200 | 503 | executed: 200 401 |
+| PUT | `/console/api/model-references/{slot}` | console | fresh admin | 200 or 201 | 400; 409; 503 | executed: 400 401 403 |
 
 ### Audit manifests and chain anchors
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/console/api/audit-manifests` | console | fresh admin | 201 new; 200 existing | 400; 409; 413; 500; 503 | listed |
-| GET | `/console/api/audit-manifests/{id}` | console | admin | 200 | 404 `manifest_not_found` | listed |
-| GET | `/console/api/audit-manifests/{id}/verification` | console | admin | 200 report | 404; 409 | listed |
-| GET | `/console/api/audit-manifests/{id}/commitment` | console | viewer | 200 public commitment | 404 | listed |
-| POST | `/console/api/audit-manifests/{id}/anchor` | console | fresh admin | 202 submitted | 400 body not allowed; 409 `anchor_conflict` or refused; 503 retryable | listed |
-| GET | `/console/api/audit-manifests/{id}/anchor` | console | admin | 200 anchor record | 404 `anchor_not_requested` | listed |
-| GET | `/console/api/audit-manifests/{id}/anchor/verification` | console | admin | 200 verdict | 404; 503 until verification is configured | listed |
+| POST | `/console/api/audit-manifests` | console | fresh admin | 201 new; 200 existing | 400; 409; 413; 500; 503 | executed: 400 401 403 |
+| GET | `/console/api/audit-manifests/{id}` | console | admin | 200 | 404 `manifest_not_found` | executed: 200 401 403 404 |
+| GET | `/console/api/audit-manifests/{id}/verification` | console | admin | 200 report | 404; 409 | executed: 200 401 403 |
+| GET | `/console/api/audit-manifests/{id}/commitment` | console | viewer | 200 public commitment | 404 | executed: 200 401 |
+| POST | `/console/api/audit-manifests/{id}/anchor` | console | fresh admin | 202 submitted | 400 body not allowed; 409 `anchor_conflict` or refused; 503 retryable | executed: 202 401 403 |
+| GET | `/console/api/audit-manifests/{id}/anchor` | console | admin | 200 anchor record | 404 `anchor_not_requested` | executed: 200 401 403 404 |
+| GET | `/console/api/audit-manifests/{id}/anchor/verification` | console | admin | 200 verdict | 404; 503 until verification is configured | executed: 401 403 |
 
 An anchor is a commitment record. A `pending` or `submitted` verdict is not
 finality, and a `verified` verdict proves integrity of the committed bytes, not
@@ -297,31 +304,36 @@ All three routes need TLS and refuse query strings.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/admin/bootstrap-tokens` | console | fresh admin | 201 token | 400 `invalid_payload`; 403 other rejections including `tls_required`; 409 `enrollment_conflict`; 503 | listed |
-| POST | `/v1/enrollment/challenges` | console | bootstrap bearer | 200 challenge | 400 `invalid_payload`; 403 `bootstrap_invalid` and other rejections; 409; 503 | listed |
-| POST | `/v1/enrollment` | console | bootstrap bearer | 201 accepted | 400 `invalid_payload`; 403 including `challenge_expired` and signature failures; 409 `challenge_reused` or `enrollment_conflict`; 503 | listed |
+| POST | `/admin/bootstrap-tokens` | console | fresh admin | 201 token | 400 `invalid_payload`; 403 other rejections including `tls_required`; 409 `enrollment_conflict`; 503 | executed: 400 401 403 |
+| POST | `/v1/enrollment/challenges` | console | bootstrap bearer | 200 challenge | 400 `invalid_payload`; 403 `bootstrap_invalid` and other rejections; 409; 503 | executed: 403 |
+| POST | `/v1/enrollment` | console | bootstrap bearer | 201 accepted | 400 `invalid_payload`; 403 including `challenge_expired` and signature failures; 409 `challenge_reused` or `enrollment_conflict`; 503 | executed: 403 |
 
 ### Device mesh routes
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/v1/evidence` | mesh | mesh peer, signed envelope | 200 signed acknowledgement | 400; 403; 409 replay or expired; 500 unsigned; 503 | listed |
-| POST | `/v1/identity/signing-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | listed |
-| POST | `/v1/identity/network-rotation/challenges` | mesh | mesh peer | 200 | 400; 403; 503 | listed |
-| POST | `/v1/identity/network-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | listed |
-| POST | `/v1/federated/updates` | mesh | mesh peer, signed update | 201 new; 200 repeat | 400; 403; 409 `update_conflict`, `incompatible_update`, `replay`, `expired`; 413; 503 | listed |
-| POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | listed |
-| POST | `/v1/diagnostics/results` | mesh | mesh peer, signed result | 201 new; 200 repeat | 400; 403; 404 `assignment_not_found`; 409; 413; 503 | listed |
-| GET | `/v1/models/active` | mesh | mesh peer | 200 metadata | 404; 503 | listed |
-| GET | `/v1/models/active/artifact/{sha256}` | mesh | mesh peer | 200 artifact bytes | 404; 503 | listed |
+| POST | `/v1/evidence` | mesh | mesh peer, signed envelope | 200 signed acknowledgement | 400; 403; 409 replay or expired; 500 unsigned; 503 | executed: 400 403 |
+| POST | `/v1/identity/signing-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | executed: 403 |
+| POST | `/v1/identity/network-rotation/challenges` | mesh | mesh peer | 200 | 400; 403; 503 | executed: 403 |
+| POST | `/v1/identity/network-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | executed: 400 |
+| POST | `/v1/federated/updates` | mesh | mesh peer, signed update | 201 new; 200 repeat | 400; 403; 409 `update_conflict`, `incompatible_update`, `replay`, `expired`; 413; 503 | executed: 400 403 |
+| POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | executed: 400 403 |
+| POST | `/v1/diagnostics/results` | mesh | mesh peer, signed result | 201 new; 200 repeat | 400; 403; 404 `assignment_not_found`; 409; 413; 503 | executed: 400 403 |
+| GET | `/v1/models/active` | mesh | mesh peer | 200 metadata | 404; 503 | executed: 200 403 |
+| GET | `/v1/models/active/artifact/{sha256}` | mesh | mesh peer | 200 artifact bytes | 404; 503 | executed: 403 404 |
 
+The mesh rows ran through the real mesh mux with a recorded tunnel peer (as
+the mesh tests do), not over a Tailcat tunnel. An unadmitted peer is refused,
+an admitted peer's malformed body is `400`, and an admitted peer reads the active
+model metadata. No signed envelope, update, assignment result or rotation was
+accepted, so the success statuses in those rows are read from the code only.
 Mesh bodies are the signed contract types in
 [envelopes](../../packages/contracts/envelopes-v1.md),
 [federated](../../packages/contracts/federated-v1.md),
 [diagnostics](../../packages/contracts/diagnostics-v1.md),
 [identity rotation](../../packages/contracts/identity-rotation-v1.md) and
-[model download](../../packages/contracts/model-download-v1.md). They need a
-tunnel and signing keys, so no example is run here.
+[model download](../../packages/contracts/model-download-v1.md). Signing keys
+and a tunnel are needed to produce valid ones, so no mesh example is run.
 
 ## Examples checked against the handlers
 
@@ -734,7 +746,8 @@ file; see [runbook 3](runbooks.md#3-revoke-retire-rotate-and-remove-a-device).
 
 ## How this reference is checked
 
-`internal/controller/api_reference_test.go` runs three checks:
+`internal/controller/api_reference_test.go` and `api_reference_sweep_test.go` run
+these checks:
 
 1. Every `"METHOD /path"` registered by production code in
    `internal/controller`, `internal/controller/auth`, `apps/web-console` and
@@ -743,17 +756,29 @@ file; see [runbook 3](runbooks.md#3-revoke-retire-rotate-and-remove-a-device).
    constants and are added explicitly.
 2. Each row names its listener, authentication, statuses and an evidence cell
    starting `executed` or `listed`.
-3. The examples above are executed. The no-database examples run in every `go test`.
-   The console examples need `TEST_DATABASE_URL` and skip without it, so the
-   `database` CI job is where they run.
+3. The examples above are executed and compared with the handler's body.
+4. A sweep runs every route except `GET /auth/login`. From the tables it sends
+   each session route an anonymous request, each administrator route a viewer
+   request and each fresh-administrator route a stale administrator request,
+   and it adds one or more seeded requests per route for success and error
+   paths. The set of statuses a route answered must equal the `executed:` list
+   in its row, every observed status must appear in the row's success or
+   error cells (or be a shared `401`, `403` or `302`), and a `listed` row must
+   not have run.
 
-To refresh an example after a deliberate handler change, run
-`API_REFERENCE_DUMP=<dir> go test ./internal/controller -run TestAPIReferenceExamples`
-and copy the dumped body into the matching block, then explain the change in
-the pull request.
+Items 3 and 4 need `TEST_DATABASE_URL` for the console and sweep parts and skip
+without it, so the `database` CI job is where they run. The no-database
+examples run in every `go test`.
 
-Not checked: `listed` routes beyond their existence, the mesh routes, the real
-OIDC redirect, TLS behavior, browser downloads, admission-limiter overload
-bodies and the byte limits named in prose. Statuses and messages for `listed`
-routes were read from the code on the commit this was written against and can
-drift without a test failing.
+To refresh after a deliberate handler change, run
+`API_REFERENCE_DUMP=<dir> go test ./internal/controller -run TestAPIReference`.
+It writes each example's body and `observed.txt` (route, statuses) into `<dir>`.
+Copy the changes into the matching blocks and cells, and explain them in the
+pull request.
+
+Not checked: the body of any response that is not a named example, the real
+OIDC redirect (`GET /auth/login`), TLS enforcement, a Tailcat tunnel, accepted
+mesh envelopes, updates, results and rotations, admission-limiter overload
+bodies, browser downloads and the byte limits named in prose. The success
+statuses of the mesh rows and of the `POST` routes that the sweep only drove to
+`400` are read from the code and can drift without a test failing.

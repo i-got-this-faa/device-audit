@@ -41,6 +41,16 @@ var (
 	apiDigest        = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
 )
 
+// apiObserved records which statuses each route answered during this run.
+type apiObserved map[string]map[int]bool
+
+func (o apiObserved) add(route string, status int) {
+	if o[route] == nil {
+		o[route] = map[int]bool{}
+	}
+	o[route][status] = true
+}
+
 type apiReferenceExample struct {
 	status  int
 	body    string
@@ -201,8 +211,7 @@ func TestAPIReferenceRouteTableDeclaresAuthAndEvidence(t *testing.T) {
 	}
 }
 
-func TestAPIReferenceExamplesWithoutDatabase(t *testing.T) {
-	ref := readAPIReference(t)
+func runAPIExamplesWithoutDatabase(t *testing.T, ref apiReference, obs apiObserved) {
 	handler := NewAPI(Config{MaxDevices: 1}).Handler()
 	post := func(path, body string) (int, string) {
 		w := httptest.NewRecorder()
@@ -216,20 +225,20 @@ func TestAPIReferenceExamplesWithoutDatabase(t *testing.T) {
 	}
 	invalid := strings.Replace(ref.mustRequest(t, "telemetry"), "device-audit.v1", "v2", 1)
 	runs := []struct {
-		name string
-		run  func() (int, string)
+		name, route string
+		run         func() (int, string)
 	}{
-		{"healthz", func() (int, string) { return get("/healthz") }},
-		{"telemetry-accepted", func() (int, string) { return post("/v1/telemetry", ref.mustRequest(t, "telemetry")) }},
-		{"device-read", func() (int, string) { return get("/v1/devices/demo-device") }},
-		{"device-unknown", func() (int, string) { return get("/v1/devices/other-device") }},
-		{"telemetry-invalid", func() (int, string) { return post("/v1/telemetry", invalid) }},
-		{"telemetry-device-limit", func() (int, string) {
+		{"healthz", "GET /healthz", func() (int, string) { return get("/healthz") }},
+		{"telemetry-accepted", "POST /v1/telemetry", func() (int, string) { return post("/v1/telemetry", ref.mustRequest(t, "telemetry")) }},
+		{"device-read", "GET /v1/devices/{id}", func() (int, string) { return get("/v1/devices/demo-device") }},
+		{"device-unknown", "GET /v1/devices/{id}", func() (int, string) { return get("/v1/devices/other-device") }},
+		{"telemetry-invalid", "POST /v1/telemetry", func() (int, string) { return post("/v1/telemetry", invalid) }},
+		{"telemetry-device-limit", "POST /v1/telemetry", func() (int, string) {
 			return post("/v1/telemetry", strings.Replace(ref.mustRequest(t, "telemetry"), "demo-device", "second-device", 1))
 		}},
 	}
 	for _, run := range runs {
-		t.Run(run.name, func(t *testing.T) { ref.check(t, run.name, run.run) })
+		t.Run(run.name, func(t *testing.T) { ref.check(t, obs, run.name, run.route, run.run) })
 	}
 }
 
@@ -242,13 +251,14 @@ func (r apiReference) mustRequest(t *testing.T, name string) string {
 	return example.request
 }
 
-func (r apiReference) check(t *testing.T, name string, run func() (int, string)) {
+func (r apiReference) check(t *testing.T, obs apiObserved, name, route string, run func() (int, string)) {
 	t.Helper()
 	example := r.examples[name]
 	if example == nil || example.body == "" {
 		t.Fatalf("api-example %s is missing from the reference", name)
 	}
 	status, body := run()
+	obs.add(route, status)
 	if dir := os.Getenv("API_REFERENCE_DUMP"); dir != "" {
 		// Maintainers: dump the handler output to paste into a changed example.
 		var pretty strings.Builder
@@ -269,10 +279,9 @@ func (r apiReference) check(t *testing.T, name string, run func() (int, string))
 	}
 }
 
-// TestAPIReferenceExamplesAgainstDatabaseRoutes drives the authenticated
-// console routes of a real controller over PostgreSQL.
-func TestAPIReferenceExamplesAgainstDatabaseRoutes(t *testing.T) {
-	ref := readAPIReference(t)
+// runAPIExamplesAgainstDatabase drives the authenticated console routes of a
+// real controller over PostgreSQL. It skips without TEST_DATABASE_URL.
+func runAPIExamplesAgainstDatabase(t *testing.T, ref apiReference, obs apiObserved) {
 	b := newEnrollmentTestBed(t)
 	for _, id := range []string{"device:a", "device:b", "device:c"} {
 		enrollMeshTestDevice(t, b, id)
@@ -325,48 +334,48 @@ func TestAPIReferenceExamplesAgainstDatabaseRoutes(t *testing.T) {
 	scope := "?deployment_id=" + b.repo.deploymentID
 	revoke := ref.mustRequest(t, "revocation")
 	runs := []struct {
-		name string
-		run  func() (int, string)
+		name, route string
+		run         func() (int, string)
 	}{
-		{"console-devices-page", func() (int, string) {
+		{"console-devices-page", "GET /console/api/devices", func() (int, string) {
 			return do("GET", "/console/api/devices"+scope+"&limit=2", "", viewer, "", "")
 		}},
-		{"console-devices-last-page", func() (int, string) {
+		{"console-devices-last-page", "GET /console/api/devices", func() (int, string) {
 			return do("GET", "/console/api/devices"+scope+"&limit=2&after=device:b", "", viewer, "", "")
 		}},
-		{"console-device-detail", func() (int, string) {
+		{"console-device-detail", "GET /console/api/devices/{id}", func() (int, string) {
 			return do("GET", "/console/api/devices/device:b"+scope, "", viewer, "", "")
 		}},
-		{"auth-session", func() (int, string) { return do("GET", "/auth/session", "", viewer, "", "") }},
-		{"role-bindings", func() (int, string) { return do("GET", "/admin/role-bindings", "", b.session, "", "") }},
-		{"role-bindings-forbidden", func() (int, string) { return do("GET", "/admin/role-bindings", "", viewer, "", "") }},
-		{"console-unauthenticated", func() (int, string) { return do("GET", "/console/api/devices"+scope, "", "", "", "") }},
-		{"console-invalid-query", func() (int, string) {
+		{"auth-session", "GET /auth/session", func() (int, string) { return do("GET", "/auth/session", "", viewer, "", "") }},
+		{"role-bindings", "GET /admin/role-bindings", func() (int, string) { return do("GET", "/admin/role-bindings", "", b.session, "", "") }},
+		{"role-bindings-forbidden", "GET /admin/role-bindings", func() (int, string) { return do("GET", "/admin/role-bindings", "", viewer, "", "") }},
+		{"console-unauthenticated", "GET /console/api/devices", func() (int, string) { return do("GET", "/console/api/devices"+scope, "", "", "", "") }},
+		{"console-invalid-query", "GET /console/api/devices", func() (int, string) {
 			return do("GET", "/console/api/devices"+scope+"&limit=101", "", viewer, "", "")
 		}},
-		{"console-foreign-deployment", func() (int, string) {
+		{"console-foreign-deployment", "GET /console/api/devices", func() (int, string) {
 			return do("GET", "/console/api/devices?deployment_id=deployment:other", "", viewer, "", "")
 		}},
-		{"console-device-unknown", func() (int, string) {
+		{"console-device-unknown", "GET /console/api/devices/{id}", func() (int, string) {
 			return do("GET", "/console/api/devices/device:unknown"+scope, "", viewer, "", "")
 		}},
-		{"revocation-forbidden-viewer", func() (int, string) {
+		{"revocation-forbidden-viewer", "POST /console/api/devices/{id}/revocation", func() (int, string) {
 			return do("POST", "/console/api/devices/device:c/revocation", revoke, viewer, viewerCSRF, origin)
 		}},
-		{"revocation-forbidden-csrf", func() (int, string) {
+		{"revocation-forbidden-csrf", "POST /console/api/devices/{id}/revocation", func() (int, string) {
 			return do("POST", "/console/api/devices/device:c/revocation", revoke, b.session, "wrong", origin)
 		}},
-		{"revocation-created", func() (int, string) {
+		{"revocation-created", "POST /console/api/devices/{id}/revocation", func() (int, string) {
 			return do("POST", "/console/api/devices/device:c/revocation", revoke, b.session, b.csrf, origin)
 		}},
-		{"revocation-repeated", func() (int, string) {
+		{"revocation-repeated", "POST /console/api/devices/{id}/revocation", func() (int, string) {
 			return do("POST", "/console/api/devices/device:c/revocation", strings.Replace(revoke, "incident:42", "incident:43", 1), b.session, b.csrf, origin)
 		}},
-		{"revocation-unknown-device", func() (int, string) {
+		{"revocation-unknown-device", "POST /console/api/devices/{id}/revocation", func() (int, string) {
 			return do("POST", "/console/api/devices/device:unknown/revocation", strings.Replace(revoke, "device:c", "device:unknown", 1), b.session, b.csrf, origin)
 		}},
 	}
 	for _, run := range runs {
-		t.Run(run.name, func(t *testing.T) { ref.check(t, run.name, run.run) })
+		t.Run(run.name, func(t *testing.T) { ref.check(t, obs, run.name, run.route, run.run) })
 	}
 }
