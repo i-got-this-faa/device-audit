@@ -124,9 +124,13 @@ the second run finds no service and no worker.
 `-Retention keep` (the default) leaves the device keys, the local model and
 queued evidence under `%ProgramData%\DeviceAudit\Endpoint`. `-PurgeState`,
 or `-Retention purge`, deletes those three classes and then removes that
-directory when it contains only the endpoint's own entries. A directory
-that contains anything else is refused before a file is deleted. Keep does
-not restore a directory that was already purged.
+directory when it contains only the endpoint's own entries. The model class
+is `%ProgramFiles%\DeviceAudit\model`. A stop that is still pending after 30
+seconds is followed by stopping the installed worker, and retention runs
+only after that worker is gone. If `endpoint-agent.exe` is already gone,
+purge still removes an empty state directory and refuses a nonempty one.
+A directory that contains anything else is refused before a file is deleted.
+Keep does not restore a directory that was already purged.
 
 The record of the choice is `retention.json` next to `service.json` until a
 purge removes the directory. It names the policy and the three classes. It

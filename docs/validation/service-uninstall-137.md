@@ -14,13 +14,18 @@ writes `retention.json` beside the service configuration. The record names
 the policy and the three classes. It has no device identifier, key, log
 line or evidence bytes. Keep leaves the classes in place. Purge deletes
 classified files only: identity keys and admission, model slots and the
-model directory's known files, and queued spool, diagnostic and federated
-update files. `service.log` and sampling reports stay until the Windows
-purge removes the whole recognized state directory. A file or directory
-that is not in the classification refuses the purge before anything is
-deleted. A model path outside a `model` directory or the identity directory
-is refused. A spool lock that is already held refuses the change, so a
-running worker is not declared uninstalled.
+known files in the installed image's `model` directory, and queued spool,
+diagnostic and federated update files. That model directory is the `model`
+folder beside `endpoint-agent.exe`, or beside the install root when the
+image is `release-<slot>\endpoint-agent.exe`. A directory that is only named
+`model` is not purged. `service.log` and sampling reports stay until the
+Windows purge removes the whole recognized state directory. A file or
+directory that is not in the classification refuses the purge before
+anything is deleted. The evidence spool lock is held from the worker check
+through the retention record, and purge does not delete that lock. A lock
+that is already held refuses the change, so a running worker is not
+declared uninstalled. If the image is gone, purge removes an empty state
+directory and refuses a nonempty one instead of deleting it unclassified.
 
 The operation does not open a network connection. Repeating the same policy
 succeeds. Keep after purge is refused, because the deleted keys are not
@@ -58,7 +63,8 @@ This does not clear `revoked_at` or a retirement record on the controller.
 | Purge, including a second purge, removes those three classes, leaves the service log, and plans `enroll_new` | Pass |
 | Keep after purge is refused | Pass |
 | A held spool lock refuses uninstall and leaves the queue and retention record untouched | Pass |
-| A foreign evidence file, and a model path outside the model directory, refuse purge and leave the keys | Pass |
+| A foreign evidence file, and a model path in another directory named `model`, refuse purge and leave the keys and that model | Pass |
+| The evidence spool lock is held while retention runs, and purge does not delete it | Pass |
 | Retention runs with an unreachable enrollment origin and does not read or change the bootstrap file; `retention.go` has no HTTP client | Pass |
 | `revoked_key` is an ended admission; other blocked deliveries are not | Pass |
 | An ended admission refuses reinstall, survives keep, and the service pipeline does not sample | Pass |

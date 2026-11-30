@@ -72,14 +72,16 @@ try {
     }
     $installed = Join-Path $installDir 'endpoint-agent.exe'
     $binPath = "`"$installed`" --service --service-config `"$config`""
-    & $sc create $name binPath= $binPath obj= 'NT AUTHORITY\LocalService' start= auto DisplayName= 'Device Audit endpoint collector' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'The endpoint service could not be registered.' }
-    & $sc description $name 'Samples endpoint telemetry and signs it with the admitted device identity.' | Out-Null
-    & $sc sidtype $name unrestricted | Out-Null
-    & $sc privs $name SeChangeNotifyPrivilege | Out-Null
-    & $sc failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
-    & $sc failureflag $name 1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'The endpoint service recovery policy could not be set.' }
+    function Invoke-Sc([string[]]$Arguments) {
+        $out = & $sc @Arguments 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "sc.exe $($Arguments -join ' ') failed ($LASTEXITCODE): $out" }
+    }
+    Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'NT AUTHORITY\LocalService', 'start=', 'auto', 'DisplayName=', 'Device Audit endpoint collector')
+    Invoke-Sc @('description', $name, 'Samples endpoint telemetry and signs it with the admitted device identity.')
+    Invoke-Sc @('sidtype', $name, 'unrestricted')
+    Invoke-Sc @('privs', $name, 'SeChangeNotifyPrivilege')
+    Invoke-Sc @('failure', $name, 'reset=', '86400', 'actions=', 'restart/60000/restart/60000/restart/60000')
+    Invoke-Sc @('failureflag', $name, '1')
     Start-Service -Name $name
     Write-Host "Reinstalled $name with the retained local identity."
 } finally {

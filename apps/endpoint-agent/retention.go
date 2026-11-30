@@ -84,8 +84,8 @@ func retentionPath(configPath string) string {
 }
 
 // applyLocalRetention stops nothing by itself. The caller has already stopped
-// the service. This refuses to change files while the evidence spool lock is
-// held, so a still-running worker cannot be declared uninstalled.
+// the service. It holds the evidence spool lock until the retention record is
+// written, and refuses the change when another worker already holds that lock.
 func applyLocalRetention(configPath, policy string) (localRetentionRecord, error) {
 	var record localRetentionRecord
 	if policy != retentionKeep && policy != retentionPurge {
@@ -95,8 +95,17 @@ func applyLocalRetention(configPath, policy string) (localRetentionRecord, error
 	if err != nil {
 		return record, err
 	}
-	if err := requireWorkersStopped(cfg.EvidenceDir); err != nil {
+	lock, created, err := holdStoppedWorkerLock(cfg.EvidenceDir)
+	if err != nil {
 		return record, err
+	}
+	if lock != nil {
+		defer func() {
+			_ = lock.Close()
+			if created {
+				_ = os.Remove(lock.Name())
+			}
+		}()
 	}
 	existing, found, err := readLocalRetention(retentionPath(configPath))
 	if err != nil {
@@ -173,31 +182,45 @@ func keyMaterialPresent(path string) (bool, error) {
 	return true, nil
 }
 
-func requireWorkersStopped(evidenceDir string) error {
+// holdStoppedWorkerLock keeps the evidence spool lock until the caller closes
+// it. A worker creates spool.lock if it is missing, so a missing file is
+// created and locked too. created reports that this call made the file; the
+// caller removes that file after closing it so a temporary lock does not
+// remain with the uninstalling account's ACL.
+func holdStoppedWorkerLock(evidenceDir string) (*os.File, bool, error) {
 	info, err := os.Lstat(evidenceDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, false, nil
 	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("open evidence directory")
+		return nil, false, errors.New("open evidence directory")
 	}
 	lockPath := filepath.Join(evidenceDir, "spool.lock")
+	file, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		if lockSpoolFile(file) != nil {
+			file.Close()
+			os.Remove(lockPath)
+			return nil, false, errors.New("endpoint worker still running")
+		}
+		return file, true, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return nil, false, errors.New("open evidence spool lock")
+	}
 	info, err = os.Lstat(lockPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return errors.New("unsafe evidence spool lock")
+		return nil, false, errors.New("unsafe evidence spool lock")
 	}
-	file, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	file, err = os.OpenFile(lockPath, os.O_RDWR, 0)
 	if err != nil {
-		return errors.New("open evidence spool lock")
+		return nil, false, errors.New("open evidence spool lock")
 	}
-	defer file.Close()
 	if lockSpoolFile(file) != nil {
-		return errors.New("endpoint worker still running")
+		file.Close()
+		return nil, false, errors.New("endpoint worker still running")
 	}
-	return nil
+	return file, false, nil
 }
 
 func purgeLocalState(cfg serviceConfig) error {
@@ -213,7 +236,13 @@ func purgeLocalState(cfg serviceConfig) error {
 	if err != nil {
 		return err
 	}
-	for _, path := range append(append(identity, evidence...), models...) {
+	remove := append(append(identity, evidence...), models...)
+	for _, path := range remove {
+		if filepath.Base(path) == "spool.lock" {
+			return errors.New("refusing to remove the evidence spool lock")
+		}
+	}
+	for _, path := range remove {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.New("remove local endpoint file")
 		}
@@ -291,9 +320,65 @@ func evidenceClass(name string) (string, bool) {
 	return "", false
 }
 
+// endpointModelDir is the model directory from the Windows package layout:
+// <install>\model beside endpoint-agent.exe, including when the running image
+// is <install>\release-<32 hex>\endpoint-agent.exe. A directory that is only
+// named "model" is not this directory.
+func endpointModelDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", errors.New("locate endpoint image")
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return "", errors.New("locate endpoint image")
+	}
+	return filepath.Join(installRootForImage(resolved), "model"), nil
+}
+
+func installRootForImage(exePath string) string {
+	dir := filepath.Dir(exePath)
+	base := filepath.Base(dir)
+	const prefix = "release-"
+	if len(base) == len(prefix)+32 && strings.EqualFold(base[:len(prefix)], prefix) && hex32(base[len(prefix):]) {
+		return filepath.Dir(dir)
+	}
+	return dir
+}
+
+func hex32(value string) bool {
+	if len(value) != 32 {
+		return false
+	}
+	for _, r := range value {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func sameDirectory(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if resolved, err := filepath.EvalSymlinks(a); err == nil {
+		a = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(b); err == nil {
+		b = resolved
+	}
+	rel, err := filepath.Rel(a, b)
+	return err == nil && rel == "."
+}
+
 func modelFiles(cfg serviceConfig) ([]string, error) {
 	if cfg.Inference == nil {
 		return nil, nil
+	}
+	modelDir, err := endpointModelDir()
+	if err != nil {
+		return nil, err
 	}
 	dirs := map[string]struct{}{}
 	for _, path := range cfg.Inference.paths() {
@@ -305,7 +390,11 @@ func modelFiles(cfg serviceConfig) ([]string, error) {
 			return nil, errors.New("inspect local model file")
 		}
 		dir := filepath.Dir(path)
-		if filepath.Base(dir) != "model" && !within(cfg.StateDir, path) {
+		if !sameDirectory(dir, modelDir) {
+			return nil, errors.New("refusing to purge a model path outside the endpoint model directory")
+		}
+		parent, err := os.Lstat(dir)
+		if err != nil || parent.Mode()&os.ModeSymlink != 0 || !parent.IsDir() {
 			return nil, errors.New("refusing to purge a model path outside the endpoint model directory")
 		}
 		dirs[dir] = struct{}{}

@@ -2049,8 +2049,12 @@ left to the operator. [Validation](validation/backup-restore-134.md).
 
 Uninstall stops the Windows service and removes its image. The default
 policy keeps the local device keys, the local model and queued evidence.
-Purge deletes those three classes by name and then removes the endpoint
-state directory when it has no other entries. A later keep cannot recreate
+Purge deletes those three classes by name. The model class is only the
+`model` directory beside the installed image, including a `release-<slot>`
+image, and not every directory named `model`. The evidence spool lock stays
+held until the retention record is written. The state directory is removed
+only after that classification, or when it is already empty. A later keep
+cannot recreate
 a purged identity. Uninstall does not contact the controller, so it can
 run while the endpoint is offline, and repeating it does not start a worker.
 

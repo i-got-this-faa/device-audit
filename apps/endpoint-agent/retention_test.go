@@ -121,15 +121,81 @@ func TestLocalRetentionRefusesRunningWorkerAndForeignFiles(t *testing.T) {
 	if err := os.Remove(foreign); err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(t.TempDir(), "manifest.json")
-	if err := os.WriteFile(outside, []byte("{}"), 0o600); err != nil {
+	other := filepath.Join(t.TempDir(), "model")
+	if err := os.Mkdir(other, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	outside := filepath.Join(other, "manifest.json")
+	for _, name := range []string{"manifest.json", "artifact.json", "publisher.pem", "evaluation.json"} {
+		if err := os.WriteFile(filepath.Join(other, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cfg.Inference.ManifestFile = outside
+	cfg.Inference.ArtifactFile = filepath.Join(other, "artifact.json")
+	cfg.Inference.PublisherKeyFile = filepath.Join(other, "publisher.pem")
+	cfg.Inference.EvaluationFile = filepath.Join(other, "evaluation.json")
 	rewritten := filepath.Join(filepath.Dir(configPath), "service.json")
 	writeJSON(t, rewritten, cfg)
 	if _, err := applyLocalRetention(rewritten, retentionPurge); err == nil || !strings.Contains(err.Error(), "model directory") {
 		t.Fatalf("model path: %v", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal("refused purge removed another application's model file")
+	}
+	if _, err := os.Stat(keyPath(t, rewritten)); err != nil {
+		t.Fatal("refused model purge removed local keys")
+	}
+}
+
+func TestRetentionHoldsSpoolLockUntilFinished(t *testing.T) {
+	configPath, _, _ := writeRetentionFixture(t, false)
+	cfg := readRetentionConfig(t, configPath)
+	lockPath := filepath.Join(cfg.EvidenceDir, "spool.lock")
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	held, created, err := holdStoppedWorkerLock(cfg.EvidenceDir)
+	if err != nil || held == nil || !created {
+		t.Fatalf("created lock: file=%v created=%v err=%v", held, created, err)
+	}
+	other, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lockSpoolFile(other) == nil {
+		t.Fatal("a second worker acquired the spool lock")
+	}
+	other.Close()
+	held.Close()
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := applyLocalRetention(configPath, retentionPurge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary spool lock remained: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.EvidenceDir, "service.log")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallRootForImage(t *testing.T) {
+	slot := "release-" + strings.Repeat("ab", 16)
+	image := filepath.Join("Program Files", "DeviceAudit", slot, "endpoint-agent.exe")
+	root := installRootForImage(image)
+	if filepath.Base(root) != "DeviceAudit" {
+		t.Fatalf("release slot root: %s", root)
+	}
+	plain := filepath.Join("Program Files", "DeviceAudit", "endpoint-agent.exe")
+	if filepath.Base(installRootForImage(plain)) != "DeviceAudit" {
+		t.Fatal(installRootForImage(plain))
+	}
+	if filepath.Base(filepath.Join(installRootForImage(plain), "model")) != "model" {
+		t.Fatal("model directory")
 	}
 }
 
@@ -194,10 +260,28 @@ func writeRetentionFixture(t *testing.T, ended bool) (string, *identity, []byte)
 	t.Helper()
 	store, identityPath, id, _ := admittedStore(t)
 	cfg := testServiceConfig(t, identityPath)
-	model := filepath.Join(t.TempDir(), "model")
-	if err := os.Mkdir(model, 0o700); err != nil {
+	model, err := endpointModelDir()
+	if err != nil {
 		t.Fatal(err)
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(model) != "model" || filepath.Dir(model) != filepath.Dir(resolved) {
+		t.Fatalf("refusing to seed a model directory outside the test image: %s", model)
+	}
+	if err := os.RemoveAll(model); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(model, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(model) })
 	for _, name := range []string{"manifest.json", "artifact.json", "publisher.pem", "evaluation.json"} {
 		if err := os.WriteFile(filepath.Join(model, name), []byte(name), 0o600); err != nil {
 			t.Fatal(err)
@@ -299,6 +383,9 @@ func assertClass(t *testing.T, configPath string, id *identity, kept bool) {
 	}
 	if !kept {
 		assertNoPrivateMaterial(t, id, bytes.Join(remainingBytes(t, configPath), nil))
+		if _, err := os.Stat(filepath.Join(cfg.EvidenceDir, "spool.lock")); err != nil {
+			t.Fatalf("purge removed the evidence spool lock: %v", err)
+		}
 	}
 }
 

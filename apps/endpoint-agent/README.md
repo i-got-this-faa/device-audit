@@ -315,7 +315,8 @@ Exit codes: 1 configuration or evidence ACL, 2 refused account or privilege,
 which is also how retirement ends admission, writes
 `evidence/admission-ended.json` and the service stops cleanly instead of
 restarting. `Uninstall-EndpointService.ps1` keeps local keys, the model and
-queued evidence unless `-PurgeState` or `-Retention purge` is given. It
+queued evidence unless `-PurgeState` or `-Retention purge` is given. Purge
+removes model files only from the installed image's `model` directory. It
 refuses to purge a directory that holds anything but the endpoint's own
 entries, and it does not contact the controller. See
 [service-uninstall-137.md](../../docs/validation/service-uninstall-137.md).

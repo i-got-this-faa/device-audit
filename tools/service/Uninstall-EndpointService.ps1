@@ -39,8 +39,20 @@ $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
 function Stop-EndpointWorker {
     $service = Get-Service -Name $name -ErrorAction SilentlyContinue
     if ($service -and $service.Status -ne 'Stopped') {
-        Stop-Service -Name $name -Force
-        $service.WaitForStatus('Stopped', (New-TimeSpan -Seconds 30))
+        # Stop-Service without -NoWait waits in 2-second turns for as long as
+        # the service stays StopPending, so the timeout below would never run.
+        try { Stop-Service -Name $name -Force -NoWait -ErrorAction Stop } catch {
+            $service.Refresh()
+            if ($service.Status -ne 'Stopped' -and $service.Status -ne 'StopPending') { throw }
+        }
+        $service.Refresh()
+        if ($service.Status -ne 'Stopped') {
+            try {
+                $service.WaitForStatus('Stopped', (New-TimeSpan -Seconds 30))
+            } catch [System.ServiceProcess.TimeoutException] {
+                Write-Warning "$name did not stop within 30 seconds. Stopping its worker process."
+            }
+        }
     }
     if (Test-Path -LiteralPath $exe) {
         $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
@@ -57,9 +69,22 @@ function Stop-EndpointWorker {
 }
 
 Stop-EndpointWorker
+$classified = (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)
 if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     $foreign = @(Get-ChildItem -LiteralPath $Root -Force -Name | Where-Object { $_ -notin $owned })
     if ($foreign.Count -gt 0) { throw "refusing to purge ${Root}: it is not a dedicated endpoint state directory" }
+    if (-not $classified) {
+        if (Test-Path -LiteralPath $keys) {
+            throw 'endpoint-agent.exe is gone and local keys remain; restore the image before purging'
+        }
+        # The agent classifies every file it deletes. Without that
+        # classification, leave a nonempty tree alone. An empty root can
+        # still be removed below.
+        $remaining = @(Get-ChildItem -LiteralPath $Root -Force -Recurse -File)
+        if ($remaining.Count -gt 0) {
+            throw 'endpoint-agent.exe is unavailable; restore the image before purging a nonempty endpoint state directory'
+        }
+    }
     # Identity is private to the service. An administrator takes ownership
     # only after the directory has been recognized, and only for purge.
     $out = & (Join-Path ([Environment]::SystemDirectory) 'takeown.exe') /F $Root /R /A /D Y 2>&1
@@ -67,15 +92,19 @@ if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     $out = & (Join-Path ([Environment]::SystemDirectory) 'icacls.exe') $Root /grant:r "*S-1-5-32-544:(OI)(CI)F" /T /C /Q 2>&1
     if ($LASTEXITCODE -ne 0) { throw "icacls grant failed ($LASTEXITCODE): $out" }
 }
-if ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)) {
+if ($classified) {
     & $exe --apply-local-retention $Retention --service-config $config
     if ($LASTEXITCODE -ne 0) { throw "local retention $Retention failed" }
-} elseif ($Retention -eq 'purge' -and (Test-Path -LiteralPath $keys)) {
-    throw 'endpoint-agent.exe is gone and local keys remain; restore the image before purging'
 }
 if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
 if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     if (Test-Path -LiteralPath $keys) { throw 'local keys remain after purge' }
+    if (-not $classified) {
+        $remaining = @(Get-ChildItem -LiteralPath $Root -Force -Recurse -File)
+        if ($remaining.Count -gt 0) {
+            throw 'endpoint-agent.exe is unavailable; restore the image before purging a nonempty endpoint state directory'
+        }
+    }
     Remove-Item -LiteralPath $Root -Recurse -Force
 }
 Stop-EndpointWorker
