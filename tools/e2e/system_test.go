@@ -102,13 +102,14 @@ func TestSystem(t *testing.T) {
 	s.waitHealthy("controller")
 
 	var (
-		admin       = s.newConsole()
-		viewer      = s.newConsole()
-		devA        = s.newEndpoint("device-a")
-		devB        = s.newEndpoint("device-b")
-		db          = s.openDB()
-		devAReceipt contracts.EnrollmentAcceptedV1
-		base        = time.Now().UTC().Add(-time.Hour)
+		admin          = s.newConsole()
+		viewer         = s.newConsole()
+		devA           = s.newEndpoint("device-a")
+		devB           = s.newEndpoint("device-b")
+		db             = s.openDB()
+		devAReceipt    contracts.EnrollmentAcceptedV1
+		devBNetworkKey string
+		base           = time.Now().UTC().Add(-time.Hour)
 	)
 	evidenceRows := func(device string) int {
 		t.Helper()
@@ -262,7 +263,7 @@ func TestSystem(t *testing.T) {
 		}
 		devAReceipt = receipt
 		devA.installMeshAddress()
-		s.admitRelayKey(receipt.NetworkPublicKey)
+		s.waitRelayAdmission(receipt.NetworkPublicKey, true) // no operator edit
 		if status, err := devA.status(); err != nil || status.SigningKeyID != receipt.SigningKeyID {
 			t.Fatalf("identity status: %v %+v", err, status)
 		}
@@ -279,7 +280,8 @@ func TestSystem(t *testing.T) {
 		var receiptB contracts.EnrollmentAcceptedV1
 		must(t, json.Unmarshal([]byte(outB), &receiptB))
 		devB.installMeshAddress()
-		s.admitRelayKey(receiptB.NetworkPublicKey)
+		devBNetworkKey = receiptB.NetworkPublicKey
+		s.waitRelayAdmission(receiptB.NetworkPublicKey, true)
 		must(t, db.QueryRow(`SELECT count(*) FROM device_enrollments WHERE deployment_id=$1`, deploymentID).Scan(&n))
 		if n != 2 {
 			t.Fatalf("admitted devices = %d, want 2", n)
@@ -343,6 +345,10 @@ func TestSystem(t *testing.T) {
 		if rows["device-a"].RevokedAt != nil {
 			t.Error("revoking device-b marked device-a revoked")
 		}
+		// SEC13 #312: the controller removed the revoked device's key from the
+		// relay admission file; device-a stays admitted.
+		s.waitRelayAdmission(devBNetworkKey, false)
+		s.waitRelayAdmission(devAReceipt.NetworkPublicKey, true)
 		// Revoking again returns the original record; another device is untouched.
 		if status, _ := admin.do("POST", "/console/api/devices/device-b/revocation", contracts.DeviceRevocationRequestV1{SchemaVersion: contracts.DeviceRevocationRequestV1Version, DeviceID: "device-b", ReasonReference: "e2e-lost"}); status != http.StatusOK {
 			t.Errorf("repeat revocation = %d, want 200", status)
@@ -378,8 +384,8 @@ func TestSystem(t *testing.T) {
 		if ack := sendUntilAccepted(devA, fifth, 120*time.Second); ack.RequestSequence != seqA(5) {
 			t.Fatalf("sequence after a relay restart = %d, want %d", ack.RequestSequence, seqA(5))
 		}
-		// The relay admits only the keys in its admission file: an enrolled endpoint
-		// the operator has not added is refused until it is.
+		// The relay admits only the keys in its admission file, which the controller
+		// keeps current.
 		devC := s.newEndpoint("device-c")
 		_, rawC := issueToken("device-c")
 		outC, errOutC, err := devC.enroll(rawC)
@@ -390,15 +396,8 @@ func TestSystem(t *testing.T) {
 		must(t, json.Unmarshal([]byte(outC), &receiptC))
 		devC.installMeshAddress()
 		sixth := devC.sign(telemetry(t, "device-c", base, 8))
-		if ack, errOut, err := devC.send(sixth); err == nil && ack.Status == "accepted" {
-			t.Fatal("evidence was accepted from an endpoint the relay does not admit")
-		} else {
-			t.Logf("unadmitted send: err=%v %s", err, strings.TrimSpace(errOut))
-		}
-		if n := evidenceRows("device-c"); n != 0 {
-			t.Fatalf("device-c stored %d records without relay admission", n)
-		}
-		s.admitRelayKey(receiptC.NetworkPublicKey)
+		// No operator step: the controller admits the new endpoint at the relay.
+		s.waitRelayAdmission(receiptC.NetworkPublicKey, true)
 		sendUntilAccepted(devC, sixth, 90*time.Second)
 	})
 

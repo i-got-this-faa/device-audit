@@ -57,6 +57,7 @@ type stack struct {
 	admin *sql.DB
 
 	secrets, config, state string
+	journal                string // revocation journal, kept apart from the database and backups
 	controllerPort         int
 	relayPort              int
 	controllerCert         []byte
@@ -79,7 +80,8 @@ func newStack(t testing.TB, bins binaries, baseURL, name string) *stack {
 	s.root = t.TempDir()
 	s.logs = filepath.Join(s.root, "logs")
 	s.secrets, s.config, s.state = filepath.Join(s.root, "secrets"), filepath.Join(s.root, "config"), filepath.Join(s.root, "state")
-	for _, dir := range []string{s.logs, s.secrets, s.config, s.state} {
+	s.journal = filepath.Join(s.root, "journal")
+	for _, dir := range []string{s.logs, s.secrets, s.config, s.state, s.journal} {
 		must(t, os.MkdirAll(dir, 0o700))
 	}
 	s.createDatabase(baseURL, name)
@@ -184,6 +186,10 @@ func (s *stack) controllerArgs() []string {
 		"--model-publisher-key-file=" + filepath.Join(s.secrets, "model-publisher.pub"),
 		"--audit-signing-key-file=" + filepath.Join(s.secrets, "audit.key"),
 		"--diagnostic-signing-key-file=" + filepath.Join(s.secrets, "diagnostic.key"),
+		// SEC12 #311 and SEC13 #312: the journal a restore re-applies, and the relay
+		// admission file the controller keeps current.
+		"--revocation-journal-dir=" + s.journal,
+		"--relay-admission-file=" + filepath.Join(s.config, "relay-admission.json"),
 	}
 }
 

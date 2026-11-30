@@ -226,6 +226,7 @@ func (s *PostgresRepository) AdmitEnrollment(ctx context.Context, token string, 
 	if err := repositoryCommit(tx); err != nil {
 		return result, err
 	}
+	s.admissionChanged()
 	return contracts.EnrollmentAcceptedV1{SchemaVersion: contracts.EnrollmentAcceptedV1Version, DeploymentID: s.deploymentID, DeviceID: request.Enrollment.DeviceID, SigningKeyID: request.Enrollment.SigningKeyID, NetworkPublicKey: request.NetworkPublicKey, LastSequence: contracts.EnrollmentSequenceV1}, nil
 }
 

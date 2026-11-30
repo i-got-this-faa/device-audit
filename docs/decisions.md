@@ -2298,3 +2298,12 @@ export taken at backup time (as old as the backup), and refusing revocation when
 the journal fails to open at startup only (a write-ahead failure is what matters).
 Limits are in [the record](validation/revocation-journal-311.md). #312 to #314 are
 separate.
+
+## SEC13 relay admission follows the device lifecycle (#312)
+
+The controller regenerates `relay-admission.json` from the database and the relay
+is unchanged. Rejected: a controller admission endpoint the relay calls, and a
+validity time in the file. The relay keeps the previous complete file when a
+publication fails, and a `relay_admission` dependency and critical
+`relay_admission_stale` alert make that visible. Limits are in
+[the record](validation/relay-admission-312.md).

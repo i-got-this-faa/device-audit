@@ -107,6 +107,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
 	journalDir := flags.String("revocation-journal-dir", "", "directory of the append-only revocation journal kept outside the database; every revocation, retirement, removal and console role change is written and fsynced there before it commits. A restore re-applies it. Needs --ack-key-file and --deployment-id (SEC12 #311)")
 	journalCheckpoint := flags.Duration("revocation-journal-checkpoint", 15*time.Minute, "how often the journal gets a checkpoint entry, which bounds how stale it can look to the DR drill")
+	relayAdmissionFile := flags.String("relay-admission-file", "", "relay admission JSON this controller writes: its own mesh key plus every enrolled device network key that is not revoked or retired, republished after each enrollment, rotation, revocation, retirement and removal. The relay reads it and nothing else (SEC13 #312). Needs --deployment-id and --mesh-state-dir")
 	metricsTokenFile := flags.String("metrics-token-file", "", "file holding a bearer token (at least 24 bytes) that enables GET /metrics; without it /metrics is not served")
 	admissionDefaults := map[string]controller.AdmissionConfig{}
 	for _, class := range controller.AdmissionClasses {
@@ -238,6 +239,27 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		slog.Info("revocation journal open", "head_seq", journal.Head().Seq, "checkpoint_interval", *journalCheckpoint)
 	} else if repository != nil {
 		slog.Warn("no --revocation-journal-dir: a restore will not know about revocations made after the backup")
+	}
+	var relayAdmission *controller.RelayAdmission
+	if *relayAdmissionFile != "" {
+		if repository == nil || *meshState == "" {
+			return errors.New("--relay-admission-file requires --deployment-id, a durable database and --mesh-state-dir")
+		}
+		// Read before the mesh node starts: the running node holds the state lock.
+		controllerKey, err := mesh.ServerPublicKey(*meshState)
+		if err != nil {
+			return fmt.Errorf("relay admission needs the controller mesh identity: %w", err)
+		}
+		if relayAdmission, err = controller.NewRelayAdmission(repository, *relayAdmissionFile, controllerKey); err != nil {
+			return err
+		}
+		if _, err := relayAdmission.Sync(ctx); err != nil {
+			return fmt.Errorf("relay admission could not be published at startup: %w", err)
+		}
+		admissionCtx, stopAdmission := context.WithCancel(ctx)
+		defer stopAdmission()
+		go relayAdmission.Run(admissionCtx, 30*time.Second)
+		slog.Info("relay admission file managed by the controller", "file", *relayAdmissionFile)
 	}
 	if repository != nil && *auditRetentionInterval > 0 {
 		retentionCtx, stopRetention := context.WithCancel(ctx)
@@ -381,6 +403,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		var err error
 		if ops, err = controller.NewOpsHealthService(repository, consoleAuth, metricsToken, controller.OpsThresholds{}); err != nil {
 			return err
+		}
+		if relayAdmission != nil {
+			if err := ops.AddProbe(controller.OpsDependencyRelayAdmission, relayAdmission.Probe); err != nil {
+				return err
+			}
 		}
 		if auditAnchors != nil {
 			if err := ops.AddProbe(controller.OpsDependencyChain, auditAnchors.ChainProbe); err != nil {

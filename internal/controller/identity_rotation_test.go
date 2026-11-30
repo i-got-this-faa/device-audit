@@ -32,6 +32,14 @@ func TestIdentityRotationIndependentHistoryAndRevocation(t *testing.T) {
 	originalKey := device.signing
 	originalKeyID := device.keyID
 	originalPeer := device.peer
+	// SEC13 #312: the relay admission file follows the rotation.
+	admission, admissionPath, controllerKey := newTestAdmission(t, b.repo)
+	if _, err := admission.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := admitted(t, admissionPath); !got[device.peer] || !got[controllerKey] {
+		t.Fatalf("enrolled key not admitted: %v", got)
+	}
 	node := &meshTestNode{peer: device.peer}
 	server := newMeshTestServer(t, MeshConfig{Node: node, Repository: b.repo, Now: b.clock.Now})
 	ctx := context.Background()
@@ -108,6 +116,12 @@ func TestIdentityRotationIndependentHistoryAndRevocation(t *testing.T) {
 	}
 	if _, err := b.repo.NetworkPeerBinding(ctx, originalPeer); err == nil {
 		t.Fatal("superseded network identity can rejoin")
+	}
+	if _, err := admission.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := admitted(t, admissionPath); got[originalPeer] || !got[newPeer] || !got[controllerKey] {
+		t.Fatalf("a superseded network key must leave the relay admission set and its replacement enter it: %v", got)
 	}
 	binding, err := b.repo.NetworkPeerBinding(ctx, newPeer)
 	if err != nil || binding.SigningKeyID != device.keyID || binding.NetworkPublicKey != newPeer {

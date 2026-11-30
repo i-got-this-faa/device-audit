@@ -91,8 +91,26 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
 ## After enrolling endpoints
 
 The relay admits only the network public keys in `relay-admission.json`, and
-bootstrap writes only the controller's key. Add each enrolled, non-revoked
-endpoint's key to the file; the relay rereads it on every client admission.
+bootstrap writes only the controller's key. **The controller now owns that
+file** (`--relay-admission-file=/config/relay-admission.json`). It writes the
+controller's own key plus the current network key of every enrolled device that
+is not revoked or retired, at startup, right after each enrollment, network-key
+rotation, revocation, retirement and removal, and every 30 seconds. A rotated
+key replaces its predecessor. The relay still reads only the file on each client
+admission, so it needs no database access and no application secret. Do not edit
+the file by hand: the next publication overwrites it.
+
+- The file is replaced atomically, so the relay never reads a partial file.
+  `/config` is mounted writable for the controller (and read-only for the relay);
+  the controller can therefore also change the other config files, which it does
+  not. Keep the directory at the controller user's ownership.
+- If the file cannot be written, the relay keeps the previous complete file, the
+  `relay_admission` dependency fails, `/readyz` reports not ready and the
+  critical `relay_admission_stale` alert fires ([health](health-metrics.md)). A
+  device revoked meanwhile may keep opening relay sessions until the next
+  successful publication; remove its key by hand in that case.
+- A backup that runs while the controller republishes can fail with "config
+  directory changed while it was backed up"; retry it.
 
 ## Operate
 

@@ -69,7 +69,7 @@ func TestOpsHealthDependencyFailuresNeverReportReadyAndRecover(t *testing.T) {
 	if err := ops.AddProbe("anything-else", func(context.Context) error { return nil }); err == nil {
 		t.Fatal("an unbounded dependency name was accepted")
 	}
-	relay, chain, database := &toggle{}, &toggle{}, &toggle{}
+	relay, chain, database, relayAdmission := &toggle{}, &toggle{}, &toggle{}, &toggle{}
 	realPing := ops.probes[OpsDependencyDatabase]
 	if err := ops.AddProbe(OpsDependencyDatabase, func(ctx context.Context) error {
 		if err := database.probe(ctx); err != nil {
@@ -79,7 +79,7 @@ func TestOpsHealthDependencyFailuresNeverReportReadyAndRecover(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for name, probe := range map[string]OpsProbe{OpsDependencyRelay: relay.probe, OpsDependencyChain: chain.probe} {
+	for name, probe := range map[string]OpsProbe{OpsDependencyRelay: relay.probe, OpsDependencyChain: chain.probe, OpsDependencyRelayAdmission: relayAdmission.probe} {
 		if err := ops.AddProbe(name, probe); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestOpsHealthDependencyFailuresNeverReportReadyAndRecover(t *testing.T) {
 		name  string
 		fail  *toggle
 		alert string
-	}{{"database", database, AlertDatabaseUnavailable}, {"relay", relay, AlertRelayUnavailable}, {"chain", chain, AlertChainUnavailable}} {
+	}{{"database", database, AlertDatabaseUnavailable}, {"relay", relay, AlertRelayUnavailable}, {"chain", chain, AlertChainUnavailable}, {"relay_admission", relayAdmission, AlertRelayAdmissionStale}} {
 		step()
 		c.fail.down.Store(true)
 		snap := ops.Evaluate(ctx)
@@ -216,7 +216,7 @@ func TestOpsHealthDependencyFailuresNeverReportReadyAndRecover(t *testing.T) {
 			labels[line[:strings.Index(line, "}")+1]] = true
 		}
 	}
-	if len(labels) > 3+4+len(ops.alerts(OpsSnapshot{})) {
+	if len(labels) > 4+4+len(ops.alerts(OpsSnapshot{})) {
 		t.Fatalf("label sets are not bounded: %d\n%s", len(labels), metrics)
 	}
 	if without, err := NewOpsHealthService(b.repo, b.admin, "", OpsThresholds{}); err != nil {

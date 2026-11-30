@@ -21,6 +21,9 @@ Dependencies, the only values of the `dependency` label:
 - `relay`: a TCP connection to the self-hosted DERP relay within three seconds
   (mesh transport only). It does not repeat the TLS and DERP ping of the
   startup check, because that needs the mesh state lock the running node holds.
+- `relay_admission`: the controller-written relay admission file
+  (`--relay-admission-file`). Failing after a publication fails, or when none
+  succeeded within three intervals (90 s).
 - `chain`: the trusted node, and the independent node when configured, answer
   `eth_chainId` with the pinned chain (anchoring configured only). Wrong chain
   counts as failing.
@@ -57,6 +60,7 @@ never exported as zero, so an outage cannot look like a quiet system.
 | --- | --- | --- | --- |
 | `database_unavailable` | critical | the database ping fails or exceeds three seconds | it answers again |
 | `relay_unavailable` | critical | the relay refuses a TCP connection | it accepts one |
+| `relay_admission_stale` | critical | the admission file could not be published, so the relay may still admit a revoked, retired or superseded key | a publication succeeds |
 | `chain_unavailable` | warning | a chain node fails or serves another chain | all nodes answer as the pinned chain |
 | `storage_errors` | warning | 5 or more storage errors within 5 minutes | a full 5 minutes pass without 5 |
 | `ingestion_lag` | warning | newest accepted sample older than 15 minutes | a new sample is accepted |
@@ -77,6 +81,12 @@ does not see one device going silent.
   returns. Verify `/readyz` returns `200` afterwards.
 - **relay_unavailable**: check the relay container, its certificate and port.
   HTTPS enrollment and administration keep working; new mesh sessions fail.
+- **relay_admission_stale**: the relay keeps the previous complete file, so a
+  device revoked since then may still open relay sessions. Check that the
+  controller can write the directory of `relay-admission.json` (`/config` is
+  mounted writable for the controller), disk space and the controller log line
+  "relay admission could not be published". It republishes every 30 seconds and
+  clears itself; until then remove the key by hand (runbook section 3).
 - **chain_unavailable**: check the RPC and independent node URLs and the chain
   ID. Receipts stay pending, never finalized, while a node is down.
 - **storage_errors**: read the controller log around the first failure; usually a

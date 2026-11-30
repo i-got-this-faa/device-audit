@@ -44,6 +44,7 @@ services:
       - --diagnostic-signing-key-file=/secrets/diagnostic.key
       - --chain-descriptor-file=/config/chain-descriptor.json
       - --revocation-journal-dir=/journal
+      - --relay-admission-file=/config/relay-admission.json
     environment:
       DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
       DEVICE_AUDIT_DEPLOYMENT_ID: ${DEVICE_AUDIT_DEPLOYMENT_ID:?name this deployment}
@@ -59,7 +60,9 @@ services:
       DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL: ${DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL:-}
     volumes:
       - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
-      - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config:ro
+      # Writable: the controller replaces relay-admission.json here (atomic
+      # rename). The relay mounts the same directory read-only.
+      - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config
       - ${DEVICE_AUDIT_STATE_DIR:?set the controller state directory}:/state
       # The revocation journal is kept apart from the database and from backups.
       - ${DEVICE_AUDIT_JOURNAL_DIR:?set the revocation journal directory}:/journal
