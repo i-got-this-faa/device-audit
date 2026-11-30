@@ -69,7 +69,9 @@ func readAPIReference(t *testing.T) apiReference {
 		t.Fatal(err)
 	}
 	ref := apiReference{routes: map[string]string{}, examples: map[string]*apiReferenceExample{}}
-	lines := strings.Split(string(data), "\n")
+	// Git for Windows may check the markdown out with CRLF endings, which would
+	// leave a trailing \r on every marker line and every example body.
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		if m := apiRouteRow.FindStringSubmatch(lines[i]); m != nil {
 			key := m[1] + " " + m[2]
