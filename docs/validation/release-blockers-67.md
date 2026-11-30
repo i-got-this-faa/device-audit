@@ -39,9 +39,11 @@ work beyond a small fix, so the issue's rebaseline rule applies.
   `rotate_identity` request or `--rotate-identity` rotates device keys; controller
   keys are replaced by a new deployment. Limit: the Windows service request and
   DPAPI key replacement are untested on a real service.
-- The device lifecycle (retire, remove, history) request and record types are
+- ~~The device lifecycle (retire, remove, history) request and record types are
   still local to the controller, with no schema or conformance vectors in
-  `packages/contracts`.
+  `packages/contracts`.~~ Fixed by [#314](device-lifecycle-contract-314.md): a shared
+  `device-lifecycle-v1` contract, and the controller uses it. The audit anchor
+  record and diagnostic assignment record and list stay controller-local, deferred.
 - `make contract-check` and `make model-check` fail on a Python without
   `rfc3339-validator`; the known four timestamp failures are that environment gap.
 - Not run: a deployed release candidate, Docker Compose, a real identity

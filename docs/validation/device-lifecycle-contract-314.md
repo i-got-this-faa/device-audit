@@ -24,6 +24,21 @@ could not compile without the types.
 | JSON schema, Python reader, raw-wire cases | `make contract-check` (venv with `rfc3339-validator`) | Pass: 408 golden vectors, 98 wire cases, 38 reader versions |
 | Registered in the conformance catalogue | `device-lifecycle-v1` suite in `conformance-v1.json`; the repeated-key case is `invalid_json` in Go and Python and `accepted` by the schema, as for the other contracts | Pass |
 
+## Controller PR
+
+`internal/controller` aliases the contract types and constants, so no caller
+changed, and decodes the retire and remove request body with the contract
+reader. The only behavior change: a body that repeats a key, spells a key in
+another case, sets a field to null or has trailing data is now 400. Before, the
+last of a repeated `device_id` won, so a body naming one device twice retired the
+device named last.
+
+| Item | Test | Result |
+| --- | --- | --- |
+| Failing reproducer | `TestDeviceRetirementRemovalAndKeyHistory` with a repeated `device_id`, `Device_id` and a null reason: before the change the repeated-key body returned 201 and retired the device; after, 400 and nothing written | Fail before, pass after |
+| No behavior change otherwise | The retirement, removal, rotation and relay admission tests, and the whole `internal/controller`, `apps` and `infra` suites | Pass |
+| Served records satisfy the contract | `Validate()` on the retirement event and on the retired, removed, revoked-then-removed and rotated histories (superseded signing and network keys) | Pass |
+
 ## Other controller-local console records
 
 | Record | Decision | Reason |

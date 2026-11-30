@@ -88,6 +88,9 @@ func TestIdentityRotationIndependentHistoryAndRevocation(t *testing.T) {
 	if err != nil || len(history.Keys) != 2 || keyEndReason(history.Keys, originalKeyID) != "superseded" || keyEndReason(history.Keys, device.keyID) != "" {
 		t.Fatalf("signing history = %+v err=%v", history.Keys, err)
 	}
+	if err := history.Validate(); err != nil {
+		t.Fatalf("rotated history violates the contract: %v", err)
+	}
 
 	pub, priv, err := box.GenerateKey(rand.Reader)
 	if err != nil {
@@ -193,6 +196,9 @@ func TestIdentityRotationIndependentHistoryAndRevocation(t *testing.T) {
 	history, err = b.repo.DeviceLifecycleHistory(ctx, device.id)
 	if err != nil || len(history.NetworkKeys) != 2 || networkEndReason(history.NetworkKeys, originalPeer) != "superseded" || networkEndReason(history.NetworkKeys, newPeer) != "revoked" {
 		t.Fatalf("network history = %+v err=%v", history.NetworkKeys, err)
+	}
+	if err := history.Validate(); err != nil {
+		t.Fatalf("rotated and revoked history violates the contract: %v", err)
 	}
 	if keyEndReason(history.Keys, device.keyID) != "revoked" {
 		t.Fatalf("current signing key was not ended on revocation: %+v", history.Keys)

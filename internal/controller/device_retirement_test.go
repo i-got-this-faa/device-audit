@@ -74,6 +74,11 @@ func TestDeviceRetirementRemovalAndKeyHistory(t *testing.T) {
 	for _, bad := range []string{
 		lifecycleBody("device:sec11-b", "x:1"), body + "{}", strings.Replace(body, `"reason_reference"`, `"actor_subject":"forged","reason_reference"`, 1),
 		strings.Replace(body, "decommission:7", "bad reason", 1), strings.Replace(body, DeviceLifecycleRequestVersion, "v0", 1),
+		// The shared contract refuses ambiguous bodies: a repeated key (the last
+		// would otherwise win), a differently cased key and a null field (#314).
+		strings.Replace(body, `"device_id"`, `"device_id":"device:sec11-b","device_id"`, 1),
+		strings.Replace(body, `"device_id"`, `"Device_id"`, 1),
+		strings.Replace(body, `"reason_reference":"decommission:7"`, `"reason_reference":null`, 1),
 	} {
 		call(http.MethodPost, retire, bad, b.session, b.csrf, http.StatusBadRequest)
 	}
@@ -98,6 +103,13 @@ func TestDeviceRetirementRemovalAndKeyHistory(t *testing.T) {
 	var hist DeviceLifecycleHistoryV1
 	if err := json.Unmarshal(call(http.MethodGet, history, "", viewer, viewerCSRF, http.StatusOK), &hist); err != nil {
 		t.Fatal(err)
+	}
+	// What the console serves satisfies the shared contract, not only the shape.
+	if err := hist.Validate(); err != nil {
+		t.Fatalf("served history violates the contract: %v", err)
+	}
+	if err := event.Validate(); err != nil {
+		t.Fatalf("served event violates the contract: %v", err)
 	}
 	if hist.State != DeviceStateRetired || len(hist.Keys) != 1 || hist.Keys[0].EndReason != "retired" || hist.Keys[0].EndedAt == nil ||
 		hist.Keys[0].ActorSubject != "admin:test" || len(hist.Events) != 1 || hist.EvidenceCleanup != nil {
@@ -226,6 +238,9 @@ func TestDeviceRemovalCleanupScheduleRespectsRetention(t *testing.T) {
 	if err != nil || hist.State != DeviceStateRemoved || hist.EvidenceCleanup == nil || hist.EvidenceCleanup.CompletedAt == nil {
 		t.Fatalf("history: %+v err=%v", hist, err)
 	}
+	if err := hist.Validate(); err != nil {
+		t.Fatalf("removed history violates the contract: %v", err)
+	}
 	if count(`SELECT count(*) FROM audit_evidence_tombstones`) != 2 || count(`SELECT count(*) FROM device_evidence_cleanup`) != 1 {
 		t.Fatal("tombstones or cleanup rows wrong")
 	}
@@ -254,5 +269,8 @@ func TestRevokedDeviceKeyHistoryAndRemoval(t *testing.T) {
 	hist, _ = b.repo.DeviceLifecycleHistory(ctx, device.id)
 	if hist.State != DeviceStateRemoved || hist.Keys[0].EndReason != "revoked" {
 		t.Fatalf("history after removal: %+v", hist)
+	}
+	if err := hist.Validate(); err != nil {
+		t.Fatalf("revoked then removed history violates the contract: %v", err)
 	}
 }

@@ -243,6 +243,8 @@ All use the viewer role and require `deployment_id`.
 | POST | `/console/api/devices/{id}/retirement` | console | fresh admin | 201; 200 repeat | 400; 404; 409 state does not allow; 503 | executed: 400 401 403 |
 | POST | `/console/api/devices/{id}/removal` | console | fresh admin | 201; 200 repeat | 400; 404; 409; 503 | executed: 400 401 403 |
 
+The retirement and removal bodies are read by the [device lifecycle contract](../../packages/contracts/device-lifecycle-v1.md): a repeated, differently cased, unknown or null key, or trailing data, is `400` and writes nothing.
+
 ### Evidence, assessments and fleet analysis
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
