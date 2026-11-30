@@ -68,7 +68,9 @@ if command -v forge >/dev/null 2>&1; then
 		echo "FAIL: forge test" >&2
 		exit 1
 	}
-	grep -q -e 'testFuzzUnauthorizedCallersCannotAnchorOrChangeRoles' "$out" || { echo "FAIL: contract authorization fuzz test did not run" >&2; exit 1; }
+	for name in testFuzzUnauthorizedCallersCannotAnchorOrChangeRoles testReauthorizedWriterCannotOverwriteAnExistingAnchor testOnlyExplicitlyAuthorizedWritersCanAnchor testAdministrationTransferAndRoleSeparation; do
+		grep -q -e "^\[PASS\] $name(" "$out" || { cat "$out" >&2; echo "FAIL: contract test $name did not run and pass" >&2; exit 1; }
+	done
 else
 	not_run="$not_run forge-contract-tests(forge unavailable)"
 fi
@@ -85,8 +87,8 @@ else
 	not_run="$not_run anvil-writer-checks(anvil unavailable)"
 fi
 
-if grep -q -e '--- SKIP' "$out"; then
-	grep -e '--- SKIP' "$out" >&2
+if grep -q -e '--- SKIP' -e '^\[SKIP' "$out"; then
+	grep -e '--- SKIP' -e '^\[SKIP' "$out" >&2
 	echo "FAIL: a gate test was skipped" >&2
 	exit 1
 fi

@@ -418,7 +418,8 @@ func TestSecurityReviewStepUpWindowAndSessionClockBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cookie, csrf := b.addSession(t, "admin:review-clock-"+strings.ReplaceAll(tc.name, " ", "-"), auth.RoleAdmin, tc.age)
 			got := call(cookie, csrf)
-			if tc.accepted && got == http.StatusForbidden || !tc.accepted && got != http.StatusForbidden {
+			// An accepted session reaches the handler, which refuses the empty body with 400.
+			if tc.accepted && got != http.StatusBadRequest || !tc.accepted && got != http.StatusForbidden {
 				t.Fatalf("session authenticated %v ago: status %d, accepted=%v", tc.age, got, tc.accepted)
 			}
 		})
@@ -430,12 +431,17 @@ func TestSecurityReviewStepUpWindowAndSessionClockBoundaries(t *testing.T) {
 		t.Fatalf("idle-expired session status %d, want 401", got)
 	}
 	cookie, csrf = b.addSession(t, "admin:review-absolute", auth.RoleAdmin, 0)
-	for range 35 {
+	for range 34 {
 		b.clock.Advance(14 * time.Minute)
 		r := httptest.NewRequest(http.MethodGet, "/auth/session", nil)
 		r.AddCookie(&http.Cookie{Name: "__Host-device-audit-session", Value: cookie})
-		handler.ServeHTTP(httptest.NewRecorder(), r)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, r)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("keepalive status=%d", recorder.Code)
+		}
 	}
+	b.clock.Advance(5 * time.Minute) // 8h01m after creation
 	if got := call(cookie, csrf); got != http.StatusUnauthorized {
 		t.Fatalf("absolute-expired session status %d, want 401", got)
 	}
@@ -488,12 +494,14 @@ func TestSecurityReviewMeshRoutesRefuseUnadmittedPeers(t *testing.T) {
 	node := &meshTestNode{peer: "unadmitted-peer"}
 	srv := newMeshTestServer(t, MeshConfig{Node: node, Repository: b.repo, ModelDownloads: b.repo, Now: b.clock.Now})
 	for _, path := range []string{"/console/api/devices", "/console/api/models/x/artifact", "/admin/role-bindings", "/admin/bootstrap-tokens", "/v1/enrollment", "/auth/session", "/console/api/ops/health", "/metrics", "/v1/telemetry", "/v1/devices/x"} {
-		r := httptest.NewRequest(http.MethodGet, path, nil)
-		r = r.WithContext(context.WithValue(r.Context(), meshPeerContextKey{}, node.peer))
-		w := httptest.NewRecorder()
-		srv.Handler.ServeHTTP(w, r)
-		if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("device listener served %s with %d", path, w.Code)
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			r := httptest.NewRequest(method, path, strings.NewReader(`{}`))
+			r = r.WithContext(context.WithValue(r.Context(), meshPeerContextKey{}, node.peer))
+			w := httptest.NewRecorder()
+			srv.Handler.ServeHTTP(w, r)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("device listener answered %s %s with %d, want 404", method, path, w.Code)
+			}
 		}
 	}
 }
