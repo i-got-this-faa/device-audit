@@ -1,5 +1,9 @@
 # Initial scaffold validation
 
+[TST09 Windows package lifecycle qualification](validation/windows-lifecycle-141.md)
+records the fixture checks and the procedure for release packages on the
+selected HP Victus. The physical install, upgrade and retention gate is open.
+
 Follow-up: the [measured release capability matrix, CAP01 #58](requirements.md#measured-release-capability-matrix-cap01-58)
 classifies every claimed capability by where its evidence was measured. How to
 reproduce each class is [below](#reproducing-the-capability-matrix-cap01-58).

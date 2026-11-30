@@ -104,7 +104,7 @@ func fixturePrivateFile(t *testing.T, path string, descriptor *windows.SECURITY_
 	return os.NewFile(uintptr(handle), path)
 }
 
-func verifyWindowsReleaseUpgrade(t *testing.T, root, program string, signingKey ed25519.PublicKey, enrollments func() int32) {
+func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, signingKey ed25519.PublicKey, enrollments func() int32) {
 	t.Helper()
 	pwsh := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("pwsh", append([]string{"-NoProfile", "-NonInteractive"}, args...)...)
@@ -348,6 +348,14 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 	if out, err := runUpdate(packageDir); err != nil || image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
 		t.Fatalf("compatible upgrade did not commit: %v %s", err, out)
 	}
+	activeExe, _, ok := strings.Cut(strings.TrimPrefix(image(), `"`), `"`)
+	if !ok || filepath.Dir(activeExe) == program {
+		t.Fatal("upgraded service did not register a release slot")
+	}
+	for _, name := range []string{"provenance.json", "provenance.p7s"} {
+		requireInstalledProvenance(t, packageDir, filepath.Dir(activeExe), name)
+	}
+	logQualificationPackage(t, packageDir, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"))
 	if version, err := os.ReadFile(filepath.Join(root, endpointStateFile)); err != nil || string(version) != "1\n" {
 		t.Fatalf("migration did not record state v1: %v", err)
 	}
@@ -385,4 +393,109 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		return true
 	})
 	t.Log("upgraded the prior Windows package, recovered an interrupted trial without resetting sequence state, and drained original signed evidence through Tailcat and signed controller acknowledgements")
+
+	t.Run("offline retention after upgrade", func(t *testing.T) {
+		// Close both real fixture listeners before exercising uninstall and reinstall.
+		if err := server.Close(); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "queued evidence while offline", 30*time.Second, func() bool { return len(snapshot()) > 0 })
+		stop()
+		kept := snapshot()
+		mark := counter()
+		checkRetained := func() {
+			t.Helper()
+			if !bytes.Equal(keys, readPrivate(keyFile)) || !bytes.Equal(admission, readPrivate(receiptFile)) || enrollments() != 2 {
+				t.Fatal("retention changed the admitted keys/receipt or enrolled again")
+			}
+			if counter() < mark {
+				t.Fatal("retention rewound the sequence reservation")
+			}
+			if after, err := os.ReadFile(cfg.Inference.ArtifactFile); err != nil || !bytes.Equal(model, after) {
+				t.Fatalf("retention changed the provisioned model: %v", err)
+			}
+			after := snapshot()
+			for seq, data := range kept {
+				if !bytes.Equal(data, after[seq]) {
+					t.Fatalf("retention changed queued sequence %d", seq)
+				}
+			}
+		}
+		run := func(args ...string) {
+			t.Helper()
+			if out, err := pwsh(args...); err != nil {
+				t.Fatalf("lifecycle command failed: %v %s", err, out)
+			}
+		}
+		absent := func(path string) {
+			t.Helper()
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("expected path to be absent: %s (%v)", path, err)
+			}
+		}
+		requireRemoved := func() {
+			t.Helper()
+			waitFor(t, "SCM registration removal", 30*time.Second, func() bool {
+				err := exec.Command("sc.exe", "query", serviceName).Run()
+				var exit *exec.ExitError
+				return errors.As(err, &exit) && exit.ExitCode() == int(windows.ERROR_SERVICE_DOES_NOT_EXIST)
+			})
+			run("-Command", `
+$ErrorActionPreference = 'Stop'
+$directory = Join-Path $env:ProgramFiles 'DeviceAudit\'
+if (Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
+    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($directory, [StringComparison]::OrdinalIgnoreCase) }) {
+    throw 'An installed endpoint worker is still running.'
+}`)
+			absent(activeExe)
+			absent(filepath.Join(program, "endpoint-agent.exe"))
+		}
+
+		run("-Command", "Start-Service DeviceAuditEndpoint")
+		for range 2 {
+			run("-File", uninstall)
+			requireRemoved()
+			checkRetained()
+			record, found, err := readLocalRetention(retentionPath(configPath))
+			if err != nil || !found || record.Policy != retentionKeep {
+				t.Fatalf("missing keep retention record: %v", err)
+			}
+		}
+		mark = counter()
+		reinstall, err := filepath.Abs("../../packaging/windows/Reinstall-DeviceAudit.ps1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reinstallArgs := append([]string{"-File", reinstall}, upgradeArgs(packageDir)[:8]...)
+		run(reinstallArgs...)
+		waitFor(t, "new queued evidence after reinstall", 30*time.Second, func() bool {
+			for seq := range snapshot() {
+				if seq > mark {
+					return true
+				}
+			}
+			return false
+		})
+		stop()
+		checkRetained()
+		for seq, data := range snapshot() {
+			if seq <= mark {
+				continue
+			}
+			var envelope contracts.EvidenceEnvelopeV1
+			if json.Unmarshal(data, &envelope) != nil || envelope.Sequence != seq || envelope.VerifySignature(signingKey) != nil {
+				t.Fatal("reinstalled service did not sign fresh evidence with the retained signing key")
+			}
+		}
+		run("-Command", "Start-Service DeviceAuditEndpoint")
+		for range 2 {
+			run("-File", uninstall, "-PurgeState")
+			requireRemoved()
+			absent(root)
+			absent(cfg.Inference.ArtifactFile)
+		}
+		run(reinstallArgs...)
+		requireRemoved()
+		absent(root)
+	})
 }

@@ -104,7 +104,23 @@ jobs:
           DEVICE_AUDIT_INSTALLER_TEST_MODEL_PIN: ${{ needs.build-package.outputs.model }}
           DEVICE_AUDIT_INSTALLER_TEST_COMMIT: ${{ github.sha }}
         run: go test -count=1 -v -run '^TestWindowsReleaseCleanInstall$' ./apps/endpoint-agent
-      - name: Verify Windows SCM package upgrade, rollback, recovery and authenticated delivery
+  upgrade-lifecycle:
+    needs: build-package
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-package-fixture-only
+          path: ${{ runner.temp }}/releases
+      - name: Verify SCM upgrade, rollback, authenticated delivery and offline retention
         env:
           DEVICE_AUDIT_INSTALLER_TEST_PACKAGE: ${{ runner.temp }}/releases/package
           DEVICE_AUDIT_INSTALLER_TEST_SIGNER: ${{ needs.build-package.outputs.signer }}

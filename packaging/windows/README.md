@@ -116,6 +116,11 @@ the service and its worker processes. It does not contact the controller,
 so it completes while the endpoint is offline. Running it again is safe:
 the second run finds no service and no worker.
 
+After an upgrade, use the uninstall script from the reviewed candidate
+checkout. Uninstall uses the registered release image to apply the retention
+policy, then removes the endpoint executables from the original location and
+release slots. Recover any pending upgrade before uninstalling.
+
 ```powershell
 ./tools/service/Uninstall-EndpointService.ps1
 ./tools/service/Uninstall-EndpointService.ps1 -PurgeState
@@ -218,3 +223,9 @@ may still be referenced from `service.json`. Keep them in place. A forced stop
 during package verification may leave an administrator-only
 `DeviceAudit-install-*` staging directory. Remove that abandoned directory
 after confirming no installer is using it.
+
+## Qualify a release
+
+Use the [TST09 procedure and coverage record](../../docs/validation/windows-lifecycle-141.md)
+to exercise the signed packages and retention policies on the selected
+physical target.

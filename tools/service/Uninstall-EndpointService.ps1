@@ -31,13 +31,46 @@ $name = 'DeviceAuditEndpoint'
 $owned = 'service.json', 'sampling.json', 'evidence', 'enrollment', 'identity', 'endpoint-state.version', 'retention.json'
 $Root = [IO.Path]::GetFullPath($Root)
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
-$exe = Join-Path $InstallDir 'endpoint-agent.exe'
 $config = Join-Path $Root 'service.json'
 $keys = Join-Path $Root 'identity\identity.keys'
 $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
 
+if (Test-Path -LiteralPath (Join-Path $InstallDir 'upgrade-pending.json')) {
+    throw 'Recover the pending upgrade before uninstalling.'
+}
+$exe = Join-Path $InstallDir 'endpoint-agent.exe'
+$images = @($exe)
+if (Test-Path -LiteralPath $InstallDir) {
+    $install = Get-Item -LiteralPath $InstallDir -Force
+    if ($install.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Refusing to uninstall through a redirected installation directory.'
+    }
+    $images += @(Get-ChildItem -LiteralPath $InstallDir -Directory -Force |
+        Where-Object Name -CMatch '\Arelease-[0-9a-f]{32}\z' | ForEach-Object {
+            if ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Refusing to uninstall through a redirected release slot.'
+            }
+            Join-Path $_.FullName 'endpoint-agent.exe'
+        })
+}
+$registration = Get-CimInstance Win32_Service -Filter "Name='$name'"
+if ($registration) {
+    $active = @($images | Where-Object { $registration.PathName -ieq ('"{0}" --service --service-config "{1}"' -f $_, $config) })
+    if ($active.Count -ne 1) { throw 'The SCM image is outside the supported endpoint layout.' }
+    $exe = $active[0]
+}
+foreach ($image in $images) {
+    if (Test-Path -LiteralPath $image) {
+        $item = Get-Item -LiteralPath $image -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Expected an ordinary endpoint executable.'
+        }
+    }
+}
+
 function Stop-EndpointWorker {
     $service = Get-Service -Name $name -ErrorAction SilentlyContinue
+    if ($service) { Set-Service -Name $name -StartupType Disabled }
     if ($service -and $service.Status -ne 'Stopped') {
         # Stop-Service without -NoWait waits in 2-second turns for as long as
         # the service stays StopPending, so the timeout below would never run.
@@ -54,14 +87,15 @@ function Stop-EndpointWorker {
             }
         }
     }
-    if (Test-Path -LiteralPath $exe) {
-        $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
-            Where-Object { $_.ExecutablePath -eq $exe })
-        foreach ($worker in $workers) { Stop-Process -Id $worker.ProcessId -Force }
-        $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
-            Where-Object { $_.ExecutablePath -eq $exe })
-        if ($workers.Count -gt 0) { throw "endpoint worker still running: $($workers.ProcessId -join ',')" }
-    }
+    $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
+        Where-Object { $_.ExecutablePath -in $images })
+    foreach ($worker in $workers) { Stop-Process -Id $worker.ProcessId -Force }
+    $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
+        Where-Object { $_.ExecutablePath -in $images })
+    if ($workers.Count -gt 0) { throw "endpoint worker still running: $($workers.ProcessId -join ',')" }
+}
+
+function Remove-EndpointRegistration {
     if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
         $out = & $sc delete $name 2>&1
         if ($LASTEXITCODE -ne 0) { throw "sc.exe delete failed ($LASTEXITCODE): $out" }
@@ -96,7 +130,10 @@ if ($classified) {
     & $exe --apply-local-retention $Retention --service-config $config
     if ($LASTEXITCODE -ne 0) { throw "local retention $Retention failed" }
 }
-if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
+Remove-EndpointRegistration
+foreach ($image in $images) {
+    if (Test-Path -LiteralPath $image) { Remove-Item -LiteralPath $image -Force }
+}
 if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     if (Test-Path -LiteralPath $keys) { throw 'local keys remain after purge' }
     if (-not $classified) {
@@ -107,7 +144,6 @@ if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     }
     Remove-Item -LiteralPath $Root -Recurse -Force
 }
-Stop-EndpointWorker
 Write-Host $(if ($Retention -eq 'purge') {
     "Removed $name and purged local keys, model and queued evidence"
 } else {
