@@ -27,7 +27,7 @@ not a claim that the dependencies are free of undiscovered vulnerabilities.
 Permitted licenses are MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC and 0BSD.
 Anything else, or a missing license, is a finding that needs a triage entry.
 
-Binary mode is used because the source mode of `govulncheck` cannot type-check
+The Go version in `go.mod` is part of the release input: the standard library is linked into every binary. Binary mode is used because the source mode of `govulncheck` cannot type-check
 the Go 1.27 standard library with its current release.
 
 ## Reproduction
@@ -64,7 +64,39 @@ default).
 
 ## Results
 
-RESULTS_PLACEHOLDER
+30 November 2026, Linux amd64, Go 1.27.4, `govulncheck` v1.10.0, `gitleaks`
+v8.28.0, `pip-audit` 2.9.0, in the `Release audit` workflow on the pull request
+that fixed the findings below. The workflow uploads the reports as an artifact.
+
+| Check | Result |
+| --- | --- |
+| Go vulnerabilities (six binaries) | No finding after the fix below |
+| npm vulnerabilities | None (one test-only package) |
+| Python vulnerabilities | None (both requirement files) |
+| Licenses | 57 linked Go modules, all MIT, BSD-2/3, Apache-2.0 or ISC; the npm and Python pins are permissive |
+| Secrets | 7 fixture files, all triaged as fixtures; no deployment secret |
+| Artifacts and reports | No private-key block and no declared fixture credential |
+| Contracts, frontend, lab pins | Solidity compiler pinned, no third-party library, no remote resource, no pin drift |
+
+### Findings from the first full run
+
+The first run on `main` found 17 vulnerabilities, all release blocking until
+fixed. Both were fixed by requiring newer versions:
+
+| Advisory | Affected | Fixed in | Disposition |
+| --- | --- | --- | --- |
+| GO-2026-6599, 6600, 6603, 6604, 6605, 6607, 6608, 6609, 6610, 6611, 6612, 6613, 6617 | Go standard library 1.27.1 (html/template, net/http, crypto/tls, net/textproto, `os` on Windows) | Go 1.27.2 | Fixed: `go.mod` requires Go 1.27.4 |
+| GO-2026-6809 | Go standard library 1.27.1 (crypto/x509) | Go 1.27.3 | Fixed: Go 1.27.4 |
+| GO-2026-6859 | Go standard library 1.27.1 (net/http) | Go 1.27.4 | Fixed: Go 1.27.4 |
+| GO-2026-6865 | `github.com/klauspost/compress` v1.20.0 | v1.20.2 | Fixed: v1.20.2 |
+
+The same run flagged the audit's own `govulncheck` reports as secrets. The scan
+now excludes the report directory. No finding is accepted, so
+`triage.json` holds fixture entries only.
+
+The vulnerability databases are live, so a later run can report new advisories.
+That is the intended behavior: the weekly run turns them into triage entries or
+fixes.
 
 ## Not covered
 
