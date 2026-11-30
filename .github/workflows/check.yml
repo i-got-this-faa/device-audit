@@ -218,6 +218,10 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
         run: make dr-drill
+      - name: Fleet load scenarios (overload invariants)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
+        run: make fleet-load PROFILE=ci
       - name: Relay restart, controller restart and long-partition recovery
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable

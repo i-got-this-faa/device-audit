@@ -42,6 +42,10 @@ type MeshConfig struct {
 	Node           mesh.Server
 	Repository     MeshRepository
 	ModelDownloads ModelDownloadRepository
+	// EvidenceAdmission bounds concurrent evidence ingestion (OPS05 #144). Nil
+	// admits everything. A refused request never reached storage and is not
+	// acknowledged, so the endpoint retains its signed envelope and retries.
+	EvidenceAdmission *AdmissionLimiter
 	// AcknowledgementKey signs CT04 receipts. It is a controller application
 	// key, separate from the mesh key, device keys and any chain signer.
 	AcknowledgementKey ed25519.PrivateKey
@@ -96,6 +100,14 @@ func MeshHTTPServer(cfg MeshConfig) (*http.Server, error) {
 	})
 	mux.HandleFunc("POST /v1/evidence", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		release, cause := cfg.EvidenceAdmission.Acquire(r.Context())
+		if cause != "" {
+			if cause != "canceled" {
+				writeOverloaded(w, cfg.EvidenceAdmission, cause)
+			}
+			return
+		}
+		defer release()
 		peer, _ := r.Context().Value(meshPeerContextKey{}).(string)
 		attempt, outcome := admitEvidence(w, r, cfg, peer)
 		status := http.StatusOK
