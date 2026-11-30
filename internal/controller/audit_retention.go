@@ -108,6 +108,14 @@ func (s *PostgresRepository) RunAuditRetention(ctx context.Context, interval tim
 	defer ticker.Stop()
 	for {
 		purged, err := s.PurgeExpiredAuditEvidence(ctx, 0)
+		if err == nil {
+			// SEC11 #133: record removed devices whose evidence is now fully purged.
+			if completed, cerr := s.CompleteDeviceEvidenceCleanups(ctx); cerr != nil && ctx.Err() == nil {
+				slog.Warn("device evidence cleanup completion incomplete", "error", cerr)
+			} else if completed > 0 {
+				slog.Info("removed-device evidence cleanups completed", "completed", completed)
+			}
+		}
 		switch {
 		case err != nil && ctx.Err() == nil:
 			slog.Warn("audit evidence retention run incomplete; completed batches stay purged and tombstoned", "purged", purged, "error", err)

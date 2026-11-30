@@ -2012,3 +2012,18 @@ oversized document is refused with 413 and never cut. Exports carry evidence
 IDs and digests only, never evidence bytes, keys or raw logs, and evidence past
 retention is marked `expired`. When devices are selected, references and device
 IDs for other devices are omitted and counted. [Validation](validation/console-exports-131.md).
+
+## SEC11 #133 retires, removes and records key history without any way back
+
+A device is active, revoked, retired or removed, and never moves to an earlier
+state. Retirement uses the same admission flag and row lock as revocation, so
+jobs, training, telemetry and tunnel admission stop together. It ends the key's
+history. Removal needs a retired or revoked device and schedules cleanup of its
+audit evidence. Cleanup is a schedule, not a deletion: bytes are purged only by
+the SEC10 retention job, never before each record's retention ends, and manifests
+and their references are untouched. A database trigger refuses to restore
+admission or change a device's signing key, and key history, lifecycle events
+and cleanup rows can each be ended or completed once and never deleted. Repeats
+return the original record. Signing-key rotation is not built, because
+re-enrollment under a new identity is #130, so each device has one key in its
+history. [Validation](validation/device-retirement-133.md).

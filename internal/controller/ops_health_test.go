@@ -84,7 +84,7 @@ func TestOpsHealthDependencyFailuresNeverReportReadyAndRecover(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	api := NewAPI(Config{MaxDevices: 1, Auth: b.admin, DatabaseStatus: "connected", SchemaVersion: 20, Ops: ops})
+	api := NewAPI(Config{MaxDevices: 1, Auth: b.admin, DatabaseStatus: "connected", SchemaVersion: 21, Ops: ops})
 	handler := api.Handler()
 	step := func() { b.clock.Advance(10 * time.Second) } // past the five-second result cache
 
