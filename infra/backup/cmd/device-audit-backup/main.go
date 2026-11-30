@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"time"
 
 	"github.com/i-got-this-faa/device-audit/infra/backup"
 )
@@ -19,6 +20,8 @@ const usage = `usage:
   device-audit-backup backup  --out DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE
   device-audit-backup verify  --backup DIR --passphrase-file FILE
   device-audit-backup restore --backup DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE
+  device-audit-backup drill   --backup DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE
+                              [--max-restore-duration D] [--max-backup-age D] [--source-database-url-file FILE]
 
 The database URL is read from --database-url-file or DEVICE_AUDIT_DATABASE_URL,
 never from an argument. backup and restore need the PostgreSQL client tools
@@ -42,6 +45,8 @@ func run(args []string) error {
 	var (
 		out, backupDir, secrets, config, state string
 		passphrase, urlFile, pgBin             string
+		sourceURLFile                          string
+		maxRestore, maxAge                     time.Duration
 	)
 	command.StringVar(&out, "out", "", "backup directory to create (must not exist)")
 	command.StringVar(&backupDir, "backup", "", "backup directory to verify or restore")
@@ -51,6 +56,9 @@ func run(args []string) error {
 	command.StringVar(&passphrase, "passphrase-file", "", "file holding the backup passphrase (mode 0600)")
 	command.StringVar(&urlFile, "database-url-file", "", "file holding the database URL")
 	command.StringVar(&pgBin, "pg-bin-dir", os.Getenv("DEVICE_AUDIT_PG_BIN_DIR"), "directory with pg_dump and pg_restore")
+	command.StringVar(&sourceURLFile, "source-database-url-file", "", "drill only: file holding the URL of the still-reachable source database, to count rows written after the backup")
+	command.DurationVar(&maxRestore, "max-restore-duration", 0, "drill only: fail when the restore takes longer (0 records without a limit)")
+	command.DurationVar(&maxAge, "max-backup-age", 0, "drill only: fail when the backup is older, the data-loss bound (0 records without a limit)")
 	if err := command.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -84,6 +92,28 @@ func run(args []string) error {
 			return err
 		}
 		return printJSON(report)
+	case "drill":
+		databaseURL, err := databaseURL(urlFile)
+		if err != nil {
+			return err
+		}
+		var sourceURL string
+		if sourceURLFile != "" {
+			raw, err := os.ReadFile(sourceURLFile)
+			if err != nil {
+				return err
+			}
+			sourceURL = strings.TrimSpace(string(raw))
+		}
+		report, err := backup.Drill(ctx, backup.DrillOptions{BackupDir: backupDir, PassphraseFile: passphrase, DatabaseURL: databaseURL,
+			SecretsDir: secrets, ConfigDir: config, StateDir: state, PGBinDir: pgBin, SourceDatabaseURL: sourceURL,
+			MaxRestore: maxRestore, MaxBackupAge: maxAge, Log: os.Stderr})
+		if report != nil {
+			if printErr := printJSON(report); printErr != nil && err == nil {
+				err = printErr
+			}
+		}
+		return err
 	}
 	return errors.New(usage)
 }

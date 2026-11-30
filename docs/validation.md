@@ -786,3 +786,11 @@ artifact tampering and contract authorization, with one fixed finding (stale
 administrator sessions on five console POST routes). `make security-boundary-gate`
 reruns them. It is a source-level review with fixture endpoints, not a probe of a
 deployed release candidate.
+
+## Clean-host disaster recovery drill, OPS04 #63
+
+The [drill record](validation/dr-drill-63.md) restores a backup to a clean
+database and directories, recomputes seven required state categories, and runs a
+controller on the restored state that refuses replay and retired devices. It
+records restore time and backup age. `make dr-drill` reruns it. Fixture-class on
+one host: no second host, Docker, physical endpoint, or RTO/RPO claim.
