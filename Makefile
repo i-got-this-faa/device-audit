@@ -19,7 +19,7 @@ cross-build:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
-.PHONY: release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
+.PHONY: release-approval release-approval-check release-approval-test release-approval-verdict release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
 browser-check:
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$(BROWSER_PATH)" $(GO) test -race -count=1 -v -run '^TestConsoleBrowser$$' ./internal/controller/auth
@@ -83,6 +83,17 @@ release-evidence-check:
 	$(PYTHON) tools/release-evidence/release_evidence.py check
 release-evidence-test:
 	$(PYTHON) -m unittest discover -s tools/release-evidence -p 'test_*.py'
+# REL01 #68: release approval record. `release-approval` regenerates the status document,
+# `-check` fails on a stale or dishonest record, `-verdict` exits 0 only when the evidence
+# permits approval and both developers have recorded it (REL02 #69 requires it).
+release-approval:
+	$(PYTHON) tools/release-approval/release_approval.py build
+release-approval-check:
+	$(PYTHON) tools/release-approval/release_approval.py check
+release-approval-verdict:
+	$(PYTHON) tools/release-approval/release_approval.py verdict
+release-approval-test:
+	$(PYTHON) -m unittest discover -s tools/release-approval -p 'test_*.py'
 # OPS05 #144: reproducible fleet load scenarios. PROFILE=ci (seconds) or full (minutes).
 fleet-load:
 	tools/fleet-load.sh $(or $(PROFILE),ci) fleet-load-report.json
