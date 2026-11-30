@@ -1,7 +1,7 @@
 GO ?= go
 PYTHON ?= python3
 
-.PHONY: build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
+.PHONY: restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
 build:
 	mkdir -p bin
 	$(GO) build -o bin/controller ./apps/controller
@@ -38,6 +38,12 @@ fake-check:
 database-check:
 	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for database-check" >&2; exit 1; }
 	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" $(GO) test -race -count=1 ./infra/database ./apps/controller ./apps/endpoint-agent ./internal/controller ./internal/controller/auth
+# OPS03 #134: back up a seeded database and host, restore to a clean database and
+# directories, and check every failure path. Needs pg_dump and pg_restore of the
+# server's major version or newer on PATH or in DEVICE_AUDIT_PG_BIN_DIR.
+restore-proof:
+	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for restore-proof" >&2; exit 1; }
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RESTORE_PROOF=1 $(GO) test -race -count=1 -v ./infra/backup
 storage-crash-check:
 	TEST_POSTGRES_RESTART=1 $(GO) test -race -count=1 -v -run '^TestRepositoryPostgresCrashRecovery$$' ./internal/controller
 demo: build

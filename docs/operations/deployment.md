@@ -6,7 +6,7 @@ files are in [`infra/deploy`](../../infra/deploy). Evidence for what was and
 was not tested is in [the OPS01 validation record](../validation/deployment-56.md).
 
 This is a software package, not a production qualification. It does not
-configure Windows endpoints, a signer service, a chain node, DNS, backups or
+configure Windows endpoints, a signer service, a chain node, DNS or
 firewalls, and it contains no secret.
 
 ## What it starts
@@ -95,8 +95,10 @@ endpoint's key to the file; the relay rereads it on every client admission.
 
 ## Operate
 
-- Back up the PostgreSQL volume, the secrets, the config and the state
-  directory together. The mesh state holds the controller's network identity.
+- Back up the database, the secrets, the config and the state directory
+  together, and restore them on a clean host, with the procedure in
+  [backup and restore](backup-restore.md). The mesh state holds the controller's
+  network identity. Copying the PostgreSQL volume alone is not a consistent backup.
 - Replace a certificate by replacing its file and restarting the service.
 - Compose passes the database password and OIDC client secret to the controller
   as environment variables, so anyone who can run `docker inspect` can read them.
