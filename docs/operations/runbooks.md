@@ -11,7 +11,8 @@ This is a single-host, self-hosted package. It is not a production
 qualification, a service level or a recovery objective.
 
 Request and response shapes for the routes used below are in the
-[API reference](api-reference.md).
+[API reference](api-reference.md). To rerun the drills behind these runbooks on a candidate commit and
+decide whether the evidence is current, see [release requalification](release-requalification.md).
 
 ## Rules for every runbook
 

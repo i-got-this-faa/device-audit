@@ -113,6 +113,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -121,6 +123,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r models/test-requirements.txt
+      - name: Check the server requalification verifier refuses stale and incomplete evidence
+        run: make server-requalify-test
       - name: Check shared contract conformance
         run: make contract-check
       - name: Run deterministic controller fixture scenarios
