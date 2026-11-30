@@ -316,6 +316,16 @@ deployment, receiver time and enrollment digest are server-controlled. Shared
 schema, Go and Python fixtures run through `make contract-check` before the
 controller consumer.
 
+## Device lifecycle v1, #314
+
+[Device lifecycle](device-lifecycle-v1.md) defines the retire and remove
+request, the durable lifecycle event, and the per-device history with its
+signing and network key history and evidence cleanup schedule. Decoding rejects
+repeated, differently cased, unknown and null keys. Go checks the cross-field
+rules a schema cannot (state follows events, one open key of each kind, a key
+ends once with a closed reason). Shared schema, Go and Python fixtures run
+through `make contract-check` before the controller consumer.
+
 ## Component cohorts v1, FLEET01 #71
 
 [Component cohorts v1](component-cohorts-v1.md) defines the request and
