@@ -38,15 +38,21 @@ func (s *PostgresRepository) RevokeDevice(ctx context.Context, request contracts
 	defer tx.Rollback()
 	var digest []byte
 	var revokedAt *time.Time
-	err = tx.QueryRowContext(ctx, `SELECT request_sha256, revoked_at FROM device_enrollments
-		WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, request.DeviceID).Scan(&digest, &revokedAt)
+	var keyID string
+	err = tx.QueryRowContext(ctx, `SELECT request_sha256, revoked_at, signing_key_id FROM device_enrollments
+		WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, request.DeviceID).Scan(&digest, &revokedAt, &keyID)
 	if err != nil {
 		return contracts.DeviceRevocationV1{}, false, repositoryReadError(err)
 	}
 	if revokedAt != nil {
 		record, err := s.revocationRecord(ctx, tx, request.DeviceID)
 		if errors.Is(err, ErrRepositoryNotFound) {
-			err = ErrRevocationUnrecorded
+			// A device revoked by retirement has a lifecycle event instead of a revocation record.
+			if _, retired, lerr := s.lifecycleEvent(ctx, tx, request.DeviceID, DeviceActionRetire); lerr == nil && retired {
+				err = ErrDeviceRetired
+			} else {
+				err = ErrRevocationUnrecorded
+			}
 		}
 		return record, false, err
 	}
@@ -68,6 +74,9 @@ func (s *PostgresRepository) RevokeDevice(ctx context.Context, request contracts
 		VALUES ($1,$2,$3,$4,$5,$6,$7)`, record.DeploymentID, record.DeviceID, record.RevokedAt,
 		record.ReasonReference, digest, issuer, subject); err != nil {
 		return contracts.DeviceRevocationV1{}, false, repositoryUnavailable(err)
+	}
+	if err := s.endKeyHistory(ctx, tx, record.DeviceID, keyID, "revoked", record.RevokedAt, issuer, subject); err != nil {
+		return contracts.DeviceRevocationV1{}, false, err
 	}
 	if err := repositoryCommit(tx); err != nil {
 		return contracts.DeviceRevocationV1{}, false, err
@@ -105,6 +114,7 @@ func NewRevocationService(repository *PostgresRepository, consoleAuth *auth.Serv
 
 func (s *RevocationService) Register(mux *http.ServeMux) {
 	mux.Handle("POST /console/api/devices/{id}/revocation", s.auth.RequireFreshAdmin(http.HandlerFunc(s.revoke)))
+	s.registerLifecycle(mux)
 }
 
 func (s *RevocationService) revoke(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +155,8 @@ func (s *RevocationService) revoke(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "enrolled device not found", http.StatusNotFound)
 	case errors.Is(err, ErrRevocationInvalid):
 		http.Error(w, "invalid device revocation", http.StatusBadRequest)
+	case errors.Is(err, ErrDeviceRetired):
+		http.Error(w, "device is retired", http.StatusConflict)
 	case errors.Is(err, ErrRevocationUnrecorded):
 		http.Error(w, "device is revoked without a revocation record", http.StatusConflict)
 	default:

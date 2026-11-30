@@ -587,3 +587,8 @@ for database, relay, chain, storage, ingestion, round and anchor conditions.
 [Validation](validation/console-exports-131.md) records the export scope,
 the size and query limits, the access checks and what was not tested against a
 real controller.
+
+## Device retirement, removal and key history, SEC11 #133
+
+[Validation](validation/device-retirement-133.md) records the state rules, the
+database guards, the evidence cleanup schedule and what was not tested.
