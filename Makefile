@@ -44,6 +44,15 @@ database-check:
 restore-proof:
 	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for restore-proof" >&2; exit 1; }
 	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RESTORE_PROOF=1 $(GO) test -race -count=1 -v ./infra/backup
+# SEC12 #143: pinned vulnerability, license and secret audit of the release inputs.
+# `release-audit-tools` installs the pinned scanners; the audit needs network
+# access to the vulnerability databases and PyPI and exits 3 when a check did not run.
+release-audit-test:
+	$(PYTHON) -m unittest discover -s tools/release-audit -p 'test_*.py'
+release-audit-tools:
+	$(PYTHON) tools/release-audit/release_audit.py install
+release-audit:
+	$(PYTHON) tools/release-audit/release_audit.py run --out release-audit-report
 # OPS04 #63: clean-host disaster recovery drill: restore, recompute every
 # required category, and run a controller on the restored state.
 dr-drill:

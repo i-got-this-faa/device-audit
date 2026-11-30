@@ -2138,3 +2138,15 @@ backup age as measurements. Limits fail the drill only when set, so no recovery
 objective is implied. The report carries counts, digests and durations only.
 Networking identity, device signatures and chain commitments stay separate.
 [Validation](validation/dr-drill-63.md).
+
+## SEC12 release audit (#143)
+
+The release audit is a script and a separate workflow, not a manual sign-off.
+Scanner versions are pinned and checked before use; the vulnerability databases
+are live, so each report records its timestamp. Findings are matched by stable id
+against `tools/release-audit/triage.json`, and a fixture credential is declared
+there rather than hidden by an allowlist. The workflow is separate from `Check
+scaffold` so a new advisory does not redden unrelated pull requests; it runs when
+a release input changes, on the default branch and weekly. Networking identity,
+device signatures and chain commitments stay separate.
+[Validation](validation/release-audit-143.md).

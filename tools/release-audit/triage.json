@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "note": "Triage for tools/release-audit/release_audit.py. Every finding needs an entry; vulnerability entries name the affected version. release_blocking keeps the audit red.",
+  "entries": [
+    {
+      "id": "secret:generic-api-key:packages/contracts/fixtures/audit/v1-vectors.json",
+      "disposition": "fixture",
+      "reason": "Synthetic contract vectors checked in as fixtures. The match is a public verification key or a signature produced from a deterministic test seed; the file has no private-key, seed, secret or password field. Not a deployment secret."
+    },
+    {
+      "id": "secret:generic-api-key:packages/contracts/fixtures/conformance/v1-vectors.json",
+      "disposition": "fixture",
+      "reason": "Synthetic contract vectors checked in as fixtures. The match is a public verification key or a signature produced from a deterministic test seed; the file has no private-key, seed, secret or password field. Not a deployment secret."
+    },
+    {
+      "id": "secret:generic-api-key:packages/contracts/fixtures/envelopes/v1-vectors.json",
+      "disposition": "fixture",
+      "reason": "Synthetic contract vectors checked in as fixtures. The match is a public verification key or a signature produced from a deterministic test seed; the file has no private-key, seed, secret or password field. Not a deployment secret."
+    },
+    {
+      "id": "secret:generic-api-key:packages/contracts/fixtures/federated/v1-vectors.json",
+      "disposition": "fixture",
+      "reason": "Synthetic contract vectors checked in as fixtures. The match is a public verification key or a signature produced from a deterministic test seed; the file has no private-key, seed, secret or password field. Not a deployment secret."
+    },
+    {
+      "id": "secret:generic-api-key:packages/contracts/fixtures/models/v1-vectors.json",
+      "disposition": "fixture",
+      "reason": "Synthetic contract vectors checked in as fixtures. The match is a public verification key or a signature produced from a deterministic test seed; the file has no private-key, seed, secret or password field. Not a deployment secret."
+    },
+    {
+      "id": "secret:generic-api-key:packages/contracts/audit-v1.md",
+      "disposition": "fixture",
+      "reason": "False positive: prose that mentions the \"audit-key fingerprint\" field next to a hash-like value in a specification. It documents a public fingerprint, not a key."
+    },
+    {
+      "id": "secret:generic-api-key:networking/tailcat-lab/evidence/2026-10-16.md",
+      "disposition": "fixture",
+      "reason": "Lab evidence from a throwaway local run on 16 October 2026. It records two public keys and the one-run bootstrap address of that lab process. The lab is not a release input and the value was never used in a deployment."
+    }
+  ],
+  "fixture_literals": [
+    {
+      "literal": "postgres:postgres",
+      "reason": "Credential of the disposable PostgreSQL service container in .github/workflows/check.yml and the documented local test database. It must never appear in a release binary or report."
+    },
+    {
+      "literal": "a221e5dbd8fa3f19f2a3694e979deb8148b1e50427cf75bd3a0c7e7b53d18301",
+      "reason": "Bootstrap address printed by the 16 October 2026 tailcat lab run. It must never appear in a release binary or report."
+    }
+  ]
+}
