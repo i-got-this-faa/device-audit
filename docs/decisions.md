@@ -2244,3 +2244,15 @@ publication and tagging stay with REL01 and the owner's authorization. The
 manifest lists open gates (such as a failing ML05 verdict or a rehearsal signer)
 instead of hiding them, and `verify` states that integrity is not approval.
 [Validation](validation/release-candidate-149.md).
+
+## REL03 six-gate evidence index and blocker register (#150)
+
+The six gates are the six two-week target windows of the fixed plan. The index
+and register are generated from three committed JSON inputs (a task snapshot,
+the gate evidence and the blocker entries) so they cannot drift, and `check`
+refuses a hidden open task, a broken dependency closure, an open gate without a
+blocker or a requirement with no gate evidence. Incomplete evidence is recorded
+as a typed blocker with an owner and a closing condition; nothing is closed by a
+date or a staging run. The index copies results from existing records and runs no
+test of its own. [Validation](validation/release-evidence-index-150.md).
+

@@ -19,7 +19,7 @@ cross-build:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
-.PHONY: release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
+.PHONY: release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
 browser-check:
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$(BROWSER_PATH)" $(GO) test -race -count=1 -v -run '^TestConsoleBrowser$$' ./internal/controller/auth
@@ -73,6 +73,16 @@ release-candidate:
 	$(PYTHON) tools/release-candidate/release_candidate.py assemble --revision "$(REVISION)" --out "$(or $(CANDIDATE),release-candidate)" $(if $(REHEARSAL),--rehearsal,--signer-cert "$(SIGNER_CERT)" --signer-key "$(SIGNER_KEY)")
 release-candidate-verify:
 	$(PYTHON) tools/release-candidate/release_candidate.py verify "$(or $(CANDIDATE),release-candidate)" --signer-sha256 "$(SIGNER_SHA256)" --commit "$(REVISION)" --require-private
+# REL03 #150: the six-gate evidence index and blocker register. Edit docs/roadmap/gates.json
+# or blockers.json, then `release-evidence` regenerates both documents; `-check` fails when
+# they are stale or a rule is broken. `python3 tools/release-evidence/release_evidence.py
+# snapshot` refreshes docs/roadmap/tasks.json from GitHub (needs gh and network).
+release-evidence:
+	$(PYTHON) tools/release-evidence/release_evidence.py build
+release-evidence-check:
+	$(PYTHON) tools/release-evidence/release_evidence.py check
+release-evidence-test:
+	$(PYTHON) -m unittest discover -s tools/release-evidence -p 'test_*.py'
 # OPS05 #144: reproducible fleet load scenarios. PROFILE=ci (seconds) or full (minutes).
 fleet-load:
 	tools/fleet-load.sh $(or $(PROFILE),ci) fleet-load-report.json

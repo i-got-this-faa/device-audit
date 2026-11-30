@@ -1,0 +1,2351 @@
+{
+  "repository": "i-got-this-faa/device-audit",
+  "main_commit": "95c3168ea9041df64ca4d2c82d8c04a8dc50abe7",
+  "tasks": [
+    {
+      "number": 1,
+      "code": "E-scope",
+      "title": "[Epic] Scope and delivery decisions",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 2,
+      "code": "E-contracts",
+      "title": "[Epic] Versioned contracts and test fixtures",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 3,
+      "code": "E-security",
+      "title": "[Epic] Enrollment and evidence identity",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 4,
+      "code": "E-storage",
+      "title": "[Epic] Durable controller and operations",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 5,
+      "code": "E-networking",
+      "title": "[Epic] Tailcat mesh and self-hosted DERP",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 6,
+      "code": "E-telemetry",
+      "title": "[Epic] Endpoint service and real collectors",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 7,
+      "code": "E-models",
+      "title": "[Epic] Bespoke health and failure prediction",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 8,
+      "code": "E-diagnostics",
+      "title": "[Epic] Bounded autonomous diagnostics",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 9,
+      "code": "E-federated",
+      "title": "[Epic] Local training and model promotion",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 10,
+      "code": "E-audit",
+      "title": "[Epic] Audit lifecycle and contract receipts",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 11,
+      "code": "E-console",
+      "title": "[Epic] Device and fleet web console",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 12,
+      "code": "E-release",
+      "title": "[Epic] Failure testing and verified release",
+      "state": "open",
+      "window": "",
+      "epic": true,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 13,
+      "code": "SRC01",
+      "title": "Record supplied PDF provenance and reference inventory",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": [
+        154
+      ]
+    },
+    {
+      "number": 14,
+      "code": "SRC02",
+      "title": "Decide release platform matrix and conditional asset scope",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        72
+      ],
+      "pull_requests": [
+        155,
+        170
+      ]
+    },
+    {
+      "number": 15,
+      "code": "CT01",
+      "title": "Version telemetry inventory and nullable sensor contracts",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        14
+      ],
+      "pull_requests": [
+        152
+      ]
+    },
+    {
+      "number": 16,
+      "code": "CT02",
+      "title": "Publish prediction health and forecast wire contracts",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        15
+      ],
+      "pull_requests": [
+        153
+      ]
+    },
+    {
+      "number": 17,
+      "code": "TST01",
+      "title": "Build the independent controller fake for endpoint development",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        80
+      ],
+      "pull_requests": [
+        178
+      ]
+    },
+    {
+      "number": 18,
+      "code": "SEC01",
+      "title": "Implement one-use bootstrap enrollment and identity binding",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        80,
+        73,
+        82,
+        83
+      ],
+      "pull_requests": [
+        188
+      ]
+    },
+    {
+      "number": 19,
+      "code": "DB01",
+      "title": "Connect the selected database and versioned migrations",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        80,
+        73
+      ],
+      "pull_requests": [
+        179
+      ]
+    },
+    {
+      "number": 20,
+      "code": "NET01",
+      "title": "Prove the pinned Tailcat direct-transport adapter seam",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        73,
+        75
+      ],
+      "pull_requests": [
+        168
+      ]
+    },
+    {
+      "number": 21,
+      "code": "TEL01",
+      "title": "Inventory real Windows sensor and error-source availability",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        14,
+        15
+      ],
+      "pull_requests": [
+        169
+      ]
+    },
+    {
+      "number": 22,
+      "code": "ML01",
+      "title": "Select dataset labels horizon and leakage-safe partitions",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": [
+        156
+      ]
+    },
+    {
+      "number": 23,
+      "code": "SEC02",
+      "title": "Persist endpoint signing and network keys securely",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        18,
+        80
+      ],
+      "pull_requests": []
+    },
+    {
+      "number": 24,
+      "code": "SEC03",
+      "title": "Verify evidence signatures peer binding and timestamp policy",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        18,
+        83,
+        87,
+        25
+      ],
+      "pull_requests": [
+        205
+      ]
+    },
+    {
+      "number": 25,
+      "code": "NET02",
+      "title": "Implement persisted admitted mesh client and server adapters",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        20,
+        84,
+        18,
+        23,
+        80
+      ],
+      "pull_requests": [
+        197,
+        201
+      ]
+    },
+    {
+      "number": 26,
+      "code": "TEL02",
+      "title": "Host the real collector pipeline in a Windows service",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        94,
+        87
+      ],
+      "pull_requests": [
+        215
+      ]
+    },
+    {
+      "number": 27,
+      "code": "TEL03",
+      "title": "Persist a crash-safe bounded signed evidence spool",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        26
+      ],
+      "pull_requests": [
+        216
+      ]
+    },
+    {
+      "number": 28,
+      "code": "API01",
+      "title": "Expose authenticated paginated device inventory and latest state",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        97,
+        90
+      ],
+      "pull_requests": [
+        219
+      ]
+    },
+    {
+      "number": 29,
+      "code": "WEB01",
+      "title": "Build the authenticated console shell and protected navigation",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        74,
+        82,
+        17,
+        80
+      ],
+      "pull_requests": [
+        192
+      ]
+    },
+    {
+      "number": 30,
+      "code": "WEB02",
+      "title": "Show real latest device telemetry and freshness",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        99,
+        28,
+        96
+      ],
+      "pull_requests": [
+        222
+      ]
+    },
+    {
+      "number": 31,
+      "code": "INT02",
+      "title": "Record first real-device integration gate",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        100,
+        96,
+        88,
+        72,
+        86,
+        81,
+        95
+      ],
+      "pull_requests": [
+        224,
+        226
+      ]
+    },
+    {
+      "number": 32,
+      "code": "CT03",
+      "title": "Freeze selected feature ordering units and preprocessing",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        80,
+        86,
+        94
+      ],
+      "pull_requests": [
+        212,
+        220,
+        226
+      ]
+    },
+    {
+      "number": 33,
+      "code": "ML02",
+      "title": "Train and package a reproducible bespoke baseline artifact",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        22,
+        86,
+        101,
+        102
+      ],
+      "pull_requests": [
+        230
+      ]
+    },
+    {
+      "number": 34,
+      "code": "ML03",
+      "title": "Integrate the verified endpoint inference worker",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        103,
+        102,
+        101,
+        26
+      ],
+      "pull_requests": [
+        235
+      ]
+    },
+    {
+      "number": 35,
+      "code": "ML04",
+      "title": "Run evaluated controller inference and assign evidence-backed health",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        103,
+        106,
+        104
+      ],
+      "pull_requests": [
+        239
+      ]
+    },
+    {
+      "number": 36,
+      "code": "DIA01",
+      "title": "Implement the typed read-only Windows probe catalog",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        80,
+        94
+      ],
+      "pull_requests": [
+        213
+      ]
+    },
+    {
+      "number": 37,
+      "code": "DIA02",
+      "title": "Persist scheduled and health-triggered diagnostic jobs",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        108,
+        107,
+        83,
+        80
+      ],
+      "pull_requests": []
+    },
+    {
+      "number": 38,
+      "code": "DIA03",
+      "title": "Verify and execute authenticated diagnostic assignments",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        109,
+        108,
+        87
+      ],
+      "pull_requests": [
+        247
+      ]
+    },
+    {
+      "number": 39,
+      "code": "WEB03",
+      "title": "Expose health predictions explanations and evidence history",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        100,
+        107
+      ],
+      "pull_requests": [
+        256
+      ]
+    },
+    {
+      "number": 40,
+      "code": "FED01",
+      "title": "Implement durable federated round state and participant eligibility",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        112,
+        80
+      ],
+      "pull_requests": [
+        232
+      ]
+    },
+    {
+      "number": 41,
+      "code": "INT03",
+      "title": "Record prediction and diagnostic acceptance gate",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        31,
+        104,
+        107,
+        111,
+        40,
+        103
+      ],
+      "pull_requests": [
+        268
+      ]
+    },
+    {
+      "number": 42,
+      "code": "FED02",
+      "title": "Train local compatible model updates on two endpoints",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        40,
+        104,
+        80
+      ],
+      "pull_requests": [
+        238
+      ]
+    },
+    {
+      "number": 43,
+      "code": "FED03",
+      "title": "Aggregate accepted compatible updates into a candidate artifact",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        114
+      ],
+      "pull_requests": [
+        244
+      ]
+    },
+    {
+      "number": 44,
+      "code": "FED04",
+      "title": "Download and verify approved model artifacts before staging",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        115,
+        34
+      ],
+      "pull_requests": [
+        249
+      ]
+    },
+    {
+      "number": 45,
+      "code": "AUD01",
+      "title": "Create canonical signed off-chain audit manifests",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        119,
+        80
+      ],
+      "pull_requests": [
+        260
+      ]
+    },
+    {
+      "number": 46,
+      "code": "LIF01",
+      "title": "Generate evidence-backed repair upgrade replace or retain recommendations",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        120,
+        107,
+        80
+      ],
+      "pull_requests": [
+        265
+      ]
+    },
+    {
+      "number": 47,
+      "code": "CHAIN01",
+      "title": "Select chain writer permissions and finality policy",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        80,
+        73
+      ],
+      "pull_requests": [
+        200
+      ]
+    },
+    {
+      "number": 48,
+      "code": "CHAIN02",
+      "title": "Implement the authorized opaque audit commitment contract",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        123,
+        120
+      ],
+      "pull_requests": [
+        263
+      ]
+    },
+    {
+      "number": 49,
+      "code": "WEB04",
+      "title": "Inspect federated participants candidate metrics and promotion history",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        111,
+        115
+      ],
+      "pull_requests": [
+        269
+      ]
+    },
+    {
+      "number": 50,
+      "code": "FED05",
+      "title": "Test poisoned updates dropout and failed-round containment",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        116,
+        115
+      ],
+      "pull_requests": [
+        252
+      ]
+    },
+    {
+      "number": 51,
+      "code": "INT04",
+      "title": "Record two-endpoint learning and audit gate",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        41,
+        117,
+        70,
+        125,
+        124
+      ],
+      "pull_requests": [
+        277
+      ]
+    },
+    {
+      "number": 52,
+      "code": "CHAIN03",
+      "title": "Submit canonical commitments through the durable Anchorer adapter",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        124,
+        120
+      ],
+      "pull_requests": [
+        267
+      ]
+    },
+    {
+      "number": 53,
+      "code": "WEB05",
+      "title": "Complete fleet hierarchy component trends and diagnostic history views",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        125,
+        128
+      ],
+      "pull_requests": [
+        280
+      ]
+    },
+    {
+      "number": 54,
+      "code": "NET03",
+      "title": "Prove direct relay restart and long-partition recovery",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        88,
+        96,
+        90
+      ],
+      "pull_requests": [
+        225,
+        226
+      ]
+    },
+    {
+      "number": 55,
+      "code": "SEC04",
+      "title": "Apply access policy consistently to jobs reports artifacts and evidence",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        98,
+        120,
+        122,
+        128,
+        127,
+        112,
+        110
+      ],
+      "pull_requests": [
+        279
+      ]
+    },
+    {
+      "number": 56,
+      "code": "OPS01",
+      "title": "Package reproducible controller relay database and chain deployment",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        73,
+        83,
+        88,
+        127,
+        112
+      ],
+      "pull_requests": [
+        278
+      ]
+    },
+    {
+      "number": 57,
+      "code": "PKG01",
+      "title": "Build a provenance-linked Windows installer and clean-install path",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        26,
+        116,
+        88,
+        101
+      ],
+      "pull_requests": [
+        253
+      ]
+    },
+    {
+      "number": 58,
+      "code": "CAP01",
+      "title": "Publish the measured release capability matrix",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        138,
+        51,
+        130,
+        137
+      ],
+      "pull_requests": [
+        211,
+        290
+      ]
+    },
+    {
+      "number": 59,
+      "code": "TST05",
+      "title": "Run sustained real-endpoint soak and detect resource drift",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        140,
+        117
+      ],
+      "pull_requests": [
+        292
+      ]
+    },
+    {
+      "number": 60,
+      "code": "INT05",
+      "title": "Record complete product and failure-path gate",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        51,
+        131,
+        133,
+        134,
+        135,
+        59,
+        58,
+        127
+      ],
+      "pull_requests": [
+        293
+      ]
+    },
+    {
+      "number": 61,
+      "code": "TST06",
+      "title": "Qualify telemetry inference and diagnostics on every claimed target",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        141,
+        104,
+        110
+      ],
+      "pull_requests": [
+        296
+      ]
+    },
+    {
+      "number": 62,
+      "code": "SEC05",
+      "title": "Review release authorization boundaries and evidence integrity",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        60,
+        130,
+        127
+      ],
+      "pull_requests": [
+        297
+      ]
+    },
+    {
+      "number": 63,
+      "code": "OPS02",
+      "title": "Run a clean-host disaster recovery drill",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        60,
+        134
+      ],
+      "pull_requests": [
+        299
+      ]
+    },
+    {
+      "number": 64,
+      "code": "PKG02",
+      "title": "Write and dry-run endpoint installation and sensor permission instructions",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        141,
+        136
+      ],
+      "pull_requests": [
+        295
+      ]
+    },
+    {
+      "number": 65,
+      "code": "DOC06",
+      "title": "Write and dry-run operator deployment and workflow runbooks",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        144,
+        131,
+        133
+      ],
+      "pull_requests": [
+        307
+      ]
+    },
+    {
+      "number": 66,
+      "code": "FIX06N",
+      "title": "Fix endpoint networking model and package release blockers",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        142,
+        62,
+        143
+      ],
+      "pull_requests": [
+        308
+      ]
+    },
+    {
+      "number": 67,
+      "code": "FIX06S",
+      "title": "Fix server console contract and operations release blockers",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        62,
+        143,
+        144
+      ],
+      "pull_requests": [
+        309
+      ]
+    },
+    {
+      "number": 68,
+      "code": "REL01",
+      "title": "Approve full release evidence and P0 closure",
+      "state": "open",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        150
+      ],
+      "pull_requests": []
+    },
+    {
+      "number": 69,
+      "code": "REL02",
+      "title": "Publish verified release artifacts and release notes",
+      "state": "open",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        68
+      ],
+      "pull_requests": []
+    },
+    {
+      "number": 70,
+      "code": "FED06",
+      "title": "Drive local diagnostic workflows from evaluated forecast data",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        118,
+        109,
+        110,
+        116
+      ],
+      "pull_requests": [
+        259
+      ]
+    },
+    {
+      "number": 71,
+      "code": "FLEET01",
+      "title": "Aggregate deduplicated component failure cohorts across devices",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        122,
+        97,
+        110,
+        120
+      ],
+      "pull_requests": [
+        274
+      ]
+    },
+    {
+      "number": 72,
+      "code": "SRC05",
+      "title": "Reconcile claims with selected scope and retained exclusions",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        13
+      ],
+      "pull_requests": [
+        161
+      ]
+    },
+    {
+      "number": 73,
+      "code": "SRC03",
+      "title": "Decide hosting persistence and tenancy boundaries",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        14
+      ],
+      "pull_requests": [
+        162
+      ]
+    },
+    {
+      "number": 74,
+      "code": "SRC04",
+      "title": "Decide frontend and administrative authentication",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        73
+      ],
+      "pull_requests": [
+        171
+      ]
+    },
+    {
+      "number": 75,
+      "code": "CT04",
+      "title": "Specify enrollment signatures sequence and acknowledgement envelopes",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        73,
+        15
+      ],
+      "pull_requests": [
+        164
+      ]
+    },
+    {
+      "number": 76,
+      "code": "CT06",
+      "title": "Publish typed diagnostic assignment and result contracts",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        75,
+        16
+      ],
+      "pull_requests": [
+        172
+      ]
+    },
+    {
+      "number": 77,
+      "code": "CT07",
+      "title": "Publish federated round update and promotion contracts",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        75,
+        16
+      ],
+      "pull_requests": [
+        173
+      ]
+    },
+    {
+      "number": 78,
+      "code": "CT08",
+      "title": "Publish lifecycle sustainability and component trend contracts",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        16
+      ],
+      "pull_requests": [
+        163
+      ]
+    },
+    {
+      "number": 79,
+      "code": "CT09",
+      "title": "Publish off-chain manifest commitment and receipt contracts",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        75,
+        78
+      ],
+      "pull_requests": [
+        174
+      ]
+    },
+    {
+      "number": 80,
+      "code": "CT05",
+      "title": "Run shared Go JSON and Python contract conformance vectors",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        15,
+        75,
+        16,
+        76,
+        77,
+        78,
+        79
+      ],
+      "pull_requests": [
+        151,
+        176,
+        177
+      ]
+    },
+    {
+      "number": 81,
+      "code": "TST02",
+      "title": "Build the independent endpoint replay fake for server development",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        80
+      ],
+      "pull_requests": [
+        180
+      ]
+    },
+    {
+      "number": 82,
+      "code": "SEC06",
+      "title": "Implement administrative authentication and authorization middleware",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        74,
+        80
+      ],
+      "pull_requests": [
+        183
+      ]
+    },
+    {
+      "number": 83,
+      "code": "DB02",
+      "title": "Persist identities samples and sequence state transactionally",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        19,
+        80
+      ],
+      "pull_requests": [
+        186
+      ]
+    },
+    {
+      "number": 84,
+      "code": "NET04",
+      "title": "Prove self-hosted DERP fallback in the networking lab",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        20
+      ],
+      "pull_requests": [
+        182
+      ]
+    },
+    {
+      "number": 85,
+      "code": "TEL04",
+      "title": "Measure collector permissions cadence and sampling overhead",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        21
+      ],
+      "pull_requests": [
+        202
+      ]
+    },
+    {
+      "number": 86,
+      "code": "ML05",
+      "title": "Predeclare model evaluation and endpoint resource thresholds",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [
+        22,
+        85
+      ],
+      "pull_requests": [
+        203
+      ]
+    },
+    {
+      "number": 87,
+      "code": "SEC07",
+      "title": "Sign evidence with crash-safe monotonic sequence allocation",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        23,
+        80
+      ],
+      "pull_requests": [
+        198,
+        199
+      ]
+    },
+    {
+      "number": 88,
+      "code": "NET05",
+      "title": "Deploy the scoped relay and wire production fallback settings",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        84,
+        25
+      ],
+      "pull_requests": [
+        206
+      ]
+    },
+    {
+      "number": 89,
+      "code": "SEC08",
+      "title": "Enforce transactional replay rejection and stable acknowledgements",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        24,
+        83
+      ],
+      "pull_requests": [
+        208
+      ]
+    },
+    {
+      "number": 90,
+      "code": "SEC09",
+      "title": "Enforce durable device revocation at ingestion and admission",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        89,
+        82,
+        25
+      ],
+      "pull_requests": [
+        214
+      ]
+    },
+    {
+      "number": 91,
+      "code": "TEL05",
+      "title": "Implement Windows CPU memory disk and network collectors",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        85,
+        80
+      ],
+      "pull_requests": [
+        209
+      ]
+    },
+    {
+      "number": 92,
+      "code": "TEL06",
+      "title": "Implement nullable battery thermal and GPU collectors",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        85,
+        80
+      ],
+      "pull_requests": [
+        204
+      ]
+    },
+    {
+      "number": 93,
+      "code": "TEL07",
+      "title": "Collect selected structured Windows error evidence",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        85,
+        80
+      ],
+      "pull_requests": []
+    },
+    {
+      "number": 94,
+      "code": "TEL08",
+      "title": "Schedule bounded configurable telemetry sampling",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        91,
+        92,
+        93,
+        86
+      ],
+      "pull_requests": [
+        210
+      ]
+    },
+    {
+      "number": 95,
+      "code": "TEL10",
+      "title": "Verify spool overflow disk exhaustion and loss accounting",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        27
+      ],
+      "pull_requests": [
+        217
+      ]
+    },
+    {
+      "number": 96,
+      "code": "TEL09",
+      "title": "Drain the spool using authenticated acknowledgements and retry",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        27,
+        95,
+        89,
+        90,
+        88
+      ],
+      "pull_requests": [
+        218
+      ]
+    },
+    {
+      "number": 97,
+      "code": "API03",
+      "title": "Persist component group and network-segment inventory metadata",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        83,
+        80,
+        82
+      ],
+      "pull_requests": [
+        191
+      ]
+    },
+    {
+      "number": 98,
+      "code": "API02",
+      "title": "Expose bounded authenticated telemetry and evidence history",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        28,
+        89
+      ],
+      "pull_requests": [
+        221
+      ]
+    },
+    {
+      "number": 99,
+      "code": "WEB06",
+      "title": "Build fixture-backed device list and detail states",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        29,
+        81
+      ],
+      "pull_requests": []
+    },
+    {
+      "number": 100,
+      "code": "WEB07",
+      "title": "Browse persisted telemetry and structured error history",
+      "state": "closed",
+      "window": "Weeks 3-4: Real telemetry end to end",
+      "epic": false,
+      "dependencies": [
+        30,
+        98
+      ],
+      "pull_requests": [
+        223
+      ]
+    },
+    {
+      "number": 101,
+      "code": "CT10",
+      "title": "Freeze model artifact and runtime compatibility manifests",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        32
+      ],
+      "pull_requests": [
+        227
+      ]
+    },
+    {
+      "number": 102,
+      "code": "ML07",
+      "title": "Implement endpoint and training feature preprocessing",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        32,
+        94
+      ],
+      "pull_requests": [
+        228
+      ]
+    },
+    {
+      "number": 103,
+      "code": "ML06",
+      "title": "Evaluate the model against held-out baseline and calibration gates",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        33,
+        86
+      ],
+      "pull_requests": [
+        233
+      ]
+    },
+    {
+      "number": 104,
+      "code": "ML08",
+      "title": "Measure and enforce inference resource budgets on Windows",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        34
+      ],
+      "pull_requests": [
+        236,
+        237
+      ]
+    },
+    {
+      "number": 105,
+      "code": "ML09",
+      "title": "Implement controller normalization filtering and feature extraction",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        32,
+        98,
+        102
+      ],
+      "pull_requests": [
+        229
+      ]
+    },
+    {
+      "number": 106,
+      "code": "ML10",
+      "title": "Compare device fault type count and recurrence with history",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        105,
+        97
+      ],
+      "pull_requests": [
+        231
+      ]
+    },
+    {
+      "number": 107,
+      "code": "ML11",
+      "title": "Persist and query prediction history with model and evidence provenance",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        35,
+        83
+      ],
+      "pull_requests": [
+        241
+      ]
+    },
+    {
+      "number": 108,
+      "code": "DIA04",
+      "title": "Enforce diagnostic deadlines cancellation output and resource limits",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        36
+      ],
+      "pull_requests": [
+        216
+      ]
+    },
+    {
+      "number": 109,
+      "code": "DIA05",
+      "title": "Dispatch signed diagnostic assignments and persist terminal results",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        37,
+        90
+      ],
+      "pull_requests": [
+        245
+      ]
+    },
+    {
+      "number": 110,
+      "code": "DIA06",
+      "title": "Recover diagnostic jobs through offline completion and reboot",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        38,
+        96
+      ],
+      "pull_requests": [
+        250
+      ]
+    },
+    {
+      "number": 111,
+      "code": "WEB08",
+      "title": "Expose authorized diagnostic request cancel and result operations",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        39,
+        110,
+        109
+      ],
+      "pull_requests": [
+        266
+      ]
+    },
+    {
+      "number": 112,
+      "code": "FED07",
+      "title": "Persist an authenticated versioned model artifact registry",
+      "state": "closed",
+      "window": "Weeks 5-6: Prediction and diagnostics",
+      "epic": false,
+      "dependencies": [
+        101,
+        82,
+        83,
+        33
+      ],
+      "pull_requests": [
+        231
+      ]
+    },
+    {
+      "number": 113,
+      "code": "FED08",
+      "title": "Budget local training and submit authenticated update metadata",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        42,
+        87
+      ],
+      "pull_requests": [
+        240
+      ]
+    },
+    {
+      "number": 114,
+      "code": "FED09",
+      "title": "Validate signed federated updates before aggregation",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        113,
+        90,
+        40
+      ],
+      "pull_requests": [
+        242,
+        243
+      ]
+    },
+    {
+      "number": 115,
+      "code": "FED10",
+      "title": "Gate candidate promotion on held-out evaluation",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        43,
+        103,
+        112
+      ],
+      "pull_requests": [
+        246
+      ]
+    },
+    {
+      "number": 116,
+      "code": "FED11",
+      "title": "Activate staged models atomically with last-working rollback",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        44
+      ],
+      "pull_requests": [
+        251
+      ]
+    },
+    {
+      "number": 117,
+      "code": "FED12",
+      "title": "Verify federated data minimization and document privacy limits",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        113,
+        114,
+        50
+      ],
+      "pull_requests": [
+        254
+      ]
+    },
+    {
+      "number": 118,
+      "code": "FED13",
+      "title": "Persist evaluated forecast provenance and freshness for workflow consumers",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        115,
+        80,
+        107
+      ],
+      "pull_requests": [
+        257
+      ]
+    },
+    {
+      "number": 119,
+      "code": "AUD02",
+      "title": "Store bounded off-chain signed evidence with authorized retrieval",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        80,
+        83,
+        82,
+        110,
+        107
+      ],
+      "pull_requests": [
+        258
+      ]
+    },
+    {
+      "number": 120,
+      "code": "AUD03",
+      "title": "Verify off-chain evidence integrity and distinguish missing evidence",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        45,
+        87
+      ],
+      "pull_requests": [
+        261
+      ]
+    },
+    {
+      "number": 121,
+      "code": "LIF02",
+      "title": "Compute methodology-versioned sustainability carbon and e-waste outputs",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        46,
+        80
+      ],
+      "pull_requests": [
+        270
+      ]
+    },
+    {
+      "number": 122,
+      "code": "LIF03",
+      "title": "Estimate longevity from usage and diagnostic trends with uncertainty",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        121,
+        110
+      ],
+      "pull_requests": [
+        271
+      ]
+    },
+    {
+      "number": 123,
+      "code": "CHAIN07",
+      "title": "Specify canonical domain-separated opaque commitment encoding",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        47,
+        79,
+        45
+      ],
+      "pull_requests": [
+        262
+      ]
+    },
+    {
+      "number": 124,
+      "code": "CHAIN04",
+      "title": "Verify contract anti-replay domain isolation and revert behavior",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        48
+      ],
+      "pull_requests": [
+        264
+      ]
+    },
+    {
+      "number": 125,
+      "code": "WEB09",
+      "title": "Inspect audit reports and edit validated lifecycle inputs",
+      "state": "closed",
+      "window": "Weeks 7-8: Federated learning and audit",
+      "epic": false,
+      "dependencies": [
+        49,
+        122,
+        120
+      ],
+      "pull_requests": [
+        275
+      ]
+    },
+    {
+      "number": 126,
+      "code": "CHAIN05",
+      "title": "Track pending finalized and reverted anchor receipts durably",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        52
+      ],
+      "pull_requests": [
+        272
+      ]
+    },
+    {
+      "number": 127,
+      "code": "CHAIN06",
+      "title": "Verify chain receipts against independently recomputed evidence commitments",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        126,
+        120
+      ],
+      "pull_requests": [
+        273
+      ]
+    },
+    {
+      "number": 128,
+      "code": "FLEET02",
+      "title": "Recommend evidence-backed batch maintenance or replacement",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        71
+      ],
+      "pull_requests": [
+        276
+      ]
+    },
+    {
+      "number": 129,
+      "code": "WEB10",
+      "title": "Expose finality-aware audit and evidence verification in the console",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        53,
+        127
+      ],
+      "pull_requests": [
+        281
+      ]
+    },
+    {
+      "number": 130,
+      "code": "NET06",
+      "title": "Rotate network and signing identities independently and test revocation",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        54,
+        87,
+        90,
+        133
+      ],
+      "pull_requests": [
+        288
+      ]
+    },
+    {
+      "number": 131,
+      "code": "WEB11",
+      "title": "Generate bounded authorized on-demand report exports",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        129,
+        55
+      ],
+      "pull_requests": [
+        284
+      ]
+    },
+    {
+      "number": 132,
+      "code": "SEC10",
+      "title": "Enforce evidence retention with explicit audit tombstones",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        55,
+        119
+      ],
+      "pull_requests": [
+        282
+      ]
+    },
+    {
+      "number": 133,
+      "code": "SEC11",
+      "title": "Implement auditable device retirement removal and key-history policy",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        132,
+        87,
+        90
+      ],
+      "pull_requests": [
+        285
+      ]
+    },
+    {
+      "number": 134,
+      "code": "OPS03",
+      "title": "Implement consistent backup and clean-host restore procedures",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        56,
+        119,
+        40,
+        133
+      ],
+      "pull_requests": [
+        286
+      ]
+    },
+    {
+      "number": 135,
+      "code": "OPS04",
+      "title": "Expose operational health metrics and actionable alerts",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        56,
+        96,
+        115,
+        126
+      ],
+      "pull_requests": [
+        283
+      ]
+    },
+    {
+      "number": 136,
+      "code": "PKG03",
+      "title": "Implement compatible endpoint upgrades preserving durable state",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        57,
+        96
+      ],
+      "pull_requests": [
+        255
+      ]
+    },
+    {
+      "number": 137,
+      "code": "PKG04",
+      "title": "Implement service uninstall and explicit local key/evidence retention",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        136,
+        133
+      ],
+      "pull_requests": [
+        287
+      ]
+    },
+    {
+      "number": 138,
+      "code": "CAP02",
+      "title": "Close conditional scope decisions without silently expanding release",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        72,
+        14,
+        73,
+        74,
+        47,
+        103
+      ],
+      "pull_requests": [
+        234
+      ]
+    },
+    {
+      "number": 139,
+      "code": "TST07",
+      "title": "Exercise missing sensors low battery and concurrent resource pressure",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        137,
+        104,
+        113,
+        94
+      ],
+      "pull_requests": [
+        289
+      ]
+    },
+    {
+      "number": 140,
+      "code": "TST08",
+      "title": "Exercise full spool repeated restart and recovery on real devices",
+      "state": "closed",
+      "window": "Weeks 9-10: Complete product and failure paths",
+      "epic": false,
+      "dependencies": [
+        139,
+        95,
+        130
+      ],
+      "pull_requests": [
+        291
+      ]
+    },
+    {
+      "number": 141,
+      "code": "TST09",
+      "title": "Qualify install upgrade and uninstall on every claimed target",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        60,
+        137
+      ],
+      "pull_requests": [
+        294
+      ]
+    },
+    {
+      "number": 142,
+      "code": "TST10",
+      "title": "Qualify local training verified rollout and rollback on release targets",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        61,
+        116,
+        117
+      ],
+      "pull_requests": [
+        300
+      ]
+    },
+    {
+      "number": 143,
+      "code": "SEC12",
+      "title": "Audit release dependencies licenses and secret exposure",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        60
+      ],
+      "pull_requests": [
+        301
+      ]
+    },
+    {
+      "number": 144,
+      "code": "OPS05",
+      "title": "Measure fleet ingestion storage and query overload limits",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        63,
+        135
+      ],
+      "pull_requests": [
+        306
+      ]
+    },
+    {
+      "number": 145,
+      "code": "PKG05",
+      "title": "Write tested endpoint failure and recovery troubleshooting",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        64,
+        142
+      ],
+      "pull_requests": [
+        303
+      ]
+    },
+    {
+      "number": 146,
+      "code": "DOC07",
+      "title": "Publish API reference and requirement-to-evidence traceability",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        65,
+        58,
+        72
+      ],
+      "pull_requests": [
+        315,
+        317
+      ]
+    },
+    {
+      "number": 147,
+      "code": "FIX06NR",
+      "title": "Requalify endpoint release candidates after blocker fixes",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        66,
+        145
+      ],
+      "pull_requests": [
+        310
+      ]
+    },
+    {
+      "number": 148,
+      "code": "FIX06SR",
+      "title": "Requalify server console chain and restore flows after fixes",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        67,
+        65,
+        131
+      ],
+      "pull_requests": [
+        319
+      ]
+    },
+    {
+      "number": 149,
+      "code": "REL04",
+      "title": "Assemble and verify release candidates without publishing",
+      "state": "closed",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        147,
+        148,
+        146,
+        145
+      ],
+      "pull_requests": [
+        320
+      ]
+    },
+    {
+      "number": 150,
+      "code": "REL03",
+      "title": "Assemble the six-gate evidence index and unresolved blocker register",
+      "state": "open",
+      "window": "Weeks 11-12: Hardening and release",
+      "epic": false,
+      "dependencies": [
+        149,
+        146,
+        58,
+        60
+      ],
+      "pull_requests": []
+    },
+    {
+      "number": 158,
+      "code": "",
+      "title": "Automate project 7 readiness and roadmap metadata",
+      "state": "closed",
+      "window": "Weeks 1-2: Foundations and decisions",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": [
+        159,
+        160,
+        166,
+        167
+      ]
+    },
+    {
+      "number": 298,
+      "code": "",
+      "title": "Require fresh administrator on five console POST routes (SEC05-F1)",
+      "state": "closed",
+      "window": "",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": [
+        297
+      ]
+    },
+    {
+      "number": 311,
+      "code": "",
+      "title": "Re-apply revocations after a backup restore",
+      "state": "open",
+      "window": "",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 312,
+      "code": "",
+      "title": "Update relay admission when a device is revoked or rotated",
+      "state": "open",
+      "window": "",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 313,
+      "code": "",
+      "title": "Add an operator path to rotate device keys and decide controller key rotation",
+      "state": "open",
+      "window": "",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 314,
+      "code": "",
+      "title": "Move device lifecycle types into the shared contracts",
+      "state": "open",
+      "window": "",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": []
+    },
+    {
+      "number": 316,
+      "code": "",
+      "title": "Add an end-to-end whole-system test harness",
+      "state": "closed",
+      "window": "",
+      "epic": false,
+      "dependencies": [],
+      "pull_requests": [
+        318
+      ]
+    }
+  ]
+}

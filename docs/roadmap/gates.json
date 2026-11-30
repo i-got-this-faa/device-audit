@@ -1,0 +1,581 @@
+{
+  "candidate_commit": "95c3168ea9041df64ca4d2c82d8c04a8dc50abe7",
+  "evidence_overrides": {
+    "13": [
+      "docs/source/patent-map.md"
+    ],
+    "16": [
+      "packages/contracts/prediction-v2.schema.json"
+    ],
+    "17": [
+      "docs/completion-17-19-82.md"
+    ],
+    "18": [
+      "packages/contracts/bootstrap-v1.md"
+    ],
+    "20": [
+      "networking/tailcat-lab/evidence/2026-10-16.md"
+    ],
+    "22": [
+      "models/datasets/backblaze-2013/policy.json"
+    ],
+    "28": [
+      "docs/operations/api-reference.md"
+    ],
+    "29": [
+      "docs/operations/api-reference.md"
+    ],
+    "34": [
+      "tools/inference/README.md"
+    ],
+    "37": [
+      "docs/validation/prediction-diagnostic-gate-41.md#signed-diagnostics-and-browser-evidence"
+    ],
+    "42": [
+      "docs/validation/federated-updates-114.md"
+    ],
+    "48": [
+      "contracts/README.md"
+    ],
+    "58": [
+      "docs/requirements.md#measured-release-capability-matrix-cap01-58"
+    ],
+    "64": [
+      "docs/operations/windows-endpoint.md"
+    ],
+    "74": [
+      "docs/decisions.md"
+    ],
+    "75": [
+      "packages/contracts/envelopes-v1.md"
+    ],
+    "77": [
+      "packages/contracts/federated-v1.md"
+    ],
+    "78": [
+      "packages/contracts/sustainability-v1.md"
+    ],
+    "79": [
+      "contracts/commitment-v1.md"
+    ],
+    "80": [
+      "packages/contracts/conformance-v1.md"
+    ],
+    "81": [
+      "docs/validation/replay-acknowledgements-89.md"
+    ],
+    "83": [
+      "infra/database/README.md"
+    ],
+    "84": [
+      "networking/tailcat-lab/evidence/2026-10-21-derp.md"
+    ],
+    "95": [
+      "docs/validation/endpoint-spool-and-probe-limits.md"
+    ],
+    "97": [
+      "packages/contracts/inventory-v1.md"
+    ],
+    "98": [
+      "packages/contracts/telemetry-history-v1.md"
+    ],
+    "100": [
+      "docs/validation/integration-gate-31.md"
+    ],
+    "103": [
+      "models/evaluation/README.md#ml06-held-out-result"
+    ],
+    "104": [
+      "tools/inference/README.md"
+    ],
+    "113": [
+      "docs/validation/federated-updates-114.md"
+    ],
+    "124": [
+      "contracts/README.md"
+    ],
+    "136": [
+      "docs/validation/windows-lifecycle-141.md"
+    ],
+    "138": [
+      "docs/roadmap/release-scope.md#conditional-scope-decisions"
+    ],
+    "139": [
+      "docs/validation.md#local-checks"
+    ],
+    "145": [
+      "docs/operations/endpoint-troubleshooting.md"
+    ],
+    "158": [
+      "docs/project-automation.md"
+    ],
+    "298": [
+      "docs/validation/security-boundaries-62.md"
+    ]
+  },
+  "pull_request_overrides": {
+    "93": [
+      209
+    ]
+  },
+  "closed_without_pull_request": {
+    "23": "No merged pull request names #23; its record is docs/validation/endpoint-keys-23.md.",
+    "37": "No merged pull request names #37; the diagnostic job work is in later merged PRs that reference #38 and #70.",
+    "99": "No merged pull request names #99; its record is docs/validation/console-fixtures-99.md."
+  },
+  "gates": [
+    {
+      "id": "G1",
+      "window": "Weeks 1-2",
+      "window_title": "Weeks 1-2: Foundations and decisions",
+      "record": null,
+      "recorded_status": "no_record",
+      "recorded_verdict": "no gate record exists",
+      "summary": "Scope, platform, contract, hosting and threshold decisions. No task or script records a verdict for this window; this index is the first aggregation, so the joint review must accept the decisions below explicitly.",
+      "evidence": [
+        {
+          "doc": "docs/roadmap/release-scope.md",
+          "rqs": [
+            "RQ-11"
+          ],
+          "revision": "19 Oct 2026 decision record; not a test run",
+          "thresholds": "-",
+          "result": "Decision recorded: one Windows 11 25H2 x64 configuration selected for qualification, all other endpoint platforms excluded, three conditional capabilities blocked. No platform qualified.",
+          "procedure": "Read the platform matrix and conditional scope table"
+        },
+        {
+          "doc": "docs/validation/source-reconciliation-2026-10-15.md",
+          "rqs": [
+            "RQ-11"
+          ],
+          "revision": "15 Oct 2026; PDF SHA-256 f06a9046…a771",
+          "thresholds": "-",
+          "result": "Source PDF read: 31 pages, 110 paragraph labels in order, claim starts reproduced. No runtime, conformance or legal finding.",
+          "procedure": "pypdf extraction and rendered-page inspection recorded in the record"
+        },
+        {
+          "doc": "docs/validation/model-thresholds-86.md",
+          "rqs": [
+            "RQ-04"
+          ],
+          "revision": "17 Nov 2026; policy ml05.v1 canonical SHA-256 9a5d1e1e…3d48",
+          "thresholds": "14 numerical ML05 gates, 5 minimum-evidence counts",
+          "result": "Policy declared before any model existed; 17 policy tests pass on synthetic reports.",
+          "command": "make model-check"
+        },
+        {
+          "doc": "docs/validation/endpoint-release-requalification-147.md#linux-reruns",
+          "rqs": [
+            "RQ-02",
+            "RQ-07"
+          ],
+          "revision": "fba1631f, 30 Nov 2026, Linux amd64, Go 1.27.4",
+          "thresholds": "all vectors and reader versions pass",
+          "result": "Shared Go, schema and Python contract fixtures pass: 377 golden vectors, 91 wire cases, 35 reader versions.",
+          "command": "make contract-check"
+        }
+      ]
+    },
+    {
+      "id": "G2",
+      "window": "Weeks 3-4",
+      "window_title": "Weeks 3-4: Real telemetry end to end",
+      "record": "docs/validation/integration-gate-31.md",
+      "recorded_status": "open",
+      "recorded_verdict": "open: the first two target-window gates stay open",
+      "summary": "INT02 #31. Same-host Linux evidence and Victus sensor runs exist. Two Windows machines delivering signed telemetry over direct and forced-DERP paths do not.",
+      "evidence": [
+        {
+          "doc": "docs/validation/integration-gate-31.md",
+          "rqs": [
+            "RQ-02",
+            "RQ-03",
+            "RQ-10"
+          ],
+          "revision": "e50d098, 20 Nov 2026, Linux amd64, Go 1.27.1, PostgreSQL 17.11",
+          "thresholds": "no skipped test; -race",
+          "result": "All pass: 13 named tests, no skips. Windows delivery over direct and forced-DERP paths not measured; second endpoint unavailable.",
+          "command": "make check cross-build database-check contract-check replay-check; sh tools/integration-gate.sh"
+        },
+        {
+          "doc": "docs/validation/telemetry-91.md",
+          "rqs": [
+            "RQ-01"
+          ],
+          "revision": "17 Nov 2026, HP Victus, Windows 11 26200.9711",
+          "thresholds": "-",
+          "result": "Four collectors run on the HP Victus target; second physical target and service-token runs not recorded.",
+          "procedure": "Real run recorded in the record"
+        },
+        {
+          "doc": "docs/validation/sampling-94.md",
+          "rqs": [
+            "RQ-01"
+          ],
+          "revision": "17 Nov 2026, HP Victus",
+          "thresholds": "declared measurement ceiling, not an approved budget",
+          "result": "Four 10-minute Victus runs: three met the declared budget; the first exceeded its RSS limit once (unattributed transient).",
+          "procedure": "Four 10-minute runs, JSON in docs/validation/sampling-94-victus-run*.json"
+        },
+        {
+          "doc": "docs/validation/windows-service-26.md",
+          "rqs": [
+            "RQ-01",
+            "RQ-02"
+          ],
+          "revision": "18 Nov 2026, HP Victus",
+          "thresholds": "-",
+          "result": "Four LocalService qualification runs recorded; delivery, a spool, reboot and the second target are not.",
+          "procedure": "Service host runs as NT AUTHORITY\\LocalService"
+        },
+        {
+          "doc": "docs/validation/relay-fallback-88.md",
+          "rqs": [
+            "RQ-03"
+          ],
+          "revision": "17 Nov 2026, Linux amd64",
+          "thresholds": "-",
+          "result": "Software evidence only: scoped relay refuses unadmitted peers; no public relay host, DNS, certificate or second machine.",
+          "command": "make relay-fallback-proof"
+        }
+      ]
+    },
+    {
+      "id": "G3",
+      "window": "Weeks 5-6",
+      "window_title": "Weeks 5-6: Prediction and diagnostics",
+      "record": "docs/validation/prediction-diagnostic-gate-41.md",
+      "recorded_status": "open",
+      "recorded_verdict": "open: held-out evaluation fails four ML05 gates",
+      "summary": "INT03 #41. Software paths pass. The model fails four predeclared gates, no physical resource report exists, and telemetry carries no SMART counter.",
+      "evidence": [
+        {
+          "doc": "docs/validation/prediction-diagnostic-gate-41.md#held-out-metrics",
+          "rqs": [
+            "RQ-04"
+          ],
+          "revision": "29 Nov 2026; artifact e5cbc59e…d3c8, policy ml05.v1",
+          "thresholds": "> 0; > 0; >= 0.67; >= 0.70",
+          "result": "Fail: baseline_average_precision -0.0153, brier_skill -92.18, observed_expected_low 0.00517, calibration_slope_low 0.637. Ten other checks pass.",
+          "command": "sh tools/prediction-diagnostic-gate.sh --require-closed"
+        },
+        {
+          "doc": "docs/validation/endpoint-release-requalification-147.md#unchanged-ml05-evaluation",
+          "rqs": [
+            "RQ-04"
+          ],
+          "revision": "fba1631f, 30 Nov 2026; report SHA-256 e01cd5c2…",
+          "thresholds": "ml05.v1",
+          "result": "The same four failures reproduced from the committed report; exit 1.",
+          "command": "PYTHONPATH=models/src python3 -m device_audit_models.evaluation --policy models/evaluation/ml05-policy.json --report models/evaluation/results/logistic-baseline.backblaze-2013.v1.json"
+        },
+        {
+          "doc": "docs/validation/prediction-diagnostic-gate-41.md#signed-diagnostics-and-browser-evidence",
+          "rqs": [
+            "RQ-05"
+          ],
+          "revision": "29 Nov 2026, Linux amd64",
+          "thresholds": "no skipped test",
+          "result": "Pass on PostgreSQL and Chromium on Linux: signed assignment, dispatch, cancel, restart, recovery and console. Not on the Windows target.",
+          "command": "sh tools/prediction-diagnostic-gate.sh --require-closed"
+        },
+        {
+          "doc": "docs/validation/diagnostic-execution-38.md",
+          "rqs": [
+            "RQ-05"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Authenticated, bounded, read-only assignment execution tests.",
+          "procedure": "Tests named in the record"
+        }
+      ]
+    },
+    {
+      "id": "G4",
+      "window": "Weeks 7-8",
+      "window_title": "Weeks 7-8: Federated learning and audit",
+      "record": "docs/validation/two-endpoint-learning-audit-51.md",
+      "recorded_status": "open",
+      "recorded_verdict": "open: no two-real-endpoint run, no passing held-out candidate",
+      "summary": "INT04 #51. Federated, promotion, audit and lifecycle software paths pass with signed fixtures and stub probes. Nothing was trained, rolled out or anchored on real endpoints or a release chain.",
+      "evidence": [
+        {
+          "doc": "docs/validation/two-endpoint-learning-audit-51.md",
+          "rqs": [
+            "RQ-06",
+            "RQ-07",
+            "RQ-08"
+          ],
+          "revision": "29 Nov 2026, Linux amd64, Go 1.27.3, PostgreSQL 17",
+          "thresholds": "no skipped test; exit 3 while open",
+          "result": "19 named tests pass under -race with none skipped and make contract-check passes; gate reported open.",
+          "command": "sh tools/two-endpoint-learning-audit-gate.sh --require-closed"
+        },
+        {
+          "doc": "docs/validation/federated-containment-50.md",
+          "rqs": [
+            "RQ-06"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Malformed, nonfinite and incompatible updates rejected; failed rounds leave the active model unchanged.",
+          "procedure": "Controller integration tests with fixture keys"
+        },
+        {
+          "doc": "docs/validation/model-activation-116.md",
+          "rqs": [
+            "RQ-06"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Atomic activation and last-working rollback on synthetic signed artifacts.",
+          "procedure": "Endpoint tests with a test publisher"
+        },
+        {
+          "doc": "docs/validation/audit-evidence-119.md",
+          "rqs": [
+            "RQ-07"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Signed audit evidence stored and served byte-identical across restart.",
+          "procedure": "PostgreSQL tests named in the record"
+        },
+        {
+          "doc": "docs/validation/chain-receipt-verification-127.md",
+          "rqs": [
+            "RQ-07"
+          ],
+          "revision": "29 Nov 2026; Foundry v1.7.1, solc 0.8.39",
+          "thresholds": "-",
+          "result": "Local lab only: PostgreSQL 16 and Anvil; no Base RPC, signer service or funded account.",
+          "procedure": "Receipt recomputation against local Anvil"
+        },
+        {
+          "doc": "docs/validation/lifecycle-recommendations-46.md",
+          "rqs": [
+            "RQ-08"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Deterministic recommendations from stored evidence; fixture-class.",
+          "procedure": "Tests named in the record"
+        }
+      ]
+    },
+    {
+      "id": "G5",
+      "window": "Weeks 9-10",
+      "window_title": "Weeks 9-10: Complete product and failure paths",
+      "record": "docs/validation/product-failure-gate-60.md",
+      "recorded_status": "open",
+      "recorded_verdict": "open: not driven from real endpoints; conditional scope blocked",
+      "summary": "INT05 #60. Console workflows and failure paths pass as fixture-class tests with a real controller, PostgreSQL and Chromium. Only one physical endpoint exists and the relay long-partition recovery step still fails.",
+      "evidence": [
+        {
+          "doc": "docs/validation/product-failure-gate-60.md",
+          "rqs": [
+            "RQ-09",
+            "RQ-10"
+          ],
+          "revision": "30 Nov 2026, Linux amd64, Go 1.27.1, PostgreSQL 16, Foundry 1.7.1, solc 0.8.39",
+          "thresholds": "no skipped test; conditional scope table",
+          "result": "46 named tests pass under -race including Chromium and local Anvil, none skipped; gate open, --require-closed exits 3.",
+          "command": "sh tools/product-failure-gate.sh --require-closed"
+        },
+        {
+          "doc": "docs/validation/endpoint-release-requalification-147.md#linux-reruns",
+          "rqs": [
+            "RQ-03",
+            "RQ-10"
+          ],
+          "revision": "fba1631f, 30 Nov 2026, Linux amd64",
+          "thresholds": "full backlog drain within 90 s",
+          "result": "make recovery-proof FAILED in direct and forced-DERP modes: after a 90 s partition the test expected 'evidence not sent' and observed 'retained, retry in'.",
+          "command": "make recovery-proof"
+        },
+        {
+          "doc": "docs/validation/console-fleet-hierarchy-53.md",
+          "rqs": [
+            "RQ-08",
+            "RQ-09"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Fleet hierarchy, component trends and diagnostic history views backed by PostgreSQL.",
+          "procedure": "Tests named in the record"
+        },
+        {
+          "doc": "docs/validation/console-exports-131.md",
+          "rqs": [
+            "RQ-09"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Bounded, authorized exports.",
+          "procedure": "Tests named in the record"
+        },
+        {
+          "doc": "docs/validation/component-batch-recommendations-128.md",
+          "rqs": [
+            "RQ-08"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Versioned batch recommendation contract; no calibrated replacement economics.",
+          "procedure": "Tests named in the record"
+        }
+      ]
+    },
+    {
+      "id": "G6",
+      "window": "Weeks 11-12",
+      "window_title": "Weeks 11-12: Hardening and release",
+      "record": null,
+      "recorded_status": "no_record",
+      "recorded_verdict": "no approval: REL01 #68 is open",
+      "summary": "Hardening, requalification and release. Release approval (REL01 #68) and publication (REL02 #69) have not happened; this window's gate is the joint review of this index.",
+      "evidence": [
+        {
+          "doc": "docs/validation/endpoint-release-requalification-147.md",
+          "rqs": [
+            "RQ-10"
+          ],
+          "revision": "fba1631f, 30 Nov 2026, Linux amd64 plus hosted Windows runs",
+          "thresholds": "existing test limits",
+          "result": "Endpoint release remains blocked: hosted upgrade rollback still fails; physical lifecycle, second device and deployed mesh untested.",
+          "command": "make check model-check contract-check replay-check cross-build; sh tools/integration-gate.sh; make recovery-proof"
+        },
+        {
+          "doc": "docs/validation/server-requalification-148.md",
+          "rqs": [
+            "RQ-10"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Twelve of thirteen steps passed; deploy-smoke could not run (no Docker daemon), so the gate stays open.",
+          "command": "make server-requalify; make server-requalify-verify"
+        },
+        {
+          "doc": "docs/validation/release-audit-143.md",
+          "rqs": [
+            "RQ-10"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Pinned vulnerability, license and secret audit with triaged findings; not a legal review.",
+          "command": "make release-audit"
+        },
+        {
+          "doc": "docs/validation/security-boundaries-62.md",
+          "rqs": [
+            "RQ-02",
+            "RQ-10"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "One release blocker found and fixed; deployed release-candidate probe open.",
+          "command": "make security-boundary-gate"
+        },
+        {
+          "doc": "docs/validation/dr-drill-63.md",
+          "rqs": [
+            "RQ-02",
+            "RQ-10"
+          ],
+          "revision": "per record; Linux, PostgreSQL 16",
+          "thresholds": "-",
+          "result": "Clean-host restore drill passes on a fixture host; no RTO or RPO claim.",
+          "command": "make dr-drill"
+        },
+        {
+          "doc": "docs/validation/fleet-load-144.md",
+          "rqs": [
+            "RQ-10"
+          ],
+          "revision": "per record; Linux, PostgreSQL 16",
+          "thresholds": "-",
+          "result": "Measured limits on one host with synthetic devices.",
+          "command": "make fleet-load PROFILE=ci"
+        },
+        {
+          "doc": "docs/validation/operator-runbooks-65.md",
+          "rqs": [
+            "RQ-10"
+          ],
+          "revision": "30 Nov 2026",
+          "thresholds": "-",
+          "result": "Backup, restore, drill, revoke, retire and export behavior ran as tests; second-developer rerun open.",
+          "command": "make runbook-check"
+        },
+        {
+          "doc": "docs/validation/api-reference-146.md",
+          "rqs": [
+            "RQ-09",
+            "RQ-10"
+          ],
+          "revision": "per record",
+          "thresholds": "-",
+          "result": "Route and example checks plus traceability and README checks.",
+          "command": "go test ./docs ./internal/controller -run 'TestAPIReference'"
+        },
+        {
+          "doc": "docs/validation/release-candidate-149.md",
+          "rqs": [
+            "RQ-10"
+          ],
+          "revision": "072b3a2, Linux amd64, Go 1.27.4",
+          "thresholds": "-",
+          "result": "Unpublished candidate assembled and verified from a clean copy with a rehearsal signer; seven refusals observed.",
+          "command": "make release-candidate REHEARSAL=1; make release-candidate-verify"
+        },
+        {
+          "doc": "docs/validation/target-qualification-61.md",
+          "rqs": [
+            "RQ-01",
+            "RQ-04",
+            "RQ-05",
+            "RQ-10"
+          ],
+          "revision": "none run",
+          "thresholds": "-",
+          "result": "Installed telemetry, inference and diagnostics qualification: untested on the target.",
+          "procedure": "Procedure recorded; no physical run"
+        },
+        {
+          "doc": "docs/validation/windows-lifecycle-141.md",
+          "rqs": [
+            "RQ-10"
+          ],
+          "revision": "none on the target",
+          "thresholds": "-",
+          "result": "Physical install, upgrade and uninstall: untested; hosted fixture only.",
+          "procedure": "Procedure recorded"
+        },
+        {
+          "doc": "docs/validation/training-rollout-142.md",
+          "rqs": [
+            "RQ-06",
+            "RQ-10"
+          ],
+          "revision": "none run",
+          "thresholds": "-",
+          "result": "Installed training and rollout: untested on the target.",
+          "procedure": "Procedure recorded"
+        },
+        {
+          "doc": "docs/validation/endpoint-soak-59.md",
+          "rqs": [
+            "RQ-01",
+            "RQ-10"
+          ],
+          "revision": "none run",
+          "thresholds": "-",
+          "result": "Sustained soak: physical qualification pending.",
+          "procedure": "Procedure recorded"
+        }
+      ]
+    }
+  ]
+}

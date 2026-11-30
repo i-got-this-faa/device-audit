@@ -87,6 +87,7 @@ CHECK = (
     *MODULE_GO,
     "tools/e2e/**",
     "tools/release-candidate/**",
+    "tools/release-evidence/**",
     *MODELS,
     *SHARED_WITH_WINDOWS,
     "tools/replay_smoke.py",
