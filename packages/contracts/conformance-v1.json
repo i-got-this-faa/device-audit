@@ -188,6 +188,22 @@
       }
     },
     {
+      "name": "device-lifecycle-v1",
+      "fixture": "device-lifecycle/v1-vectors.json",
+      "payload_field": "payload",
+      "valid_field": "valid",
+      "schema_valid_field": "schema_valid",
+      "go_test": "TestDeviceLifecycleV1Vectors",
+      "python_tests": [
+        "test_device_lifecycle_contracts.DeviceLifecycleContractTests"
+      ],
+      "schemas": {
+        "device-audit.device-lifecycle-request.v1": "device-lifecycle-v1.schema.json",
+        "device-audit.device-lifecycle-event.v1": "device-lifecycle-v1.schema.json",
+        "device-audit.device-lifecycle-history.v1": "device-lifecycle-v1.schema.json"
+      }
+    },
+    {
       "name": "model-manifest-v1",
       "fixture": "models/v1-vectors.json",
       "payload_field": "payload",

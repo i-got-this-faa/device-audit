@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Device lifecycle v1",
+  "oneOf": [
+    {"$ref": "#/$defs/request"},
+    {"$ref": "#/$defs/event"},
+    {"$ref": "#/$defs/history"}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$(?![\\s\\S])"},
+    "keyId": {"type": "string", "pattern": "^ed25519:[0-9a-f]{64}$(?![\\s\\S])"},
+    "networkKey": {"type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])"},
+    "time": {"type": "string", "format": "date-time"},
+    "issuer": {"type": "string", "minLength": 1, "maxLength": 2048, "pattern": "\\S"},
+    "subject": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": "\\S"},
+    "endReason": {"enum": ["revoked", "retired", "removed", "superseded"]},
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "device_id", "reason_reference"],
+      "properties": {
+        "schema_version": {"const": "device-audit.device-lifecycle-request.v1"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "reason_reference": {"$ref": "#/$defs/id"}
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scheduled_at", "complete_after", "completed_at"],
+      "properties": {
+        "scheduled_at": {"$ref": "#/$defs/time"},
+        "complete_after": {"$ref": "#/$defs/time"},
+        "completed_at": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/time"}]}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "deployment_id", "device_id", "action", "occurred_at", "reason_reference", "signing_key_id", "actor_issuer", "actor_subject"],
+      "properties": {
+        "schema_version": {"const": "device-audit.device-lifecycle-event.v1"},
+        "deployment_id": {"$ref": "#/$defs/id"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "action": {"enum": ["retire", "remove"]},
+        "occurred_at": {"$ref": "#/$defs/time"},
+        "reason_reference": {"$ref": "#/$defs/id"},
+        "signing_key_id": {"$ref": "#/$defs/keyId"},
+        "actor_issuer": {"$ref": "#/$defs/issuer"},
+        "actor_subject": {"$ref": "#/$defs/subject"},
+        "evidence_cleanup": {"$ref": "#/$defs/cleanup"}
+      }
+    },
+    "signingKeyHistory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["signing_key_id", "valid_from", "ended_at"],
+      "properties": {
+        "signing_key_id": {"$ref": "#/$defs/keyId"},
+        "valid_from": {"$ref": "#/$defs/time"},
+        "ended_at": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/time"}]},
+        "end_reason": {"$ref": "#/$defs/endReason"},
+        "actor_issuer": {"$ref": "#/$defs/issuer"},
+        "actor_subject": {"$ref": "#/$defs/subject"}
+      }
+    },
+    "networkKeyHistory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["network_public_key", "valid_from", "ended_at"],
+      "properties": {
+        "network_public_key": {"$ref": "#/$defs/networkKey"},
+        "valid_from": {"$ref": "#/$defs/time"},
+        "ended_at": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/time"}]},
+        "end_reason": {"$ref": "#/$defs/endReason"}
+      }
+    },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "deployment_id", "device_id", "state", "keys", "network_keys", "events"],
+      "properties": {
+        "schema_version": {"const": "device-audit.device-lifecycle-history.v1"},
+        "deployment_id": {"$ref": "#/$defs/id"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "state": {"enum": ["active", "revoked", "retired", "removed"]},
+        "keys": {"type": "array", "items": {"$ref": "#/$defs/signingKeyHistory"}},
+        "network_keys": {"type": "array", "items": {"$ref": "#/$defs/networkKeyHistory"}},
+        "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+        "evidence_cleanup": {"$ref": "#/$defs/cleanup"}
+      }
+    }
+  }
+}

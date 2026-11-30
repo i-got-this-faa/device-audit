@@ -2327,3 +2327,16 @@ rotates on a timer (a rotation is rare and an operator should see its result),
 and in-place controller key rotation now (endpoints pin those keys and no
 contract carries a signed handover). Limits are in
 [the record](validation/rotation-operator-313.md).
+
+## SEC12 device lifecycle contract (#314)
+
+The retire, remove and history records get a shared contract
+(`device-lifecycle-v1`) with schema, golden vectors and conformance entries,
+before the controller consumes it, as revocation does. Decoding is strict: a
+repeated, differently cased, unknown or null key is refused, which the earlier
+controller-local decoder did not do. Go checks the cross-field rules (state
+follows events, one open key of each kind). The audit anchor record and the
+diagnostic assignment record and list are deferred, each with its reason in
+[the record](validation/device-lifecycle-contract-314.md). Rejected: moving all
+four console records in one change, because the anchor and diagnostic views
+depend on state vocabularies still moving.

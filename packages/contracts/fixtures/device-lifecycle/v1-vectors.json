@@ -1,0 +1,781 @@
+{
+  "vectors": [
+    {
+      "name": "retire or remove request",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-request.v1",
+        "device_id": "asset:fixture-01",
+        "reason_reference": "incident:fixture-1"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "retirement event",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "retire",
+        "occurred_at": "2026-11-20T05:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "https://id.example.test",
+        "actor_subject": "admin:fixture"
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "removal event with cleanup schedule",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "remove",
+        "occurred_at": "2026-11-20T08:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "https://id.example.test",
+        "actor_subject": "admin:fixture",
+        "evidence_cleanup": {
+          "scheduled_at": "2026-11-20T08:00:00Z",
+          "complete_after": "2026-11-21T08:00:00Z",
+          "completed_at": null
+        }
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "history of an active device",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "history of a revoked device",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "revoked",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "history of a retired device after a signing rotation",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "retired",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T02:00:00Z",
+            "end_reason": "superseded"
+          },
+          {
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "valid_from": "2026-11-20T02:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired"
+          }
+        ],
+        "events": [
+          {
+            "schema_version": "device-audit.device-lifecycle-event.v1",
+            "deployment_id": "deployment:fixture",
+            "device_id": "asset:fixture-01",
+            "action": "retire",
+            "occurred_at": "2026-11-20T05:00:00Z",
+            "reason_reference": "incident:fixture-1",
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ]
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "history of a removed device with completed cleanup",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "removed",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T02:00:00Z",
+            "end_reason": "superseded"
+          },
+          {
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "valid_from": "2026-11-20T02:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired"
+          }
+        ],
+        "events": [
+          {
+            "schema_version": "device-audit.device-lifecycle-event.v1",
+            "deployment_id": "deployment:fixture",
+            "device_id": "asset:fixture-01",
+            "action": "retire",
+            "occurred_at": "2026-11-20T05:00:00Z",
+            "reason_reference": "incident:fixture-1",
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          },
+          {
+            "schema_version": "device-audit.device-lifecycle-event.v1",
+            "deployment_id": "deployment:fixture",
+            "device_id": "asset:fixture-01",
+            "action": "remove",
+            "occurred_at": "2026-11-20T08:00:00Z",
+            "reason_reference": "incident:fixture-1",
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ],
+        "evidence_cleanup": {
+          "scheduled_at": "2026-11-20T08:00:00Z",
+          "complete_after": "2026-11-21T08:00:00Z",
+          "completed_at": "2026-11-21T16:00:00Z"
+        }
+      },
+      "valid": true,
+      "schema_valid": true
+    },
+    {
+      "name": "request with free-text reason",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-request.v1",
+        "device_id": "asset:fixture-01",
+        "reason_reference": "stolen laptop"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "request without reason reference",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-request.v1",
+        "device_id": "asset:fixture-01"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "request forging the actor",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-request.v1",
+        "device_id": "asset:fixture-01",
+        "reason_reference": "incident:fixture-1",
+        "actor_subject": "admin:forged"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "request with the wrong version",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-request.v2",
+        "device_id": "asset:fixture-01",
+        "reason_reference": "incident:fixture-1"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "event with an unknown action",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "reinstate",
+        "occurred_at": "2026-11-20T08:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "https://id.example.test",
+        "actor_subject": "admin:fixture"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "event without an actor",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "retire",
+        "occurred_at": "2026-11-20T05:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "https://id.example.test"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "event with a signing key that is not an ed25519 digest",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "retire",
+        "occurred_at": "2026-11-20T05:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "key-1",
+        "actor_issuer": "https://id.example.test",
+        "actor_subject": "admin:fixture"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "event with a blank actor issuer",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "retire",
+        "occurred_at": "2026-11-20T05:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "  ",
+        "actor_subject": "admin:fixture"
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "retirement carrying an evidence cleanup",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "retire",
+        "occurred_at": "2026-11-20T05:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "https://id.example.test",
+        "actor_subject": "admin:fixture",
+        "evidence_cleanup": {
+          "scheduled_at": "2026-11-20T08:00:00Z",
+          "complete_after": "2026-11-21T08:00:00Z",
+          "completed_at": null
+        }
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "cleanup that completes before it is scheduled",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "remove",
+        "occurred_at": "2026-11-20T08:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "https://id.example.test",
+        "actor_subject": "admin:fixture",
+        "evidence_cleanup": {
+          "scheduled_at": "2026-11-20T08:00:00Z",
+          "complete_after": "2026-11-20T01:00:00Z",
+          "completed_at": null
+        }
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "cleanup completed before it was due",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-event.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "action": "remove",
+        "occurred_at": "2026-11-20T08:00:00Z",
+        "reason_reference": "incident:fixture-1",
+        "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "actor_issuer": "https://id.example.test",
+        "actor_subject": "admin:fixture",
+        "evidence_cleanup": {
+          "scheduled_at": "2026-11-20T08:00:00Z",
+          "complete_after": "2026-11-21T08:00:00Z",
+          "completed_at": "2026-11-20T09:00:00Z"
+        }
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history without an events list",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ]
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "history with a retired state and no retirement event",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "retired",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history of a removed device that reports retired",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "retired",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T02:00:00Z",
+            "end_reason": "superseded"
+          },
+          {
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "valid_from": "2026-11-20T02:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired"
+          }
+        ],
+        "events": [
+          {
+            "schema_version": "device-audit.device-lifecycle-event.v1",
+            "deployment_id": "deployment:fixture",
+            "device_id": "asset:fixture-01",
+            "action": "retire",
+            "occurred_at": "2026-11-20T05:00:00Z",
+            "reason_reference": "incident:fixture-1",
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          },
+          {
+            "schema_version": "device-audit.device-lifecycle-event.v1",
+            "deployment_id": "deployment:fixture",
+            "device_id": "asset:fixture-01",
+            "action": "remove",
+            "occurred_at": "2026-11-20T08:00:00Z",
+            "reason_reference": "incident:fixture-1",
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ]
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history with an unknown state",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "suspended",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "history with two open signing keys",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          },
+          {
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "valid_from": "2026-11-20T01:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history key that ended without a reason",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T02:00:00Z"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history key that is open but has an end reason",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null,
+            "end_reason": "retired"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history key that ends before it starts",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T06:00:00Z",
+            "ended_at": "2026-11-20T02:00:00Z",
+            "end_reason": "retired"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history key with an unknown end reason",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T02:00:00Z",
+            "end_reason": "expired"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "history network key in upper case",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0A00000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": false
+    },
+    {
+      "name": "history network key that is a low-order point",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0000000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": []
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history with an event for another device",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "retired",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T02:00:00Z",
+            "end_reason": "superseded"
+          },
+          {
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "valid_from": "2026-11-20T02:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": "2026-11-20T05:00:00Z",
+            "end_reason": "retired"
+          }
+        ],
+        "events": [
+          {
+            "schema_version": "device-audit.device-lifecycle-event.v1",
+            "deployment_id": "deployment:fixture",
+            "device_id": "asset:other",
+            "action": "retire",
+            "occurred_at": "2026-11-20T05:00:00Z",
+            "reason_reference": "incident:fixture-1",
+            "signing_key_id": "ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "actor_issuer": "https://id.example.test",
+            "actor_subject": "admin:fixture"
+          }
+        ]
+      },
+      "valid": false,
+      "schema_valid": true
+    },
+    {
+      "name": "history with a null events list",
+      "payload": {
+        "schema_version": "device-audit.device-lifecycle-history.v1",
+        "deployment_id": "deployment:fixture",
+        "device_id": "asset:fixture-01",
+        "state": "active",
+        "keys": [
+          {
+            "signing_key_id": "ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "network_keys": [
+          {
+            "network_public_key": "0900000000000000000000000000000000000000000000000000000000000000",
+            "valid_from": "2026-11-20T00:00:00Z",
+            "ended_at": null
+          }
+        ],
+        "events": null
+      },
+      "valid": false,
+      "schema_valid": false
+    }
+  ]
+}
