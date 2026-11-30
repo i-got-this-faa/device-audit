@@ -19,7 +19,7 @@ package lists; `default.nix` composes them into shells. The default shell suppor
 `make contract-check check cross-build demo`; the Go-only shell omits the Python
 dependencies needed by `make check`.
 
-`flake.lock` pins Nixpkgs and therefore the compiler and Python package versions.
+`flake.lock` pins the Nixpkgs build definitions and Python packages.
 The Go profile pins Go 1.27.4 using the Go source release and the Nixpkgs
 `go_1_27` build definition. `GOTOOLCHAIN=local` prevents Go from downloading
 another compiler.

@@ -21,6 +21,51 @@ fixture model.
 [SEC05-F1 and SEC05-I1](security-boundaries-62.md#findings) retain their prior
 dispositions. The deployed release-candidate boundary rerun remains open.
 
+## Native package regression
+
+The [diagnostic run](https://github.com/i-got-this-faa/device-audit/actions/runs/46379845153)
+at `d4bad73` reproduced both failures on hosted Windows. The clean-install
+rollback completed local retention and then got access denied on
+`identity\identity.lock`. Purge now grants Administrators access to each
+protected item, checks the grant before cleanup and deletes the classified
+tree without the attribute rewrites performed by `Remove-Item -Force`.
+The [follow-up clean-install job](https://github.com/i-got-this-faa/device-audit/actions/runs/46381046375/job/141721830662)
+passed `TestWindowsReleaseCleanInstall` on Server 2025 build 26100.33828.
+It confirmed that the expired bootstrap left no service or state, then
+verified a signed native telemetry envelope from a valid install. The tested
+fixture package source was `cd157c8cc0bea0d1b630971fdd297ea0de431795` and its
+archive SHA-256 was `1f61064471bacfc8277498a80d3b44dbb00e3c35d2b1fdad5f63a814c29cd4e4`.
+
+The hosted upgrade fixture failed creating `mesh-address` in the prior
+image's protected identity directory. Backup privilege let the fixture
+read the prior state. A [follow-up](https://github.com/i-got-this-faa/device-audit/actions/runs/46383214037/job/141728507674)
+still failed creating the file directly. The [backup-mode run](https://github.com/i-got-this-faa/device-audit/actions/runs/46384183949/job/141731478851)
+copied the address successfully and then hit access denied setting the
+destination ACL. A [separate run](https://github.com/i-got-this-faa/device-audit/actions/runs/46385117427/job/141735612115)
+also failed to assign the owner and ACL in a single API call in staging. The
+fixture sets the owner and protected service ACL separately in private staging,
+then copies the file and its security descriptor in backup mode while the
+service is stopped. The installed directory keeps its ACL. If cleanup finds
+the prior package still active, it uses that package's uninstaller, which
+supports the prior binary and passed cleanup in the follow-up runs.
+
+## Local verification
+
+- `make check`, `make cross-build`, `make model-check` (106 tests),
+  `make tailcat-lab-check`, `make release-audit-test` and `make contract-check`
+  passed. The Windows test binary cross-compiled and PowerShell 7.6.10 parsed
+  the changed installer and uninstaller on Linux.
+- With disposable PostgreSQL 16.15, all 13 INT02 tests and all 12 TST10
+  software tests passed. INT03 ran 22 software tests including Chromium,
+  then exited 3 for the failed held-out checks and absent physical report.
+- With disposable PostgreSQL 18.7 and matching client tools, INT05 passed
+  45 tests including Chromium and returned 3 with the gate open. The local
+  Anvil receipt case and Docker deployment smoke did not run.
+- SEC05 passed 30 source-level tests on PostgreSQL 16.15. The optional Forge
+  and Anvil checks and the deployed candidate rerun did not run.
+- The Docker builder digest matches the published Go 1.27.4 manifest. Docker
+  image builds and the Nix profile were not executed locally.
+
 ## Qualification still required
 
 | Gate | Evidence still needed |
@@ -40,13 +85,16 @@ required hardware and deployed mesh are unavailable. Keep the acceptance gates
 open and reschedule their evidence runs against exact signed candidate digests.
 The endpoint lane needs access to the Victus and a second qualifying machine
 before it can schedule the joint INT02, INT04 and INT05 trials. Reserve a clean
-and restorable Windows image for lifecycle, soak, pressure and deployed security
-checks, and retain the failing artifacts or redacted results.
+and restorable Windows image for lifecycle, pressure and deployed security
+checks, and allow a separate 72-hour observation window for TST05. Retain the
+failing artifacts or redacted results.
 
 The prediction track needs an agreed storage cohort and supported features
 before training a new candidate. Coordinate any contract and fixture changes in
 a separate PR before dependent code. Predeclare input, fit and calibration
 choices, use training-only calibration and reserve the held-out evaluation for a
 new model version. Keep the existing report and ML05 thresholds. Book the
-installed resource run when a candidate is eligible. Until these dependencies
-are available, the full endpoint release has no requalified date.
+installed resource run when a candidate is eligible. Thirty predictions spaced
+at least one hour apart require at least 29 hours between the first and last
+observation. Until these dependencies are available, there is no revised
+endpoint release date.
