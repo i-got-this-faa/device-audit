@@ -105,6 +105,17 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	chainDescriptorFile := flags.String("chain-descriptor-file", "", "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
 	metricsTokenFile := flags.String("metrics-token-file", "", "file holding a bearer token (at least 24 bytes) that enables GET /metrics; without it /metrics is not served")
+	admissionDefaults := map[string]controller.AdmissionConfig{}
+	for _, class := range controller.AdmissionClasses {
+		admissionDefaults[class] = controller.DefaultAdmission(class)
+	}
+	evidenceInFlight := flags.Int("evidence-max-in-flight", admissionDefaults[controller.AdmissionEvidence].MaxInFlight, "evidence requests ingested at once; more wait in the queue or get 503 with Retry-After (OPS05)")
+	evidenceQueue := flags.Int("evidence-max-queue", admissionDefaults[controller.AdmissionEvidence].MaxQueue, "evidence requests allowed to wait for a slot")
+	enrollmentInFlight := flags.Int("enrollment-max-in-flight", admissionDefaults[controller.AdmissionEnrollment].MaxInFlight, "enrollment requests served at once")
+	enrollmentQueue := flags.Int("enrollment-max-queue", admissionDefaults[controller.AdmissionEnrollment].MaxQueue, "enrollment requests allowed to wait for a slot")
+	queryInFlight := flags.Int("query-max-in-flight", admissionDefaults[controller.AdmissionQuery].MaxInFlight, "console read requests served at once")
+	queryQueue := flags.Int("query-max-queue", admissionDefaults[controller.AdmissionQuery].MaxQueue, "console read requests allowed to wait for a slot")
+	admissionWait := flags.Duration("admission-max-wait", admissionDefaults[controller.AdmissionEvidence].MaxWait, "longest a queued request waits for a slot before it is refused")
 	diagnosticKeyFile := flags.String("diagnostic-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs controller diagnostic assignments; enables diagnostics")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -343,22 +354,41 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		defer stopOps()
 		go ops.Run(opsCtx, 30*time.Second)
 	}
+	limiters := map[string]*controller.AdmissionLimiter{}
+	for class, sizes := range map[string][2]int{
+		controller.AdmissionEvidence:   {*evidenceInFlight, *evidenceQueue},
+		controller.AdmissionEnrollment: {*enrollmentInFlight, *enrollmentQueue},
+		controller.AdmissionQuery:      {*queryInFlight, *queryQueue},
+	} {
+		limiter, err := controller.NewAdmissionLimiter(controller.AdmissionConfig{Class: class, MaxInFlight: sizes[0], MaxQueue: sizes[1], MaxWait: *admissionWait})
+		if err != nil {
+			return err
+		}
+		limiters[class] = limiter
+		if ops != nil {
+			if err := ops.AddAdmission(limiter); err != nil {
+				return err
+			}
+		}
+	}
 	api := controller.NewAPI(controller.Config{
-		MaxDevices:     1000,
-		DatabaseStatus: databaseStatus,
-		SchemaVersion:  schemaVersion,
-		Auth:           consoleAuth,
-		AuthStatus:     authStatus,
-		Enrollment:     enrollment,
-		Inventory:      inventory,
-		DeviceState:    deviceState,
-		Revocation:     revocation,
-		ModelRegistry:  modelRegistry,
-		Diagnostics:    diagnostics,
-		AuditManifests: auditManifests,
-		AuditAnchors:   auditAnchors,
-		MeshStatus:     *transport,
-		Ops:            ops,
+		EnrollmentAdmission: limiters[controller.AdmissionEnrollment],
+		QueryAdmission:      limiters[controller.AdmissionQuery],
+		MaxDevices:          1000,
+		DatabaseStatus:      databaseStatus,
+		SchemaVersion:       schemaVersion,
+		Auth:                consoleAuth,
+		AuthStatus:          authStatus,
+		Enrollment:          enrollment,
+		Inventory:           inventory,
+		DeviceState:         deviceState,
+		Revocation:          revocation,
+		ModelRegistry:       modelRegistry,
+		Diagnostics:         diagnostics,
+		AuditManifests:      auditManifests,
+		AuditAnchors:        auditAnchors,
+		MeshStatus:          *transport,
+		Ops:                 ops,
 	})
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
@@ -420,7 +450,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			listener.Close()
 			return errors.New("listen on admitted mesh application port")
 		}
-		meshConfig := controller.MeshConfig{Node: node, Repository: repository, AcknowledgementKey: ackKey}
+		meshConfig := controller.MeshConfig{Node: node, Repository: repository, AcknowledgementKey: ackKey, EvidenceAdmission: limiters[controller.AdmissionEvidence]}
 		if modelRegistry != nil {
 			meshConfig.ModelDownloads = repository
 		}

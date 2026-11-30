@@ -807,3 +807,13 @@ the release inputs they cover and the triage of every finding. `make release-aud
 reruns it and fails on an untriaged finding, a release-blocking one, a check
 that did not run, or a stale triage entry. It is not a legal review or a claim
 that no undiscovered vulnerability exists.
+
+## Fleet ingestion, storage and query limits, OPS05 #144
+
+The [load record](validation/fleet-load-144.md) and the
+[capacity guide](operations/capacity-limits.md) publish the limits measured by
+`make fleet-load` and show overload producing bounded queues, `503` with
+`Retry-After`, exported counters and the `admission_overload` alert, with no lost
+or duplicated evidence after retry. Load-generator class on one host: synthetic
+devices, no sensing capability, no Docker, WireGuard or real endpoints, and no
+telemetry sample retention.

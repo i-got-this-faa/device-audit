@@ -2150,3 +2150,17 @@ scaffold` so a new advisory does not redden unrelated pull requests; it runs whe
 a release input changes, on the default branch and weekly. Networking identity,
 device signatures and chain commitments stay separate.
 [Validation](validation/release-audit-143.md).
+
+## OPS05 bounded admission and measured limits (#144)
+
+Requests that reach PostgreSQL pass an admission limiter per class (evidence,
+enrollment, console reads): a fixed number in flight, a short bounded queue, and
+`503` with `Retry-After` for the rest. A refused request never reached storage,
+and the endpoint keeps its signed envelope in its spool, so refusal loses
+nothing. In-flight limits sum to the database pool of ten. Refusals are counted,
+exported and drive the `admission_overload` alert. The limits are published only
+as measured on one host by `make fleet-load`, with synthetic devices kept
+separate from sensing capability. Telemetry samples have no retention, so
+storage is the binding limit and a follow-up is needed. Networking identity,
+device signatures and chain commitments stay separate.
+[Validation](validation/fleet-load-144.md).

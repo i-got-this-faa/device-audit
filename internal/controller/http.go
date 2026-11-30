@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,10 @@ type Config struct {
 	AuditAnchors   *AuditAnchorService
 	MeshStatus     string
 	Ops            *OpsHealthService
+	// EnrollmentAdmission and QueryAdmission bound concurrent device enrollment
+	// and console reads (OPS05 #144). Nil admits everything.
+	EnrollmentAdmission *AdmissionLimiter
+	QueryAdmission      *AdmissionLimiter
 }
 
 type API struct {
@@ -58,6 +63,8 @@ type API struct {
 	auditAnchors   *AuditAnchorService
 	meshStatus     string
 	ops            *OpsHealthService
+	enrollAdmit    *AdmissionLimiter
+	queryAdmit     *AdmissionLimiter
 }
 
 func NewAPI(cfg Config) *API {
@@ -90,6 +97,8 @@ func NewAPI(cfg Config) *API {
 		auditAnchors:   cfg.AuditAnchors,
 		meshStatus:     cfg.MeshStatus,
 		ops:            cfg.Ops,
+		enrollAdmit:    cfg.EnrollmentAdmission,
+		queryAdmit:     cfg.QueryAdmission,
 	}
 }
 
@@ -176,7 +185,27 @@ func (a *API) Handler() http.Handler {
 	if a.ops != nil {
 		a.ops.Register(mux)
 	}
-	return mux
+	return a.admission(mux)
+}
+
+// admission puts the enrollment and console read routes behind their limiters.
+// Health, readiness, metrics, login and every state-changing console route stay
+// outside, so an overloaded controller can still be observed and administered.
+func (a *API) admission(next http.Handler) http.Handler {
+	if a.enrollAdmit == nil && a.queryAdmit == nil {
+		return next
+	}
+	enrollment, query := a.enrollAdmit.Wrap(next), a.queryAdmit.Wrap(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && (r.URL.Path == "/v1/enrollment/challenges" || r.URL.Path == "/v1/enrollment"):
+			enrollment.ServeHTTP(w, r)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health":
+			query.ServeHTTP(w, r)
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
 }
 
 func (a *API) ingest(w http.ResponseWriter, r *http.Request) {

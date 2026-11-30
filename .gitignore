@@ -13,3 +13,4 @@ node_modules/
 *.pem
 /tools/probes/results/
 /release-audit-report/
+/fleet-load-report*.json
