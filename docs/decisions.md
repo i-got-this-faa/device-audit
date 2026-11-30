@@ -2230,3 +2230,17 @@ reuses that job's PostgreSQL and client tools. It adds no production code. It
 claims nothing about Windows collectors, real devices, chain anchoring or the
 browser UI. Networking identity, device signatures and chain commitments stay
 separate. [Validation](validation/e2e-harness-316.md).
+
+## REL04 release candidate assembly (#149)
+
+A release candidate is one directory built from one commit: reproducible
+controller, relay and endpoint binaries, the model and contract inputs, a
+manifest of sizes and digests, and drafted notes and install steps, with the
+manifest and endpoint provenance signed by the release signer. Verification
+works on a fresh copy and takes the signer pin and commit from outside the
+download, the same trust model as the Windows installer. The tool has no network
+or publishing code and refuses any commit that already has a release tag, so
+publication and tagging stay with REL01 and the owner's authorization. The
+manifest lists open gates (such as a failing ML05 verdict or a rehearsal signer)
+instead of hiding them, and `verify` states that integrity is not approval.
+[Validation](validation/release-candidate-149.md).

@@ -19,7 +19,7 @@ cross-build:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
-.PHONY: browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
+.PHONY: release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
 browser-check:
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$(BROWSER_PATH)" $(GO) test -race -count=1 -v -run '^TestConsoleBrowser$$' ./internal/controller/auth
@@ -63,6 +63,16 @@ release-audit-tools:
 	$(PYTHON) tools/release-audit/release_audit.py install
 release-audit:
 	$(PYTHON) tools/release-audit/release_audit.py run --out release-audit-report
+# REL04 #149: assemble, stage and verify an unpublished release candidate. No target
+# here tags, uploads or publishes. SIGNER_CERT/SIGNER_KEY name the release signer;
+# without them `release-candidate` refuses (use REHEARSAL=1 for a throwaway key).
+# `release-candidate-verify` needs the signer pin and commit from outside the download.
+release-candidate-test:
+	$(PYTHON) -m unittest discover -s tools/release-candidate -p 'test_*.py'
+release-candidate:
+	$(PYTHON) tools/release-candidate/release_candidate.py assemble --revision "$(REVISION)" --out "$(or $(CANDIDATE),release-candidate)" $(if $(REHEARSAL),--rehearsal,--signer-cert "$(SIGNER_CERT)" --signer-key "$(SIGNER_KEY)")
+release-candidate-verify:
+	$(PYTHON) tools/release-candidate/release_candidate.py verify "$(or $(CANDIDATE),release-candidate)" --signer-sha256 "$(SIGNER_SHA256)" --commit "$(REVISION)" --require-private
 # OPS05 #144: reproducible fleet load scenarios. PROFILE=ci (seconds) or full (minutes).
 fleet-load:
 	tools/fleet-load.sh $(or $(PROFILE),ci) fleet-load-report.json
