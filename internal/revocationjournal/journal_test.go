@@ -230,6 +230,7 @@ func TestAWriteFailurePoisonsTheJournalUntilRestart(t *testing.T) {
 	dir := t.TempDir()
 	key, _ := testKey(t)
 	j := open(t, dir, key, "deployment:a")
+	defer j.Close()
 	if _, err := j.Append(revoked("device:1")); err != nil {
 		t.Fatal(err)
 	}
