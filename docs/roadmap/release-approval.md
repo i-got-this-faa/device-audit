@@ -4,7 +4,7 @@
 
 REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence commit `95c3168ea904`. This document states whether the recorded evidence permits approval; it is not an approval. Only the two developers can approve, by editing `release-approval.json` with a statement of what each reviewed. Calendar deadlines and a successful staging run are not evidence and cannot change this result.
 
-**Evidence verdict: BLOCKED.** 43 reason(s) block approval; 18 open P0 blocker(s). Sign-off: 0 of 2 recorded.
+**Evidence verdict: BLOCKED.** 37 reason(s) block approval; 17 open P0 blocker(s). Sign-off: 0 of 2 recorded.
 
 ## Sign-off
 
@@ -21,7 +21,7 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 | Claimed platform qualification | missing | B-04, B-05, B-16, B-17, B-18, B-19 | [integration-gate-31.md](../validation/integration-gate-31.md); [target-qualification-61.md](../validation/target-qualification-61.md); [windows-lifecycle-141.md](../validation/windows-lifecycle-141.md) | Each platform the release claims needs a passing physical run: delivery to a deployed controller, installed lifecycle, qualification matrix, soak and resource ceiling. |
 | Selected assets and scope | missing | B-01, B-14 | [release-scope.md](release-scope.md); [product-failure-gate-60.md](../validation/product-failure-gate-60.md) | Every selected asset (the console run on real devices, and each conditional scope row) is either evidenced or recorded as an exclusion the release notes state. |
 | Chain deployment and receipts | missing | B-13 | [chain-receipt-verification-127.md](../validation/chain-receipt-verification-127.md); [release-policy.md](../../contracts/release-policy.md) | A release-network deployment with independently verified receipts exists, or chain anchoring is recorded as outside this release. A local Anvil receipt does not count. |
-| Restore and recovery | missing | B-15, B-20, B-22 | [recovery-54.md](../validation/recovery-54.md); [server-requalification-148.md](../validation/server-requalification-148.md); [backup-restore.md](../operations/backup-restore.md) | Recovery after a long partition, deployment smoke and revocation after restore pass, or each limit is accepted by both developers in the release notes. |
+| Restore and recovery | missing | B-15, B-20 | [recovery-54.md](../validation/recovery-54.md); [server-requalification-148.md](../validation/server-requalification-148.md); [backup-restore.md](../operations/backup-restore.md) | Recovery after a long partition, deployment smoke and revocation after restore pass, or each limit is accepted by both developers in the release notes. |
 
 ## Reasons approval is blocked
 
@@ -41,17 +41,12 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 - open P0 blocker B-18: No sustained physical soak.
 - open P0 blocker B-19: First-start memory above the 64 MiB ceiling.
 - open P0 blocker B-20: No deployment smoke or deployed security probe.
-- open P0 blocker B-22: Revocation, relay admission and key rotation gaps.
 - gate G1 (Weeks 1-2) is not closed
 - gate G2 (Weeks 3-4) is not closed
 - gate G3 (Weeks 5-6) is not closed
 - gate G4 (Weeks 7-8) is not closed
 - gate G5 (Weeks 9-10) is not closed
 - gate G6 (Weeks 11-12) is not closed
-- task #311 is open: Re-apply revocations after a backup restore
-- task #312 is open: Update relay admission when a device is revoked or rotated
-- task #313 is open: Add an operator path to rotate device keys and decide controller key rotation
-- task #314 is open: Move device lifecycle types into the shared contracts
 - evidence class dataset_model_metric is missing: B-07 is open
 - evidence class dataset_model_metric is missing: B-08 is open
 - evidence class dataset_model_metric is missing: B-09 is open
@@ -66,5 +61,4 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 - evidence class chain is missing: B-13 is open
 - evidence class restore is missing: B-15 is open
 - evidence class restore is missing: B-20 is open
-- evidence class restore is missing: B-22 is open
-- task snapshot 52bee7d67edf and evidence commit 95c3168ea904 differ
+- task snapshot a5f67dec8c22 and evidence commit 95c3168ea904 differ
