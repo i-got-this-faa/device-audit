@@ -227,3 +227,31 @@ func TestBuildDeviceLifecycleViewInsufficientNullSafetyHorizonAndDenied(t *testi
 }
 
 func ptrFloat64(v float64) *float64 { return &v }
+
+func TestExportQueryParsing(t *testing.T) {
+	if d, err := ParseDeviceExportQuery("window_days=45"); err != nil || d != 45 {
+		t.Fatalf("window: %d %v", d, err)
+	}
+	for _, bad := range []string{"window_days=0", "window_days=181", "window_days=1&window_days=2", "x=1", "window_days="} {
+		if _, err := ParseDeviceExportQuery(bad); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+	ids, limit, err := ParseFleetExportQuery("device_id=b&device_id=a&device_id=a&limit=7")
+	if err != nil || limit != 7 || len(ids) != 2 || ids[0] != "a" {
+		t.Fatalf("fleet: %v %d %v", ids, limit, err)
+	}
+	if _, _, err := ParseFleetExportQuery("limit=51"); err == nil {
+		t.Fatal("limit over cap accepted")
+	}
+}
+
+func TestMarshalExportRefusesOversize(t *testing.T) {
+	doc := &ReportExport{Notices: []string{strings.Repeat("x", MaxExportBytes)}}
+	if _, err := MarshalExport(doc); err != ErrExportTooLarge {
+		t.Fatalf("err = %v", err)
+	}
+	if !IsExportPath("/console/exports/audit-manifests") || IsExportPath("/console/exports/devices/x/other") {
+		t.Fatal("IsExportPath wrong")
+	}
+}

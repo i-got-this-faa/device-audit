@@ -265,6 +265,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("POST /console/devices/{device}/lifecycle", s.RequireFreshAdmin(http.HandlerFunc(s.saveDeviceLifecycle)))
 	mux.Handle("GET /console/audit-manifests", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/audit-manifests/{manifest}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/exports/devices/{device}/lifecycle", s.RequireRole(RoleAdmin, http.HandlerFunc(s.exportDeviceLifecycle)))
+	mux.Handle("GET /console/exports/audit-manifests", s.RequireRole(RoleAdmin, http.HandlerFunc(s.exportAuditManifests)))
 	mux.Handle("GET /console/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/access", s.RequireRole(RoleAdmin, http.HandlerFunc(s.console)))
 	mux.Handle("GET /admin/role-bindings", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listBindings)))
@@ -644,6 +646,72 @@ func (s *Service) UseFleet(fleet webconsole.FleetConsole) {
 // UseDevices configures the enrolled device inventory reader after initialization.
 func (s *Service) UseDevices(devices webconsole.DeviceReader) {
 	s.devices = devices
+}
+
+// writeExport serves a bounded report as a JSON attachment. The route
+// middleware has already required an administrator session.
+func (s *Service) writeExport(w http.ResponseWriter, r *http.Request, doc *webconsole.ReportExport, status int, err error, deviceID string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	fail := func(code int, message string) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+	}
+	if doc == nil {
+		if err != nil {
+			s.logger.Error("console export refused", "path", r.URL.Path, "status", status, "error", err)
+		}
+		switch status {
+		case http.StatusForbidden:
+			fail(status, "administrator role required")
+		case http.StatusNotFound:
+			fail(status, "not found")
+		case http.StatusServiceUnavailable:
+			fail(status, "report export is unavailable")
+		default:
+			fail(http.StatusInternalServerError, "report export failed")
+		}
+		return
+	}
+	data, merr := webconsole.MarshalExport(doc)
+	if errors.Is(merr, webconsole.ErrExportTooLarge) {
+		fail(http.StatusRequestEntityTooLarge, merr.Error())
+		return
+	}
+	if merr != nil {
+		s.logger.Error("console export encode failed", "error", merr)
+		fail(http.StatusInternalServerError, "report export failed")
+		return
+	}
+	current, _ := sessionFrom(r.Context())
+	s.logger.Info("console report exported", "kind", doc.Kind, "subject", current.Session.Subject, "bytes", len(data))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+webconsole.ExportFilename(doc.Kind, deviceID, s.now())+`"`)
+	_, _ = w.Write(data)
+}
+
+func (s *Service) exportDeviceLifecycle(w http.ResponseWriter, r *http.Request) {
+	window, qerr := webconsole.ParseDeviceExportQuery(r.URL.RawQuery)
+	if qerr != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, qerr.Error(), http.StatusBadRequest)
+		return
+	}
+	deviceID := r.PathValue("device")
+	doc, status, err := webconsole.BuildDeviceLifecycleExport(r.Context(), s.lifecycle, deviceID, window, true, s.now())
+	s.writeExport(w, r, doc, status, err, deviceID)
+}
+
+func (s *Service) exportAuditManifests(w http.ResponseWriter, r *http.Request) {
+	deviceIDs, limit, qerr := webconsole.ParseFleetExportQuery(r.URL.RawQuery)
+	if qerr != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, qerr.Error(), http.StatusBadRequest)
+		return
+	}
+	doc, status, err := webconsole.BuildAuditManifestsExport(r.Context(), s.lifecycle, deviceIDs, limit, true, s.now())
+	s.writeExport(w, r, doc, status, err, "")
 }
 
 func (s *Service) saveDeviceLifecycle(w http.ResponseWriter, r *http.Request) {

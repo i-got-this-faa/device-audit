@@ -581,3 +581,9 @@ for clock boundary, interrupted and repeated runs and expired reporting.
 [Validation](validation/ops-health-135.md) records the live readiness checks,
 the bounded metrics export, the alert thresholds and the failure-injection tests
 for database, relay, chain, storage, ingestion, round and anchor conditions.
+
+## Console report exports, WEB11 #131
+
+[Validation](validation/console-exports-131.md) records the export scope,
+the size and query limits, the access checks and what was not tested against a
+real controller.
