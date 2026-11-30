@@ -44,6 +44,7 @@ const (
 	AlertRoundFailures         = "federated_round_failures"
 	AlertAnchorReverted        = "anchor_reverted"
 	AlertAnchorPendingTooLong  = "anchor_pending_too_long"
+	AlertAdmissionOverload     = "admission_overload"
 	opsProbeTimeout            = 3 * time.Second
 	opsProbeCacheTTL           = 5 * time.Second
 	opsMinimumMetricsTokenSize = 24
@@ -64,6 +65,11 @@ type OpsThresholds struct {
 	// AnchorPendingAge fires when the oldest anchor transaction that is not yet
 	// final has waited longer.
 	AnchorPendingAge time.Duration
+	// AdmissionRefusals fires when at least this many requests were refused for
+	// overload (all classes together) within AdmissionWindow, and clears when
+	// the window passes without that many.
+	AdmissionRefusals int
+	AdmissionWindow   time.Duration
 }
 
 func (t OpsThresholds) withDefaults() OpsThresholds {
@@ -84,6 +90,12 @@ func (t OpsThresholds) withDefaults() OpsThresholds {
 	}
 	if t.AnchorPendingAge <= 0 {
 		t.AnchorPendingAge = 2 * time.Hour
+	}
+	if t.AdmissionRefusals <= 0 {
+		t.AdmissionRefusals = 10
+	}
+	if t.AdmissionWindow <= 0 {
+		t.AdmissionWindow = 5 * time.Minute
 	}
 	return t
 }
@@ -114,7 +126,11 @@ type OpsSnapshot struct {
 	// AnchorTransactions counts signed transactions by newest observed state.
 	AnchorTransactions         map[string]int `json:"anchor_transactions"`
 	AnchorOldestPendingSeconds *float64       `json:"anchor_oldest_pending_age_seconds"`
-	Alerts                     []OpsAlert     `json:"alerts"`
+	// Admission lists each configured limiter, and AdmissionRefusalsInWindow
+	// counts requests refused for overload within the alert window.
+	Admission                 []AdmissionStats `json:"admission"`
+	AdmissionRefusalsInWindow uint64           `json:"admission_refusals_in_window"`
+	Alerts                    []OpsAlert       `json:"alerts"`
 }
 
 type storageSample struct {
@@ -136,6 +152,9 @@ type OpsHealthService struct {
 	cached  *OpsSnapshot
 	samples []storageSample
 	firing  map[string]bool
+
+	admission        []*AdmissionLimiter
+	admissionSamples []storageSample
 }
 
 // NewOpsHealthService builds the service. consoleAuth may be nil, which leaves
@@ -174,6 +193,25 @@ func (s *OpsHealthService) AddProbe(name string, probe OpsProbe) error {
 	s.probes[name] = probe
 	s.cached = nil
 	s.mu.Unlock()
+	return nil
+}
+
+// AddAdmission registers a limiter whose state is exported and whose refusals
+// drive the admission_overload alert. One limiter per class.
+func (s *OpsHealthService) AddAdmission(l *AdmissionLimiter) error {
+	if l == nil {
+		return errors.New("admission limiter is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.admission {
+		if existing.Class() == l.Class() {
+			return fmt.Errorf("admission class %q is already registered", l.Class())
+		}
+	}
+	s.admission = append(s.admission, l)
+	s.admissionSamples = nil
+	s.cached = nil
 	return nil
 }
 
@@ -234,6 +272,7 @@ func (s *OpsHealthService) Evaluate(ctx context.Context) OpsSnapshot {
 	snap.StorageErrorsTotal = current
 	s.samples = append(s.samples, storageSample{at: now, count: current})
 	snap.StorageErrorsInWindow = s.storageErrorsInWindow(now, current)
+	s.readAdmission(now, &snap)
 
 	if snap.Dependencies[OpsDependencyDatabase] == "ok" {
 		s.readDatabaseMeasurements(ctx, now, &snap)
@@ -247,18 +286,45 @@ func (s *OpsHealthService) Evaluate(ctx context.Context) OpsSnapshot {
 // storageErrorsInWindow counts errors since the newest sample at or before the
 // window start, or since the first sample while the service is younger than it.
 func (s *OpsHealthService) storageErrorsInWindow(now time.Time, current uint64) uint64 {
-	start := now.Add(-s.thresholds.StorageErrorWindow)
+	return windowedCount(&s.samples, now, s.thresholds.StorageErrorWindow, current)
+}
+
+// readAdmission copies each limiter's counters and counts refusals in the window.
+func (s *OpsHealthService) readAdmission(now time.Time, snap *OpsSnapshot) {
+	if len(s.admission) == 0 {
+		return
+	}
+	var refused uint64
+	for _, limiter := range s.admission {
+		if stats, ok := limiter.Stats(); ok {
+			snap.Admission = append(snap.Admission, stats)
+			refused += stats.Rejected()
+		}
+	}
+	sort.Slice(snap.Admission, func(i, j int) bool { return snap.Admission[i].Class < snap.Admission[j].Class })
+	if len(s.admissionSamples) == 0 {
+		s.admissionSamples = []storageSample{{at: now, count: refused}}
+	} else {
+		s.admissionSamples = append(s.admissionSamples, storageSample{at: now, count: refused})
+	}
+	snap.AdmissionRefusalsInWindow = windowedCount(&s.admissionSamples, now, s.thresholds.AdmissionWindow, refused)
+}
+
+// windowedCount returns how much a monotonic counter grew within window. It
+// keeps the newest sample at or before the window start and drops older ones.
+func windowedCount(samples *[]storageSample, now time.Time, window time.Duration, current uint64) uint64 {
+	start := now.Add(-window)
 	keep := 0
-	for i, sample := range s.samples {
+	for i, sample := range *samples {
 		if !sample.at.After(start) {
 			keep = i
 		}
 	}
-	s.samples = append([]storageSample(nil), s.samples[keep:]...)
-	if len(s.samples) > 4096 {
-		s.samples = append(s.samples[:1], s.samples[len(s.samples)-2048:]...)
+	*samples = append([]storageSample(nil), (*samples)[keep:]...)
+	if len(*samples) > 4096 {
+		*samples = append((*samples)[:1], (*samples)[len(*samples)-2048:]...)
 	}
-	return current - s.samples[0].count
+	return current - (*samples)[0].count
 }
 
 func (s *OpsHealthService) readDatabaseMeasurements(ctx context.Context, now time.Time, snap *OpsSnapshot) {
@@ -336,6 +402,8 @@ func (s *OpsHealthService) alerts(snap OpsSnapshot) []OpsAlert {
 			Summary: fmt.Sprintf("No telemetry sample has been accepted for more than %s.", t.IngestionLag)},
 		{ID: AlertRoundFailures, Severity: "warning", Firing: failures,
 			Summary: fmt.Sprintf("At least %d federated aggregations failed within %s.", t.RoundFailures, t.RoundFailureWindow)},
+		{ID: AlertAdmissionOverload, Severity: "warning", Firing: len(snap.Admission) > 0 && snap.AdmissionRefusalsInWindow >= uint64(t.AdmissionRefusals),
+			Summary: fmt.Sprintf("At least %d requests were refused for overload within %s.", t.AdmissionRefusals, t.AdmissionWindow)},
 		{ID: AlertAnchorReverted, Severity: "critical", Firing: reverted,
 			Summary: "An audit anchor transaction's newest observation is reverted."},
 		{ID: AlertAnchorPendingTooLong, Severity: "warning", Firing: pending,
@@ -440,6 +508,29 @@ func (s *OpsHealthService) metrics(w http.ResponseWriter, r *http.Request) {
 	if snap.AnchorOldestPendingSeconds != nil {
 		gauge("device_audit_anchor_oldest_pending_age_seconds", "Age of the oldest anchor transaction that is pending or unverified.")
 		fmt.Fprintf(&b, "device_audit_anchor_oldest_pending_age_seconds %g\n", *snap.AnchorOldestPendingSeconds)
+	}
+	if len(snap.Admission) > 0 {
+		gauge("device_audit_admission_in_flight", "Requests being served, by admission class.")
+		for _, a := range snap.Admission {
+			fmt.Fprintf(&b, "device_audit_admission_in_flight{class=%q} %d\n", a.Class, a.InFlight)
+		}
+		gauge("device_audit_admission_queued", "Requests waiting for a slot, by admission class.")
+		for _, a := range snap.Admission {
+			fmt.Fprintf(&b, "device_audit_admission_queued{class=%q} %d\n", a.Class, a.Queued)
+		}
+		gauge("device_audit_admission_limit", "Configured limit by admission class and kind (in_flight or queue).")
+		for _, a := range snap.Admission {
+			fmt.Fprintf(&b, "device_audit_admission_limit{class=%q,kind=\"in_flight\"} %d\ndevice_audit_admission_limit{class=%q,kind=\"queue\"} %d\n", a.Class, a.MaxInFlight, a.Class, a.MaxQueue)
+		}
+		fmt.Fprintf(&b, "# HELP device_audit_admission_admitted_total Requests admitted since start, by class.\n# TYPE device_audit_admission_admitted_total counter\n")
+		for _, a := range snap.Admission {
+			fmt.Fprintf(&b, "device_audit_admission_admitted_total{class=%q} %d\n", a.Class, a.Admitted)
+		}
+		fmt.Fprintf(&b, "# HELP device_audit_admission_refused_total Requests refused for overload since start, by class and cause.\n# TYPE device_audit_admission_refused_total counter\n")
+		for _, a := range snap.Admission {
+			fmt.Fprintf(&b, "device_audit_admission_refused_total{class=%q,cause=%q} %d\ndevice_audit_admission_refused_total{class=%q,cause=%q} %d\n",
+				a.Class, AdmissionQueueFull, a.RejectedFull, a.Class, AdmissionWaitTimeout, a.RejectedTimeout)
+		}
 	}
 	gauge("device_audit_alert_firing", "1 while the named alert is firing. See docs/operations/health-metrics.md.")
 	for _, alert := range snap.Alerts {

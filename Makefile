@@ -19,7 +19,7 @@ cross-build:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
-.PHONY: browser-check
+.PHONY: browser-check fleet-load
 browser-check:
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$(BROWSER_PATH)" $(GO) test -race -count=1 -v -run '^TestConsoleBrowser$$' ./internal/controller/auth
@@ -53,6 +53,9 @@ release-audit-tools:
 	$(PYTHON) tools/release-audit/release_audit.py install
 release-audit:
 	$(PYTHON) tools/release-audit/release_audit.py run --out release-audit-report
+# OPS05 #144: reproducible fleet load scenarios. PROFILE=ci (seconds) or full (minutes).
+fleet-load:
+	tools/fleet-load.sh $(or $(PROFILE),ci) fleet-load-report.json
 # OPS04 #63: clean-host disaster recovery drill: restore, recompute every
 # required category, and run a controller on the restored state.
 dr-drill:

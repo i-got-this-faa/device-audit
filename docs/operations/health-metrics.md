@@ -41,6 +41,11 @@ fires and once when it recovers.
 | `device_audit_federated_aggregation_failures` | none | Failed, non-cancelled aggregations in the last 24 hours. |
 | `device_audit_anchor_transactions` | `state` = `pending`, `finalized`, `reverted`, `unverified` | Anchor transactions by newest observed state (no observation counts as pending). |
 | `device_audit_anchor_oldest_pending_age_seconds` | none | Age of the oldest transaction still pending or unverified. |
+| `device_audit_admission_in_flight` | `class` = `evidence`, `enrollment`, `query` | Requests of that class running now. |
+| `device_audit_admission_queued` | `class` | Requests waiting for a slot now. |
+| `device_audit_admission_limit` | `class`, `kind` = `in_flight`, `queue` | The configured bounds. |
+| `device_audit_admission_admitted_total` | `class` | Requests admitted since start. |
+| `device_audit_admission_refused_total` | `class`, `cause` = `queue_full`, `wait_timeout` | Requests refused with 503 and `Retry-After` since start. |
 | `device_audit_alert_firing` | `alert`, `severity` | 1 while that alert fires. |
 
 A series that needs the database is omitted while the database fails. It is
@@ -57,6 +62,7 @@ never exported as zero, so an outage cannot look like a quiet system.
 | `ingestion_lag` | warning | newest accepted sample older than 15 minutes | a new sample is accepted |
 | `federated_round_failures` | warning | 3 or more failed, non-cancelled aggregations within 24 hours | fewer than 3 remain in the window |
 | `anchor_reverted` | critical | any anchor transaction's newest observation is reverted | its newest observation changes |
+| `admission_overload` | warning | 10 or more requests refused by an admission limiter within 5 minutes | a full 5 minutes pass below 10 |
 | `anchor_pending_too_long` | warning | the oldest pending or unverified transaction is older than 2 hours | none is older |
 
 The thresholds are provisional defaults in code (`OpsThresholds`), not
@@ -81,6 +87,11 @@ does not see one device going silent.
   console (`no_updates`, `insufficient_participants`, `aggregation_failed`).
 - **anchor_reverted**: open the audit manifest, run the chain verification, and
   resubmit only after finding the cause. A reverted anchor is not finality.
+- **admission_overload**: offered load exceeds what the database sustains, so the
+  controller is refusing work with 503. Endpoints keep their spool and retry with
+  backoff, so nothing is lost. Read `device_audit_admission_refused_total` for the
+  class, then check disk and PostgreSQL. See
+  [capacity-limits.md](capacity-limits.md) before raising limits.
 - **anchor_pending_too_long**: the independent node may be missing or behind, or
   the finalized head has not advanced. Without an independent node, receipts
   never finalize.
