@@ -35,7 +35,7 @@ func runBudgetedWindowsChild(ctx context.Context, cmd *exec.Cmd, data []byte, cp
 		Key  uintptr
 		Port windows.Handle
 	}{Key: 1, Port: port}
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectAssociateCompletionPortInformation,
+	if err := setJobObject(job, windows.JobObjectAssociateCompletionPortInformation,
 		uintptr(unsafe.Pointer(&association)), uint32(unsafe.Sizeof(association))); err != nil {
 		return usage, err
 	}
@@ -51,7 +51,7 @@ func runBudgetedWindowsChild(ctx context.Context, cmd *exec.Cmd, data []byte, cp
 		limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_AFFINITY
 		limits.BasicLimitInformation.Affinity = affinity
 	}
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+	if err := setJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return usage, err
 	}

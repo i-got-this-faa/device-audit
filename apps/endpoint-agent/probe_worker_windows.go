@@ -23,8 +23,8 @@ const (
 
 func probeWorkerReady() bool {
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil) != nil {
+	if queryJobObject(0, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))) != nil {
 		return false
 	}
 	const required = windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS | windows.JOB_OBJECT_LIMIT_JOB_TIME |
@@ -58,7 +58,7 @@ func runWindowsProbeProcess(ctx context.Context, req workflows.Request, executab
 		Key  uintptr
 		Port windows.Handle
 	}{Key: 1, Port: port}
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectAssociateCompletionPortInformation,
+	if err := setJobObject(job, windows.JobObjectAssociateCompletionPortInformation,
 		uintptr(unsafe.Pointer(&association)), uint32(unsafe.Sizeof(association))); err != nil {
 		return nil, probeWorkerError("worker_isolation_unavailable")
 	}
@@ -71,7 +71,7 @@ func runWindowsProbeProcess(ctx context.Context, req workflows.Request, executab
 		},
 		ProcessMemoryLimit: probeMemoryLimit,
 	}
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+	if err := setJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return nil, probeWorkerError("worker_isolation_unavailable")
 	}
@@ -150,8 +150,8 @@ func waitForProbeJob(job, port windows.Handle, cpu time.Duration, memoryThreshol
 			return <-exited, "memory_budget"
 		}
 		var memory windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-		if memoryThreshold != 0 && windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-			uintptr(unsafe.Pointer(&memory)), uint32(unsafe.Sizeof(memory)), nil) == nil &&
+		if memoryThreshold != 0 && queryJobObject(job, windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&memory)), uint32(unsafe.Sizeof(memory))) == nil &&
 			memory.PeakProcessMemoryUsed >= memoryThreshold {
 			cancel()
 			return <-exited, "memory_budget"
@@ -164,8 +164,8 @@ func waitForProbeJob(job, port windows.Handle, cpu time.Duration, memoryThreshol
 			UserTime, KernelTime, PeriodUserTime, PeriodKernelTime           int64
 			PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses uint32
 		}
-		if windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation,
-			uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil) == nil &&
+		if queryJobObject(job, windows.JobObjectBasicAccountingInformation,
+			uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting))) == nil &&
 			accounting.UserTime+accounting.KernelTime >= int64(cpu/(100*time.Nanosecond)) {
 			cancel()
 			return <-exited, "cpu_budget"
