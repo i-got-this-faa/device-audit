@@ -1,6 +1,6 @@
 {
   "repository": "i-got-this-faa/device-audit",
-  "main_commit": "52bee7d67edf07093ef879b4f6b5c8669c9ec1d3",
+  "main_commit": "a5f67dec8c22a42a91009e1a4ffef075a6f90e5b",
   "tasks": [
     {
       "number": 1,
@@ -2305,41 +2305,49 @@
       "number": 311,
       "code": "",
       "title": "Re-apply revocations after a backup restore",
-      "state": "open",
+      "state": "closed",
       "window": "",
       "epic": false,
       "dependencies": [],
-      "pull_requests": []
+      "pull_requests": [
+        326
+      ]
     },
     {
       "number": 312,
       "code": "",
       "title": "Update relay admission when a device is revoked or rotated",
-      "state": "open",
+      "state": "closed",
       "window": "",
       "epic": false,
       "dependencies": [],
-      "pull_requests": []
+      "pull_requests": [
+        327
+      ]
     },
     {
       "number": 313,
       "code": "",
       "title": "Add an operator path to rotate device keys and decide controller key rotation",
-      "state": "open",
+      "state": "closed",
       "window": "",
       "epic": false,
       "dependencies": [],
-      "pull_requests": []
+      "pull_requests": [
+        328
+      ]
     },
     {
       "number": 314,
       "code": "",
       "title": "Move device lifecycle types into the shared contracts",
-      "state": "open",
+      "state": "closed",
       "window": "",
       "epic": false,
       "dependencies": [],
-      "pull_requests": []
+      "pull_requests": [
+        330
+      ]
     },
     {
       "number": 316,
