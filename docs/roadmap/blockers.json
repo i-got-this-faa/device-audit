@@ -1,0 +1,478 @@
+[
+  {
+    "id": "B-01",
+    "gate": "G1",
+    "severity": "P0",
+    "kind": "conditional_decision",
+    "title": "Conditional scope still blocked.",
+    "detail": "Prediction, external asset-system integration and independent network observation are blocked rows in the conditional scope table; the INT05 gate reads them as open.",
+    "evidence": [
+      "docs/roadmap/release-scope.md#conditional-scope-decisions",
+      "docs/validation/product-failure-gate-60.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Each blocked row is either resolved with evidence or recorded as a retained exclusion that release notes state.",
+    "rqs": [
+      "RQ-11",
+      "RQ-04"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-02",
+    "gate": "G1",
+    "severity": "P1",
+    "kind": "missing_evidence",
+    "title": "No gate record for the foundations window.",
+    "detail": "No script or record gives a verdict for Weeks 1-2; its decisions are indexed here for the first time.",
+    "evidence": [
+      "docs/roadmap/release-scope.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Joint review records acceptance of the G1 evidence rows.",
+    "rqs": [
+      "RQ-11"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-03",
+    "gate": "G2",
+    "severity": "P1",
+    "kind": "missing_evidence",
+    "title": "Three closed tasks name no merged pull request.",
+    "detail": "#23, #37 and #99 are closed but no merged PR references them; their records exist but the closing change is untraced.",
+    "evidence": [
+      "docs/roadmap/gates.json"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "The merging PR for each is identified, or the closure is re-confirmed in review.",
+    "rqs": [
+      "RQ-02"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-04",
+    "gate": "G2",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No second physical Windows endpoint.",
+    "detail": "The second machine in the included class is unavailable and no CI or VM substitutes, so two-device enrollment and signed delivery over direct and forced-DERP paths from Windows are unmeasured.",
+    "evidence": [
+      "docs/validation/integration-gate-31.md#open-gates"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "A second physical endpoint in the included class completes the INT02 run.",
+    "rqs": [
+      "RQ-01",
+      "RQ-02",
+      "RQ-03",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-05",
+    "gate": "G2",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No deployed controller or relay host.",
+    "detail": "Windows delivery against a deployed controller with a direct run and a UDP-blocked run has not happened; the installed service qualification ran the pipeline, not delivery to a controller.",
+    "evidence": [
+      "docs/validation/integration-gate-31.md#open-gates",
+      "docs/validation/recovery-54.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "A deployed controller and relay (#73) receive signed samples from an installed Windows service in both modes.",
+    "rqs": [
+      "RQ-03",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-06",
+    "gate": "G2",
+    "severity": "P1",
+    "kind": "missing_evidence",
+    "title": "Windows power loss, WAN/NAT and deployed storage untested.",
+    "detail": "Recorded as not tested anywhere.",
+    "evidence": [
+      "docs/validation/integration-gate-31.md#open-gates"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Each is run on the target or recorded as an excluded claim in the release notes.",
+    "rqs": [
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-07",
+    "gate": "G3",
+    "severity": "P0",
+    "kind": "failed_metric",
+    "title": "Held-out model fails four ML05 gates.",
+    "detail": "baseline_average_precision -0.0153 (> 0), brier_skill -92.18 (> 0), observed_expected_low 0.00517 (>= 0.67) and calibration_slope_low 0.637 (>= 0.70). No model is promoted and no health label from a model may be claimed.",
+    "evidence": [
+      "docs/validation/prediction-diagnostic-gate-41.md#held-out-metrics",
+      "docs/validation/endpoint-release-requalification-147.md#unchanged-ml05-evaluation"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "An eligible model passes every ML05 check on a once-only held-out evaluation, or prediction is recorded as excluded from the release.",
+    "rqs": [
+      "RQ-04",
+      "RQ-06"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-08",
+    "gate": "G3",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No physical ML05 resource report.",
+    "detail": "The 30-run physical measurement with an eligible model does not exist (ML08 #104); results are Windows CI and fault-injection only.",
+    "evidence": [
+      "docs/validation/prediction-diagnostic-gate-41.md",
+      "docs/validation/target-qualification-61.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Resource report from the target for an eligible model passes the ML05 budgets.",
+    "rqs": [
+      "RQ-04",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-09",
+    "gate": "G3",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "Real telemetry yields no controller health.",
+    "detail": "Telemetry v2 carries no SMART counter, so every controller vector is incomplete and health is unknown for real devices.",
+    "evidence": [
+      "docs/validation/prediction-diagnostic-gate-41.md",
+      "docs/validation/endpoint-release-requalification-147.md#blocker-disposition"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Scheduled SMART inputs exist in telemetry and a real device reaches a model-backed health, or health is excluded from the release.",
+    "rqs": [
+      "RQ-01",
+      "RQ-04"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-10",
+    "gate": "G3",
+    "severity": "P1",
+    "kind": "p0_decision",
+    "title": "Shared feature vectors lack other-owner approval.",
+    "detail": "CT03 vectors need approval from the other owner before #101, #102 or #105 changes merge.",
+    "evidence": [
+      "docs/decisions.md",
+      "docs/validation/features-32.md"
+    ],
+    "owner": "The developer who does not own CT03",
+    "closes_when": "The other owner records approval in review.",
+    "rqs": [
+      "RQ-04"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-11",
+    "gate": "G4",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No two-real-endpoint training exchange.",
+    "detail": "Training, signed update submission, aggregation and held-out evaluation ran only with signed fixtures.",
+    "evidence": [
+      "docs/validation/two-endpoint-learning-audit-51.md#open-evidence"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Two physical endpoints complete the round with a held-out report that passes ML05.",
+    "rqs": [
+      "RQ-06"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-12",
+    "gate": "G4",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No verified rollout on real endpoints.",
+    "detail": "Atomic activation and rollback ran on synthetic signed artifacts; installed training and rollout are untested on the target.",
+    "evidence": [
+      "docs/validation/model-activation-116.md",
+      "docs/validation/training-rollout-142.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "A verified rollout and rollback on physical endpoints is recorded.",
+    "rqs": [
+      "RQ-06",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-13",
+    "gate": "G4",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No release-chain deployment or receipts.",
+    "detail": "Anchoring and receipt verification used local Anvil only; Base Mainnet is selected but nothing is deployed, and a local receipt is not release evidence.",
+    "evidence": [
+      "docs/validation/two-endpoint-learning-audit-51.md#open-evidence",
+      "docs/validation/chain-receipt-verification-127.md",
+      "contracts/release-policy.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "A release-network deployment and independently verified receipts exist, or chain anchoring is recorded as outside this release.",
+    "rqs": [
+      "RQ-07"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-14",
+    "gate": "G5",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "Console workflows not driven from real endpoints.",
+    "detail": "The workflows ran against fixture endpoints; no console run was driven from two physical endpoints.",
+    "evidence": [
+      "docs/validation/product-failure-gate-60.md#acceptance-status"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "The console shows two real devices and every selected workflow runs on them.",
+    "rqs": [
+      "RQ-09",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-15",
+    "gate": "G5",
+    "severity": "P0",
+    "kind": "failed_metric",
+    "title": "Relay long-partition recovery fails.",
+    "detail": "make recovery-proof fails in direct and forced-DERP modes: after a 90 s partition the test expected 'evidence not sent' and saw 'retained, retry in'. Full backlog drain within 90 s is unreached. The database CI job's recovery step fails on main for the same reason.",
+    "evidence": [
+      "docs/validation/endpoint-release-requalification-147.md#linux-reruns",
+      "docs/validation/recovery-54.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "make recovery-proof passes in both modes, or the 90 s limit is changed by a recorded decision with evidence.",
+    "rqs": [
+      "RQ-03",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-16",
+    "gate": "G6",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "Physical Windows package lifecycle untested; hosted rollback fails.",
+    "detail": "Install, upgrade, rollback, uninstall and reinstall of a release-signed package were not run on the selected target, and the hosted upgrade rollback test reproduced its earlier failure.",
+    "evidence": [
+      "docs/validation/windows-lifecycle-141.md",
+      "docs/validation/endpoint-release-requalification-147.md#blocker-disposition"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Lifecycle passes on the target and the hosted upgrade rollback passes.",
+    "rqs": [
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-17",
+    "gate": "G6",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "Installed endpoint qualification untested.",
+    "detail": "TST06 telemetry, inference and diagnostics on the installed signed candidate are untested on the target.",
+    "evidence": [
+      "docs/validation/target-qualification-61.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "The TST06 matrix has recorded passing results on the target.",
+    "rqs": [
+      "RQ-01",
+      "RQ-04",
+      "RQ-05",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-18",
+    "gate": "G6",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No sustained physical soak.",
+    "detail": "TST05 physical qualification is pending.",
+    "evidence": [
+      "docs/validation/endpoint-soak-59.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "A soak on the target meets the agreed limits.",
+    "rqs": [
+      "RQ-01",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-19",
+    "gate": "G6",
+    "severity": "P0",
+    "kind": "failed_metric",
+    "title": "First-start memory above the 64 MiB ceiling.",
+    "detail": "A prior sampling peak of 85,123,072 B and a roughly 86 MB service transient remain unexplained against the 64 MiB ceiling.",
+    "evidence": [
+      "docs/validation/endpoint-release-requalification-147.md#blocker-disposition",
+      "docs/validation/sampling-94.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "An installed first start with process and collector-child accounting stays within the ceiling, or the ceiling is changed by a recorded decision.",
+    "rqs": [
+      "RQ-01"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-20",
+    "gate": "G6",
+    "severity": "P0",
+    "kind": "missing_evidence",
+    "title": "No deployment smoke or deployed security probe.",
+    "detail": "tools/deploy-smoke.sh could not run (no Docker daemon), and the SEC05 probe of a deployed release candidate is open because no deployed controller or relay exists.",
+    "evidence": [
+      "docs/validation/server-requalification-148.md",
+      "docs/validation/security-boundaries-62.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Deployment smoke passes and the SEC05 probes run against a deployed candidate.",
+    "rqs": [
+      "RQ-02",
+      "RQ-03",
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-21",
+    "gate": "G6",
+    "severity": "P1",
+    "kind": "missing_evidence",
+    "title": "Runbooks not reproduced by a second developer.",
+    "detail": "Nobody other than the author ran the DOC06 checks; the Compose deployment, bootstrap.sh and a real OIDC sign-in were not run.",
+    "evidence": [
+      "docs/validation/operator-runbooks-65.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "The second developer reproduces the success and failure checks.",
+    "rqs": [
+      "RQ-10"
+    ],
+    "tasks": [],
+    "status": "open"
+  },
+  {
+    "id": "B-22",
+    "gate": "G6",
+    "severity": "P0",
+    "kind": "p0_decision",
+    "title": "Revocation, relay admission and key rotation gaps.",
+    "detail": "Open issues #311-#314 each state they block release: revocations are not re-applied after restore, relay admission is not updated on revoke or rotation, no operator path starts key rotation, and device lifecycle types lack shared contracts.",
+    "evidence": [
+      "docs/operations/runbooks.md",
+      "docs/validation/identity-rotation-130.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Each issue is fixed with evidence or its limit is accepted in the release notes by both developers.",
+    "rqs": [
+      "RQ-02",
+      "RQ-03"
+    ],
+    "tasks": [
+      311,
+      312,
+      313,
+      314
+    ],
+    "status": "open"
+  },
+  {
+    "id": "B-23",
+    "gate": "G6",
+    "severity": "P0",
+    "kind": "p0_decision",
+    "title": "No release authorization or real signer.",
+    "detail": "REL01 #68 approval and REL02 #69 publication are open, no release signing certificate or pin has been used, and the candidate model fails ML05. A rehearsal candidate verifies; it is not a release.",
+    "evidence": [
+      "docs/validation/release-candidate-149.md",
+      "docs/operations/release-candidate.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Both developers record approval with zero open P0 entries here, then publication is authorized separately.",
+    "rqs": [
+      "RQ-10"
+    ],
+    "tasks": [
+      68,
+      69,
+      150
+    ],
+    "status": "open"
+  },
+  {
+    "id": "B-24",
+    "gate": "G6",
+    "severity": "P1",
+    "kind": "unsupported_claim",
+    "title": "Claims that cannot be made.",
+    "detail": "No production, patent-conformance, prediction, privacy or release-chain claim is supported, and no endpoint target is qualified for production. Release notes must say so; the license audit is not legal review.",
+    "evidence": [
+      "docs/requirements.md",
+      "docs/validation/release-audit-143.md"
+    ],
+    "owner": "Both developers (REL01 #68 joint review)",
+    "closes_when": "Release notes review confirms none of these claims appears.",
+    "rqs": [
+      "RQ-10",
+      "RQ-11"
+    ],
+    "tasks": [],
+    "status": "open"
+  }
+]

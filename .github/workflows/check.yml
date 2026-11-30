@@ -127,6 +127,8 @@ jobs:
         run: make server-requalify-test
       - name: Check the release candidate verifier refuses tampered and unauthorized candidates
         run: make release-candidate-test
+      - name: Check the six-gate evidence index and blocker register are current and consistent
+        run: make release-evidence-test release-evidence-check
       - name: Check shared contract conformance
         run: make contract-check
       - name: Run deterministic controller fixture scenarios
