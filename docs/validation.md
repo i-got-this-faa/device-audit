@@ -842,3 +842,11 @@ single-candidate run of twelve real service, browser, chain, load and restore
 steps, the blocker regression results, and why the gate stays open
 (`deploy-smoke` was not run). Guide:
 [release requalification](operations/release-requalification.md).
+
+## Release candidate assembly, REL04 #149
+
+[Validation](validation/release-candidate-149.md) records the plan, a rehearsal
+assemble and clean-download verify of one commit, the refusals observed and what
+was not tested (real signer, remote staging, running the install steps). Guide:
+[release candidate](operations/release-candidate.md). `make release-candidate-test`
+runs the verifier's refusal tests.

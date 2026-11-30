@@ -86,6 +86,7 @@ PROJECT_AUTOMATION = (
 CHECK = (
     *MODULE_GO,
     "tools/e2e/**",
+    "tools/release-candidate/**",
     *MODELS,
     *SHARED_WITH_WINDOWS,
     "tools/replay_smoke.py",
