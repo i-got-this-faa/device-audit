@@ -205,6 +205,15 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
         run: make database-check
+      - name: Install PostgreSQL 17 client tools for backup and restore
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+          echo "DEVICE_AUDIT_PG_BIN_DIR=/usr/lib/postgresql/17/bin" >> "$GITHUB_ENV"
+      - name: Backup and clean-host restore proof
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
+        run: make restore-proof
       - name: Relay restart, controller restart and long-partition recovery
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
