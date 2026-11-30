@@ -1,0 +1,36 @@
+{
+  "schema": "device-audit.server-requalification-blockers.v1",
+  "note": "Server-owned release blockers recorded in docs/validation. A blocker closes only when its regression tests pass on a candidate that contains the fix. Informational findings are pinned so a change to their accepted behavior is noticed.",
+  "blockers": [
+    {
+      "id": "FIX06S-F1",
+      "kind": "blocker",
+      "summary": "A restore revived console sessions and open login transactions from backup time",
+      "record": "docs/validation/release-blockers-67.md",
+      "fixed_in": "b08ca0eeeced2ff84a5c8f2d27772260317d3a6c",
+      "tests": [
+        {"package": "./infra/backup", "env": ["DEVICE_AUDIT_RESTORE_PROOF=1"], "names": ["TestCleanHostRestoreRebuildsVerifiedInventory"]}
+      ]
+    },
+    {
+      "id": "SEC05-F1",
+      "kind": "blocker",
+      "summary": "Five state-changing console JSON routes accepted a stale administrator session",
+      "record": "docs/validation/security-boundaries-62.md",
+      "fixed_in": "eff430f46fa7f17f4a676ac450f75bcbda4684dc",
+      "tests": [
+        {"package": "./internal/controller", "env": [], "names": ["TestSecurityReviewConsoleRoutesRefuseUnqualifiedCallers", "TestSecurityReviewRouteInventory", "TestSecurityReviewStepUpWindowAndSessionClockBoundaries"]}
+      ]
+    },
+    {
+      "id": "SEC05-I1",
+      "kind": "informational",
+      "summary": "Network-rotation completion answers 400 or 403 to an unadmitted peer by design",
+      "record": "docs/validation/security-boundaries-62.md",
+      "fixed_in": "eff430f46fa7f17f4a676ac450f75bcbda4684dc",
+      "tests": [
+        {"package": "./internal/controller", "env": [], "names": ["TestSecurityReviewMeshRoutesRefuseUnadmittedPeers"]}
+      ]
+    }
+  ]
+}

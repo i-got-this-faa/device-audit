@@ -19,7 +19,7 @@ cross-build:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
-.PHONY: browser-check fleet-load
+.PHONY: browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
 browser-check:
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$(BROWSER_PATH)" $(GO) test -race -count=1 -v -run '^TestConsoleBrowser$$' ./internal/controller/auth
@@ -44,6 +44,16 @@ database-check:
 restore-proof:
 	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for restore-proof" >&2; exit 1; }
 	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RESTORE_PROOF=1 $(GO) test -race -count=1 -v ./infra/backup
+# FIX06SR #148: rerun the server console, chain and restore drills on the
+# candidate commit and write one report; `server-requalify-verify` decides whether
+# that report closes the gate (it refuses stale, pre-fix or incomplete evidence).
+# Needs TEST_DATABASE_URL, BROWSER_PATH, forge, anvil, pg_dump and Docker.
+server-requalify:
+	$(PYTHON) tools/server-requalification/requalify.py run --out "$(or $(REPORT),server-requalification-report.json)" --python "$(PYTHON)"
+server-requalify-verify:
+	$(PYTHON) tools/server-requalification/requalify.py verify "$(or $(REPORT),server-requalification-report.json)"
+server-requalify-test:
+	$(PYTHON) -m unittest discover -s tools/server-requalification -p 'test_*.py'
 # SEC12 #143: pinned vulnerability, license and secret audit of the release inputs.
 # `release-audit-tools` installs the pinned scanners; the audit needs network
 # access to the vulnerability databases and PyPI and exits 3 when a check did not run.
