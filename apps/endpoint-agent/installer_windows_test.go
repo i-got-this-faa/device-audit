@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -68,6 +69,26 @@ func testWindowsReleaseInstall(t *testing.T, upgrade bool) {
 		}
 	}
 	requireClean()
+	machine, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+$os = Get-CimInstance Win32_OperatingSystem
+$pc = Get-CimInstance Win32_ComputerSystem
+$cpu = Get-CimInstance Win32_Processor
+[ordered]@{
+    os = $os.Caption
+    build = "$($os.BuildNumber).$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR)"
+    architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    model = $pc.Model
+    manufacturer = $pc.Manufacturer
+    cpu = @($cpu | ForEach-Object Name)
+    ram_bytes = $pc.TotalPhysicalMemory
+    gpu = @(Get-CimInstance Win32_VideoController | ForEach-Object Name)
+    powershell = $PSVersionTable.PSVersion.ToString()
+} | ConvertTo-Json -Compress`).CombinedOutput()
+	if err != nil {
+		t.Fatalf("read qualification machine versions: %s (%v)", machine, err)
+	}
+	t.Logf("machine: %s", bytes.TrimSpace(machine))
 
 	server, ca, requests, public := fixtureEnrollmentServer(t)
 	temporary := t.TempDir()
@@ -97,6 +118,7 @@ func testWindowsReleaseInstall(t *testing.T, upgrade bool) {
 		if err == nil || !strings.Contains(string(out), message) {
 			t.Fatalf("%s: unexpected installer result: %s (%v)", name, out, err)
 		}
+		t.Logf("%s installer output: %s", name, out)
 		requireClean()
 		t.Logf("refused %s and left no service or state", name)
 	}
@@ -145,9 +167,13 @@ func testWindowsReleaseInstall(t *testing.T, upgrade bool) {
 	if err != nil {
 		t.Fatalf("clean install: %s (%v)", out, err)
 	}
+	uninstall, err := filepath.Abs("../../tools/service/Uninstall-EndpointService.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-File",
-			filepath.Join(program, "Uninstall-EndpointService.ps1"), "-PurgeState").CombinedOutput()
+			uninstall, "-PurgeState").CombinedOutput()
 		if err != nil {
 			t.Errorf("uninstall: %s (%v)", out, err)
 			return
@@ -174,10 +200,9 @@ func testWindowsReleaseInstall(t *testing.T, upgrade bool) {
 		t.Fatalf("model publisher was not installed: %v", err)
 	}
 	for _, name := range []string{"provenance.json", "provenance.p7s"} {
-		if _, err := os.Stat(filepath.Join(program, name)); err != nil {
-			t.Fatalf("release evidence not retained: %v", err)
-		}
+		requireInstalledProvenance(t, pkg, program, name)
 	}
+	logQualificationPackage(t, pkg, pin, commit)
 	files, err := filepath.Glob(filepath.Join(root, "evidence", "spool-*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("installer reported success with no evidence: %v", err)
@@ -209,6 +234,37 @@ func testWindowsReleaseInstall(t *testing.T, upgrade bool) {
 	}
 	t.Logf("verified %d signed real Windows telemetry envelopes against the fixture admission key", len(files))
 	if upgrade {
-		verifyWindowsReleaseUpgrade(t, root, program, encodedKey, requests.Load)
+		server.Close()
+		verifyWindowsReleaseUpgrade(t, root, program, uninstall, encodedKey, requests.Load)
 	}
+}
+
+func requireInstalledProvenance(t *testing.T, pkg, installed, name string) {
+	t.Helper()
+	want, err := os.ReadFile(filepath.Join(pkg, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(installed, name))
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("installed %s differs from the verified package: %v", name, err)
+	}
+}
+
+func logQualificationPackage(t *testing.T, pkg, pin, commit string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(pkg, "provenance.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		ArchiveSHA256 string `json:"archive_sha256"`
+		Toolchain     string `json:"go_toolchain"`
+		ModelIncluded bool   `json:"model_included"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("verified package: source=%s archive_sha256=%s signer_sha256=%s toolchain=%s model_included=%t",
+		commit, manifest.ArchiveSHA256, pin, manifest.Toolchain, manifest.ModelIncluded)
 }
