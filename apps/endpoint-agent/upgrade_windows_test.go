@@ -110,16 +110,19 @@ func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceS
 	}
 	defer os.Remove(staged)
 
+	protectFixtureMeshAddress(t, staged, serviceSID)
 	robocopy := filepath.Join(os.Getenv("SystemRoot"), "System32", "robocopy.exe")
 	out, err := exec.Command(robocopy, stagingDir, identityDir, filename,
-		"/B", "/COPY:DAT", "/NODCOPY", "/R:0", "/W:0").CombinedOutput()
-	// Robocopy reports 1 when it copied the one staged file.
+		"/B", "/COPY:DATSO", "/NODCOPY", "/R:0", "/W:0").CombinedOutput()
+	// The low bit records a copy and codes 8 and above report failures.
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+	if !errors.As(err, &exit) || exit.ExitCode()&1 == 0 || exit.ExitCode() >= 8 {
 		t.Fatalf("restore private mesh fixture file: %v %s", err, out)
 	}
+}
 
-	path := filepath.Join(identityDir, filename)
+func protectFixtureMeshAddress(t *testing.T, path, serviceSID string) {
+	t.Helper()
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +131,7 @@ func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceS
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		t.Fatalf("open restored private mesh fixture file: %v", err)
+		t.Fatalf("open staged private mesh fixture file: %v", err)
 	}
 	defer windows.CloseHandle(handle)
 	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)")
@@ -145,7 +148,7 @@ func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceS
 	}
 	const securityInfo = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
 	if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, securityInfo, owner, nil, acl, nil); err != nil {
-		t.Fatalf("protect restored private mesh fixture file: %v", err)
+		t.Fatalf("protect staged private mesh fixture file: %v", err)
 	}
 }
 
