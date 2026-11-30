@@ -2201,3 +2201,21 @@ fixture, platform, model, privacy, chain and patent limits in one section. No
 handler, contract or version rule changed; response fields may be added without a
 new `schema_version`, and clients must ignore unknown fields, which matches the
 existing readers. [Validation](validation/api-reference-146.md).
+
+## E2E01 whole-system test harness (#316)
+
+Component tests, route tests and the one-slice proofs never ran the real
+binaries together, so a wiring fault between them could pass every existing
+check. `tools/e2e` builds the controller, relay, endpoint agent and backup tool
+and runs them as separate processes against a real PostgreSQL, with a local
+OIDC issuer so sign-in, CSRF and the fresh-administrator rule run unmodified.
+It follows the operator procedures in `docs/operations`, including the two steps
+an installer or operator performs by hand: adding an enrolled endpoint's key to
+the relay admission file and placing the controller's mesh address in the
+endpoint's state. It runs on the host, not in Docker, so `tools/deploy-smoke.sh`
+keeps owning the container deployment. It is opt-in (`make e2e-check`), fails
+when a journey is skipped, and runs inside the existing `database` CI job so it
+reuses that job's PostgreSQL and client tools. It adds no production code. It
+claims nothing about Windows collectors, real devices, chain anchoring or the
+browser UI. Networking identity, device signatures and chain commitments stay
+separate. [Validation](validation/e2e-harness-316.md).
