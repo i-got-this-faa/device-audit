@@ -2101,3 +2101,16 @@ clean install enrolls a new device and cannot present the deleted key.
 Networking identity, device signatures and chain commitments stay separate.
 The retention record and the ended-admission marker carry neither a device
 identifier nor key material. [Validation](validation/service-uninstall-137.md).
+
+## INT05 product and failure-path gate (#60)
+
+The release gate for complete product and failure paths is a rerunnable script,
+`tools/product-failure-gate.sh`, and a record, not a manual sign-off. The script
+requires every named workflow and failure-path test to report PASS, rejects
+skips, and recomputes its verdict from the blocked rows of the conditional scope
+table and the ML06 report. A blocked scope row, a failing held-out model, an
+optional check that did not run, or the absence of a physical two-endpoint run
+or release-chain deployment keeps it open. Local Anvil receipt verification is
+reported as development evidence and never as release-chain success. No scope
+was added or removed. Networking identity, device signatures and chain
+commitments stay separate. [Validation](validation/product-failure-gate-60.md).
