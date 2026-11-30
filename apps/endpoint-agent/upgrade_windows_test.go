@@ -91,7 +91,8 @@ func fixtureBackupRead(t *testing.T, path string) *os.File {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
 		t.Fatalf("open private fixture file %s for backup: %v", filepath.Base(path), err)
 	}
@@ -122,7 +123,7 @@ func provisionFixtureMeshAddress(t *testing.T, dir, serviceSID, address string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	provisioning, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + serviceSID + ")(A;OICI;RC;;;OW)(A;;0x2;;;BA)")
+	provisioning, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + serviceSID + ")(A;OICI;RC;;;OW)(A;;0x1200ab;;;BA)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,19 +145,36 @@ func provisionFixtureMeshAddress(t *testing.T, dir, serviceSID, address string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)")
+	fileACL := "D:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)"
+	sd, err := windows.SecurityDescriptorFromString("O:BA" + fileACL + "(A;;FA;;;BA)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	attrs := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
-	fileHandle, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, attrs, windows.CREATE_NEW, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	fileHandle, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.WRITE_DAC, 0, attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		t.Fatalf("create private mesh fixture file: %v", err)
 	}
-	file := os.NewFile(uintptr(fileHandle), path)
-	_, err = file.WriteString(address)
-	if err := errors.Join(err, file.Close()); err != nil {
+	defer windows.CloseHandle(fileHandle)
+	private, err := windows.SecurityDescriptorFromString(fileACL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateACL, _, err := private.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The write handle survives the DACL change. Install the final private
+	// DACL before putting the address bytes on disk.
+	if err := windows.SetSecurityInfo(fileHandle, windows.SE_FILE_OBJECT, daclInfo, nil, nil, privateACL, nil); err != nil {
+		t.Fatalf("protect private mesh fixture file: %v", err)
+	}
+	var written uint32
+	if err := windows.WriteFile(fileHandle, []byte(address), &written, nil); err != nil {
 		t.Fatalf("write private mesh fixture file: %v", err)
+	}
+	if int(written) != len(address) {
+		t.Fatal("short write of private mesh fixture file")
 	}
 }
 
