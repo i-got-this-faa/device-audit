@@ -57,6 +57,7 @@ type serviceConfig struct {
 	Enrollment         *serviceEnrollment `json:"enrollment"`
 	Delivery           *deliveryConfig    `json:"delivery,omitempty"`
 	Inference          *inferenceConfig   `json:"inference,omitempty"`
+	RotateIdentity     *rotateRequest     `json:"rotate_identity,omitempty"`
 }
 
 // loadServiceConfig strictly decodes one bounded configuration file.
@@ -97,6 +98,14 @@ func (c serviceConfig) validate() error {
 		paths = append(paths, e.BootstrapFile)
 		if e.CAFile != nil {
 			paths = append(paths, *e.CAFile)
+		}
+	}
+	if r := c.RotateIdentity; r != nil {
+		if err := r.validate(); err != nil {
+			return err
+		}
+		if c.Delivery == nil {
+			return errors.New("rotate_identity requires delivery settings")
 		}
 	}
 	if d := c.Delivery; d != nil {
@@ -214,6 +223,11 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 	sampling, err := loadSamplingConfig(samplingPath)
 	if err != nil {
 		return fmt.Errorf("invalid sampling config: %w", err)
+	}
+	if cfg.RotateIdentity != nil && cfg.upgradeToken == "" {
+		if receipt, err = applyConfiguredRotation(ctx, cfg, store, logf); err != nil {
+			return err
+		}
 	}
 	i, err := store.load(false)
 	if err != nil {

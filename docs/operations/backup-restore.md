@@ -92,7 +92,8 @@ therefore keeps an append-only **revocation journal** outside the database
   restore; the drill's `--max-journal-age` and the checkpoints bound how stale the
   end can look. Keep the journal on storage separate from the database volume and
   copy it off the host, as you do backups. Key rotation of `ack.key` is not
-  supported, so neither is a journal key change.
+  supported (the response to an exposed key is a new deployment, see
+  [runbooks](runbooks.md)), so neither is a journal key change.
 
 ## Secret-handling policy
 
@@ -231,6 +232,6 @@ major version for both.
   `DEVICE_AUDIT_UID`:`DEVICE_AUDIT_GID`, or `chown` the restored directories.
 - The passphrase cannot be rotated in place. Create a new backup under the new
   passphrase.
-- Rotation of the acknowledgement, audit, diagnostic and relay keys is still not
-  implemented (see [deployment](deployment.md)).
+- Rotation of the acknowledgement, audit, diagnostic and relay keys is not
+  implemented; replace the deployment instead (see [deployment](deployment.md)).
 - Administrators sign in again after a restore. A role change made after the backup is re-applied from the revocation journal; without it (`--accept-missing-journal`) a role removed after the backup returns until you remove it again.

@@ -19,8 +19,8 @@ if grep -q -e '--- SKIP' "$out"; then
 	echo "FAIL: a journey was skipped" >&2
 	exit 1
 fi
-for journey in "1 startup and health" "2 operator sign-in and roles" "3 enrollment" "4 evidence over the mesh and console reads" "5 revocation" "6 controller and relay restarts" "7 backup and restore" "8 teardown"; do
+for journey in "1 startup and health" "2 operator sign-in and roles" "3 enrollment" "4 evidence over the mesh and console reads" "5 revocation" "6 controller and relay restarts" "6b operator rotates device keys (SEC12 #313)" "6c replace a deployment after a controller key is exposed (SEC12 #313)" "7 backup and restore" "8 teardown"; do
 	grep -q -e "== journey $journey\$" "$out" || { echo "FAIL: journey '$journey' did not run" >&2; exit 1; }
 done
 grep -q -e '^--- PASS: TestSystem' "$out" || { echo "FAIL: TestSystem did not pass" >&2; exit 1; }
-echo "passed: all 8 journeys ran; none skipped"
+echo "passed: all 10 journeys ran; none skipped"

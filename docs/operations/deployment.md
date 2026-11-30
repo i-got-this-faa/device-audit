@@ -128,7 +128,10 @@ the file by hand: the next publication overwrites it.
   as environment variables, so anyone who can run `docker inspect` can read them.
   Restrict that access.
 - Rotation of the acknowledgement, audit, diagnostic and relay keys is not
-  implemented here.
+  implemented. The supported response to an exposed key is a new deployment and
+  re-enrollment ([runbook section 3](runbooks.md),
+  [decision](../validation/rotation-operator-313.md)). Device keys rotate with
+  a `rotate_identity` request in the endpoint `service.json`.
 
 The ordered operator procedures, including revocation, round, report and anchor
 steps, are in [operator runbooks](runbooks.md).

@@ -222,6 +222,57 @@ Record keep, reinstall and purge separately. The
 offline retirement case and what happens once the endpoint observes
 `revoked_key`.
 
+## Rotate device keys
+
+Rotate when a key is suspected but not proven exposed, or on a schedule. If the
+device is lost or compromised, revoke it from the console and enroll a new
+device instead. The identity is private to the service account, so an
+administrator's own PowerShell cannot open it: the rotation runs inside the
+service, at its next start, from a request in `service.json`. The service needs
+the `delivery` settings already; the request uses the same mesh path as
+evidence.
+
+1. Read the current key: the signing key id (`ed25519:...`) or the network
+   public key, from the device page in the console or the service log line
+   `identity admitted: signing key ...`.
+2. Deliver the spool and let it empty (the troubleshooting spool section). A
+   signing rotation refuses to start while evidence is queued, because the
+   controller would reject it after the key changes.
+3. Stop the service, add the request to `service.json` (one kind at a time) and
+   start it:
+
+   ```powershell
+   $config = Join-Path $env:ProgramData '<install root>\service.json'
+   Stop-Service -Name DeviceAuditEndpoint -ErrorAction Stop
+   $settings = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
+   $settings['rotate_identity'] = @{ kind = 'signing'; from_key = '<current signing key id>' }
+   $settings | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $config -Encoding utf8NoBOM
+   Start-Service -Name DeviceAuditEndpoint -ErrorAction Stop
+   ```
+
+   Keep the file's ACL (`Set-Content` preserves it; check with `Get-Acl`). The
+   service rotates before it samples, logs `identity rotated`, then continues
+   under the new key. The request names the key to replace, so once it is applied
+   it does nothing on later starts. Remove `rotate_identity` afterwards.
+4. Confirm: the log shows `identity rotated`, the console shows the new key,
+   the next evidence is accepted at a higher sequence, and for a network
+   rotation `relay-admission.json` on the controller holds the new network key
+   and not the old one within a minute. Repeat with `kind = 'network'` and the
+   new network public key if both are due.
+
+If the service stops with `rotation outcome is unknown ... run the same command
+again`, the relay or controller did not answer. The service manager restarts it
+and each start resumes `rotation.journal`; sampling waits until it finishes. A
+`rotation denied` message is the controller's signed refusal and leaves the
+identity unchanged. Never delete `rotation.journal` or edit `identity.keys`.
+
+A state owner with a maintenance path that can open the identity (a test lab, or
+Linux) can instead run `endpoint-agent --rotate-identity signing|network
+--service-config <file>` with the service stopped; it takes the same checks and
+prints the new public receipt. The [decision record](../validation/rotation-operator-313.md)
+lists what is untested on Windows, including DPAPI key replacement and the
+`service.json` request on a real service.
+
 ## PKG02 dry-run record
 
 30 November 2026, Linux amd64, PowerShell 7.4.13, Go 1.27.4 for the

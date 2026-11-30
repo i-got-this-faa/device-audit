@@ -324,3 +324,35 @@ func (e *endpoint) installMeshAddress() {
 	}
 	writeFile(e.t, filepath.Join(e.dir, "mesh-address"), []byte(strings.TrimSpace(string(data))), 0o600)
 }
+
+// serviceConfig writes the service configuration the installer would place for
+// this endpoint: its state and evidence directories and the delivery settings
+// the rotation command needs. It returns the config path.
+func (e *endpoint) serviceConfig() string {
+	e.t.Helper()
+	evidence := filepath.Join(e.s.root, "endpoints", e.id+"-evidence")
+	must(e.t, os.MkdirAll(evidence, 0o700))
+	cfg := map[string]any{
+		"schema_version": "device-audit.endpoint-service.v1", "state_dir": e.dir, "evidence_dir": evidence,
+		"max_evidence_bytes": 1 << 20,
+		"delivery": map[string]any{
+			"mesh_server_key":         e.s.meshKey,
+			"derp_region_file":        filepath.Join(e.s.config, "derp-region.json"),
+			"controller_ack_key_file": e.ackPublicKey(),
+		},
+	}
+	path := filepath.Join(e.s.root, "endpoints", e.id+"-service.json")
+	writeFile(e.t, path, mustJSON(e.t, cfg), 0o600)
+	return path
+}
+
+// rotate runs the operator command `--rotate-identity` with the service stopped.
+func (e *endpoint) rotate(kind string) (contracts.EnrollmentAcceptedV1, string, error) {
+	e.t.Helper()
+	out, errOut, err := e.s.exec(e.s.bins.agent, nil, nil, "--rotate-identity", kind, "--service-config", e.serviceConfig())
+	var receipt contracts.EnrollmentAcceptedV1
+	if err == nil {
+		must(e.t, json.Unmarshal([]byte(out), &receipt))
+	}
+	return receipt, errOut, err
+}

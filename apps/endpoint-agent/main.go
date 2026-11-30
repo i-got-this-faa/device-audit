@@ -65,7 +65,17 @@ func main() {
 	upgradeToken := flag.String("upgrade-readiness-token", "", "internal: identify the installer trial start")
 	applyRetention := flag.String("apply-local-retention", "", "keep or purge local keys, model and queued evidence")
 	planReinstallMode := flag.Bool("plan-reinstall", false, "print resume_retained or enroll_new for the installed identity")
+	rotateIdentity := flag.String("rotate-identity", "", "rotate the device signing or network key once (signing or network) with the service stopped; run again to resume an interrupted rotation")
 	flag.Parse()
+	if *rotateIdentity != "" {
+		if *serviceConfigPath == "" || flag.NArg() != 0 || flag.NFlag() != 2 {
+			fail(fmt.Errorf("--rotate-identity runs alone and requires --service-config"))
+		}
+		if err := runRotateIdentity(context.Background(), *serviceConfigPath, *rotateIdentity, time.Now(), os.Stdout, os.Stderr); err != nil {
+			fail(fmt.Errorf("identity rotation failed: %w", err))
+		}
+		return
+	}
 	if *applyRetention != "" || *planReinstallMode {
 		if *serviceConfigPath == "" || flag.NArg() != 0 || (*applyRetention != "") == *planReinstallMode || flag.NFlag() != 2 {
 			fail(fmt.Errorf("choose one of --apply-local-retention or --plan-reinstall with --service-config"))

@@ -2307,3 +2307,23 @@ validity time in the file. The relay keeps the previous complete file when a
 publication fails, and a `relay_admission` dependency and critical
 `relay_admission_stale` alert make that visible. Limits are in
 [the record](validation/relay-admission-312.md).
+
+## SEC12 operator path for device key rotation (#313)
+
+A local administrator starts rotation with a `rotate_identity` request in
+`service.json` that the service applies at its next start (the packaged Windows
+path, since the identity is private to the service account), or with
+`endpoint-agent --rotate-identity signing|network --service-config <file>` for a
+state owner with the service stopped. The request names the current key, so it
+applies once. A failure keeps `rotation.journal` and the next start or run resumes it. It
+refuses a signing rotation while evidence signed by the current key is queued,
+because the controller would reject it afterwards. The console does not start
+rotation: that would need a command channel into the agent, which the bounded
+design excludes, and revocation already ends a suspect device without its help.
+Controller acknowledgement, audit, diagnostic and relay keys are not rotated in
+place; the supported response is a new deployment and re-enrollment, tested in
+the end-to-end harness (journey 6c). Rejected: an agent service control that
+rotates on a timer (a rotation is rare and an operator should see its result),
+and in-place controller key rotation now (endpoints pin those keys and no
+contract carries a signed handover). Limits are in
+[the record](validation/rotation-operator-313.md).

@@ -34,8 +34,11 @@ work beyond a small fix, so the issue's rebaseline rule applies.
   re-applies an external revocation journal. Limit: a journal lost with the host.
 - ~~Revocation does not update the static `relay-admission.json`.~~ Fixed by
   [#312](relay-admission-312.md): the controller republishes the file.
-- No operator command starts device key rotation, and controller key rotation is
-  not implemented.
+- ~~No operator command starts device key rotation, and controller key rotation is
+  not implemented.~~ Fixed by [#313](rotation-operator-313.md): a local
+  `rotate_identity` request or `--rotate-identity` rotates device keys; controller
+  keys are replaced by a new deployment. Limit: the Windows service request and
+  DPAPI key replacement are untested on a real service.
 - The device lifecycle (retire, remove, history) request and record types are
   still local to the controller, with no schema or conformance vectors in
   `packages/contracts`.

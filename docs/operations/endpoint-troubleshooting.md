@@ -124,6 +124,25 @@ identifiers.
    bypass retirement. After recovery of the original state, require matching
    admitted keys and a newly accepted sequence above the reconciled mark.
 
+## A key rotation fails or stops
+
+A rotation requested in `service.json` (see [Rotate device keys](windows-endpoint.md#rotate-device-keys))
+or by `--rotate-identity` fails with one of these:
+
+| Message | Meaning and next step |
+| --- | --- |
+| `identity storage is in use` | The service holds the identity. Stop `DeviceAuditEndpoint`, then run again. |
+| `queued evidence is signed by the current signing key ...` | A signing rotation needs an empty spool. Run `--spool-drain` until it ends, then rotate. If delivery is blocked, fix that first (spool section above). |
+| `rotate_identity requires delivery settings` | The service config has no `delivery` block, so there is no controller to rotate against. |
+| `rotate_identity request ... is already applied` (log) | The device no longer holds the key the request names. Nothing was done; remove `rotate_identity` from `service.json`. |
+| `rotation outcome is unknown ... run the same command again` | The relay or controller did not answer, or the answer could not be verified. `rotation.journal` is kept. Run the same command when the relay and controller are reachable; do not delete the journal. |
+| `the controller refused the rotation (reason)` | A signed refusal. The identity is unchanged. A revoked or retired device cannot rotate; enroll a new device. |
+
+A rotation that was interrupted is finished by the next start that still has the
+request, or by a start with an accepted journal. While `rotation.journal` is open
+the service cannot sign, so a long controller outage during a rotation holds back
+new evidence until it ends; remove the request only after the journal is gone.
+
 ## A model download or startup activation is rejected
 
 1. A failed download leaves any earlier verified stage in place.
