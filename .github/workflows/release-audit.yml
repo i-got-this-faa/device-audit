@@ -1,0 +1,61 @@
+name: Release audit
+# SEC12 #143: pinned dependency vulnerability, license and secret checks over the
+# release inputs. A separate workflow so a new advisory in the live databases
+# does not redden unrelated pull requests: it runs when a release input changes,
+# on pushes to the default branch, and weekly.
+on:
+  pull_request:
+    paths:
+      - go.mod
+      - go.sum
+      - networking/tailcat-lab/go.mod
+      - apps/web-console/package.json
+      - apps/web-console/package-lock.json
+      - apps/web-console/static/**
+      - apps/web-console/templates/**
+      - models/**/requirements.txt
+      - models/pyproject.toml
+      - contracts/**
+      - tools/release-audit/**
+      - .github/workflows/release-audit.yml
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Audit script tests
+        run: python3 -m unittest discover -s tools/release-audit -p 'test_*.py'
+      - name: Install the pinned scanners
+        run: python3 tools/release-audit/release_audit.py install
+      - name: Dependency, license and secret audit
+        run: |
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          PATH="$PATH:$(go env GOPATH)/bin" python3 tools/release-audit/release_audit.py run --out release-audit-report
+      - name: Save the audit reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-audit-report
+          path: release-audit-report/
+          if-no-files-found: warn
+          retention-days: 30

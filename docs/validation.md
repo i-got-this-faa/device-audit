@@ -799,3 +799,11 @@ database and directories, recomputes seven required state categories, and runs a
 controller on the restored state that refuses replay and retired devices. It
 records restore time and backup age. `make dr-drill` reruns it. Fixture-class on
 one host: no second host, Docker, physical endpoint, or RTO/RPO claim.
+
+## Release dependency, license and secret audit, SEC12 #143
+
+The [audit record](validation/release-audit-143.md) lists the pinned scanners,
+the release inputs they cover and the triage of every finding. `make release-audit`
+reruns it and fails on an untriaged finding, a release-blocking one, a check
+that did not run, or a stale triage entry. It is not a legal review or a claim
+that no undiscovered vulnerability exists.
