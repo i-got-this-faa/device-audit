@@ -2164,3 +2164,15 @@ separate from sensing capability. Telemetry samples have no retention, so
 storage is the binding limit and a follow-up is needed. Networking identity,
 device signatures and chain commitments stay separate.
 [Validation](validation/fleet-load-144.md).
+
+## DOC06 operator runbooks (#65)
+
+One ordered runbook, `docs/operations/runbooks.md`, links the existing guides
+instead of copying them, so a procedure has one owner. It states what is not
+available rather than implying it: no operator command starts device key
+rotation, controller-side key rotation is not implemented, there is no HTTP route
+to open or aggregate a federated round, a restore loses later revocations, and
+finality is local to the configured nodes. Alert and overload steps only point to
+measured limits and never ask for unbounded remediation. `make runbook-check`
+reruns the tests behind each step. Networking identity, device signatures and
+chain commitments stay separate. [Validation](validation/operator-runbooks-65.md).
