@@ -756,3 +756,10 @@ loss accounting. The automated run uses Linux fixture sensors, real local
 spool files, subprocesses, Tailcat through DERP, and PostgreSQL. Installed
 Windows LocalService, volume exhaustion, reboot and physical-device recovery
 timing still require a lab run.
+
+## Installed endpoint soak, TST05 #59
+
+The [72-hour procedure and validation ledger](validation/endpoint-soak-59.md)
+cover service memory, queue growth, signed telemetry gaps, recovery counts,
+and workload evidence for inference, diagnostics and local training. Physical
+Windows qualification is pending.
