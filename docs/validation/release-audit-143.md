@@ -11,7 +11,7 @@ not a claim that the dependencies are free of undiscovered vulnerabilities.
 | Acceptance item | Status | Evidence and limit |
 | --- | --- | --- |
 | Pinned dependency, vulnerability, license and secret checks over controller, endpoint, model, frontend and contract release inputs, with reproducible reports | Met by the script and workflow; see [Results](#results) for what ran | [Inputs and checks](#inputs-and-checks). Scanner versions are pinned and verified before use. Lockfiles and `go.sum` pin the inputs. The live vulnerability databases are not pinned, so each report records the database timestamp. |
-| Triage every finding with affected version and release-blocking disposition; checked-in test credentials identified as fixtures; no reusable deployment secret in artifacts or logs | Recorded for the scans below | `tools/release-audit/triage.json`. Untriaged and release-blocking findings fail the audit. Stale non-vulnerability entries also fail; resolved vulnerability entries are reported and gate again if the finding returns. Built binaries and every report are scanned for private-key blocks and declared fixture credentials. |
+| Triage every finding with affected version and release-blocking disposition; checked-in test credentials identified as fixtures; no reusable deployment secret in artifacts or logs | Met | `tools/release-audit/triage.json`. Untriaged and release-blocking findings fail the audit. Stale non-vulnerability entries also fail. Resolved vulnerability entries are reported and gate again if the finding returns. Built binaries and every report are scanned for private-key blocks and declared fixture credentials. |
 
 ## Inputs and checks
 
@@ -27,7 +27,7 @@ not a claim that the dependencies are free of undiscovered vulnerabilities.
 Permitted licenses are MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC and 0BSD.
 Anything else, or a missing license, is a finding that needs a triage entry.
 
-Binary mode is used because the source mode of `govulncheck` cannot type-check
+The Go version in `go.mod` is part of the release input: the standard library is linked into every binary. Binary mode is used because the source mode of `govulncheck` cannot type-check
 the Go 1.27 standard library with its current release.
 
 ## Reproduction
@@ -64,27 +64,47 @@ default).
 
 ## Results
 
-On 30 November 2026, the [hosted scan of `53edf8b`](https://github.com/i-got-this-faa/device-audit/actions/runs/46378357645)
-ran every check. Its Go advisory database was stamped `2026-11-24T15:56:00Z`.
-The scan failed on 16 untriaged advisories linked into endpoint binaries.
-Linux amd64, Windows amd64 and Darwin arm64 matched all except GO-2026-6604,
-which matched Windows only. Binary symbol matches identify affected build
-inputs. The scan does not establish that an endpoint's runtime path invokes
-each matched symbol.
+30 November 2026, Linux amd64, Go 1.27.4, `govulncheck` v1.10.0, `gitleaks`
+v8.28.0, `pip-audit` 2.9.0, in the [Release audit run for PR #304](https://github.com/i-got-this-faa/device-audit/actions/runs/46380631158). The workflow uploads the reports as an artifact.
 
-| Affected pin | Findings | Remediation |
-| --- | --- | --- |
-| Go 1.27.1 | GO-2026-6599, 6600, 6603, 6604, 6605, 6607, 6608, 6609, 6610, 6611, 6612, 6613, 6617, 6809, 6859 | Build with Go 1.27.4. |
-| `github.com/klauspost/compress` v1.20.0 | GO-2026-6865 | Build with v1.20.2. |
+| Check | Result |
+| --- | --- |
+| Go vulnerabilities (six binaries) | No finding after the fix below |
+| npm vulnerabilities | None (one test-only package) |
+| Python vulnerabilities | None (both requirement files) |
+| Licenses | 57 linked Go modules, all MIT, BSD-2/3, Apache-2.0 or ISC; the npm and Python pins are permissive |
+| Secrets | 7 fixture files, all triaged as fixtures; no deployment secret |
+| Artifacts and reports | No private-key block and no declared fixture credential |
+| Contracts, frontend, lab pins | Solidity compiler pinned, no third-party library, no remote resource, no pin drift |
 
-FIX06N reproduced the 16 findings locally with `GOTOOLCHAIN=go1.27.1` and
-the original dependencies. A separate full audit with Go 1.27.4 and the old
-compression pin failed on GO-2026-6865 alone. The full audit with both patched
-pins exited 0 against the same Go advisory database timestamp. All checks ran,
-with zero vulnerability findings and seven declared secret fixture matches.
-Each affected version remains in [triage.json](../../tools/release-audit/triage.json)
-with a blocking disposition if it reappears. The [FIX06N ledger](endpoint-release-blockers-66.md)
-carries the deployed release-candidate and physical target follow-up.
+### Findings from the first full run
+
+The [audit of main at `53edf8b`](https://github.com/i-got-this-faa/device-audit/actions/runs/46378357645)
+ran every check and reported 16 untriaged endpoint build findings. The Go
+advisory database was stamped `2026-11-24T15:56:00Z`. The Windows amd64,
+Linux amd64 and Darwin arm64 endpoint binaries matched all findings except
+GO-2026-6604, which matched Windows only. Binary symbol matches identify
+affected build inputs. Runtime reachability is outside this scan.
+
+| Advisory | Affected | Fixed in | Disposition |
+| --- | --- | --- | --- |
+| GO-2026-6599, 6600, 6603, 6604, 6605, 6607, 6608, 6609, 6610, 6611, 6612, 6613, 6617 | Go standard library 1.27.1 (html/template, net/http, crypto/tls, net/textproto, `os` on Windows) | Go 1.27.2 | Fixed: `go.mod` requires Go 1.27.4 |
+| GO-2026-6809 | Go standard library 1.27.1 (crypto/x509) | Go 1.27.3 | Fixed: Go 1.27.4 |
+| GO-2026-6859 | Go standard library 1.27.1 (net/http) | Go 1.27.4 | Fixed: Go 1.27.4 |
+| GO-2026-6865 | `github.com/klauspost/compress` v1.20.0 | v1.20.2 | Fixed: v1.20.2 |
+
+PR #302 excluded the audit's generated reports from the working-tree secret
+scan. [FIX06N](endpoint-release-blockers-66.md) reproduced the 16 findings with
+Go 1.27.1 and the original dependencies. A separate scan with Go 1.27.4 and the
+original compression pin failed on GO-2026-6865 alone. With both patched pins
+the local audit exited 0 against the same Go advisory database timestamp. All
+checks ran, with zero vulnerability findings and seven declared secret fixture
+matches. [Triage](../../tools/release-audit/triage.json) records each affected
+version and will block if the finding reappears.
+
+The vulnerability databases are live, so a later run can report new advisories.
+That is the intended behavior: the weekly run turns them into triage entries or
+fixes.
 
 ## Not covered
 
