@@ -123,7 +123,7 @@ func provisionFixtureMeshAddress(t *testing.T, dir, serviceSID, address string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	provisioning, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + serviceSID + ")(A;OICI;RC;;;OW)(A;;0x1200ab;;;BA)")
+	provisioning, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + serviceSID + ")(A;OICI;RC;;;OW)(A;;FA;;;BA)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,12 +146,12 @@ func provisionFixtureMeshAddress(t *testing.T, dir, serviceSID, address string) 
 		t.Fatal(err)
 	}
 	fileACL := "D:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)"
-	sd, err := windows.SecurityDescriptorFromString("O:BA" + fileACL + "(A;;FA;;;BA)")
+	sd, err := windows.SecurityDescriptorFromString(fileACL + "(A;;FA;;;BA)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	attrs := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
-	fileHandle, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.WRITE_DAC, 0, attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	fileHandle, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.WRITE_DAC|windows.WRITE_OWNER, 0, attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		t.Fatalf("create private mesh fixture file: %v", err)
 	}
@@ -164,9 +164,13 @@ func provisionFixtureMeshAddress(t *testing.T, dir, serviceSID, address string) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	owner, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The write handle survives the DACL change. Install the final private
 	// DACL before putting the address bytes on disk.
-	if err := windows.SetSecurityInfo(fileHandle, windows.SE_FILE_OBJECT, daclInfo, nil, nil, privateACL, nil); err != nil {
+	if err := windows.SetSecurityInfo(fileHandle, windows.SE_FILE_OBJECT, daclInfo|windows.OWNER_SECURITY_INFORMATION, owner, nil, privateACL, nil); err != nil {
 		t.Fatalf("protect private mesh fixture file: %v", err)
 	}
 	var written uint32
