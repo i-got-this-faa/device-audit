@@ -23,7 +23,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
@@ -99,90 +98,58 @@ func fixtureBackupRead(t *testing.T, path string) *os.File {
 	return os.NewFile(uintptr(handle), path)
 }
 
-// The fixture writes one mesh bootstrap file while the worker is stopped.
-// Backup and restore privileges allow opening the private directory's security
-// descriptor, but creating a new child also needs FILE_ADD_FILE on the parent.
-func provisionFixtureMeshAddress(t *testing.T, dir, serviceSID, address string) {
+// Restore the fixture address in backup mode while the service is stopped.
+// The staging directory is private to the package test. The installed
+// identity directory keeps its original ACL throughout provisioning.
+func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceSID, address string) {
 	t.Helper()
-	dirName, err := windows.UTF16PtrFromString(dir)
-	if err != nil {
-		t.Fatal(err)
+	const filename = "mesh-address"
+	staged := filepath.Join(stagingDir, filename)
+	if err := os.WriteFile(staged, []byte(address), 0600); err != nil {
+		t.Fatal("stage private mesh fixture file")
 	}
-	handle, err := windows.CreateFile(dirName, windows.READ_CONTROL|windows.WRITE_DAC,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		t.Fatalf("open private fixture directory for provisioning: %v", err)
-	}
-	defer windows.CloseHandle(handle)
-	const daclInfo = windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
-	original, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		t.Fatal(err)
-	}
-	originalACL, _, err := original.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	provisioning, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + serviceSID + ")(A;OICI;RC;;;OW)(A;;FA;;;BA)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	provisioningACL, _, err := provisioning.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, daclInfo, nil, nil, provisioningACL, nil); err != nil {
-		t.Fatalf("permit fixture file creation: %v", err)
-	}
-	defer func() {
-		if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, daclInfo, nil, nil, originalACL, nil); err != nil {
-			t.Fatalf("restore private fixture directory ACL: %v", err)
-		}
-	}()
+	defer os.Remove(staged)
 
-	path := filepath.Join(dir, "mesh-address")
+	robocopy := filepath.Join(os.Getenv("SystemRoot"), "System32", "robocopy.exe")
+	out, err := exec.Command(robocopy, stagingDir, identityDir, filename,
+		"/B", "/COPY:DAT", "/NODCOPY", "/R:0", "/W:0").CombinedOutput()
+	// Robocopy reports 1 when it copied the one staged file.
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("restore private mesh fixture file: %v %s", err, out)
+	}
+
+	path := filepath.Join(identityDir, filename)
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fileACL := "D:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)"
-	sd, err := windows.SecurityDescriptorFromString(fileACL + "(A;;FA;;;BA)")
+	handle, err := windows.CreateFile(name, windows.WRITE_DAC|windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatalf("open restored private mesh fixture file: %v", err)
+	}
+	defer windows.CloseHandle(handle)
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)")
 	if err != nil {
 		t.Fatal(err)
 	}
-	attrs := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
-	fileHandle, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.WRITE_DAC|windows.WRITE_OWNER, 0, attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatalf("create private mesh fixture file: %v", err)
-	}
-	defer windows.CloseHandle(fileHandle)
-	private, err := windows.SecurityDescriptorFromString(fileACL)
+	owner, _, err := sd.Owner()
 	if err != nil {
 		t.Fatal(err)
 	}
-	privateACL, _, err := private.DACL()
+	acl, _, err := sd.DACL()
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The write handle survives the DACL change. Install the final private
-	// DACL before putting the address bytes on disk.
-	if err := windows.SetSecurityInfo(fileHandle, windows.SE_FILE_OBJECT, daclInfo|windows.OWNER_SECURITY_INFORMATION, owner, nil, privateACL, nil); err != nil {
-		t.Fatalf("protect private mesh fixture file: %v", err)
-	}
-	var written uint32
-	if err := windows.WriteFile(fileHandle, []byte(address), &written, nil); err != nil {
-		t.Fatalf("write private mesh fixture file: %v", err)
-	}
-	if int(written) != len(address) {
-		t.Fatal("short write of private mesh fixture file")
+	const securityInfo = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
+	if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, securityInfo, owner, nil, acl, nil); err != nil {
+		t.Fatalf("protect restored private mesh fixture file: %v", err)
 	}
 }
 
-func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, signingKey ed25519.PublicKey, enrollments func() int32) {
+func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private string, signingKey ed25519.PublicKey, enrollments func() int32) {
 	t.Helper()
 	pwsh := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("pwsh", append([]string{"-NoProfile", "-NonInteractive"}, args...)...)
@@ -273,7 +240,11 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	provisionFixtureMeshAddress(t, identityDir, sid.String(), node.Addr())
+	stagingDir := filepath.Join(private, "mesh")
+	if err := os.Mkdir(stagingDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	provisionFixtureMeshAddress(t, stagingDir, identityDir, sid.String(), node.Addr())
 	configPath := filepath.Join(root, "service.json")
 	cfg, err := loadServiceConfig(configPath)
 	if err != nil {

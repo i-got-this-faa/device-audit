@@ -247,7 +247,7 @@ $cpu = Get-CimInstance Win32_Processor
 	t.Logf("verified %d signed real Windows telemetry envelopes against the fixture admission key", len(files))
 	if upgrade {
 		server.Close()
-		verifyWindowsReleaseUpgrade(t, root, program, uninstall, encodedKey, requests.Load)
+		verifyWindowsReleaseUpgrade(t, root, program, uninstall, private, encodedKey, requests.Load)
 	}
 }
 
