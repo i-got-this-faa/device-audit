@@ -61,6 +61,13 @@ fleet-load:
 dr-drill:
 	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for dr-drill" >&2; exit 1; }
 	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RESTORE_PROOF=1 $(GO) test -race -count=1 -v -run 'TestDrill|TestDisasterRecoveryDrill' ./infra/backup ./internal/controller
+# DOC06 #65: the tests behind each operator runbook step in docs/operations/runbooks.md.
+# Needs TEST_DATABASE_URL and pg_dump/pg_restore (DEVICE_AUDIT_PG_BIN_DIR) like restore-proof.
+runbook-check:
+	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for runbook-check" >&2; exit 1; }
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" $(GO) test -race -count=1 ./internal/controller -run 'TestRevocationHTTP|TestDeviceRetirement|TestDeviceRemoval|TestRevokedDevice|TestIdentityRotation|TestAuditReceiptVerificationRouteRequiresAdminAndConfiguration'
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" $(GO) test -race -count=1 ./internal/controller/auth ./apps/web-console -run 'ConsoleExport|ExportQuery|MarshalExport'
+	$(MAKE) restore-proof dr-drill
 # SEC05 #62: release authorization boundary and evidence integrity probes. Needs
 # a disposable PostgreSQL database; forge and anvil on PATH add the contract probes.
 security-boundary-gate:
