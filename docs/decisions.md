@@ -2000,3 +2000,15 @@ served only behind a bearer token and uses fixed names and labels with no
 identifiers. Eight alerts have documented, provisional thresholds and are also
 exported as `device_audit_alert_firing`. Series that need the database are
 omitted, not zeroed, during an outage. [Validation](validation/ops-health-135.md).
+
+## WEB11 #131 exports reuse the browser view models and are refused, not truncated, when too large
+
+Administrators export a device lifecycle report or a fleet audit report as a
+JSON download at `/console/exports/...`. The export is built from the same view
+builders as the pages, so figures, uncertainty text, verification status and
+receipt state match what the browser shows. Selections are bounded (25
+devices, 50 manifests, 2 MiB): a manifest overflow is flagged `truncated`, an
+oversized document is refused with 413 and never cut. Exports carry evidence
+IDs and digests only, never evidence bytes, keys or raw logs, and evidence past
+retention is marked `expired`. When devices are selected, references and device
+IDs for other devices are omitted and counted. [Validation](validation/console-exports-131.md).

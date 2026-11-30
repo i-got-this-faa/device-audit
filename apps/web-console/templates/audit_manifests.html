@@ -89,6 +89,7 @@
     <p>Create signed manifests from stored device evidence to inspect commitment provenance and verification checks here.</p>
   </div>
   {{else}}
+  <p><a href="/console/exports/audit-manifests" download>Download audit report (JSON, up to 50 manifests)</a></p>
   <ul class="device-list">
     {{range .Manifests}}
     <li>
