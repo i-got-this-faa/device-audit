@@ -67,7 +67,9 @@ Follow [backup and restore](backup-restore.md) and the
 3. On a clean host, start only an empty database, run `restore`, and only then
    start the controller. Do not start the controller on an empty database after
    a failed restore: it would migrate it and run as a new deployment.
-4. Run `drill` on the restored host. It exits non-zero when a required category
+4. Expect administrators to sign in again: the restore revokes every restored
+   console session. Check `console_sessions_revoked` in the report.
+5. Run `drill` on the restored host. It exits non-zero when a required category
    is empty or a limit you set is exceeded.
 
 Recovery limits you must accept:

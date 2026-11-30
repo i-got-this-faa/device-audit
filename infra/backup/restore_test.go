@@ -91,6 +91,11 @@ func seedDeployment(t *testing.T, db *sql.DB) {
 	}
 	exec(`INSERT INTO controller_deployments (deployment_id) VALUES ('deployment:restore')`)
 	exec(`INSERT INTO console_role_bindings (issuer, subject, role) VALUES ('https://issuer.example', 'admin-1', 'admin')`)
+	// A live administrator session and an unconsumed login transaction at backup time.
+	exec(`INSERT INTO console_sessions (id_digest,csrf_token,issuer,subject,role,created_at,authenticated_at,last_seen_at,idle_expires_at,absolute_expires_at)
+		VALUES (sha256('live-session'::bytea),'csrf','https://issuer.example','admin-1','admin',now(),now(),now(),now()+interval '1 hour',now()+interval '8 hours')`)
+	exec(`INSERT INTO console_login_transactions (state_digest,nonce,code_verifier,return_to,created_at,expires_at)
+		VALUES (sha256('live-state'::bytea),'n','v','/',now(),now()+interval '1 hour')`)
 	for index, device := range []string{"device:one", "device:two"} {
 		challenge := strings.Repeat(fmt.Sprintf("%x", index+1), 64)
 		key := "ed25519:" + strings.Repeat(fmt.Sprintf("%x", index+3), 64)
@@ -253,6 +258,16 @@ func TestCleanHostRestoreRebuildsVerifiedInventory(t *testing.T) {
 	}
 	if lastSequence != 40 || diagnosticSequence != 8 || artifacts != 2 || keyHistory != 2 || events != 3 || !ended.Valid {
 		t.Fatalf("restored facts: %d %d %d %d %d %v", lastSequence, diagnosticSequence, artifacts, keyHistory, events, ended)
+	}
+	// SEC: a restore must not revive console sessions or login transactions that
+	// were live when the backup was taken (FIX06S #67).
+	var liveSessions, openLogins int
+	if err := restored.QueryRow(`SELECT (SELECT count(*) FROM console_sessions WHERE revoked_at IS NULL),
+		(SELECT count(*) FROM console_login_transactions WHERE consumed_at IS NULL)`).Scan(&liveSessions, &openLogins); err != nil {
+		t.Fatal(err)
+	}
+	if liveSessions != 0 || openLogins != 0 || report.SessionsRevoked != 1 || report.LoginTransactionsClosed != 1 {
+		t.Fatalf("restore revived credentials: sessions=%d logins=%d report=%+v", liveSessions, openLogins, report)
 	}
 	// The restored identity sequence continues past the highest issued id.
 	if _, err := restored.Exec(`INSERT INTO federated_round_events (deployment_id,round_id,from_status,to_status,reason,at,actor_issuer,actor_subject)

@@ -2176,3 +2176,14 @@ finality is local to the configured nodes. Alert and overload steps only point t
 measured limits and never ask for unbounded remediation. `make runbook-check`
 reruns the tests behind each step. Networking identity, device signatures and
 chain commitments stay separate. [Validation](validation/operator-runbooks-65.md).
+
+## FIX06S restore closes console credentials (#67)
+
+A restored database carried live console sessions and open login transactions
+from the source host, so a session cookie stolen from the old host kept working
+on the new one. Restore now revokes them in one transaction after the inventory
+has been verified, so the verification still compares the backup's own rows, and
+reports the counts. Sign-in is the only cost. Role bindings are restored as
+backed up, and bootstrap tokens expire within ten minutes on their own.
+Networking identity, device signatures and chain commitments stay separate.
+[Validation](validation/release-blockers-67.md).
