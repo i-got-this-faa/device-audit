@@ -88,7 +88,7 @@ surface when the database and OIDC settings are configured. The first admin is
 preprovisioned by subject; there is no public signup. The current console is one
 protected page plus role-binding management, not a fleet dashboard. The loopback
 fixture API remains unauthenticated and must not be exposed by the public proxy.
-See the [console plan](apps/web-console/README.md) and
+See the [console plan](apps/web-console/README.md), the [API reference](docs/operations/api-reference.md) and
 [authentication decision](docs/decisions.md#administrative-authentication-implementation-sec06-82).
 No real IdP, browser matrix or production identity qualification is claimed.
 
@@ -116,6 +116,43 @@ See the [replay guide](tools/fakes/README.md) for canonical fixture families,
 configurable routes and expected responses, interrupted requests, and limits.
 The contract-aware fake server used by CI is test-only. Neither fake replaces
 real-device qualification or implements controller admission.
+
+## Status and limits
+
+This is a development repository. Nothing in it is qualified for production
+release, and no document here claims that the code implements a patent or gives
+legal coverage. The [requirement-to-evidence traceability](docs/requirements.md#requirement-to-evidence-traceability-doc07-146)
+links each requirement to its tasks, its dated evidence records and what they do
+not show. The [capability matrix](docs/requirements.md#measured-release-capability-matrix-cap01-58)
+classifies each result as target hardware, hosted CI, local lab, fixture,
+contract, cross-build or unsupported.
+
+- **Fixtures.** The loopback demo, the in-memory fixture API, the controller
+  fakes, the federated rounds, the console browser tests and the predictions
+  used to exercise diagnostics run on synthetic or injected inputs. A passing
+  fixture test shows the code path, not a measurement of any device.
+- **Platforms.** One Windows 11 laptop configuration is selected for
+  qualification. Linux, macOS, mobile and every other endpoint OS, other Windows
+  editions and architectures, and a second physical target are unsupported. The
+  Windows and macOS builds only prove that the code compiles.
+- **Model.** The only trained baseline predicts hard-disk failure from a 2013
+  public dataset and fails its predeclared held-out gates, so health from live
+  telemetry stays `unknown`. No calibrated remaining-life, economic or emissions
+  figure is published.
+- **Privacy.** Federated updates are checked for data minimization against
+  fixtures. No privacy guarantee is claimed.
+- **Chain.** Audit commitments are opaque and are verified on a local test chain
+  only. There is no Base deployment, no production signer and no release
+  finality. A verified commitment shows the committed bytes are unchanged, not
+  that an endpoint measured truthfully.
+- **Patent and legal.** The [source map](docs/source/patent-map.md) traces printed
+  claims to planned work. It establishes neither implementation, patent
+  conformance nor legal coverage.
+
+The [API reference](docs/operations/api-reference.md) documents every controller
+route with its authentication, errors and version rules. Its examples are
+executed against the handlers by `go test`; routes it marks `listed` were read
+from the code and not run.
 
 ## Repository
 

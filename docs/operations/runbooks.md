@@ -10,6 +10,9 @@ developer repeats them.
 This is a single-host, self-hosted package. It is not a production
 qualification, a service level or a recovery objective.
 
+Request and response shapes for the routes used below are in the
+[API reference](api-reference.md).
+
 ## Rules for every runbook
 
 - **Secrets.** Never put a secret in a command line, a ticket, a chat or a log.
