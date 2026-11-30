@@ -870,3 +870,11 @@ REL03 inputs; `make release-approval-check` verifies it and
 `make release-approval-verdict` is the gate for publication. Approval is
 **not granted**: neither developer has signed off and 18 P0 blockers are open.
 [Validation](validation/release-approval-68.md).
+
+## Release publication gate, REL02 #69
+
+[Guide](operations/release-publication.md). `make release-publish-test` checks
+that publication is refused without approval, an exact authorization, approved
+notes and an unused tag, and that a public download is compared with the
+approved candidate. **Nothing has been tagged or published.**
+[Validation](validation/release-publication-69.md).

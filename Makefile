@@ -19,7 +19,7 @@ cross-build:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
-.PHONY: release-approval release-approval-check release-approval-test release-approval-verdict release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
+.PHONY: release-publish release-publish-check release-publish-test release-approval release-approval-check release-approval-test release-approval-verdict release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
 browser-check:
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$(BROWSER_PATH)" $(GO) test -race -count=1 -v -run '^TestConsoleBrowser$$' ./internal/controller/auth
@@ -94,6 +94,16 @@ release-approval-verdict:
 	$(PYTHON) tools/release-approval/release_approval.py verdict
 release-approval-test:
 	$(PYTHON) -m unittest discover -s tools/release-approval -p 'test_*.py'
+# REL02 #69: publish a verified candidate. `release-publish-check` is a dry run that evaluates every
+# gate (REL01 approval, authorization, candidate verification, approved notes, tag) and changes
+# nothing; `release-publish` adds --execute and is run only by the release owner after explicit
+# authorization. Variables: CANDIDATE, AUTHORIZATION, NOTES, SIGNER_SHA256, REVISION, TAG, REPO.
+release-publish-test:
+	$(PYTHON) -m unittest discover -s tools/release-publish -p 'test_*.py'
+release-publish-check:
+	$(PYTHON) tools/release-publish/release_publish.py publish "$(CANDIDATE)" --authorization "$(AUTHORIZATION)" --notes "$(NOTES)" --signer-sha256 "$(SIGNER_SHA256)" --commit "$(REVISION)" --tag "$(TAG)" --repo "$(REPO)"
+release-publish:
+	$(PYTHON) tools/release-publish/release_publish.py publish "$(CANDIDATE)" --authorization "$(AUTHORIZATION)" --notes "$(NOTES)" --signer-sha256 "$(SIGNER_SHA256)" --commit "$(REVISION)" --tag "$(TAG)" --repo "$(REPO)" --execute
 # OPS05 #144: reproducible fleet load scenarios. PROFILE=ci (seconds) or full (minutes).
 fleet-load:
 	tools/fleet-load.sh $(or $(PROFILE),ci) fleet-load-report.json

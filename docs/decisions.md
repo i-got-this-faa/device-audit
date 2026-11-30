@@ -2270,3 +2270,16 @@ and the record has no field for a deadline or a staging result. B-23 (approval
 and publication still to come) is named as the one blocker the approval itself
 clears, so it is not counted against it. Nobody has signed off.
 [Validation](validation/release-approval-68.md).
+
+## REL02 release publication gate (#69)
+
+Publication is one tool with one path: `tools/release-publish/release_publish.py`.
+It tags and publishes only when REL01 approval verifies, an authorization file
+binds the exact candidate (commit, tag, manifest digest, signer pin, approved
+notes digest, both developers), the candidate verifies from a clean copy, the
+approved notes are not a draft and state tested platforms, limitations,
+migration and rollback without an unsupported claim, and the tag is unused.
+Without `--execute` it only reports the gates. After publishing it downloads the
+public assets and notes and compares them with the approved candidate; a
+mismatch prints `RELEASE INCOMPLETE` and nothing is deleted. No tag or release
+exists. [Validation](validation/release-publication-69.md).
