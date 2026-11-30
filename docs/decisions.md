@@ -2027,3 +2027,24 @@ and cleanup rows can each be ended or completed once and never deleted. Repeats
 return the original record. Signing-key rotation is not built, because
 re-enrollment under a new identity is #130, so each device has one key in its
 history. [Validation](validation/device-retirement-133.md).
+
+## PKG04 #137 uninstalls the service and chooses keep or purge locally
+
+Uninstall stops the Windows service and removes its image. The default
+policy keeps the local device keys, the local model and queued evidence.
+Purge deletes those three classes by name and then removes the endpoint
+state directory when it has no other entries. A later keep cannot recreate
+a purged identity. Uninstall does not contact the controller, so it can
+run while the endpoint is offline, and repeating it does not start a worker.
+
+The endpoint treats a `revoked_key` evidence rejection as ended admission.
+Retirement uses the same admission flag as revocation, so no new lifecycle
+request is added on the device. The endpoint records that fact in
+`admission-ended.json`, stops sampling, and the service exits cleanly so
+the SCM does not start it again. Reinstall of that identity is refused.
+Reinstall of a retained identity uses the existing admission and does not
+submit a bootstrap. Reinstall after purge does not start a worker; a later
+clean install enrolls a new device and cannot present the deleted key.
+Networking identity, device signatures and chain commitments stay separate.
+The retention record and the ended-admission marker carry neither a device
+identifier nor key material. [Validation](validation/service-uninstall-137.md).

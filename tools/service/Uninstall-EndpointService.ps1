@@ -1,49 +1,86 @@
 #requires -Version 7.3
 <#
 .SYNOPSIS
-Stops and removes the DeviceAuditEndpoint service (TEL02 #26).
+Stops and removes the DeviceAuditEndpoint service (PKG04 #137).
 
 .DESCRIPTION
-Keeps <Root>, including the admitted identity and signed evidence, unless
--PurgeState is given. Purging deletes the identity keys; a later install must
-enroll again with a new bootstrap credential. Purge refuses a directory that
-holds anything but the endpoint's own entries (a partial install is fine), so a mistyped -Root cannot
-delete unrelated files.
+The default policy is keep. It removes the service registration and the
+installed image, and leaves local device keys, the local model and queued
+evidence in place. -PurgeState, or -Retention purge, deletes those three
+classes and then removes the endpoint state directory when it contains only
+the endpoint's own entries. A mistyped -Root that holds anything else is
+refused before any file is deleted.
+
+Uninstall does not contact the controller. Repeating it is safe: a second
+run finds no service and no worker. A keep after a purge is refused by the
+agent, because deleted keys cannot be restored. Reinstall is
+packaging/windows/Reinstall-DeviceAudit.ps1.
 #>
 [CmdletBinding()]
 param(
     [string]$Root = (Join-Path $env:ProgramData 'DeviceAudit\Endpoint'),
     [string]$InstallDir = (Join-Path $env:ProgramFiles 'DeviceAudit'),
+    [ValidateSet('keep', 'purge')][string]$Retention = 'keep',
     [switch]$PurgeState
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$PSNativeCommandUseErrorActionPreference = $false
+if ($PurgeState) { $Retention = 'purge' }
 $name = 'DeviceAuditEndpoint'
-$owned = 'service.json', 'sampling.json', 'evidence', 'enrollment', 'identity'
-if ($PurgeState -and (Test-Path -LiteralPath $Root)) {
-    $foreign = @(Get-ChildItem -LiteralPath $Root -Force -Name | Where-Object { $_ -notin $owned })
-    # A partial install may lack service.json; only foreign entries block the purge.
-    if ($foreign.Count -gt 0) {
-        throw "refusing to purge ${Root}: it is not a dedicated endpoint state directory"
+$owned = 'service.json', 'sampling.json', 'evidence', 'enrollment', 'identity', 'endpoint-state.version', 'retention.json'
+$Root = [IO.Path]::GetFullPath($Root)
+$InstallDir = [IO.Path]::GetFullPath($InstallDir)
+$exe = Join-Path $InstallDir 'endpoint-agent.exe'
+$config = Join-Path $Root 'service.json'
+$keys = Join-Path $Root 'identity\identity.keys'
+$sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
+
+function Stop-EndpointWorker {
+    $service = Get-Service -Name $name -ErrorAction SilentlyContinue
+    if ($service -and $service.Status -ne 'Stopped') {
+        Stop-Service -Name $name -Force
+        $service.WaitForStatus('Stopped', (New-TimeSpan -Seconds 30))
+    }
+    if (Test-Path -LiteralPath $exe) {
+        $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
+            Where-Object { $_.ExecutablePath -eq $exe })
+        foreach ($worker in $workers) { Stop-Process -Id $worker.ProcessId -Force }
+        $workers = @(Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
+            Where-Object { $_.ExecutablePath -eq $exe })
+        if ($workers.Count -gt 0) { throw "endpoint worker still running: $($workers.ProcessId -join ',')" }
+    }
+    if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
+        $out = & $sc delete $name 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "sc.exe delete failed ($LASTEXITCODE): $out" }
     }
 }
-$service = Get-Service -Name $name -ErrorAction SilentlyContinue
-if ($service) {
-    if ($service.Status -ne 'Stopped') { Stop-Service -Name $name -Force }
-    $out = & (Join-Path ([Environment]::SystemDirectory) 'sc.exe') delete $name 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "sc.exe delete failed ($LASTEXITCODE): $out" }
-}
-$exe = Join-Path $InstallDir 'endpoint-agent.exe'
-if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
-if ($PurgeState -and (Test-Path -LiteralPath $Root)) {
-    # The identity directory grants only SYSTEM and the service SID; take
-    # ownership so an administrator can remove it.
+
+Stop-EndpointWorker
+if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
+    $foreign = @(Get-ChildItem -LiteralPath $Root -Force -Name | Where-Object { $_ -notin $owned })
+    if ($foreign.Count -gt 0) { throw "refusing to purge ${Root}: it is not a dedicated endpoint state directory" }
+    # Identity is private to the service. An administrator takes ownership
+    # only after the directory has been recognized, and only for purge.
     $out = & (Join-Path ([Environment]::SystemDirectory) 'takeown.exe') /F $Root /R /A /D Y 2>&1
     if ($LASTEXITCODE -ne 0) { throw "takeown failed ($LASTEXITCODE): $out" }
-    # Add Administrators instead of resetting: /reset would restore inherited
-    # access from the parent and expose evidence if the delete then failed.
     $out = & (Join-Path ([Environment]::SystemDirectory) 'icacls.exe') $Root /grant:r "*S-1-5-32-544:(OI)(CI)F" /T /C /Q 2>&1
     if ($LASTEXITCODE -ne 0) { throw "icacls grant failed ($LASTEXITCODE): $out" }
+}
+if ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)) {
+    & $exe --apply-local-retention $Retention --service-config $config
+    if ($LASTEXITCODE -ne 0) { throw "local retention $Retention failed" }
+} elseif ($Retention -eq 'purge' -and (Test-Path -LiteralPath $keys)) {
+    throw 'endpoint-agent.exe is gone and local keys remain; restore the image before purging'
+}
+if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
+if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
+    if (Test-Path -LiteralPath $keys) { throw 'local keys remain after purge' }
     Remove-Item -LiteralPath $Root -Recurse -Force
 }
-Write-Host "Removed $name$(if ($PurgeState) { ' and purged its state' } else { '; state kept' })"
+Stop-EndpointWorker
+Write-Host $(if ($Retention -eq 'purge') {
+    "Removed $name and purged local keys, model and queued evidence"
+} else {
+    "Removed $name; local keys, model and queued evidence kept"
+})

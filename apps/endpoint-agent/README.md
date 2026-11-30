@@ -311,10 +311,15 @@ at most 25 s. A collector failure becomes a null with a reason and sampling
 continues.
 
 Exit codes: 1 configuration or evidence ACL, 2 refused account or privilege,
-3 pipeline failure, 4 workers did not stop. `Uninstall-EndpointService.ps1`
-keeps the state unless `-PurgeState` is given, and refuses to purge a
-directory holding anything but the endpoint's own entries. This is a development install, not the
-signed release installer (#57). See
+3 pipeline failure, 4 workers did not stop. A `revoked_key` rejection,
+which is also how retirement ends admission, writes
+`evidence/admission-ended.json` and the service stops cleanly instead of
+restarting. `Uninstall-EndpointService.ps1` keeps local keys, the model and
+queued evidence unless `-PurgeState` or `-Retention purge` is given. It
+refuses to purge a directory that holds anything but the endpoint's own
+entries, and it does not contact the controller. See
+[service-uninstall-137.md](../../docs/validation/service-uninstall-137.md).
+This is a development install, not the signed release installer (#57). See
 [windows-service-26.md](../../docs/validation/windows-service-26.md).
 
 ## Signed evidence spool, TEL03 #27

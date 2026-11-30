@@ -112,6 +112,12 @@ func TestSpoolDrainKeepsUnacknowledgedHead(t *testing.T) {
 			if !errors.Is(err, errDeliveryBlocked) || !strings.Contains(err.Error(), tc.message) || attempts != 1 {
 				t.Fatalf("attempts=%d, result=%v", attempts, err)
 			}
+			if tc.name == "revoked" && !errors.Is(err, errAdmissionEnded) {
+				t.Fatalf("revoked_key did not end admission: %v", err)
+			}
+			if tc.name != "revoked" && errors.Is(err, errAdmissionEnded) {
+				t.Fatalf("ended admission on %s: %v", tc.name, err)
+			}
 			for index, e := range envelopes {
 				got, err := spool.root.ReadFile(recordName(e.Sequence))
 				if err != nil || !bytes.Equal(got, records[index]) {

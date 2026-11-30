@@ -106,8 +106,56 @@ remaining package files and empty parent directories before retrying. Remove
 any private `DeviceAudit-install-*` staging directory identified by the
 installer after an interrupted attempt.
 
-For a successful installation, preserve or retire device state according to
-the deployment's retention policy before purging it.
+For a successful installation, choose keep or purge before removing it.
+Keep is the default. Purge is explicit.
+
+## Uninstall
+
+Use an elevated x64 PowerShell 7.4+ session. Uninstall stops and removes
+the service and its worker processes. It does not contact the controller,
+so it completes while the endpoint is offline. Running it again is safe:
+the second run finds no service and no worker.
+
+```powershell
+./tools/service/Uninstall-EndpointService.ps1
+./tools/service/Uninstall-EndpointService.ps1 -PurgeState
+```
+
+`-Retention keep` (the default) leaves the device keys, the local model and
+queued evidence under `%ProgramData%\DeviceAudit\Endpoint`. `-PurgeState`,
+or `-Retention purge`, deletes those three classes and then removes that
+directory when it contains only the endpoint's own entries. A directory
+that contains anything else is refused before a file is deleted. Keep does
+not restore a directory that was already purged.
+
+The record of the choice is `retention.json` next to `service.json` until a
+purge removes the directory. It names the policy and the three classes. It
+does not contain a device identifier, key, log line or evidence bytes.
+Device signing keys and the mesh key live in the same private identity
+file; purge removes that file. The model publisher file in the model
+directory is the model pin, not a device key and not a chain key.
+
+## Reinstall
+
+Reinstall uses the same signed package check as a clean install. It does
+not submit a bootstrap and it does not clear a server retirement.
+
+```powershell
+./packaging/windows/Reinstall-DeviceAudit.ps1 `
+    -PackageDir C:\Downloads\device-audit-release `
+    -SignerSHA256 $releaseCertificatePin -SourceCommit $reviewedCommit
+```
+
+A retained identity is registered again and started with the existing
+`service.json`. A purged identity does not start a worker. Remove any empty
+DeviceAudit directories and run a clean install with a new bootstrap. That
+enrollment is a new device. It does not present the deleted key and it does
+not restore the previous device's admission.
+
+If evidence delivery was rejected with `revoked_key`, the endpoint has
+recorded that the controller ended admission. Retirement uses that same
+admission flag. Reinstall then refuses to start the service. Uninstall with
+keep does not delete that marker. The controller record is unchanged.
 
 ## Upgrade a signed installation
 
