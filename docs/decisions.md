@@ -2054,10 +2054,13 @@ by the next load. A verified rejection keeps the old keys and the consumed
 sequence. An unverified error is retried, because a forged denial after a
 commit must not strand the device on a key the controller has already
 replaced. A lost network-rotation response is retried on the session that is
-still open. After that session is gone, a new session tries the replacement
-network key from the journal first and uses the stored key only when the
-replacement key is not yet the binding. The stored key cannot open a session
-once it has been superseded, and it still cannot send any other request.
+still open, from the previous key or the replacement key, with the same
+request bytes. After that session is gone, the next mesh session posts those
+stored bytes with the replacement key from the journal. The stored key is used
+only when that session cannot be opened, and only for that completion. The
+endpoint installs the journal's keys and does not generate another identity.
+The stored key cannot open a session once it has been superseded, and it still
+cannot send any other request.
 [Validation](validation/identity-rotation-130.md).
 
 ## OPS03 #134 backs up with one snapshot, always encrypted, and installs files only after the database verifies

@@ -821,6 +821,69 @@ func decodeSeed(encoded string) ([]byte, error) {
 	return seed, nil
 }
 
+// finishNetworkRotationOnKeys delivers one stored network completion after the
+// tunnel that sent it has gone. keys is the meshNetworkKeys order: the
+// replacement key first, then the stored key. A later key is used only when
+// the earlier session cannot carry these exact bytes. Success installs the
+// journal's keys. It does not generate another identity, and it does not send
+// any other request. A mismatched or uncertain response leaves the journal.
+func (s *identityStore) finishNetworkRotationOnKeys(ctx context.Context, id *identity, controller ed25519.PublicKey, keys [][]byte, post func(context.Context, []byte, []byte) (int, []byte, error)) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	journal, err := s.readJournal()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if journal.Kind != contracts.IdentityRotationKindNetwork || journal.Phase != rotationCompleteSigned {
+		return false, nil
+	}
+	if len(journal.Completion) == 0 || len(keys) == 0 {
+		return false, errRotationUnknown
+	}
+	var request contracts.NetworkRotationV1
+	if json.Unmarshal(journal.Completion, &request) != nil {
+		return false, errRotationUnknown
+	}
+	for _, key := range keys {
+		if len(key) != 32 {
+			continue
+		}
+		status, payload, err := post(ctx, key, append([]byte(nil), journal.Completion...))
+		if err != nil {
+			if errors.Is(err, errRotationUnknown) {
+				return false, err
+			}
+			continue
+		}
+		if status == http.StatusForbidden {
+			continue
+		}
+		if status < 200 || status >= 300 {
+			return false, errRotationUnknown
+		}
+		var signed contracts.IdentityRotationReceiptV1
+		if json.Unmarshal(payload, &signed) != nil {
+			return false, errRotationUnknown
+		}
+		_, admitted, err := s.currentAdmission()
+		if err != nil {
+			return false, err
+		}
+		seed, err := decodeSeed(journal.NewNetworkSeed)
+		if err != nil {
+			return false, err
+		}
+		if _, err := s.acceptRotation(journal, signed, controller, request, id.signing.Seed(), seed, admitted, "network"); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, errRotationUnknown
+}
+
 // meshNetworkKeys is the order for a new Tailcat session. After the network
 // completion has been signed, the replacement key is tried first so a restart
 // can reach a controller that already committed it. The stored key is next,

@@ -41,12 +41,14 @@ the rotation call that finds that journal returns the installed admission
 instead of starting another rotation. While a journal is open, evidence,
 diagnostics and training cannot reserve another sequence.
 
-A lost network completion is retried on the open session from the previous
-tunnel key. After that session is gone, a new session tries the replacement
-key recorded in the journal and falls back to the stored key only when the
-controller has not yet committed the replacement. The exact completion bytes
-are accepted from either key. Any other request from the superseded key is
-denied, and that key cannot open a new session. PKG04 purge removes the
+A lost network completion is retried on the session that is still open, from
+the previous key or the replacement key, using the same request bytes. After
+that session is gone, the next mesh session posts those stored bytes with the
+replacement key from the journal. The stored key is used only when the
+replacement session cannot be opened, and only for that same completion. The
+endpoint then installs the journal's keys and does not generate another
+identity. Any other request from the superseded key is denied, including after
+the repository is reopened, and that key cannot open a new session. PKG04 purge removes the
 journal before `identity.keys` and syncs the directory, so an interruption
 cannot leave a journal that reinstalls a purged identity. Keep leaves the
 journal, so an interrupted rotation can still finish.
@@ -57,7 +59,7 @@ journal, so an interrupted rotation can still finish.
 | --- | --- | --- | --- |
 | Signing and network keys rotate independently, and old evidence still verifies | `TestIdentityRotationIndependentHistoryAndRevocation`, `TestRotationKeepsIdentitiesIndependent` | Pass, 30 Nov 2026 | PostgreSQL 16.15 on loopback; endpoint fixture. History shows the old signing key `superseded` and the network key unchanged, then the old network key `superseded` and the signing key unchanged. `VerifyStoredEvidence` and an exact replay of the pre-rotation envelope succeed. A new sequence signed by the superseded key is `key_mismatch` and does not advance the mark. |
 | A superseded or revoked network identity cannot rejoin or resend, including after restart | Same controller test | Pass, 30 Nov 2026 | `NetworkPeerBinding` rejects the old key. A new send on that injected peer is HTTP 403 and disconnects. `NewPostgresRepository` on the same database still rejects it. Revocation ends the current network-history row as `revoked` and the new key cannot bind or send. A direct `UPDATE` back to the old network key, or back to the old signing key, is refused by the triggers. Enrolling the superseded signing key does not create a device. |
-| A lost network-rotation response can be retried, and the old key still cannot send anything else | Same controller test | Pass, 30 Nov 2026 | The completion is posted, then the same bytes are posted again from the previous tunnel key. The second response is HTTP 200 and does not disconnect. This is the partition this process can run: the response is discarded and the same request is repeated. |
+| A lost network-rotation response can be retried, and the old key still cannot send anything else | `TestIdentityRotationIndependentHistoryAndRevocation`, `TestRestartFinishesStoredCompletionOnReplacementKey`, `TestRestartUsesStoredKeyOnlyForTheSameCompletion`, `TestRestartLeavesJournalWhenCompletionIsRejected`, `TestMeshSessionPostsStoredCompletionBeforeOtherRequests` | Pass, 30 Nov 2026 | The controller accepts the same completion from the previous key and from the replacement key, and a different send from the previous key is HTTP 403 and disconnects. After the session is gone, the endpoint posts the stored completion on the replacement key, or on the stored key only when the replacement session fails, then installs that journal. A 403 or a mismatched receipt leaves the journal and `identity.keys`. This is not a Tailcat rejoin. |
 | An interrupted rotation does not lose the identity or reuse the sequence | `TestRotationCrashDoesNotLoseIdentityOrReuseSequence`, `TestRotationRejectionDoesNotRewindSequence` | Pass, 30 Nov 2026 | A child process exits at `signing-sequence-reserved`, `signing-response`, `signing-accepted` and `network-response`. Resume uses the reserved sequence once. Evidence during the open journal fails and does not move the mark. After a verified `revoked_key` rejection the key file is unchanged and the next evidence sequence skips the reserved value. Loading the store after `signing-accepted` installs the new signing key without calling the controller again. |
 
 ## Commands
@@ -70,7 +72,7 @@ pinned Python test requirements (jsonschema 4.25.1):
   an empty `go fmt` diff.
 - `make cross-build` passed for the endpoint agent (`windows/amd64` and
   `darwin/arm64`).
-- `make contract-check` passed: 375 golden vectors, 91 wire cases, 35 reader
+- `make contract-check` passed: 377 golden vectors, 91 wire cases, 35 reader
   versions.
 
 ## Not tested

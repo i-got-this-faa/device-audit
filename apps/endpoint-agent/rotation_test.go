@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"golang.org/x/crypto/nacl/box"
 )
@@ -442,6 +446,227 @@ func TestMeshSessionTriesReplacementKeyAfterSignedCompletion(t *testing.T) {
 		t.Fatalf("replacement key was not first: %v", err)
 	}
 }
+
+func TestRestartFinishesStoredCompletionOnReplacementKey(t *testing.T) {
+	store, _, id, receipt := admittedStore(t)
+	defer store.close()
+	replacement, completion, controller := pendingNetworkCompletion(t, store, id, receipt)
+	var request contracts.NetworkRotationV1
+	if json.Unmarshal(completion, &request) != nil {
+		t.Fatal("stored completion")
+	}
+	body := acceptedNetworkReceipt(t, controller, receipt, request)
+	var seen [][]byte
+	installed, err := store.finishNetworkRotationOnKeys(context.Background(), id, controller.Public().(ed25519.PublicKey), [][]byte{replacement.Bytes(), id.network.Bytes()}, func(_ context.Context, key, posted []byte) (int, []byte, error) {
+		if !bytes.Equal(posted, completion) {
+			t.Fatal("completion bytes changed")
+		}
+		seen = append(seen, append([]byte(nil), key...))
+		if !bytes.Equal(key, replacement.Bytes()) {
+			return http.StatusForbidden, []byte("unauthorized_peer"), nil
+		}
+		return http.StatusOK, body, nil
+	})
+	if err != nil || !installed || len(seen) != 1 {
+		t.Fatalf("installed=%v err=%v sessions=%d", installed, err, len(seen))
+	}
+	assertInstalledNetworkRotation(t, store, id, replacement)
+	installed, err = store.finishNetworkRotationOnKeys(context.Background(), id, controller.Public().(ed25519.PublicKey), [][]byte{replacement.Bytes()}, func(context.Context, []byte, []byte) (int, []byte, error) {
+		t.Fatal("finished rotation was sent again")
+		return 0, nil, nil
+	})
+	if err != nil || installed {
+		t.Fatalf("second finish installed=%v err=%v", installed, err)
+	}
+}
+
+func TestRestartUsesStoredKeyOnlyForTheSameCompletion(t *testing.T) {
+	store, _, id, receipt := admittedStore(t)
+	defer store.close()
+	replacement, completion, controller := pendingNetworkCompletion(t, store, id, receipt)
+	var request contracts.NetworkRotationV1
+	if json.Unmarshal(completion, &request) != nil {
+		t.Fatal("stored completion")
+	}
+	body := acceptedNetworkReceipt(t, controller, receipt, request)
+	var seen [][]byte
+	installed, err := store.finishNetworkRotationOnKeys(context.Background(), id, controller.Public().(ed25519.PublicKey), [][]byte{replacement.Bytes(), append([]byte(nil), id.network.Bytes()...)}, func(_ context.Context, key, posted []byte) (int, []byte, error) {
+		if !bytes.Equal(posted, completion) {
+			t.Fatal("completion bytes changed")
+		}
+		seen = append(seen, append([]byte(nil), key...))
+		if bytes.Equal(key, replacement.Bytes()) {
+			return 0, nil, errors.New("replacement session was not admitted")
+		}
+		return http.StatusOK, body, nil
+	})
+	if err != nil || !installed || len(seen) != 2 || !bytes.Equal(seen[0], replacement.Bytes()) || !bytes.Equal(seen[1], id.network.Bytes()) {
+		t.Fatalf("installed=%v err=%v sessions=%d", installed, err, len(seen))
+	}
+	assertInstalledNetworkRotation(t, store, id, replacement)
+}
+
+func TestRestartLeavesJournalWhenCompletionIsRejected(t *testing.T) {
+	store, path, id, receipt := admittedStore(t)
+	defer store.close()
+	before, err := os.ReadFile(filepath.Join(path, keyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, completion, controller := pendingNetworkCompletion(t, store, id, receipt)
+	installed, err := store.finishNetworkRotationOnKeys(context.Background(), id, controller.Public().(ed25519.PublicKey), [][]byte{replacement.Bytes(), id.network.Bytes()}, func(context.Context, []byte, []byte) (int, []byte, error) {
+		return http.StatusForbidden, []byte("unauthorized_peer"), nil
+	})
+	if err == nil || installed {
+		t.Fatal("denied completion was installed")
+	}
+	if _, statErr := os.Stat(filepath.Join(path, rotationJournalFile)); statErr != nil {
+		t.Fatal(statErr)
+	}
+	got, err := os.ReadFile(filepath.Join(path, keyFile))
+	if err != nil || !bytes.Equal(got, before) {
+		t.Fatal("denied completion changed identity.keys")
+	}
+	var mismatched contracts.NetworkRotationV1
+	if json.Unmarshal(completion, &mismatched) != nil {
+		t.Fatal("stored completion")
+	}
+	mismatched.Sequence++
+	bad := acceptedNetworkReceipt(t, controller, receipt, mismatched)
+	installed, err = store.finishNetworkRotationOnKeys(context.Background(), id, controller.Public().(ed25519.PublicKey), [][]byte{replacement.Bytes()}, func(context.Context, []byte, []byte) (int, []byte, error) {
+		return http.StatusOK, bad, nil
+	})
+	if err == nil || installed {
+		t.Fatal("mismatched receipt was installed")
+	}
+	if _, statErr := os.Stat(filepath.Join(path, rotationJournalFile)); statErr != nil {
+		t.Fatal(statErr)
+	}
+}
+
+func TestMeshSessionPostsStoredCompletionBeforeOtherRequests(t *testing.T) {
+	store, _, id, receipt := admittedStore(t)
+	defer store.close()
+	replacement, completion, controller := pendingNetworkCompletion(t, store, id, receipt)
+	var request contracts.NetworkRotationV1
+	if json.Unmarshal(completion, &request) != nil {
+		t.Fatal("stored completion")
+	}
+	body := acceptedNetworkReceipt(t, controller, receipt, request)
+	posts := 0
+	sender := &meshEvidenceSender{
+		store: store, id: id, controllerKey: controller.Public().(ed25519.PublicKey), preflight: false,
+		keys:   [][]byte{replacement.Bytes(), append([]byte(nil), id.network.Bytes()...)},
+		config: mesh.ClientConfig{NetworkPrivateKey: append([]byte(nil), replacement.Bytes()...)},
+		client: staticMeshClient{client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			posts++
+			if r.URL.Path != "/v1/identity/network-rotation" {
+				t.Fatalf("path %s", r.URL.Path)
+			}
+			posted, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(posted, completion) {
+				t.Fatal("mesh session did not send the stored completion")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
+		})}},
+	}
+	if err := sender.finishPendingNetworkRotation(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 1 || len(sender.keys) != 1 || !bytes.Equal(sender.keys[0], replacement.Bytes()) {
+		t.Fatalf("posts=%d keys=%d", posts, len(sender.keys))
+	}
+	assertInstalledNetworkRotation(t, store, id, replacement)
+}
+
+func pendingNetworkCompletion(t *testing.T, store *identityStore, id *identity, receipt contracts.EnrollmentAcceptedV1) (*ecdh.PrivateKey, []byte, ed25519.PrivateKey) {
+	t.Helper()
+	store.mu.Lock()
+	reserved, err := store.reserveSequenceLocked(receipt, false)
+	store.mu.Unlock()
+	if err != nil || reserved != 2 {
+		t.Fatalf("reserve: %v %d", err, reserved)
+	}
+	replacement, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, expires := rotationWindow(rotationTestNow)
+	request := contracts.NetworkRotationV1{
+		SchemaVersion: contracts.NetworkRotationV1Version, DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID,
+		SigningKeyID: receipt.SigningKeyID, Sequence: reserved, IssuedAt: issued, ExpiresAt: expires,
+		ChallengeID:      hex.EncodeToString(bytes.Repeat([]byte{0x11}, 32)),
+		NetworkPublicKey: hex.EncodeToString(replacement.PublicKey().Bytes()),
+		NetworkProof:     hex.EncodeToString(bytes.Repeat([]byte{0x22}, 32)),
+	}
+	message, err := request.SigningBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Signature = hex.EncodeToString(ed25519.Sign(id.signing, message))
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.writeJournal(rotationJournal{
+		SchemaVersion: rotationJournalVersion, Kind: contracts.IdentityRotationKindNetwork, Phase: rotationCompleteSigned,
+		DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID, Sequence: reserved,
+		NewNetworkSeed: hex.EncodeToString(replacement.Bytes()), Completion: raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, controller, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return replacement, raw, controller
+}
+
+func acceptedNetworkReceipt(t *testing.T, controller ed25519.PrivateKey, receipt contracts.EnrollmentAcceptedV1, request contracts.NetworkRotationV1) []byte {
+	t.Helper()
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := contracts.IdentityRotationReceiptV1{
+		SchemaVersion: contracts.IdentityRotationReceiptV1Version, Status: "accepted", DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID,
+		Kind: contracts.IdentityRotationKindNetwork, RequestSHA256: fixtureDigest(raw), Sequence: request.Sequence,
+		SigningKeyID: request.SigningKeyID, PreviousSigningKeyID: request.SigningKeyID,
+		NetworkPublicKey: request.NetworkPublicKey, PreviousNetworkPublicKey: receipt.NetworkPublicKey,
+		LastSequence: &request.Sequence, RotatedAt: rotationTestNow.Format(time.RFC3339),
+	}.Sign(controller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func assertInstalledNetworkRotation(t *testing.T, store *identityStore, id *identity, replacement *ecdh.PrivateKey) {
+	t.Helper()
+	if _, err := store.readJournal(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("journal remained: %v", err)
+	}
+	loaded, err := store.load(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(loaded.signing.Public().(ed25519.PublicKey), id.signing.Public().(ed25519.PublicKey)) || !bytes.Equal(loaded.network.PublicKey().Bytes(), replacement.PublicKey().Bytes()) {
+		t.Fatal("installed identity was not the stored rotation")
+	}
+}
+
+type staticMeshClient struct{ client *http.Client }
+
+func (s staticMeshClient) HTTPClient() *http.Client { return s.client }
+func (staticMeshClient) Close() error               { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestInterruptedPurgeDoesNotReinstallRotationJournal(t *testing.T) {
 	store, path, id, receipt := admittedStore(t)

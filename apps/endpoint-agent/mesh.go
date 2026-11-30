@@ -68,6 +68,8 @@ type meshEvidenceSender struct {
 	preflight     bool
 	keys          [][]byte
 	keyIndex      int
+	store         *identityStore
+	id            *identity
 }
 
 func newMeshEvidenceSender(store *identityStore, id *identity, serverKey, regionFile string, controllerKey ed25519.PublicKey) (*meshEvidenceSender, error) {
@@ -80,7 +82,7 @@ func newMeshEvidenceSender(store *identityStore, id *identity, serverKey, region
 		clear(cfg.NetworkPrivateKey)
 		return nil, err
 	}
-	cfg.NetworkPrivateKey = keys[0]
+	cfg.NetworkPrivateKey = append([]byte(nil), keys[0]...)
 	client, err := mesh.NewClient(cfg)
 	if err != nil {
 		clear(cfg.NetworkPrivateKey)
@@ -89,7 +91,7 @@ func newMeshEvidenceSender(store *identityStore, id *identity, serverKey, region
 		}
 		return nil, err
 	}
-	return &meshEvidenceSender{config: cfg, client: client, controllerKey: controllerKey, preflight: true, keys: keys}, nil
+	return &meshEvidenceSender{config: cfg, client: client, controllerKey: controllerKey, preflight: true, keys: keys, store: store, id: id}, nil
 }
 
 func admittedMeshConfig(store *identityStore, id *identity, serverKey, regionFile string) (mesh.ClientConfig, error) {
@@ -124,6 +126,9 @@ func (s *meshEvidenceSender) close() {
 }
 
 func (s *meshEvidenceSender) send(ctx context.Context, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+	if err := s.finishPendingNetworkRotation(ctx); err != nil {
+		return contracts.AcknowledgementV1{}, err
+	}
 	ack, err := s.sendOnce(ctx, data, envelope)
 	if err == nil || s.keyIndex+1 >= len(s.keys) || !meshAdmissionDenied(err) {
 		return ack, err
@@ -140,6 +145,70 @@ func (s *meshEvidenceSender) send(ctx context.Context, data []byte, envelope con
 	s.config.NetworkPrivateKey = append([]byte(nil), s.keys[s.keyIndex]...)
 	s.preflight = true
 	return s.sendOnce(ctx, data, envelope)
+}
+
+// finishPendingNetworkRotation posts the stored completion before any other
+// request on this session. After it is accepted, only the replacement key
+// remains, so the superseded key cannot carry evidence.
+func (s *meshEvidenceSender) finishPendingNetworkRotation(ctx context.Context) error {
+	if s.store == nil || s.id == nil {
+		return nil
+	}
+	installed, err := s.store.finishNetworkRotationOnKeys(ctx, s.id, s.controllerKey, s.keys, s.postCompletion)
+	if err != nil || !installed || len(s.keys) < 2 {
+		return err
+	}
+	replacement := append([]byte(nil), s.keys[0]...)
+	if err := s.useKey(replacement); err != nil {
+		clear(replacement)
+		return err
+	}
+	for i := 1; i < len(s.keys); i++ {
+		clear(s.keys[i])
+	}
+	clear(s.keys[0])
+	s.keys[0] = replacement
+	s.keys = s.keys[:1]
+	s.keyIndex = 0
+	return nil
+}
+
+func (s *meshEvidenceSender) useKey(key []byte) error {
+	if s.client != nil && bytes.Equal(s.config.NetworkPrivateKey, key) {
+		return nil
+	}
+	if s.client != nil {
+		s.client.Close()
+		s.client = nil
+	}
+	clear(s.config.NetworkPrivateKey)
+	s.config.NetworkPrivateKey = append([]byte(nil), key...)
+	s.preflight = true
+	return nil
+}
+
+func (s *meshEvidenceSender) postCompletion(ctx context.Context, key, body []byte) (int, []byte, error) {
+	if err := s.useKey(key); err != nil {
+		return 0, nil, err
+	}
+	if err := s.connect(ctx); err != nil {
+		return 0, nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+mesh.ApplicationHost+"/v1/identity/network-rotation", bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, errRotationUnknown
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := s.client.HTTPClient().Do(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return 0, nil, errRotationUnknown
+	}
+	return response.StatusCode, payload, nil
 }
 
 func meshAdmissionDenied(err error) bool {
