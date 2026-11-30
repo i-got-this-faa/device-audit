@@ -2187,3 +2187,16 @@ reports the counts. Sign-in is the only cost. Role bindings are restored as
 backed up, and bootstrap tokens expire within ten minutes on their own.
 Networking identity, device signatures and chain commitments stay separate.
 [Validation](validation/release-blockers-67.md).
+
+## DOC07 API reference and traceability (#146)
+
+The API reference is checked, not only written: a test compares its route tables
+with the routes production code registers and runs its examples against the real
+handlers. Rows are `executed` only when an example ran them; every other row is
+`listed` and says so, so the reference never implies more than was run.
+Requirement-to-evidence traceability is one table in `docs/requirements.md` with
+a column for what each evidence set does not show, and the README states its
+fixture, platform, model, privacy, chain and patent limits in one section. No
+handler, contract or version rule changed; response fields may be added without a
+new `schema_version`, and clients must ignore unknown fields, which matches the
+existing readers. [Validation](validation/api-reference-146.md).

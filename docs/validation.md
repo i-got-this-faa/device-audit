@@ -827,3 +827,10 @@ telemetry sample retention.
 The [endpoint triage record](validation/endpoint-release-blockers-66.md)
 links each observed failure to its affected build, records the regression
 results, and carries forward the acceptance cases awaiting new evidence.
+
+## API reference and requirement traceability, DOC07 #146
+
+[Validation](validation/api-reference-146.md) records the plan, the route and
+example checks (`go test ./internal/controller -run TestAPIReference`, with
+`TEST_DATABASE_URL` for the console examples), the traceability and README
+checks (`go test ./docs`) and the routes that were listed but not run.
