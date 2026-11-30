@@ -1,5 +1,9 @@
 # Initial scaffold validation
 
+[TST06 installed endpoint qualification](validation/target-qualification-61.md)
+covers signed telemetry, ML05 inference and DIA06 diagnostic recovery for the
+selected Windows target. Its installed release cells remain untested.
+
 [TST09 Windows package lifecycle qualification](validation/windows-lifecycle-141.md)
 records the fixture checks and the procedure for release packages on the
 selected HP Victus. The physical install, upgrade and retention gate is open.
