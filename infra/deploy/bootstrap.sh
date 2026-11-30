@@ -10,14 +10,16 @@ umask 077
 : "${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}"
 : "${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}"
 : "${DEVICE_AUDIT_STATE_DIR:?set the controller state directory}"
+: "${DEVICE_AUDIT_JOURNAL_DIR:?set the revocation journal directory}"
 : "${DEVICE_AUDIT_RELAY_HOSTNAME:?set the relay DNS name}"
 relay_port=${DEVICE_AUDIT_RELAY_PORT:-443}
 here=$(cd "$(dirname "$0")" && pwd)
 secrets=$DEVICE_AUDIT_SECRETS_DIR
 config=$DEVICE_AUDIT_CONFIG_DIR
 state=$DEVICE_AUDIT_STATE_DIR
+journal=$DEVICE_AUDIT_JOURNAL_DIR
 
-mkdir -p "$secrets" "$config" "$state"
+mkdir -p "$secrets" "$config" "$state" "$journal"
 for f in "$secrets/ack.key" "$secrets/audit.key" "$secrets/diagnostic.key" "$secrets/relay-node.key" \
 	"$config/derp-region.json" "$config/relay-admission.json" "$state/mesh"; do
 	[ ! -e "$f" ] || { echo "refusing to overwrite $f" >&2; exit 1; }

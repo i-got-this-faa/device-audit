@@ -29,10 +29,9 @@ nothing exists.
 These are known limits, not fabricated clean results. Each needs a decision or
 work beyond a small fix, so the issue's rebaseline rule applies.
 
-- A restore re-admits a device revoked after the backup, and restores a console
-  role removed after it. The controller cannot know about actions it never saw.
-  The [runbook](../operations/runbooks.md#2-back-up-restore-and-drill) makes
-  repeating them an operator step. A fix needs an external revocation log.
+- ~~A restore re-admits a device revoked after the backup, and restores a console
+  role removed after it.~~ Fixed by [#311](revocation-journal-311.md): a restore
+  re-applies an external revocation journal. Limit: a journal lost with the host.
 - Revocation does not update the static `relay-admission.json`; the controller
   refuses the device but the relay still admits its network key until an
   operator removes it.

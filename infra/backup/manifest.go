@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 )
 
 const (
@@ -62,6 +64,9 @@ type Manifest struct {
 	KDF          KDF         `json:"kdf"`
 	Components   []Component `json:"components"`
 	Inventory    Inventory   `json:"inventory"`
+	// Journal is the end of the revocation journal when the backup was taken.
+	// A restore refuses a journal that does not contain it (SEC12 #311).
+	Journal *revocationjournal.Head `json:"revocation_journal_head,omitempty"`
 }
 
 func (m Manifest) component(name string) (Component, bool) {

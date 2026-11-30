@@ -43,6 +43,7 @@ services:
       - --audit-signing-key-file=/secrets/audit.key
       - --diagnostic-signing-key-file=/secrets/diagnostic.key
       - --chain-descriptor-file=/config/chain-descriptor.json
+      - --revocation-journal-dir=/journal
     environment:
       DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
       DEVICE_AUDIT_DEPLOYMENT_ID: ${DEVICE_AUDIT_DEPLOYMENT_ID:?name this deployment}
@@ -60,6 +61,8 @@ services:
       - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
       - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config:ro
       - ${DEVICE_AUDIT_STATE_DIR:?set the controller state directory}:/state
+      # The revocation journal is kept apart from the database and from backups.
+      - ${DEVICE_AUDIT_JOURNAL_DIR:?set the revocation journal directory}:/journal
     ports:
       - "${DEVICE_AUDIT_CONTROLLER_PORT:-443}:8443"
     networks: [backend, edge]
@@ -99,6 +102,7 @@ services:
       - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
       - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config:ro
       - ${DEVICE_AUDIT_STATE_DIR:?set the controller state directory}:/state:ro
+      - ${DEVICE_AUDIT_JOURNAL_DIR:?set the revocation journal directory}:/journal:ro
       - ${DEVICE_AUDIT_BACKUP_DIR:-./backups}:/backups
       - ${DEVICE_AUDIT_BACKUP_PASSPHRASE_FILE:-./backup-passphrase}:/run/backup-passphrase:ro
     networks: [backend]
@@ -116,6 +120,8 @@ services:
       - ${DEVICE_AUDIT_BACKUP_DIR:-./backups}:/backups:ro
       - ${DEVICE_AUDIT_BACKUP_PASSPHRASE_FILE:-./backup-passphrase}:/run/backup-passphrase:ro
       - ${DEVICE_AUDIT_RESTORE_ROOT:-./restore}:/restore
+      # The live journal from the old host, read only. Restore re-applies it.
+      - ${DEVICE_AUDIT_JOURNAL_DIR:?set the revocation journal directory}:/journal:ro
     networks: [backend]
 
 volumes:

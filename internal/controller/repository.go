@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"io"
 	"regexp"
 	"time"
@@ -59,6 +60,8 @@ type PostgresRepository struct {
 	forecastDiagnosticMinProbability float64
 	// manifestRandom replaces crypto/rand for manifest IDs and nonces in tests.
 	manifestRandom io.Reader
+	// journal, when set, records revocations outside the database (SEC12 #311).
+	journal *revocationjournal.Journal
 }
 
 type EnrollmentChallenge struct {

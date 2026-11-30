@@ -1178,8 +1178,18 @@ func noStore(w http.ResponseWriter) {
 // PostgresStore stores opaque identifiers as digests and keeps authorization
 // bindings outside the identity provider.
 type PostgresStore struct {
-	db *sql.DB
+	db          *sql.DB
+	roleJournal RoleJournal
 }
+
+// RoleJournal records a console role change outside the database (SEC12 #311).
+// It is called inside the role-change transaction, before commit, with the
+// authenticated administrator from the request context. An error rolls the
+// change back, so a role change is never committed without its journal entry.
+type RoleJournal func(ctx context.Context, binding Binding, actorIssuer, actorSubject string) error
+
+// UseRoleJournal makes every later role change append to journal first.
+func (s *PostgresStore) UseRoleJournal(journal RoleJournal) { s.roleJournal = journal }
 
 func NewPostgresStore(db *sql.DB) *PostgresStore {
 	return &PostgresStore{db: db}
@@ -1311,6 +1321,15 @@ func (s *PostgresStore) UpsertBinding(ctx context.Context, binding Binding) erro
 		if _, err := tx.ExecContext(ctx, `UPDATE console_sessions SET revoked_at = $3
 			WHERE issuer = $1 AND subject = $2 AND revoked_at IS NULL`, binding.Issuer, binding.Subject, binding.UpdatedAt); err != nil {
 			return err
+		}
+		if s.roleJournal != nil {
+			actorIssuer, actorSubject, ok := SessionIdentity(ctx)
+			if !ok {
+				return errors.New("a console role change needs an authenticated administrator for the revocation journal")
+			}
+			if err := s.roleJournal(ctx, binding, actorIssuer, actorSubject); err != nil {
+				return fmt.Errorf("revocation journal: %w", err)
+			}
 		}
 	}
 	return tx.Commit()

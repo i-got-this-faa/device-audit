@@ -2283,3 +2283,18 @@ Without `--execute` it only reports the gates. After publishing it downloads the
 public assets and notes and compares them with the approved candidate; a
 mismatch prints `RELEASE INCOMPLETE` and nothing is deleted. No tag or release
 exists. [Validation](validation/release-publication-69.md).
+
+## SEC12 revocation journal (#311)
+
+A restore re-applies an append-only revocation journal kept outside the database,
+instead of relying on an operator to repeat each revocation. The controller
+writes and fsyncs each revocation, retirement, removal and console role change
+before its database commit; a write failure refuses the request. Lines are
+HMAC-chained under a key derived from `ack.key`, so no new secret exists and a
+backup already carries what verifies the journal. The backup manifest records the
+head so a shortened journal is refused; restore verifies the journal before the
+database is touched. Rejected: a table in the database (lost with it), a signed
+export taken at backup time (as old as the backup), and refusing revocation when
+the journal fails to open at startup only (a write-ahead failure is what matters).
+Limits are in [the record](validation/revocation-journal-311.md). #312 to #314 are
+separate.

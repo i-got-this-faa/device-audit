@@ -24,15 +24,20 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/infra/database"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 )
 
 // Options selects what a backup reads and where it writes.
 type Options struct {
-	DatabaseURL    string
-	SecretsDir     string
-	ConfigDir      string
-	StateDir       string
-	OutDir         string // must not exist; created with mode 0700
+	DatabaseURL string
+	SecretsDir  string
+	ConfigDir   string
+	StateDir    string
+	OutDir      string // must not exist; created with mode 0700
+	// JournalDir is the revocation journal directory. When set, the backup
+	// records the journal's head, so a restore can refuse a journal that lost
+	// entries since. It is read, never copied or changed.
+	JournalDir     string
 	PassphraseFile string
 	PGBinDir       string
 	Now            func() time.Time
@@ -160,6 +165,20 @@ func Backup(ctx context.Context, options Options) (manifest *Manifest, err error
 	if err := tx.QueryRowContext(ctx, `SELECT deployment_id FROM controller_deployments`).Scan(&deploymentID); err != nil {
 		return nil, fmt.Errorf("the database has no controller deployment to back up: %w", err)
 	}
+	// The journal is read after the snapshot exists: it is written before each
+	// database commit, so its head is at or past everything the snapshot holds.
+	var journalHead *revocationjournal.Head
+	if options.JournalDir != "" {
+		contents, err := readJournal(options.JournalDir, filepath.Join(options.SecretsDir, "ack.key"))
+		if err != nil {
+			return nil, err
+		}
+		if contents.DeploymentID != deploymentID {
+			return nil, fmt.Errorf("the revocation journal belongs to deployment %q, not %q", contents.DeploymentID, deploymentID)
+		}
+		journalHead = &contents.Head
+		logf(options.Log, "revocation journal: %d entries, head %d", len(contents.Entries), contents.Head.Seq)
+	}
 	inventory, err := collectInventory(ctx, tx)
 	if err != nil {
 		return nil, err
@@ -169,7 +188,7 @@ func Backup(ctx context.Context, options Options) (manifest *Manifest, err error
 	}
 	logf(options.Log, "inventory: schema version %d, %d tables, %d model artifacts", inventory.SchemaVersion, len(inventory.Tables), len(inventory.Artifacts))
 
-	manifest = &Manifest{Format: FormatVersion, CreatedAt: now().UTC().Format(time.RFC3339), DeploymentID: deploymentID, KDF: kdf, Inventory: inventory}
+	manifest = &Manifest{Format: FormatVersion, CreatedAt: now().UTC().Format(time.RFC3339), DeploymentID: deploymentID, KDF: kdf, Inventory: inventory, Journal: journalHead}
 	dumpArgs := []string{"--format=custom", "--no-owner", "--no-privileges", "--snapshot=" + snapshot}
 	dumped, err := sealComponent(options.OutDir, componentDatabase, aead, func(w io.Writer) error {
 		return runPG(ctx, pgDump, dumpArgs, environment, nil, w)

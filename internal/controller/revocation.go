@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -79,6 +80,9 @@ func (s *PostgresRepository) RevokeDevice(ctx context.Context, request contracts
 		return contracts.DeviceRevocationV1{}, false, err
 	}
 	if err := endOpenNetworkKey(ctx, tx, s.deploymentID, record.DeviceID, "revoked", record.RevokedAt); err != nil {
+		return contracts.DeviceRevocationV1{}, false, err
+	}
+	if err := s.journalDevice(revocationjournal.KindDeviceRevoked, record.DeviceID, record.ReasonReference, hex.EncodeToString(digest), record.RevokedAt, issuer, subject); err != nil {
 		return contracts.DeviceRevocationV1{}, false, err
 	}
 	if err := repositoryCommit(tx); err != nil {

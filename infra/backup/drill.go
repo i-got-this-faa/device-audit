@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/infra/database"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 )
 
 // ErrDrillFailed is returned with a report whose Pass is false.
@@ -64,6 +67,15 @@ type DrillOptions struct {
 	MaxRestore   time.Duration
 	MaxBackupAge time.Duration
 
+	// JournalDir is the live revocation journal. The drill fails when it is
+	// missing, does not verify, or does not contain the backup's recorded head.
+	// MaxJournalAge fails the drill when the journal's last entry is older; the
+	// controller writes a checkpoint at least that often. Zero records the age
+	// without a limit.
+	JournalDir    string
+	MaxJournalAge time.Duration
+	Replayer      Replayer
+
 	Now func() time.Time
 	Log io.Writer
 }
@@ -94,6 +106,8 @@ type DrillReport struct {
 	// RowsAfterSnapshot maps a table to the rows the source holds beyond the
 	// backup; it is present only when SourceDatabaseURL was given.
 	RowsAfterSnapshot map[string]int64 `json:"source_rows_after_snapshot,omitempty"`
+	JournalAgeSeconds float64          `json:"journal_age_seconds"`
+	MaxJournalAge     float64          `json:"max_journal_age_seconds,omitempty"`
 	Restore           *Report          `json:"restore,omitempty"`
 	Failures          []string         `json:"failures,omitempty"`
 	Pass              bool             `json:"pass"`
@@ -189,6 +203,9 @@ func Drill(ctx context.Context, options DrillOptions) (*DrillReport, error) {
 	if options.MaxBackupAge > 0 {
 		report.MaxBackupAge = options.MaxBackupAge.Seconds()
 	}
+	if options.MaxJournalAge > 0 {
+		report.MaxJournalAge = options.MaxJournalAge.Seconds()
+	}
 	fail := func(format string, args ...any) {
 		report.Failures = append(report.Failures, fmt.Sprintf(format, args...))
 	}
@@ -225,6 +242,13 @@ func Drill(ctx context.Context, options DrillOptions) (*DrillReport, error) {
 			fail("required state %q is missing from the backup: %s", category.Name, strings.Join(category.Missing, ", "))
 		}
 	}
+	// The revocation journal is a required input: a drill that cannot show the
+	// journal proves nothing about revocation after recovery.
+	if options.JournalDir == "" || options.Replayer == nil {
+		fail("no revocation journal was given to the drill: a restore without it re-admits every device revoked after the backup")
+	} else if _, err := os.Stat(filepath.Join(options.JournalDir, revocationjournal.FileName)); err != nil {
+		fail("the revocation journal is missing: %v", err)
+	}
 	if options.SourceDatabaseURL != "" {
 		if delta, err := rowsAfterSnapshot(ctx, options.SourceDatabaseURL, manifest.Inventory); err != nil {
 			fail("source database could not be compared with the backup: %v", err)
@@ -232,7 +256,7 @@ func Drill(ctx context.Context, options DrillOptions) (*DrillReport, error) {
 			report.RowsAfterSnapshot = delta
 		}
 	}
-	if len(report.Failures) > 0 && hasMissing(report.Categories) {
+	if len(report.Failures) > 0 && (hasMissing(report.Categories) || options.JournalDir == "" || options.Replayer == nil) {
 		logf(options.Log, "drill: required state is missing; the target was not touched")
 		return finish()
 	}
@@ -240,13 +264,29 @@ func Drill(ctx context.Context, options DrillOptions) (*DrillReport, error) {
 	logf(options.Log, "drill: restoring to the clean host")
 	restoreStarted := now()
 	restored, err := Restore(ctx, RestoreOptions{BackupDir: options.BackupDir, PassphraseFile: options.PassphraseFile, DatabaseURL: options.DatabaseURL,
-		SecretsDir: options.SecretsDir, ConfigDir: options.ConfigDir, StateDir: options.StateDir, PGBinDir: options.PGBinDir, Log: options.Log})
+		SecretsDir: options.SecretsDir, ConfigDir: options.ConfigDir, StateDir: options.StateDir, PGBinDir: options.PGBinDir, Log: options.Log,
+		JournalDir: options.JournalDir, Replayer: options.Replayer})
 	report.RestoreSeconds = now().Sub(restoreStarted).Seconds()
 	if err != nil {
 		fail("restore failed: %v", err)
 		return finish()
 	}
 	report.Restore = restored
+	if restored.Journal != nil {
+		headAt, parseErr := time.Parse(time.RFC3339, restored.Journal.HeadAt)
+		if parseErr != nil {
+			fail("revocation journal head time %q: %v", restored.Journal.HeadAt, parseErr)
+		} else {
+			age := started.Sub(headAt)
+			report.JournalAgeSeconds = age.Seconds()
+			if age < -time.Minute {
+				fail("the revocation journal's last entry is dated after the drill started: check the clocks")
+			}
+			if options.MaxJournalAge > 0 && age > options.MaxJournalAge {
+				fail("the revocation journal's last entry is %s old, over the %s bound: the controller is not writing checkpoints, or the journal is stale", age.Round(time.Second), options.MaxJournalAge)
+			}
+		}
+	}
 	if options.MaxRestore > 0 && now().Sub(restoreStarted) > options.MaxRestore {
 		fail("restore took %s, over the %s bound", now().Sub(restoreStarted).Round(time.Millisecond), options.MaxRestore)
 	}
@@ -263,6 +303,16 @@ func Drill(ctx context.Context, options DrillOptions) (*DrillReport, error) {
 		return finish()
 	}
 	after := drillState(recovered)
+	if restored.Journal != nil && journalChangedState(restored.Journal) {
+		// A replayed revocation changes identity rows on purpose. Compare those
+		// categories with the verified pre-replay inventory instead.
+		before := drillState(restored.verified)
+		for i := range after {
+			if after[i].Name == "identity" || after[i].Name == "denied_devices" {
+				after[i] = before[i]
+			}
+		}
+	}
 	for i := range report.Categories {
 		report.Categories[i].RestoredSHA256 = after[i].BackupSHA256
 		report.Categories[i].Match = after[i].BackupSHA256 == report.Categories[i].BackupSHA256 && len(after[i].Missing) == 0
@@ -271,6 +321,15 @@ func Drill(ctx context.Context, options DrillOptions) (*DrillReport, error) {
 		}
 	}
 	return finish()
+}
+
+func journalChangedState(journal *JournalReport) bool {
+	for name, count := range journal.Applied {
+		if count > 0 && strings.HasSuffix(name, "_applied") {
+			return true
+		}
+	}
+	return false
 }
 
 func hasMissing(categories []CategoryResult) bool {

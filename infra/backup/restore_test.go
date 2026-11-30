@@ -194,7 +194,9 @@ func (f fixture) restoreOptions(t *testing.T, targetURL string) (RestoreOptions,
 		t.Fatal(err)
 	}
 	return RestoreOptions{BackupDir: f.backupDir, PassphraseFile: f.passphrase, DatabaseURL: targetURL, SecretsDir: target.secrets,
-		ConfigDir: target.config, StateDir: target.state, PGBinDir: f.binDir}, target
+		ConfigDir: target.config, StateDir: target.state, PGBinDir: f.binDir,
+		// These tests are about the backup itself; the journal has its own tests.
+		AcceptMissingJournal: true}, target
 }
 
 func assertNothingInstalled(t *testing.T, h host) {

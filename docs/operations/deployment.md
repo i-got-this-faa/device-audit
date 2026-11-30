@@ -43,6 +43,7 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
    keys, the relay key, the controller mesh identity, the relay admission file
    and the DERP region file. Set `DEVICE_AUDIT_RELAY_CERT_NAME` first to pin a
    self-signed or private-CA relay certificate.
+   It also creates `DEVICE_AUDIT_JOURNAL_DIR`, the revocation journal directory.
 4. Add the files the script does not create.
 
    | Directory | File |
@@ -99,6 +100,11 @@ endpoint's key to the file; the relay rereads it on every client admission.
   together, and restore them on a clean host, with the procedure in
   [backup and restore](backup-restore.md). The mesh state holds the controller's
   network identity. Copying the PostgreSQL volume alone is not a consistent backup.
+- The controller writes a revocation journal to `DEVICE_AUDIT_JOURNAL_DIR`
+  (`--revocation-journal-dir`) before each revocation, retirement, removal and
+  console role change commits. Keep it off the database volume and copy it off the
+  host. A restore re-applies it; see
+  [the journal section](backup-restore.md#the-revocation-journal).
 - Replace a certificate by replacing its file and restarting the service.
 - Compose passes the database password and OIDC client secret to the controller
   as environment variables, so anyone who can run `docker inspect` can read them.
