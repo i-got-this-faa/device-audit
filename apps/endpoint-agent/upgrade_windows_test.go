@@ -123,32 +123,22 @@ func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceS
 
 func protectFixtureMeshAddress(t *testing.T, path, serviceSID string) {
 	t.Helper()
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		t.Fatal(err)
+	icacls := filepath.Join(os.Getenv("SystemRoot"), "System32", "icacls.exe")
+	if out, err := exec.Command(icacls, path, "/setowner", "*S-1-5-32-544").CombinedOutput(); err != nil {
+		t.Fatalf("set private mesh fixture file owner: %v %s", err, out)
 	}
-	handle, err := windows.CreateFile(name, windows.WRITE_DAC|windows.WRITE_OWNER,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		t.Fatalf("open staged private mesh fixture file: %v", err)
-	}
-	defer windows.CloseHandle(handle)
-	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, _, err := sd.Owner()
-	if err != nil {
-		t.Fatal(err)
-	}
-	acl, _, err := sd.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const securityInfo = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
-	if err := windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, securityInfo, owner, nil, acl, nil); err != nil {
-		t.Fatalf("protect staged private mesh fixture file: %v", err)
+	// Use the same split DACL operation as the service installer. The address
+	// is already in private staging, and the service never sees the staging path.
+	cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+$path = $env:DEVICE_AUDIT_FIXTURE_ADDRESS_PATH
+$sid = $env:DEVICE_AUDIT_FIXTURE_SERVICE_SID
+$acl = Get-Acl -LiteralPath $path
+$acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FA;;;$sid)(A;;RC;;;OW)", 'Access')
+Set-Acl -LiteralPath $path -AclObject $acl`)
+	cmd.Env = append(os.Environ(), "DEVICE_AUDIT_FIXTURE_ADDRESS_PATH="+path, "DEVICE_AUDIT_FIXTURE_SERVICE_SID="+serviceSID)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("protect staged private mesh fixture file: %v %s", err, out)
 	}
 }
 
