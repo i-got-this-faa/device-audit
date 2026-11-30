@@ -474,10 +474,11 @@ func TestRelayRestartAndPartitionRecovery(t *testing.T) {
 	}
 }
 
-func recoveryScenario(t *testing.T, configured string, forced bool, partition time.Duration) {
+func newRecoveryHarness(t *testing.T, configured string, forced bool, suffix string) (*recoveryHarness, serviceConfig, contracts.EnrollmentAcceptedV1, string, string) {
+	t.Helper()
 	ctx := t.Context()
 	mode := map[bool]string{false: "direct", true: "derp"}[forced]
-	deploymentID := "deployment:recovery-" + mode
+	deploymentID := "deployment:recovery-" + mode + suffix
 	server, ca, repo, db := postgresEnrollment(t, configured, deploymentID)
 	client, origin, err := enrollmentClient(server.URL, ca)
 	if err != nil {
@@ -563,13 +564,11 @@ func recoveryScenario(t *testing.T, configured string, forced bool, partition ti
 	cfg := testServiceConfig(t, statePath)
 	cfg.Delivery = &deliveryConfig{MeshServerKey: pin, DERPRegionFile: regionFile, ControllerAckKeyFile: ackFile}
 	h.evidenceDir = cfg.EvidenceDir
-	servicePath := filepath.Join(dir, "service.json")
-	writeJSON(t, servicePath, cfg)
 
 	// Steady state.
 	h.startRelay()
 	t.Cleanup(h.stopRelay)
-	ctl, ready := h.startController()
+	_, ready := h.startController()
 	if ready.RelayErr != "" {
 		t.Fatalf("controller relay preflight failed with the relay up: %s", ready.RelayErr)
 	}
@@ -582,6 +581,16 @@ func recoveryScenario(t *testing.T, configured string, forced bool, partition ti
 		t.Fatal(err)
 	}
 	s.close()
+	return h, cfg, accepted, pin, address
+}
+
+func recoveryScenario(t *testing.T, configured string, forced bool, partition time.Duration) {
+	h, cfg, accepted, pin, address := newRecoveryHarness(t, configured, forced, "")
+	ctx, db, deploymentID := h.ctx, h.db, h.deploymentID
+	statePath, ctl := cfg.StateDir, h.ctl
+	mode := map[bool]string{false: "direct", true: "derp"}[forced]
+	servicePath := filepath.Join(t.TempDir(), "service.json")
+	writeJSON(t, servicePath, cfg)
 	countersBefore := h.relay.Counters()
 	service := h.child(recoveryServiceEnv, servicePath, nil)
 	first := h.waitStored("first delivery", 1, 60*time.Second)
@@ -620,7 +629,7 @@ func recoveryScenario(t *testing.T, configured string, forced bool, partition ti
 	// Controller crash and restart with the relay up.
 	ctl.kill()
 	killed := time.Now()
-	ctl, ready = h.startController()
+	ctl, ready := h.startController()
 	if ready.RelayErr != "" || ready.Address != address {
 		t.Fatalf("controller restart changed address or failed relay preflight: %q", ready.RelayErr)
 	}
