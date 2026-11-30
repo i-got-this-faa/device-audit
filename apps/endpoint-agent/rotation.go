@@ -224,7 +224,7 @@ func (s *identityStore) resumeSigningRotation(journal rotationJournal, now time.
 			if err := json.Unmarshal(journal.Request, &request); err != nil {
 				return receipt, errors.New("invalid stored signing rotation")
 			}
-			_, payload, err := postRotation(endpoint+"/v1/identity/signing-rotation", request)
+			_, payload, err := s.postRotation(endpoint+"/v1/identity/signing-rotation", request)
 			if err != nil {
 				return receipt, err
 			}
@@ -301,7 +301,7 @@ func (s *identityStore) resumeNetworkRotation(journal rotationJournal, now time.
 			if err := json.Unmarshal(journal.Request, &request); err != nil {
 				return receipt, errors.New("invalid stored network rotation start")
 			}
-			status, payload, err := postRotation(endpoint+"/v1/identity/network-rotation/challenges", request)
+			status, payload, err := s.postRotation(endpoint+"/v1/identity/network-rotation/challenges", request)
 			if err != nil {
 				return receipt, err
 			}
@@ -358,7 +358,7 @@ func (s *identityStore) resumeNetworkRotation(journal rotationJournal, now time.
 			if err := json.Unmarshal(journal.Completion, &request); err != nil {
 				return receipt, errors.New("invalid stored network rotation")
 			}
-			_, payload, err := postRotation(endpoint+"/v1/identity/network-rotation", request)
+			_, payload, err := s.postRotation(endpoint+"/v1/identity/network-rotation", request)
 			if err != nil {
 				return receipt, err
 			}
@@ -881,7 +881,7 @@ func (s *identityStore) verifiedChallengeDenial(payload []byte, controller ed255
 	return &rotationDenied{Reason: reason}
 }
 
-func postRotation(endpoint string, body any) (int, []byte, error) {
+func (s *identityStore) postRotation(endpoint string, body any) (int, []byte, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return 0, nil, errRotationUnknown
@@ -893,7 +893,10 @@ func postRotation(endpoint string, body any) (int, []byte, error) {
 		return 0, nil, errRotationUnknown
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := s.rotationClient
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, errRotationUnknown

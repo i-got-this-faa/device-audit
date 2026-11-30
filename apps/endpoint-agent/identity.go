@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sync"
 
@@ -50,6 +51,10 @@ type identityStore struct {
 	unlock    func()
 	principal string
 	mu        sync.Mutex
+	// rotationClient carries rotation requests. Nil uses a plain HTTP client,
+	// which is the loopback test fixture. The rotation command sets the admitted
+	// Tailcat session's client, so requests reach the controller's mesh server.
+	rotationClient *http.Client
 }
 
 func (s *identityStore) close() { s.unlock(); s.root.Close() }

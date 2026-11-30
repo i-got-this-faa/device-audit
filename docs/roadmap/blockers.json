@@ -413,12 +413,13 @@
     "severity": "P0",
     "kind": "p0_decision",
     "title": "Revocation, relay admission and key rotation gaps.",
-    "detail": "Open issues #311-#314 each state they block release. #311 (restore re-applies the revocation journal; limit: a journal lost with the host) and #312 (the controller republishes relay admission on revoke, retire, rotate and enroll; limit: a failed write leaves the previous file until the alert is handled) are fixed. Still open: no operator path starts key rotation, and device lifecycle types lack shared contracts.",
+    "detail": "Open issues #311-#314 each state they block release. #311 (restore re-applies the revocation journal; limit: a journal lost with the host) and #312 (the controller republishes relay admission on revoke, retire, rotate and enroll; limit: a failed write leaves the previous file until the alert is handled) are fixed. #313 is fixed: a local administrator rotates device keys with a service.json request or --rotate-identity, and controller keys are replaced by a new deployment (limit: the Windows service request and DPAPI key replacement are untested on a real service). Still open: device lifecycle types lack shared contracts (#314).",
     "evidence": [
       "docs/operations/runbooks.md",
       "docs/validation/identity-rotation-130.md",
       "docs/validation/revocation-journal-311.md",
-      "docs/validation/relay-admission-312.md"
+      "docs/validation/relay-admission-312.md",
+   "docs/validation/rotation-operator-313.md"
     ],
     "owner": "Both developers (REL01 #68 joint review)",
     "closes_when": "Each issue is fixed with evidence or its limit is accepted in the release notes by both developers.",

@@ -401,6 +401,145 @@ func TestSystem(t *testing.T) {
 		sendUntilAccepted(devC, sixth, 90*time.Second)
 	})
 
+	journey(t, "6b operator rotates device keys (SEC12 #313)", func(t *testing.T) {
+		devD := s.newEndpoint("device-d")
+		_, rawD := issueToken("device-d")
+		out, errOut, err := devD.enroll(rawD)
+		if err != nil {
+			t.Fatalf("enroll device-d: %v\n%s", err, errOut)
+		}
+		var before contracts.EnrollmentAcceptedV1
+		must(t, json.Unmarshal([]byte(out), &before))
+		devD.installMeshAddress()
+		s.waitRelayAdmission(before.NetworkPublicKey, true)
+		first := devD.sign(telemetry(t, "device-d", base, 1))
+		firstAck := sendUntilAccepted(devD, first, 90*time.Second)
+
+		// The agent alone has no rotation path; the operator command is the
+		// only trigger, and it refuses an unknown kind.
+		if _, _, err := devD.rotate("controller"); err == nil {
+			t.Fatal("rotate-identity accepted an unknown kind")
+		}
+
+		// Signing rotation: the signing key changes, the network key does not,
+		// and the replacement key signs the next evidence.
+		afterSigning, errOut, err := devD.rotate("signing")
+		if err != nil {
+			t.Fatalf("rotate signing: %v\n%s", err, errOut)
+		}
+		if afterSigning.SigningKeyID == before.SigningKeyID || afterSigning.NetworkPublicKey != before.NetworkPublicKey {
+			t.Fatalf("signing rotation receipt = %+v, before %+v", afterSigning, before)
+		}
+		if status, err := devD.status(); err != nil || status.SigningKeyID != afterSigning.SigningKeyID {
+			t.Fatalf("identity status after signing rotation: %v %+v", err, status)
+		}
+		second := devD.sign(telemetry(t, "device-d", base.Add(time.Minute), 2))
+		secondAck := sendUntilAccepted(devD, second, 90*time.Second)
+		if secondAck.RequestSequence <= firstAck.RequestSequence+1 {
+			t.Fatalf("sequence after rotation = %d, want above %d (the rotation reserved one)", secondAck.RequestSequence, firstAck.RequestSequence+1)
+		}
+		if n := evidenceRows("device-d"); n != 2 {
+			t.Fatalf("device-d evidence rows = %d, want 2 (the pre-rotation row still stored)", n)
+		}
+
+		// An interrupted network rotation: with the controller down the command
+		// fails and keeps rotation.journal, and the same command resumes it.
+		s.stop("controller")
+		if _, errOut, err := devD.rotate("network"); err == nil {
+			t.Fatal("network rotation succeeded with the controller stopped")
+		} else if !contains(errOut, "run the same command again") {
+			t.Fatalf("interrupted rotation message = %q", errOut)
+		}
+		if _, err := os.Stat(filepath.Join(devD.dir, "rotation.journal")); err != nil {
+			t.Fatalf("an interrupted rotation left no rotation.journal: %v", err)
+		}
+		s.startController()
+		s.waitHealthy("controller")
+		afterNetwork, errOut, err := devD.rotate("network")
+		if err != nil {
+			t.Fatalf("resume network rotation: %v\n%s", err, errOut)
+		}
+		if afterNetwork.NetworkPublicKey == before.NetworkPublicKey || afterNetwork.SigningKeyID != afterSigning.SigningKeyID {
+			t.Fatalf("network rotation receipt = %+v", afterNetwork)
+		}
+		if _, err := os.Stat(filepath.Join(devD.dir, "rotation.journal")); !os.IsNotExist(err) {
+			t.Fatalf("rotation.journal remains after the rotation completed: %v", err)
+		}
+		// The controller publishes the replacement key to the relay and drops
+		// the superseded one, with no operator edit.
+		s.waitRelayAdmission(afterNetwork.NetworkPublicKey, true)
+		s.waitRelayAdmission(before.NetworkPublicKey, false)
+		third := devD.sign(telemetry(t, "device-d", base.Add(2*time.Minute), 3))
+		thirdAck := sendUntilAccepted(devD, third, 120*time.Second)
+		if thirdAck.RequestSequence <= secondAck.RequestSequence+1 {
+			t.Fatalf("sequence after network rotation = %d, want above %d", thirdAck.RequestSequence, secondAck.RequestSequence+1)
+		}
+		if n := evidenceRows("device-d"); n != 3 {
+			t.Fatalf("device-d evidence rows = %d, want 3", n)
+		}
+	})
+
+	// Controller-side keys (acknowledgement, audit, diagnostic, relay) have no
+	// rotation. The supported response to an exposed key is a new deployment
+	// with new keys, and every device enrolls again (SEC12 #313).
+	journey(t, "6c replace a deployment after a controller key is exposed (SEC12 #313)", func(t *testing.T) {
+		n := newStack(t, bins, baseURL, "replacement")
+		n.startRelay()
+		n.startController()
+		n.waitHealthy("controller")
+		nAdmin := n.newConsole()
+		if status := nAdmin.login(adminSubject); status != http.StatusOK || nAdmin.role != "admin" {
+			t.Fatalf("admin sign-in on the replacement deployment: %d %q", status, nAdmin.role)
+		}
+		oldAck, err := os.ReadFile(filepath.Join(s.secrets, "ack.key"))
+		must(t, err)
+		newAck, err := os.ReadFile(filepath.Join(n.secrets, "ack.key"))
+		must(t, err)
+		if string(oldAck) == string(newAck) || n.meshKey == s.meshKey {
+			t.Fatal("the replacement deployment reuses the old acknowledgement or mesh key")
+		}
+		// A device that was enrolled with the old deployment is not admitted by
+		// the new one: its network key is not in the new relay or controller.
+		stale := &endpoint{t: t, s: n, id: "device-a-on-new", dir: devA.dir}
+		stale.ackPub = ""
+		// Reuse an envelope already signed: signing a new one would advance
+		// device-a's sequence, which the restore journey checks.
+		if ack, _, err := stale.send(envelopeA1); err == nil && ack.Status == "accepted" {
+			t.Fatal("a device enrolled with the old deployment was accepted by the replacement deployment")
+		}
+		// Re-enrolling it with a token from the new deployment works, and the
+		// acknowledgement is signed by the new key, which the old key rejects.
+		status, body := nAdmin.do("POST", "/admin/bootstrap-tokens", contracts.BootstrapTokenRequestV1{SchemaVersion: contracts.BootstrapTokenRequestV1Version, DeviceID: "device-a"})
+		if status != http.StatusCreated {
+			t.Fatalf("issue token on the replacement deployment = %d: %s", status, body)
+		}
+		fresh := n.newEndpoint("device-a-new")
+		if _, errOut, err := fresh.enroll(body); err != nil {
+			t.Fatalf("re-enroll on the replacement deployment: %v\n%s", err, errOut)
+		}
+		fresh.installMeshAddress()
+		n.waitRelayAdmission(func() string { r, err := fresh.status(); must(t, err); return r.NetworkPublicKey }(), true)
+		deadline := time.Now().Add(120 * time.Second)
+		envelope := fresh.sign(telemetry(t, "device-a", base.Add(31*time.Minute), 10))
+		for {
+			ack, errOut, err := fresh.send(envelope)
+			if err == nil && ack.Status == "accepted" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the re-enrolled device was not accepted: %v\n%s", err, errOut)
+			}
+			time.Sleep(2 * time.Second)
+		}
+		// Pinned to the old acknowledgement key, the same send is not trusted.
+		pinnedOld := &endpoint{t: t, s: n, id: "device-a-pinned-old", dir: fresh.dir}
+		pinnedOld.ackPub = devA.ackPublicKey()
+		next := fresh.sign(telemetry(t, "device-a", base.Add(32*time.Minute), 11))
+		if ack, _, err := pinnedOld.send(next); err == nil && ack.Status == "accepted" {
+			t.Fatal("an acknowledgement signed by the new key verified under the old pinned key")
+		}
+	})
+
 	var restored *stack
 	journey(t, "7 backup and restore", func(t *testing.T) {
 		before := map[string]int{"device-a": evidenceRows("device-a"), "device-b": evidenceRows("device-b")}

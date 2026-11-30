@@ -143,17 +143,31 @@ bootstrap token.
 
 Rotation:
 
-- **Device signing key and network key.** Rotation is implemented in the
-  endpoint agent and controller (`POST /v1/identity/signing-rotation` and the
-  network-rotation routes), but **no operator command or console page starts
-  it**. The only way to replace a suspect device identity today is revoke, then
-  enroll a new device. Do not edit key files by hand; an interrupted rotation
-  is resumed by the agent and the controller refuses any key it has superseded.
-- **Controller acknowledgement, audit, diagnostic and relay keys.** Rotation is
-  not implemented. If one is exposed, treat the deployment as compromised:
-  stand up a new deployment with `bootstrap.sh`, re-enroll devices, and keep the
-  old backups only as sealed evidence. Say so in the incident record rather than
-  claiming a rotation.
+- **Device signing key and network key.** A local administrator adds a
+  `rotate_identity` request to the device's `service.json` and restarts the
+  service, which rotates before it samples (steps in the
+  [Windows guide](windows-endpoint.md#rotate-device-keys)). The console cannot
+  start it. If the device is lost, stolen or proven compromised, do not rotate:
+  revoke it (section 1) and enroll a new device. Do not edit key files by hand;
+  an interrupted rotation is resumed on the next start, and the controller
+  refuses any key it has superseded. After a network rotation the controller
+  updates `relay-admission.json` itself; confirm `/readyz` shows
+  `relay_admission` ok.
+- **Controller acknowledgement, audit, diagnostic and relay keys.** These are
+  not rotated in place; the supported response is a new deployment
+  ([decision](../validation/rotation-operator-313.md)). If one is exposed:
+  1. Stop the exposed controller. Keep its database, journal and backups as
+     sealed evidence; do not restore them into the new deployment.
+  2. Stand up a new deployment on new hosts or volumes with `bootstrap.sh`,
+     which generates new `ack.key`, audit, diagnostic and relay keys and a new
+     mesh identity.
+  3. Distribute the new public keys and region file, issue a new bootstrap token
+     per device, and enroll each device again (the Windows guide's
+     reinstall-with-bootstrap path). A device enrolled with the old deployment is
+     refused by the new one.
+  4. Record in the incident log which key was exposed, the cutover time, and that
+     old evidence is verifiable only against the old deployment's keys. Say so
+     rather than claiming a rotation.
 - **TLS certificates, OIDC client secret, database password, backup passphrase.**
   Replace the file or value and restart the service; for the passphrase, see
   section 2.

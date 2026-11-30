@@ -21,6 +21,8 @@ A skipped journey, a missing journey or a missing database fails the run.
 | 4 | Evidence | Signed evidence over Tailcat through the relay; acknowledgement verified by the agent; replay stored once; console list (last sequence), state and history show the values |
 | 5 | Revocation | Revocation refuses later evidence; console shows `revoked_at`; repeat returns 200; another device unaffected |
 | 6 | Restarts and relay | Controller killed and restarted (schema, durable session, sequence continues); no delivery with the relay stopped; delivery resumes after it restarts; an enrolled endpoint absent from relay admission is refused until added |
+| 6b | Operator rotates device keys (#313) | `--rotate-identity signing` then `network` on the real agent over the real mesh: new key ids, old rows kept, sequences continue above the reserved number, the relay admission file swaps the network key; a rotation interrupted by a stopped controller keeps `rotation.journal` and the same command completes it |
+| 6c | Replace a deployment after a controller key is exposed (#313) | A second deployment with new keys refuses a device enrolled with the old one; the device re-enrolls with a new token and is accepted; its acknowledgement does not verify under the old pinned key |
 | 7 | Backup and restore | Backup and verify; wrong passphrase refused; restore into a clean database and directories; restored controller serves the same ports: row counts, sequences and revocation kept, old sessions refused, endpoint continues its sequence, revoked device still refused |
 | 8 | Teardown | No process or listening port left |
 
