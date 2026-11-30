@@ -8,6 +8,9 @@ native x64 PowerShell 7.4+ session. The service and its inference worker run
 from the same native Go executable. Collection needs no Go, Python, model
 server or third-party driver installation on the endpoint.
 
+Follow the [Windows endpoint walkthrough](../../docs/operations/windows-endpoint.md)
+for operator checks, minimum sensor access and the dry-run record.
+
 ## Build and sign
 
 Use an exact reviewed Git commit, Python 3.12+ and a Go launcher that can run
