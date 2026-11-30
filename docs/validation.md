@@ -485,11 +485,26 @@ Reviewed PRs, shared-owner review and merge remain outstanding for issue closure
 
 ## Reproducing the capability matrix, CAP01 #58
 
-Each class in the [matrix](requirements.md#measured-release-capability-matrix-cap01-58)
-is reproduced differently. A result from one class never stands in for another.
+The [matrix](requirements.md#measured-release-capability-matrix-cap01-58)
+uses dated evidence checked against main at `86ce828`. To reproduce a
+historical result, use the source revision and environment named in its
+ledger or linked run. Record the commit, OS/build, architecture, hardware
+class or VM, account, tool versions and outcome. Identify fixture inputs,
+skipped tests and failed gates in the same record.
+
+CAP02 [PR #234](https://github.com/i-got-this-faa/device-audit/pull/234)
+supplies the [scope decisions](roadmap/release-scope.md#conditional-scope-decisions).
+INT04, NET06 and PKG04 are closed issues. Their evidence limits still
+apply.
+
+| Dependency | Recorded run | Gate still open |
+| --- | --- | --- |
+| INT04 [PR #277](https://github.com/i-got-this-faa/device-audit/pull/277) | [Ledger and command](validation/two-endpoint-learning-audit-51.md#reproduction). Linux amd64, Go 1.27.3, PostgreSQL 17, 19 top-level race tests passed without skips and contract conformance passed. `--require-closed` returned 3. | Physical training, passing held-out candidate and verified rollout. Browser and Anvil were skipped in this run. |
+| NET06 [PR #288](https://github.com/i-got-this-faa/device-audit/pull/288) | [Ledger and commands](validation/identity-rotation-130.md#commands). Linux and PostgreSQL 16.15 with injected tunnel peers and process exits. `make check`, `make model-check`, `make contract-check` and `make cross-build` passed as recorded in the PR. | Real tunnel partition and rejoin during rotation, Windows DPAPI and power loss. |
+| PKG04 [PR #287](https://github.com/i-got-this-faa/device-audit/pull/287) | [Retention tests](validation/service-uninstall-137.md#tests). `go test -race ./...` covered local keep/purge, offline policy and reinstall planning. `make model-check`, `make fake-check` and `make cross-build` passed. No test database was set. | Windows SCM uninstall and signed-package reinstall, including a live server-retired device. |
 
 **Target hardware.** On the HP Victus, as the interactive standard user, with
-Go 1.27.4 or later. These produce the 17 November records:
+Go 1.27.4 or later. These reproduce the 17 November procedures:
 
 ```powershell
 go build -o bin/endpoint-agent.exe ./apps/endpoint-agent
@@ -516,7 +531,9 @@ with the same `Get-WinEvent` query, oldest first, and the disk with
 with the real Windows collector, event-log and DPAPI tests, and uploads
 `sensor-availability-windows-ci`. `service-budget.yml` runs the PowerShell
 probe and harness under LocalService and a denied account. Both are build 26100
-VMs, not the 26200 target.
+VMs. For package checks, inspect the build, native clean-install and upgrade
+steps separately. In [run 46357512449](https://github.com/i-got-this-faa/device-audit/actions/runs/46357512449),
+the build passed, clean install failed and the upgrade step was skipped.
 
 **Target hardware as LocalService.** The 18 November service record runs
 `TestServiceQualificationHarness` against a local PostgreSQL and, elevated,
@@ -534,7 +551,26 @@ needs `--fixture`; without it the agent refuses, and with it the agent prints
 `health = unknown`.
 
 **Cross-build.** `make cross-build` compiles Windows amd64 and macOS arm64
-endpoints. A successful build is never listed as a runtime result.
+endpoints. The binaries need a separate native run for any runtime claim.
+
+**Browser and chain.** Use `make browser-check` with the Chromium executable
+named by `BROWSER_PATH` and the Playwright dependencies installed. The
+[INT03 run](validation/prediction-diagnostic-gate-41.md#run) drove Chromium against
+the Linux test controller. [WEB10](validation/console-chain-verification-129.md)
+used mock receipt verdicts. For local transactions, follow the
+[Anvil procedure](validation/chain-anchorer-52.md#reproduce) with disposable
+PostgreSQL, Foundry v1.7.1 and solc 0.8.39. The
+[receipt verification ledger](validation/chain-receipt-verification-127.md#not-shown) records that
+both clients used one node. Base deployment, production signer custody and
+finality on independent nodes remain untested.
+
+**CAP01 review.** This documentation update inspected the linked evidence
+and hosted package job results. It added no new Go, Python, browser, device,
+service or chain execution. Physical results are scoped to the recorded
+Victus runs. Two-endpoint qualification, the installed Windows lifecycle
+and the combined missing-sensor, low-battery and CPU/RAM pressure run
+([TST07 #139](https://github.com/i-got-this-faa/device-audit/issues/139))
+remain untested in this matrix.
 
 ## Component failure cohorts, FLEET01 #71
 
@@ -608,5 +644,6 @@ interrupted-rotation checks. A real tunnel rejoin and power loss were not run.
 ## Service uninstall and local retention, PKG04 #137
 
 [Validation](validation/service-uninstall-137.md) records keep and purge of
-local keys, model and queued evidence, repeated and offline uninstall, and
-reinstall when the controller has ended admission.
+local keys, model and queued evidence in Go tests, including repeat and offline
+policy application and reinstall planning after the endpoint observes revoked
+admission. The Windows SCM and signed-package uninstall/reinstall were untested.
