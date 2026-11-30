@@ -1,6 +1,6 @@
 {
   "repository": "i-got-this-faa/device-audit",
-  "main_commit": "95c3168ea9041df64ca4d2c82d8c04a8dc50abe7",
+  "main_commit": "52bee7d67edf07093ef879b4f6b5c8669c9ec1d3",
   "tasks": [
     {
       "number": 1,
@@ -1005,7 +1005,9 @@
       "dependencies": [
         150
       ],
-      "pull_requests": []
+      "pull_requests": [
+        323
+      ]
     },
     {
       "number": 69,
@@ -1017,7 +1019,9 @@
       "dependencies": [
         68
       ],
-      "pull_requests": []
+      "pull_requests": [
+        324
+      ]
     },
     {
       "number": 70,
@@ -2257,7 +2261,7 @@
       "number": 150,
       "code": "REL03",
       "title": "Assemble the six-gate evidence index and unresolved blocker register",
-      "state": "open",
+      "state": "closed",
       "window": "Weeks 11-12: Hardening and release",
       "epic": false,
       "dependencies": [
@@ -2266,7 +2270,9 @@
         58,
         60
       ],
-      "pull_requests": []
+      "pull_requests": [
+        322
+      ]
     },
     {
       "number": 158,

@@ -48,7 +48,6 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 - gate G4 (Weeks 7-8) is not closed
 - gate G5 (Weeks 9-10) is not closed
 - gate G6 (Weeks 11-12) is not closed
-- task #150 is open: Assemble the six-gate evidence index and unresolved blocker register
 - task #311 is open: Re-apply revocations after a backup restore
 - task #312 is open: Update relay admission when a device is revoked or rotated
 - task #313 is open: Add an operator path to rotate device keys and decide controller key rotation
@@ -68,3 +67,4 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 - evidence class restore is missing: B-15 is open
 - evidence class restore is missing: B-20 is open
 - evidence class restore is missing: B-22 is open
+- task snapshot 52bee7d67edf and evidence commit 95c3168ea904 differ
