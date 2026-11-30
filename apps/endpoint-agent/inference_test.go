@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/health"
+	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 )
 
 func testInferenceBundle(t *testing.T) (inferenceRequest, contracts.ModelManifestV1, ed25519.PrivateKey, []byte) {
@@ -241,11 +243,43 @@ func TestInferenceFailureDoesNotStopSignedServiceSampling(t *testing.T) {
 	store.close()
 	cfg := testServiceConfig(t, stateDir)
 	cfg.MaxEvidenceBytes = 16 << 20
+	sampling, err := loadSamplingConfig(*cfg.SamplingConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sampling.EmitInterval = telemetry.Duration(time.Minute)
+	for i := range sampling.Sources {
+		sampling.Sources[i].Interval = telemetry.Duration(time.Minute)
+	}
+	failures := map[string]error{
+		telemetry.SensorBattery:   telemetry.ErrSensorNotApplicable,
+		telemetry.SensorThermal:   telemetry.PDHFailure(telemetry.PDHCStatusNoObject),
+		telemetry.SensorGPUEngine: telemetry.PDHFailure(telemetry.PDHAccessDenied),
+	}
+	for _, src := range telemetry.SensorSourceSpecs() {
+		if failures[src.Name] != nil {
+			sampling.Sources = append(sampling.Sources, telemetry.SourceSchedule{
+				Source: src.Name, Interval: telemetry.Duration(time.Minute), Deadline: telemetry.Duration(2 * time.Second),
+			})
+		}
+	}
+	writeJSON(t, *cfg.SamplingConfig, sampling)
+	scheduler := func(config telemetry.SamplingConfig) telemetry.Scheduler {
+		s := cpuSource(new(atomic.Bool), false)(config)
+		for _, src := range telemetry.SensorSourceSpecs() {
+			if err := failures[src.Name]; err != nil {
+				src.Read = func(context.Context) ([]telemetry.SensorReading, error) { return nil, err }
+				s.Sources = append(s.Sources, src)
+			}
+		}
+		return s
+	}
 	cfg.Inference = &inferenceConfig{}
 	var calls atomic.Int32
 	var logs []contracts.PredictionV2
+	faults := []error{errInferenceCPU, errInferenceMemory, context.DeadlineExceeded, context.Canceled}
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), inferenceCadence+15*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Duration(len(faults))*inferenceCadence+3*time.Minute)
 		defer cancel()
 		logf := func(format string, args ...any) {
 			if format == "endpoint inference: %s" {
@@ -257,23 +291,28 @@ func TestInferenceFailureDoesNotStopSignedServiceSampling(t *testing.T) {
 			}
 		}
 		run := func(ctx context.Context, req inferenceRequest) (inferenceResult, error) {
-			if calls.Add(1) == 1 {
-				return inferenceResult{}, errors.New("test worker crashed")
+			if n := int(calls.Add(1)); n <= len(faults) {
+				return inferenceResult{}, faults[n-1]
 			}
 			return infer(req)
 		}
-		if err := runServicePipelineWithInference(ctx, cfg, cpuSource(new(atomic.Bool), false), logf, run); err != nil {
+		if err := runServicePipelineWithInference(ctx, cfg, scheduler, logf, run); err != nil {
 			t.Fatal(err)
 		}
 	})
 	envelopes := readEnvelopes(t, identity, receipt, cfg.EvidenceDir)
-	if len(envelopes) < 2 || calls.Load() != 2 || len(logs) != 2 {
+	if len(envelopes) < len(faults)+2 || int(calls.Load()) != len(faults)+1 || len(logs) != len(faults)+1 {
 		t.Fatalf("signed telemetry=%d, worker starts=%d, predictions=%d", len(envelopes), calls.Load(), len(logs))
 	}
-	if logs[0].Health.UnknownReason != "model_unavailable" || logs[1].Health.UnknownReason != "insufficient_evidence" {
-		t.Fatalf("unexpected unknown health: %+v %+v", logs[0].Health, logs[1].Health)
-	}
-	for _, prediction := range logs {
+	for idx, prediction := range logs {
+		want := "model_unavailable"
+		if idx == len(faults) {
+			want = "insufficient_evidence"
+		}
+		if err := prediction.Validate(); err != nil || prediction.Health.Status != "unknown" ||
+			prediction.Health.UnknownReason != want || prediction.Model != nil {
+			t.Fatalf("prediction %d: health=%+v, validation=%v", idx, prediction.Health, err)
+		}
 		matched := false
 		for _, envelope := range envelopes {
 			if prediction.Evidence.Digest == envelope.PayloadSHA256 && prediction.DeviceID == envelope.DeviceID {
@@ -283,6 +322,39 @@ func TestInferenceFailureDoesNotStopSignedServiceSampling(t *testing.T) {
 		}
 		if !matched {
 			t.Fatal("prediction did not reference its signed telemetry")
+		}
+	}
+	// Each failed prediction must have a later signed sample with live CPU/memory
+	// and the original reasons for all three unavailable metrics.
+	for _, prediction := range logs {
+		continued := false
+		for _, envelope := range envelopes {
+			payload, err := base64.StdEncoding.DecodeString(envelope.PayloadBase64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sample contracts.TelemetryV2
+			if err := json.Unmarshal(payload, &sample); err != nil {
+				t.Fatal(err)
+			}
+			if !sample.CollectedAt.After(prediction.GeneratedAt) {
+				continue
+			}
+			m := sample.Metrics
+			isMissing := func(metric *contracts.MetricV2, reason string) bool {
+				return metric != nil && metric.Value == nil && metric.MissingReason == reason
+			}
+			if m.CPUUtilization != nil && m.CPUUtilization.Value != nil &&
+				m.MemoryPercent != nil && m.MemoryPercent.Value != nil &&
+				isMissing(m.BatteryPercent, telemetry.ReasonNotApplicable) &&
+				isMissing(m.TemperatureC, telemetry.ReasonSensorUnavailable) &&
+				isMissing(m.GPUUtilization, telemetry.ReasonPermissionDenied) {
+				continued = true
+				break
+			}
+		}
+		if !continued {
+			t.Fatalf("no signed partial snapshot after prediction at %s", prediction.GeneratedAt)
 		}
 	}
 }

@@ -46,7 +46,7 @@ of the committed evidence; it does not prove the endpoint's measurements true.
 
 ## Measured release capability matrix, CAP01 #58
 
-Evidence snapshot for main at [`86ce828`](https://github.com/i-got-this-faa/device-audit/commit/86ce828f4b5fab5e8e8be0655919b32840b69384), 30 November 2026.
+Evidence snapshot for main at [`f217354`](https://github.com/i-got-this-faa/device-audit/commit/f21735404cec50b42897d6e990469454653f1429), 30 November 2026.
 Owner @jR4dh3y. **No endpoint target or capability below is qualified for
 production release.** The [release scope](roadmap/release-scope.md#evidence-and-release-gates)
 requires service-token, packaging, resource/failure and release approval
@@ -102,7 +102,7 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 | Scheduled sampling with declared CPU/RSS budget (`--sample`) | RQ-01, RQ-10 | Target hardware | [sampling-94](validation/sampling-94.md#hp-victus-runs-17-november-2026), 17 Nov: four 10-minute runs, three within 2 % / 64 MiB, run 1 exceeded RSS (unattributed); hosted by the LocalService service in [windows-service-26](validation/windows-service-26.md), 18 Nov, where one first start also peaked at 86 MB | Root cause of the RSS peaks; child-process cost; error collection on the scheduler |
 | PowerShell source access under LocalService and a denied account | RQ-01, RQ-10 | Hosted CI OS | [collector-budget-85](validation/collector-budget-85.md) run 43859814735, `windows-2025`, PowerShell probe and harness only | A denied account on the target |
 | Collector cost harness and cadence candidates | RQ-10 | Fixture | [collector-budget-85](validation/collector-budget-85.md), 16 Nov, Linux and hosted Windows | `production_budget_approved` is always false |
-| Missing/denied sensors, low battery and concurrent sampling, inference and training under CPU/RAM pressure | RQ-10 | Unsupported | [TST07 #139](https://github.com/i-got-this-faa/device-audit/issues/139) is in progress and has no qualification evidence on main | Combined installed-endpoint scenario |
+| Missing/denied sensors, low battery and concurrent sampling, inference and training under CPU/RAM pressure | RQ-10 | Unsupported | [TST07 #139](validation.md#installed-endpoint-pressure-tst07-139) provides fixtures and a run procedure. Physical qualification remains pending. | Combined installed-endpoint scenario |
 | Loopback fixture telemetry demo (`--fixture`) | — | Fixture | `tools/demo.py` in `check` and `windows-check`; requires `--fixture` and prints `provenance=fixture` | Any device measurement |
 
 ### Contracts and diagnostics

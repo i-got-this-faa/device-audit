@@ -79,6 +79,54 @@ func TestStageFederatedTraining(t *testing.T) {
 			t.Fatal("unexpected sequence, sample count or observation in payload")
 		}
 	})
+	// The Windows worker enforces the limits. Exercise their errors across the
+	// staging boundary, including power loss after a complete candidate.
+	lowPower := errors.New("test: battery below training threshold")
+	for _, tc := range []struct {
+		name                    string
+		launch, worker, publish error
+		want                    error
+	}{
+		{name: "low battery at launch", launch: lowPower, want: lowPower},
+		{name: "power lost during fit", worker: lowPower, want: lowPower},
+		{name: "low battery before staging", publish: lowPower, want: lowPower},
+		{name: "worker memory limit", worker: errInferenceMemory, want: errInferenceMemory},
+		{name: "worker CPU limit", worker: errInferenceCPU, want: errInferenceCPU},
+		{name: "worker timeout", worker: context.DeadlineExceeded, want: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, dir, _, receipt := admittedStore(t)
+			store.close()
+			_, key, data := budgetedTrainingFixture(t, at, receipt)
+			started := false
+			report, err := stageFederatedTraining(t.Context(), dir, key, data, trainingExecution{
+				now: func() time.Time { return at },
+				power: func() error {
+					if started {
+						return tc.publish
+					}
+					return tc.launch
+				},
+				fit: func(ctx context.Context, key string, request []byte) ([]byte, inferenceUsage, error) {
+					started = true
+					if tc.worker != nil {
+						return nil, inferenceUsage{}, tc.worker
+					}
+					var candidate bytes.Buffer
+					err := runLocalCandidate(ctx, key, bytes.NewReader(request), &candidate, func() time.Time { return at })
+					return candidate.Bytes(), inferenceUsage{}, err
+				},
+			})
+			if !errors.Is(err, tc.want) || report != (trainingUpdateReport{}) || started != (tc.launch == nil) {
+				t.Fatalf("staging got report=%+v, worker started=%t, err=%v, want %v", report, started, err, tc.want)
+			}
+			matches, err := filepath.Glob(filepath.Join(dir, "federated-update-*"))
+			if err != nil || len(matches) != 0 {
+				t.Fatalf("failed attempt left update files: %v, %v", matches, err)
+			}
+		})
+	}
+
 	t.Run("cancelled attempt", func(t *testing.T) {
 		store, dir, _, receipt := admittedStore(t)
 		store.close()
