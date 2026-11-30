@@ -14,6 +14,12 @@ keeps the gate open: the ML06 held-out evaluation fails four ML05 checks and no
 physical resource report exists. `tools/prediction-diagnostic-gate.sh` runs the
 22 named tests without skips and recomputes the verdict from recorded evidence.
 
+Follow-up: [INT05 product and failure-path gate, 30 November 2026](validation/product-failure-gate-60.md)
+records 46 named workflow and failure-path tests (offline, revoked, expired,
+failed round, missing input, backup and restore). The gate stays open: no real
+endpoint drove the console, conditional scope is still blocked and no
+release-chain run exists. `tools/product-failure-gate.sh` recomputes the verdict.
+
 Follow-up: [INT04 two-endpoint learning and audit gate, 29 November 2026](validation/two-endpoint-learning-audit-51.md)
 records fixture-backed federated, rollout, diagnostic, audit and lifecycle
 evidence. Its reproducible gate runs local contract verification and remains
