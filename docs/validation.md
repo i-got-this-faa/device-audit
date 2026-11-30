@@ -568,9 +568,11 @@ finality on independent nodes remain untested.
 and hosted package job results. It added no new Go, Python, browser, device,
 service or chain execution. Physical results are scoped to the recorded
 Victus runs. Two-endpoint qualification, the installed Windows lifecycle
-and the combined missing-sensor, low-battery and CPU/RAM pressure run
-([TST07 #139](https://github.com/i-got-this-faa/device-audit/issues/139))
-remain untested in this matrix.
+and the physical TST07 trials remain untested. The [TST07 ledger](#installed-endpoint-pressure-tst07-139)
+and [PR #289](https://github.com/i-got-this-faa/device-audit/pull/289) record
+passing focused endpoint tests, `make check`, `make model-check` with pinned
+dependencies, `make cross-build`, a Windows test binary cross-compile,
+PowerShell parsing and a bounded Linux smoke run of the isolated load worker.
 
 ## Component failure cohorts, FLEET01 #71
 
