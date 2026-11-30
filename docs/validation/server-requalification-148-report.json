@@ -1,0 +1,240 @@
+{
+  "schema": "device-audit.server-requalification.v1",
+  "candidate": {
+    "commit": "ebb9a8b013981cfaa91e6d49c3c3357d7733e2ed",
+    "tree_clean": true
+  },
+  "definition_sha256": "7929a99a5bcc019cc30ce7281fc4ba97c58a01ece75c7abafd0ff71bb21503dc",
+  "tools": {
+    "go": "go version go1.27.4 linux/amd64",
+    "python": "Python 3.13.18",
+    "postgres_client": "pg_dump (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)",
+    "forge": "forge Version: 1.7.1",
+    "anvil": "anvil Version: 1.7.1",
+    "solc": "solc 0.8.39+commit.ce47f2c8 (static linux build, FOUNDRY_SOLC)",
+    "node": "v22.23.5",
+    "chromium": "Google Chrome for Testing 158.0.8127.36",
+    "docker": "Docker version 29.9.3, build 5457199"
+  },
+  "host": {
+    "platform": "linux",
+    "uname": "Linux vm 6.18.44-fc-v880"
+  },
+  "started_at": "2026-11-30T13:21:27Z",
+  "steps": [
+    {
+      "id": "check",
+      "what": "vet, race tests, model tests, fixture scenarios, formatting, Windows and macOS builds",
+      "command": "make check cross-build PYTHON=/var/tmp/rq/venv/bin/python",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 0,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 398.6
+    },
+    {
+      "id": "contract-check",
+      "what": "shared Go, schema and Python contract fixtures",
+      "command": "make contract-check PYTHON=/var/tmp/rq/venv/bin/python",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 0,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 4.3
+    },
+    {
+      "id": "restore-proof",
+      "what": "consistent backup and clean-host restore, every failure path",
+      "command": "make restore-proof",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 16,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 49.2
+    },
+    {
+      "id": "dr-drill",
+      "what": "clean-host disaster recovery drill with replay and retired-device refusal",
+      "command": "make dr-drill",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 4,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 10.4
+    },
+    {
+      "id": "runbook-check",
+      "what": "the tests behind each operator runbook step",
+      "command": "make runbook-check",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 20,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 72.2
+    },
+    {
+      "id": "docs-check",
+      "what": "guides name only make targets, scripts, routes and tests that exist",
+      "command": "go test -count=1 ./docs",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 0,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 0.3
+    },
+    {
+      "id": "api-reference-check",
+      "what": "API reference routes, examples and executed statuses against the handlers",
+      "command": "go test -race -count=1 -run TestAPIReference ./internal/controller",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 0,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 6.2
+    },
+    {
+      "id": "security-boundary-gate",
+      "what": "authorization boundaries and evidence integrity, with contract and local chain probes",
+      "command": "make security-boundary-gate",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 0,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 58.7
+    },
+    {
+      "id": "console-browser",
+      "what": "console in Chromium: sign-in, device, diagnostic, lifecycle, export and verification pages",
+      "command": "make browser-check BROWSER_PATH=/opt/pw-browsers/chromium",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 30.9
+    },
+    {
+      "id": "chain-integration",
+      "what": "anchoring, receipt tracking and receipt verification against a local Anvil chain",
+      "command": "go test -race -tags=chain_integration -count=1 -v ./contracts/integration",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 6,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 2.7
+    },
+    {
+      "id": "storage-crash",
+      "what": "committed evidence survives a database crash",
+      "command": "make storage-crash-check",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 7.0
+    },
+    {
+      "id": "fleet-load",
+      "what": "bounded overload behavior at the measured fleet size",
+      "command": "make fleet-load PROFILE=ci",
+      "status": "pass",
+      "exit_code": 0,
+      "tests": {
+        "pass": 1,
+        "fail": 0,
+        "skip": 0
+      },
+      "seconds": 13.9
+    },
+    {
+      "id": "deploy-smoke",
+      "what": "Compose deployment of controller, PostgreSQL and relay, closed surfaces and failure paths",
+      "command": "sh tools/deploy-smoke.sh",
+      "status": "not_run",
+      "reason": "the Docker daemon is unavailable"
+    }
+  ],
+  "blockers": [
+    {
+      "id": "FIX06S-F1",
+      "kind": "blocker",
+      "fixed_in": "b08ca0eeeced2ff84a5c8f2d27772260317d3a6c",
+      "fix_in_candidate": true,
+      "tests": [
+        {
+          "name": "TestCleanHostRestoreRebuildsVerifiedInventory",
+          "package": "./infra/backup",
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "id": "SEC05-F1",
+      "kind": "blocker",
+      "fixed_in": "eff430f46fa7f17f4a676ac450f75bcbda4684dc",
+      "fix_in_candidate": true,
+      "tests": [
+        {
+          "name": "TestSecurityReviewConsoleRoutesRefuseUnqualifiedCallers",
+          "package": "./internal/controller",
+          "status": "pass"
+        },
+        {
+          "name": "TestSecurityReviewRouteInventory",
+          "package": "./internal/controller",
+          "status": "pass"
+        },
+        {
+          "name": "TestSecurityReviewStepUpWindowAndSessionClockBoundaries",
+          "package": "./internal/controller",
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "id": "SEC05-I1",
+      "kind": "informational",
+      "fixed_in": "eff430f46fa7f17f4a676ac450f75bcbda4684dc",
+      "fix_in_candidate": true,
+      "tests": [
+        {
+          "name": "TestSecurityReviewMeshRoutesRefuseUnadmittedPeers",
+          "package": "./internal/controller",
+          "status": "pass"
+        }
+      ]
+    }
+  ]
+}

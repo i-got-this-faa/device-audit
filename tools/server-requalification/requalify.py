@@ -107,7 +107,8 @@ def version(cmd) -> str:
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         text = (out.stdout or out.stderr).strip().splitlines()
-        return text[0] if text else "unknown"
+        versioned = [line for line in text if "ersion" in line]
+        return (versioned or text or ["unknown"])[0]
     except (OSError, subprocess.TimeoutExpired):
         return "unavailable"
 

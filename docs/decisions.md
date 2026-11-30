@@ -2201,3 +2201,14 @@ fixture, platform, model, privacy, chain and patent limits in one section. No
 handler, contract or version rule changed; response fields may be added without a
 new `schema_version`, and clients must ignore unknown fields, which matches the
 existing readers. [Validation](validation/api-reference-146.md).
+
+## FIX06SR server requalification (#148)
+
+Requalification is one command that writes a JSON report naming the candidate
+commit, tool versions, a hash of the step and blocker definitions, and each step
+result. `verify` refuses a report whose commit does not contain every blocker
+fix, whose definitions changed, or that has a failed or unrun step, so evidence
+from before a fix cannot close the gate. A step that could not run stays
+`not_run` and keeps the gate open rather than being counted as a pass. The
+runner changes no handler or contract.
+[Validation](validation/server-requalification-148.md).

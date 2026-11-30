@@ -834,3 +834,11 @@ results, and carries forward the acceptance cases awaiting new evidence.
 example checks (`go test ./internal/controller -run TestAPIReference`, with
 `TEST_DATABASE_URL` for the console examples), the traceability and README
 checks (`go test ./docs`) and the routes that were listed but not run.
+
+## Server requalification, FIX06SR #148
+
+[Validation](validation/server-requalification-148.md) records the plan, the
+single-candidate run of twelve real service, browser, chain, load and restore
+steps, the blocker regression results, and why the gate stays open
+(`deploy-smoke` was not run). Guide:
+[release requalification](operations/release-requalification.md).
