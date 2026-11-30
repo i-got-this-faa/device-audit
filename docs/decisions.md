@@ -2128,3 +2128,13 @@ fresh one, matching the SEC04 record and the HTML lifecycle form. The review is
 a source-level check with fixture endpoints, so it does not replace a probe of a
 deployed release candidate. Networking identity, device signatures and chain
 commitments stay separate. [Validation](validation/security-boundaries-62.md).
+
+## OPS04 disaster recovery drill (#63)
+
+`device-audit-backup drill` extends restore with a recovery proof. It refuses a
+backup with any empty required category before touching the target, recomputes
+each category's digest from the restored database, and reports restore time and
+backup age as measurements. Limits fail the drill only when set, so no recovery
+objective is implied. The report carries counts, digests and durations only.
+Networking identity, device signatures and chain commitments stay separate.
+[Validation](validation/dr-drill-63.md).

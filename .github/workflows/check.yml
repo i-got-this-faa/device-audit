@@ -214,6 +214,10 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
         run: make restore-proof
+      - name: Clean-host disaster recovery drill
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
+        run: make dr-drill
       - name: Relay restart, controller restart and long-partition recovery
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable

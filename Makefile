@@ -44,6 +44,11 @@ database-check:
 restore-proof:
 	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for restore-proof" >&2; exit 1; }
 	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RESTORE_PROOF=1 $(GO) test -race -count=1 -v ./infra/backup
+# OPS04 #63: clean-host disaster recovery drill: restore, recompute every
+# required category, and run a controller on the restored state.
+dr-drill:
+	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for dr-drill" >&2; exit 1; }
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RESTORE_PROOF=1 $(GO) test -race -count=1 -v -run 'TestDrill|TestDisasterRecoveryDrill' ./infra/backup ./internal/controller
 # SEC05 #62: release authorization boundary and evidence integrity probes. Needs
 # a disposable PostgreSQL database; forge and anvil on PATH add the contract probes.
 security-boundary-gate:
