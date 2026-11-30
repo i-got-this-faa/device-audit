@@ -65,6 +65,12 @@ class ClassifyTests(unittest.TestCase):
         )
         self.assertEqual(self.selected("check", "apps/relay/main.go"), {"windows_check", "check"})
 
+    def test_backup_tool_runs_module_tests_and_the_restore_proof(self):
+        self.assertEqual(
+            self.selected("check", "infra/backup/restore.go"),
+            {"windows_check", "check", "database"},
+        )
+
     def test_tailcat_go_is_only_the_lab_job(self):
         self.assertEqual(
             self.selected("check", "networking/tailcat-lab/direct_test.go"),

@@ -63,7 +63,31 @@ func main() {
 	stageModel := flag.Bool("stage-approved-model", false, "download and verify the approved registry model over the admitted mesh")
 	modelPublisherKey := flag.String("model-publisher-key-file", "", "pinned Ed25519 publisher key for model staging")
 	upgradeToken := flag.String("upgrade-readiness-token", "", "internal: identify the installer trial start")
+	applyRetention := flag.String("apply-local-retention", "", "keep or purge local keys, model and queued evidence")
+	planReinstallMode := flag.Bool("plan-reinstall", false, "print resume_retained or enroll_new for the installed identity")
 	flag.Parse()
+	if *applyRetention != "" || *planReinstallMode {
+		if *serviceConfigPath == "" || flag.NArg() != 0 || (*applyRetention != "") == *planReinstallMode || flag.NFlag() != 2 {
+			fail(fmt.Errorf("choose one of --apply-local-retention or --plan-reinstall with --service-config"))
+		}
+		if *planReinstallMode {
+			decision, err := planReinstall(*serviceConfigPath)
+			if err != nil {
+				fail(err)
+			}
+			fmt.Println(decision)
+			return
+		}
+		if *applyRetention != retentionKeep && *applyRetention != retentionPurge {
+			fail(fmt.Errorf("--apply-local-retention must be keep or purge"))
+		}
+		record, err := applyLocalRetention(*serviceConfigPath, *applyRetention)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("local retention %s: keys %s, model %s, queued evidence %s\n", record.Policy, record.Keys, record.Model, record.QueuedEvidence)
+		return
+	}
 	if *stageModel || *modelPublisherKey != "" {
 		if !*stageModel || *stateDir == "" || *meshServerKey == "" || *regionFile == "" || *modelPublisherKey == "" || flag.NFlag() != 5 || flag.NArg() != 0 {
 			fail(fmt.Errorf("--stage-approved-model requires --state-dir, --mesh-server-key, --derp-region-file and --model-publisher-key-file"))

@@ -582,6 +582,12 @@ for clock boundary, interrupted and repeated runs and expired reporting.
 the bounded metrics export, the alert thresholds and the failure-injection tests
 for database, relay, chain, storage, ingestion, round and anchor conditions.
 
+## Backup and clean-host restore, OPS03 #134
+
+[Validation](validation/backup-restore-134.md) records the sealed backup format,
+the snapshot inventory, the automated clean-host restore, the failure paths and
+what was not tested, including the unbuilt Compose backup profile.
+
 ## Console report exports, WEB11 #131
 
 [Validation](validation/console-exports-131.md) records the export scope,
@@ -598,3 +604,9 @@ database guards, the evidence cleanup schedule and what was not tested.
 [Validation](validation/identity-rotation-130.md) records independent signing
 and network rotation, admitted key history, revocation after rotation, and the
 interrupted-rotation checks. A real tunnel rejoin and power loss were not run.
+
+## Service uninstall and local retention, PKG04 #137
+
+[Validation](validation/service-uninstall-137.md) records keep and purge of
+local keys, model and queued evidence, repeated and offline uninstall, and
+reinstall when the controller has ended admission.

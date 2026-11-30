@@ -37,7 +37,9 @@ bytes until a verified receipt arrives. A verified rejection drops the journal
 and leaves the reserved sequence unused. A transport failure or an unsigned
 error keeps the journal. `load` installs an accepted journal before it will
 create or use another identity. While a journal is open, evidence, diagnostics
-and training cannot reserve another sequence.
+and training cannot reserve another sequence. PKG04 purge treats the journal
+as key material and removes it with the keys. Keep leaves it, so an
+interrupted rotation can still finish.
 
 ## Acceptance ledger
 

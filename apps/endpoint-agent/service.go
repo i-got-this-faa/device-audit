@@ -189,6 +189,9 @@ func runServicePipeline(ctx context.Context, cfg serviceConfig, newScheduler fun
 }
 
 func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, logf func(string, ...any), runInference inferenceRunner) error {
+	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
+		return err
+	}
 	store, err := openIdentityStore(cfg.StateDir, cfg.Enrollment != nil && cfg.upgradeToken == "")
 	if err != nil {
 		return err
@@ -269,10 +272,8 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 				err = drainEvidence(ctx, sink, sender.controllerKey, sender.send, wake, logf)
 			}
 			sender.close()
-			if errors.Is(err, errDeliveryBlocked) {
-				logf("spool delivery stopped: %v", err)
-				err = nil
-			} else if err != nil {
+			err = finishDelivery(cfg.EvidenceDir, err, logf)
+			if err != nil {
 				stopDelivery()
 			}
 			deliveryDone <- err
