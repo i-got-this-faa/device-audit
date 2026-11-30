@@ -52,6 +52,10 @@ func sendMeshEvidence(ctx context.Context, stateDir, serverKey string, controlle
 var (
 	errDeliveryRetry   = errors.New("temporary evidence delivery failure")
 	errDeliveryBlocked = errors.New("evidence delivery blocked")
+	// errAdmissionEnded is a blocked delivery that means the controller has
+	// revoked or retired the device. Retirement sets the same admission flag
+	// as revocation, so the evidence rejection is revoked_key.
+	errAdmissionEnded = fmt.Errorf("%w: server admission ended", errDeliveryBlocked)
 )
 
 // The sender owns a single Tailcat session. A failed request drops that
@@ -165,7 +169,11 @@ func postMeshEvidence(ctx context.Context, client *http.Client, key ed25519.Publ
 		return contracts.AcknowledgementV1{}, fmt.Errorf("%w: missing or invalid controller acknowledgement (HTTP %d)", errDeliveryBlocked, status)
 	}
 	if ack.Status != "accepted" {
-		return ack, fmt.Errorf("%w: controller rejected evidence (%s)", errDeliveryBlocked, *ack.RejectionReason)
+		base := errDeliveryBlocked
+		if ack.RejectionReason != nil && *ack.RejectionReason == contracts.EnvelopeRejectionRevokedKey {
+			base = errAdmissionEnded
+		}
+		return ack, fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason)
 	}
 	if status != http.StatusOK {
 		return contracts.AcknowledgementV1{}, fmt.Errorf("%w: accepted acknowledgement with unexpected HTTP %d", errDeliveryBlocked, status)

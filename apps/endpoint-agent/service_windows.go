@@ -80,6 +80,12 @@ func (h *endpointService) Execute(_ []string, requests <-chan svc.ChangeRequest,
 	for {
 		select {
 		case err := <-done:
+			// A server-ended admission is a clean stop. A non-zero exit would
+			// make the SCM start the worker again and retry the same identity.
+			if serviceShouldStopCleanly(err) {
+				log.printf("server admission ended; service will not resume this identity")
+				return false, 0
+			}
 			// The pipeline only returns on its own when it fails.
 			log.printf("pipeline failed: %s", errorText(err))
 			return true, exitPipeline
@@ -92,7 +98,7 @@ func (h *endpointService) Execute(_ []string, requests <-chan svc.ChangeRequest,
 				cancel()
 				select {
 				case err := <-done:
-					if err != nil {
+					if err != nil && !serviceShouldStopCleanly(err) {
 						log.printf("pipeline failed while stopping: %s", err)
 						return true, exitPipeline
 					}

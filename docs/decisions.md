@@ -2044,3 +2044,28 @@ sequences are checked as "not behind", not equal, because they are not
 transactional. Scrypt parameters are fixed by the format and refused if a
 manifest names others. Backup scheduling, offsite copy and passphrase escrow are
 left to the operator. [Validation](validation/backup-restore-134.md).
+
+## PKG04 #137 uninstalls the service and chooses keep or purge locally
+
+Uninstall stops the Windows service and removes its image. The default
+policy keeps the local device keys, the local model and queued evidence.
+Purge deletes those three classes by name. The model class is only the
+`model` directory beside the installed image, including a `release-<slot>`
+image, and not every directory named `model`. The evidence spool lock stays
+held until the retention record is written. The state directory is removed
+only after that classification, or when it is already empty. A later keep
+cannot recreate
+a purged identity. Uninstall does not contact the controller, so it can
+run while the endpoint is offline, and repeating it does not start a worker.
+
+The endpoint treats a `revoked_key` evidence rejection as ended admission.
+Retirement uses the same admission flag as revocation, so no new lifecycle
+request is added on the device. The endpoint records that fact in
+`admission-ended.json`, stops sampling, and the service exits cleanly so
+the SCM does not start it again. Reinstall of that identity is refused.
+Reinstall of a retained identity uses the existing admission and does not
+submit a bootstrap. Reinstall after purge does not start a worker; a later
+clean install enrolls a new device and cannot present the deleted key.
+Networking identity, device signatures and chain commitments stay separate.
+The retention record and the ended-admission marker carry neither a device
+identifier nor key material. [Validation](validation/service-uninstall-137.md).

@@ -598,3 +598,9 @@ real controller.
 
 [Validation](validation/device-retirement-133.md) records the state rules, the
 database guards, the evidence cleanup schedule and what was not tested.
+
+## Service uninstall and local retention, PKG04 #137
+
+[Validation](validation/service-uninstall-137.md) records keep and purge of
+local keys, model and queued evidence, repeated and offline uninstall, and
+reinstall when the controller has ended admission.
