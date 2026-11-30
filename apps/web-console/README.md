@@ -213,7 +213,7 @@ controller trusts no forwarded identity headers.
 
 ## Reproduce the local build
 
-Use the exact Go toolchain declared by `go.mod`, currently 1.27.1. From a clean
+Use the exact Go toolchain declared by `go.mod`, currently 1.27.4. From a clean
 checkout, install the pinned Python schema-test dependencies in an isolated
 environment:
 

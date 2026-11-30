@@ -14,7 +14,7 @@ seam with UDP blocked and measures relay restart; it is not a public deployment.
 
 ## Reproduce the proof
 
-Run from the repository root with Go 1.27.1 and Linux network access:
+Run from the repository root with Go 1.27.4 and Linux network access:
 
 ```sh
 make tailcat-lab-check

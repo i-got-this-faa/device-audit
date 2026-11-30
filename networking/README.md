@@ -19,8 +19,7 @@ source. The application adapter lives in `mesh/` and is not that lab.
 Reuse is architectural: preserve a server listener and client HTTP transport
 over userspace WireGuard, persist node identity/server keys and PSK, admit only
 enrolled node keys, bind requests to peer identity, disconnect revoked nodes,
-and use self-hosted DERP when direct connectivity fails. Go 1.27.1 aligns with
-the inspected Tailcat module. The isolated
+and use self-hosted DERP when direct connectivity fails. The isolated
 [NET01 direct lab](tailcat-lab/README.md) pins and exercises the upstream API on one Linux host. The application adapter is separate from that lab. NAT/WAN, deployed relay hosts and physical-device qualification remain open.
 
 [`mesh/`](mesh/README.md) implements the pinned admitted adapter. It imports the

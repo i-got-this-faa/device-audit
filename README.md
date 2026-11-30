@@ -34,7 +34,7 @@ For automatic activation, install and hook direnv with nix-direnv, then run
 See [dependency profiles](nix/README.md) for smaller task-specific shells and
 the distinction between Nix-locked and pip-pinned Python test dependencies.
 
-Install Go 1.27.1 and Python 3.12+. Go's toolchain auto-selection can download
+Install Go 1.27.4 and Python 3.12+. Go's toolchain auto-selection can download
 the version in `go.mod`. Python dependencies are test-only; install them in a
 virtual environment before running the checks:
 

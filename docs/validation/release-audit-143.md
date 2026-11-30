@@ -11,7 +11,7 @@ not a claim that the dependencies are free of undiscovered vulnerabilities.
 | Acceptance item | Status | Evidence and limit |
 | --- | --- | --- |
 | Pinned dependency, vulnerability, license and secret checks over controller, endpoint, model, frontend and contract release inputs, with reproducible reports | Met by the script and workflow; see [Results](#results) for what ran | [Inputs and checks](#inputs-and-checks). Scanner versions are pinned and verified before use. Lockfiles and `go.sum` pin the inputs. The live vulnerability databases are not pinned, so each report records the database timestamp. |
-| Triage every finding with affected version and release-blocking disposition; checked-in test credentials identified as fixtures; no reusable deployment secret in artifacts or logs | Met | `tools/release-audit/triage.json`. An untriaged finding, a `release_blocking` disposition, a check that did not run, or a stale entry fails the audit. Built binaries and every report are scanned for private-key blocks and declared fixture credentials. |
+| Triage every finding with affected version and release-blocking disposition; checked-in test credentials identified as fixtures; no reusable deployment secret in artifacts or logs | Recorded for the scans below | `tools/release-audit/triage.json`. Untriaged and release-blocking findings fail the audit. Stale non-vulnerability entries also fail; resolved vulnerability entries are reported and gate again if the finding returns. Built binaries and every report are scanned for private-key blocks and declared fixture credentials. |
 
 ## Inputs and checks
 
@@ -64,7 +64,27 @@ default).
 
 ## Results
 
-RESULTS_PLACEHOLDER
+On 30 November 2026, the [hosted scan of `53edf8b`](https://github.com/i-got-this-faa/device-audit/actions/runs/46378357645)
+ran every check. Its Go advisory database was stamped `2026-11-24T15:56:00Z`.
+The scan failed on 16 untriaged advisories linked into endpoint binaries.
+Linux amd64, Windows amd64 and Darwin arm64 matched all except GO-2026-6604,
+which matched Windows only. Binary symbol matches identify affected build
+inputs. The scan does not establish that an endpoint's runtime path invokes
+each matched symbol.
+
+| Affected pin | Findings | Remediation |
+| --- | --- | --- |
+| Go 1.27.1 | GO-2026-6599, 6600, 6603, 6604, 6605, 6607, 6608, 6609, 6610, 6611, 6612, 6613, 6617, 6809, 6859 | Build with Go 1.27.4. |
+| `github.com/klauspost/compress` v1.20.0 | GO-2026-6865 | Build with v1.20.2. |
+
+FIX06N reproduced the 16 findings locally with `GOTOOLCHAIN=go1.27.1` and
+the original dependencies. A separate full audit with Go 1.27.4 and the old
+compression pin failed on GO-2026-6865 alone. The full audit with both patched
+pins exited 0 against the same Go advisory database timestamp. All checks ran,
+with zero vulnerability findings and seven declared secret fixture matches.
+Each affected version remains in [triage.json](../../tools/release-audit/triage.json)
+with a blocking disposition if it reappears. The [FIX06N ledger](endpoint-release-blockers-66.md)
+carries the deployed release-candidate and physical target follow-up.
 
 ## Not covered
 
