@@ -106,6 +106,9 @@ endpoint's key to the file; the relay rereads it on every client admission.
 - Rotation of the acknowledgement, audit, diagnostic and relay keys is not
   implemented here.
 
+The ordered operator procedures, including revocation, round, report and anchor
+steps, are in [operator runbooks](runbooks.md).
+
 ## Check a host
 
 `sh tools/deploy-smoke.sh` builds the images, generates throwaway secrets, starts
