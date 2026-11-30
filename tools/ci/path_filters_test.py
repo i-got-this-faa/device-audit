@@ -50,10 +50,17 @@ class ClassifyTests(unittest.TestCase):
             {"console_browser", "windows_check", "check", "database"},
         )
 
+    def test_e2e_harness_runs_check_and_database_jobs_only(self):
+        # The harness job lives in the database job; relay and backup changes reach it.
+        self.assertEqual(self.selected("check", "tools/e2e/system_test.go"), {"check", "database"})
+        self.assertEqual(self.selected("check", "tools/e2e-check.sh"), {"database"})
+        self.assertIn("database", self.selected("check", "apps/relay/main.go"))
+        self.assertIn("database", self.selected("check", "infra/backup/restore.go"))
+
     def test_relay_package_runs_module_tests_and_relay_proof(self):
         self.assertEqual(
             self.selected("check", "networking/relay/relay.go"),
-            {"windows_check", "check", "relay_fallback"},
+            {"windows_check", "check", "relay_fallback", "database"},
         )
         self.assertEqual(
             self.selected("check", "networking/mesh/relaycheck.go"),
@@ -63,7 +70,7 @@ class ClassifyTests(unittest.TestCase):
             self.selected("check", "infra/networking/run-relay-fallback.sh"),
             {"windows_check", "check", "relay_fallback"},
         )
-        self.assertEqual(self.selected("check", "apps/relay/main.go"), {"windows_check", "check"})
+        self.assertEqual(self.selected("check", "apps/relay/main.go"), {"windows_check", "check", "database"})
 
     def test_backup_tool_runs_module_tests_and_the_restore_proof(self):
         self.assertEqual(

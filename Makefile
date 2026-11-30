@@ -1,7 +1,7 @@
 GO ?= go
 PYTHON ?= python3
 
-.PHONY: security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
+.PHONY: e2e-check security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
 build:
 	mkdir -p bin
 	$(GO) build -o bin/controller ./apps/controller
@@ -97,6 +97,13 @@ recovery-proof:
 	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for recovery-proof" >&2; exit 1; }
 	test "$$($(GO) env GOOS)" = linux || { echo "recovery-proof runs only on Linux" >&2; exit 1; }
 	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RECOVERY_PROOF=1 DEVICE_AUDIT_RECOVERY_PARTITION=$(RECOVERY_PARTITION) $(GO) test -count=1 -v -timeout=40m -run '^TestRelayRestartAndPartitionRecovery$$' ./apps/endpoint-agent
+# E2E01 #316: the real controller, relay, endpoint agent and backup binaries on
+# a real PostgreSQL, through sign-in, enrollment, mesh evidence, revocation,
+# restarts and backup/restore. Needs TEST_DATABASE_URL and pg_dump/pg_restore
+# (DEVICE_AUDIT_PG_BIN_DIR). Process logs go to artifacts/e2e.
+e2e-check:
+	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for e2e-check" >&2; exit 1; }
+	GO="$(GO)" TEST_DATABASE_URL="$(TEST_DATABASE_URL)" sh tools/e2e-check.sh
 # Synthetic sampler cost at the two candidate cadences. This is not a Windows
 # sensor or service-token measurement. Output files are not overwritten.
 collector-budget:

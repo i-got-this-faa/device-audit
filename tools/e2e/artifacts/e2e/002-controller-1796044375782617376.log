@@ -1,0 +1,9 @@
+2026/11/30 13:12:55 INFO database schema ready schema_version=22
+2026/11/30 13:12:55 INFO console authentication ready issuer=https://127.0.0.1:33185
+2026/11/30 13:12:55 INFO model publisher key loaded publisher_key_id=ed25519:77beca3194058b710c13f5263e1e07db499aa17579aad32ef3117a1374fefa80
+2026/11/30 13:12:55 INFO diagnostic assignment key loaded controller_key_id=ed25519:48664624e29cab8b5dc04685f06beab2bc243ad2f877fdb66302302f9f6b1b15
+2026/11/30 13:12:55 INFO audit manifest key loaded controller_key_id=ed25519:26cb8b91b858c3a58417f3ea4b5930b0cedae6a5d35f1e85aba526d2cf4fa4e5
+2026/11/30 13:12:55 INFO evidence acknowledgement key loaded controller_key_id=ed25519:d9058d341fc1895565e83931d284bb82ac3a1bcbaa8b972f0f32480899371abd
+2026/11/30 13:12:55 INFO self-hosted DERP relay check passed region_id=900
+2026/11/30 13:12:56 INFO console request method=GET resource=/auth/session outcome=allowed issuer=https://127.0.0.1:33185 subject=e2e-admin role=admin required_role=""
+2026/11/30 13:13:06 INFO console request method=POST resource=/admin/bootstrap-tokens outcome=allowed issuer=https://127.0.0.1:33185 subject=e2e-admin role=admin required_role=admin
