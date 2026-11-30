@@ -34,12 +34,22 @@ denied and the peer is disconnected.
 The endpoint writes `rotation.journal` before it swaps `identity.keys`. It
 reserves the next sequence once, signs that exact request, and retries those
 bytes until a verified receipt arrives. A verified rejection drops the journal
-and leaves the reserved sequence unused. A transport failure or an unsigned
-error keeps the journal. `load` installs an accepted journal before it will
-create or use another identity. While a journal is open, evidence, diagnostics
-and training cannot reserve another sequence. PKG04 purge treats the journal
-as key material and removes it with the keys. Keep leaves it, so an
-interrupted rotation can still finish.
+only when the receipt names that same request. A transport failure, an unsigned
+error, or a signed rejection for a different request keeps the journal. `load`
+installs an accepted journal before it will create or use another identity, and
+the rotation call that finds that journal returns the installed admission
+instead of starting another rotation. While a journal is open, evidence,
+diagnostics and training cannot reserve another sequence.
+
+A lost network completion is retried on the open session from the previous
+tunnel key. After that session is gone, a new session tries the replacement
+key recorded in the journal and falls back to the stored key only when the
+controller has not yet committed the replacement. The exact completion bytes
+are accepted from either key. Any other request from the superseded key is
+denied, and that key cannot open a new session. PKG04 purge removes the
+journal before `identity.keys` and syncs the directory, so an interruption
+cannot leave a journal that reinstalls a purged identity. Keep leaves the
+journal, so an interrupted rotation can still finish.
 
 ## Acceptance ledger
 

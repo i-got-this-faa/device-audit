@@ -119,6 +119,11 @@ func TestIdentityRotationIndependentHistoryAndRevocation(t *testing.T) {
 	if lost.Code != http.StatusOK || node.disconnected {
 		t.Fatalf("exact completion retry status=%d disconnected=%v body=%s", lost.Code, node.disconnected, lost.Body.Bytes())
 	}
+	node.disconnected = false
+	fromNew := postMeshJSON(server, newPeer, "/v1/identity/network-rotation", completion)
+	if fromNew.Code != http.StatusOK || node.disconnected {
+		t.Fatalf("exact completion retry from the replacement key status=%d disconnected=%v body=%s", fromNew.Code, node.disconnected, fromNew.Body.Bytes())
+	}
 	other := meshReplayEvidence(t, b, device, 6)
 	denied := recordMeshEvidence(server, originalPeer, other)
 	if denied.Code != http.StatusForbidden || !node.disconnected {

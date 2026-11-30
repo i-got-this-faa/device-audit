@@ -80,7 +80,12 @@ func (s *identityStore) rotateNetworkIdentity(now time.Time, controller ed25519.
 
 func (s *identityStore) rotateSigningLocked(now time.Time, controller ed25519.PublicKey, endpoint string) (contracts.EnrollmentAcceptedV1, error) {
 	var receipt contracts.EnrollmentAcceptedV1
-	if err := s.finishAcceptedRotation(); err != nil {
+	installed, err := s.finishAcceptedRotation()
+	if err != nil {
+		return receipt, err
+	}
+	if installed == contracts.IdentityRotationKindSigning {
+		_, receipt, err = s.currentAdmission()
 		return receipt, err
 	}
 	journal, err := s.readJournal()
@@ -98,7 +103,12 @@ func (s *identityStore) rotateSigningLocked(now time.Time, controller ed25519.Pu
 
 func (s *identityStore) rotateNetworkLocked(now time.Time, controller ed25519.PublicKey, endpoint string) (contracts.EnrollmentAcceptedV1, error) {
 	var receipt contracts.EnrollmentAcceptedV1
-	if err := s.finishAcceptedRotation(); err != nil {
+	installed, err := s.finishAcceptedRotation()
+	if err != nil {
+		return receipt, err
+	}
+	if installed == contracts.IdentityRotationKindNetwork {
+		_, receipt, err = s.currentAdmission()
 		return receipt, err
 	}
 	journal, err := s.readJournal()
@@ -283,6 +293,10 @@ func (s *identityStore) resumeNetworkRotation(journal rotationJournal, now time.
 			}
 			rotationStage("network-start-signed")
 		case rotationStartSigned:
+			id, admitted, err := s.currentAdmission()
+			if err != nil {
+				return receipt, err
+			}
 			var request contracts.NetworkRotationStartV1
 			if err := json.Unmarshal(journal.Request, &request); err != nil {
 				return receipt, errors.New("invalid stored network rotation start")
@@ -293,7 +307,7 @@ func (s *identityStore) resumeNetworkRotation(journal rotationJournal, now time.
 			}
 			var challenge contracts.NetworkRotationChallengeV1
 			if status >= 300 || json.Unmarshal(payload, &challenge) != nil || challenge.SchemaVersion != contracts.NetworkRotationChallengeV1Version {
-				if deniedErr := s.verifiedChallengeDenial(payload, controller); deniedErr != nil {
+				if deniedErr := s.verifiedChallengeDenial(payload, controller, journal); deniedErr != nil {
 					return receipt, deniedErr
 				}
 				return receipt, errRotationUnknown
@@ -301,6 +315,14 @@ func (s *identityStore) resumeNetworkRotation(journal rotationJournal, now time.
 			raw, err := json.Marshal(challenge)
 			if err != nil {
 				return receipt, err
+			}
+			// Verify the signature, binding and possession proof before the
+			// journal advances. An invalid body must stay at the saved start
+			// so the next attempt asks the controller again.
+			trial := journal
+			trial.Challenge = raw
+			if _, err := networkCompletionRequest(id, admitted, trial, controller, now); err != nil {
+				return receipt, errRotationUnknown
 			}
 			journal.Challenge = raw
 			journal.Phase = rotationChallenged
@@ -374,6 +396,9 @@ func (s *identityStore) acceptRotation(journal rotationJournal, signed contracts
 		if signed.RejectionReason != nil && *signed.RejectionReason == contracts.EnvelopeRejectionStorageUnavailable {
 			return receipt, errRotationUnknown
 		}
+		if signedRejectionMatches(signed, journal, request) != nil {
+			return receipt, errRotationUnknown
+		}
 		reason := ""
 		if signed.RejectionReason != nil {
 			reason = *signed.RejectionReason
@@ -441,6 +466,12 @@ func requestDigest(request any) (string, error) {
 		}
 		return contracts.EnvelopeRequestSHA256V1(message, body.Signature)
 	case contracts.NetworkRotationV1:
+		message, err := body.SigningBytes()
+		if err != nil {
+			return "", err
+		}
+		return contracts.EnvelopeRequestSHA256V1(message, body.Signature)
+	case contracts.NetworkRotationStartV1:
 		message, err := body.SigningBytes()
 		if err != nil {
 			return "", err
@@ -618,18 +649,24 @@ func (s *identityStore) readIdentity() (*identity, error) {
 	return &identity{signing: ed25519.NewKeyFromSeed(plain[len(prefix) : len(prefix)+32]), network: network}, nil
 }
 
-func (s *identityStore) finishAcceptedRotation() error {
+// finishAcceptedRotation installs an accepted journal. The returned kind is
+// empty when there was nothing to install. The caller returns that admission
+// instead of starting another rotation of the same kind.
+func (s *identityStore) finishAcceptedRotation() (string, error) {
 	journal, err := s.readJournal()
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if journal.Phase != rotationAccepted {
-		return nil
+		return "", nil
 	}
-	return s.installRotation(journal)
+	if err := s.installRotation(journal); err != nil {
+		return "", err
+	}
+	return journal.Kind, nil
 }
 
 func (s *identityStore) installRotation(journal rotationJournal) error {
@@ -784,13 +821,55 @@ func decodeSeed(encoded string) ([]byte, error) {
 	return seed, nil
 }
 
-func (s *identityStore) verifiedChallengeDenial(payload []byte, controller ed25519.PublicKey) error {
+// meshNetworkKeys is the order for a new Tailcat session. After the network
+// completion has been signed, the replacement key is tried first so a restart
+// can reach a controller that already committed it. The stored key is next,
+// and is the only key before that point. A refused replacement key means the
+// binding has not moved; a refused stored key means it is superseded.
+func (s *identityStore) meshNetworkKeys(current *identity) ([][]byte, error) {
+	stored := append([]byte(nil), current.network.Bytes()...)
+	journal, err := s.readJournal()
+	if errors.Is(err, os.ErrNotExist) {
+		return [][]byte{stored}, nil
+	}
+	if err != nil {
+		clear(stored)
+		return nil, err
+	}
+	if journal.Kind != contracts.IdentityRotationKindNetwork || journal.Phase != rotationCompleteSigned {
+		return [][]byte{stored}, nil
+	}
+	seed, err := decodeSeed(journal.NewNetworkSeed)
+	if err != nil {
+		clear(stored)
+		return nil, err
+	}
+	if bytes.Equal(seed, stored) {
+		clear(seed)
+		return [][]byte{stored}, nil
+	}
+	return [][]byte{seed, stored}, nil
+}
+
+func signedRejectionMatches(signed contracts.IdentityRotationReceiptV1, journal rotationJournal, request any) error {
+	digest, err := requestDigest(request)
+	if err != nil || signed.DeploymentID != journal.DeploymentID || signed.DeviceID != journal.DeviceID || signed.Kind != journal.Kind || signed.Sequence != journal.Sequence || signed.RequestSHA256 != digest {
+		return errRotationUnknown
+	}
+	return nil
+}
+
+func (s *identityStore) verifiedChallengeDenial(payload []byte, controller ed25519.PublicKey, journal rotationJournal) error {
 	var denied contracts.IdentityRotationReceiptV1
 	if json.Unmarshal(payload, &denied) != nil || denied.VerifySignature(controller) != nil || denied.Status != "rejected" {
 		return nil
 	}
 	if denied.RejectionReason != nil && *denied.RejectionReason == contracts.EnvelopeRejectionStorageUnavailable {
 		return nil
+	}
+	var request contracts.NetworkRotationStartV1
+	if json.Unmarshal(journal.Request, &request) != nil || signedRejectionMatches(denied, journal, request) != nil {
+		return errRotationUnknown
 	}
 	if err := s.removeJournal(); err != nil {
 		return err

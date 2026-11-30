@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -23,6 +24,12 @@ import (
 )
 
 var rotationTestNow = time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+
+type storedProof struct {
+	proof    [32]byte
+	sequence uint64
+	network  string
+}
 
 type rotationFixture struct {
 	mu         sync.Mutex
@@ -36,7 +43,7 @@ type rotationFixture struct {
 	rejectNext bool
 	receipts   map[string][]byte
 	challenges map[string][]byte
-	proofs     map[string][32]byte
+	proofs     map[string]storedProof
 	calls      map[string]int
 }
 
@@ -49,7 +56,7 @@ func newRotationFixture(t *testing.T, id *identity, receipt contracts.Enrollment
 	f := &rotationFixture{
 		controller: controller, public: controller.Public().(ed25519.PublicKey),
 		signing: id.signing.Public().(ed25519.PublicKey), signingID: receipt.SigningKeyID, network: receipt.NetworkPublicKey, last: 1,
-		receipts: map[string][]byte{}, challenges: map[string][]byte{}, proofs: map[string][32]byte{}, calls: map[string]int{},
+		receipts: map[string][]byte{}, challenges: map[string][]byte{}, proofs: map[string]storedProof{}, calls: map[string]int{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/identity/signing-rotation", f.signingRotation)
@@ -122,7 +129,7 @@ func (f *rotationFixture) networkChallenge(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			return http.StatusServiceUnavailable, nil, err
 		}
-		f.proofs[fixtureDigest(raw)] = proof
+		f.proofs[challenge.ChallengeID] = storedProof{proof: proof, sequence: request.Sequence, network: request.NewNetworkPublicKey}
 		return http.StatusCreated, signed, nil
 	})
 }
@@ -135,15 +142,8 @@ func (f *rotationFixture) networkRotation(w http.ResponseWriter, r *http.Request
 		}
 		proof, _ := hex.DecodeString(request.NetworkProof)
 		sum := sha256.Sum256(proof)
-		var matched [32]byte
-		found := false
-		for _, candidate := range f.proofs {
-			if sha256.Sum256(candidate[:]) == sum {
-				matched = candidate
-				found = true
-			}
-		}
-		if !found || hex.EncodeToString(matched[:]) != request.NetworkProof {
+		stored, found := f.proofs[request.ChallengeID]
+		if !found || stored.sequence != request.Sequence || stored.network != request.NetworkPublicKey || sha256.Sum256(stored.proof[:]) != sum || hex.EncodeToString(stored.proof[:]) != request.NetworkProof {
 			return http.StatusForbidden, f.rejection(contracts.IdentityRotationKindNetwork, request.DeviceID, request.Sequence, fixtureDigest(raw), contracts.EnvelopeRejectionKeyMismatch, request.SigningKeyID, request.NetworkPublicKey), nil
 		}
 		previous := f.network
@@ -373,12 +373,15 @@ func TestRotationCrashDoesNotLoseIdentityOrReuseSequence(t *testing.T) {
 				}
 			}
 			if stage == "signing-accepted" {
-				admitted, err := reopened.status()
+				admitted, err := reopened.rotateSigningIdentity(rotationTestNow, fixture.public, fixture.url())
 				if err != nil || admitted.SigningKeyID == receipt.SigningKeyID || admitted.NetworkPublicKey != oldNetwork {
 					t.Fatalf("accepted crash did not install the signing key: %v %+v", err, admitted)
 				}
 				if fixture.callsFor("/v1/identity/signing-rotation") != 1 {
 					t.Fatal("installing an accepted rotation contacted the controller again")
+				}
+				if mustReserved(t, reopened, admitted) != 2 {
+					t.Fatal("accepted install reserved another sequence")
 				}
 				envelope, err := reopened.signEvidence(testPayload(receipt.DeviceID), rotationTestNow)
 				if err != nil || envelope.Sequence != 3 {
@@ -417,6 +420,71 @@ func TestRotationCrashDoesNotLoseIdentityOrReuseSequence(t *testing.T) {
 				t.Fatalf("evidence reused or skipped the wrong mark: %v %d", err, envelope.Sequence)
 			}
 		})
+	}
+}
+
+func TestMeshSessionTriesReplacementKeyAfterSignedCompletion(t *testing.T) {
+	store, _, id, receipt := admittedStore(t)
+	defer store.close()
+	keys, err := store.meshNetworkKeys(id)
+	if err != nil || len(keys) != 1 || !bytes.Equal(keys[0], id.network.Bytes()) {
+		t.Fatalf("stored key: %v %d", err, len(keys))
+	}
+	seed := bytes.Repeat([]byte{9}, 32)
+	if err := store.writeJournal(rotationJournal{
+		SchemaVersion: rotationJournalVersion, Kind: contracts.IdentityRotationKindNetwork, Phase: rotationCompleteSigned,
+		DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID, Sequence: 2, NewNetworkSeed: hex.EncodeToString(seed),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err = store.meshNetworkKeys(id)
+	if err != nil || len(keys) != 2 || !bytes.Equal(keys[0], seed) || !bytes.Equal(keys[1], id.network.Bytes()) {
+		t.Fatalf("replacement key was not first: %v", err)
+	}
+}
+
+func TestInterruptedPurgeDoesNotReinstallRotationJournal(t *testing.T) {
+	store, path, id, receipt := admittedStore(t)
+	before, err := os.ReadFile(filepath.Join(path, keyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := append(ed25519.PublicKey(nil), id.signing.Public().(ed25519.PublicKey)...)
+	if err := store.writeJournal(rotationJournal{
+		SchemaVersion: rotationJournalVersion, Kind: contracts.IdentityRotationKindSigning, Phase: rotationAccepted,
+		DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID, Sequence: 2,
+		AdmitSigningSeed: hex.EncodeToString(bytes.Repeat([]byte{9}, 32)),
+		AdmitNetworkSeed: hex.EncodeToString(bytes.Repeat([]byte{8}, 32)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.close()
+	previous := removeEndpointFile
+	t.Cleanup(func() { removeEndpointFile = previous })
+	removeEndpointFile = func(name string) error {
+		if filepath.Base(name) == keyFile {
+			return errors.New("interrupted")
+		}
+		return os.Remove(name)
+	}
+	if err := purgeLocalState(serviceConfig{StateDir: path, EvidenceDir: t.TempDir()}); err == nil {
+		t.Fatal("interrupted purge reported success")
+	}
+	if _, err := os.Stat(filepath.Join(path, rotationJournalFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("accepted journal remained: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(path, keyFile))
+	if err != nil || !bytes.Equal(got, before) {
+		t.Fatalf("purge changed identity.keys: %v", err)
+	}
+	reopened, err := openIdentityStore(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.close()
+	loaded, err := reopened.load(false)
+	if err != nil || !bytes.Equal(loaded.signing.Public().(ed25519.PublicKey), original) {
+		t.Fatalf("load reinstalled the purged journal: %v", err)
 	}
 }
 

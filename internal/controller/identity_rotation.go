@@ -160,6 +160,13 @@ func (s *PostgresRepository) RotateSigningKey(ctx context.Context, request contr
 		}
 		return contracts.IdentityRotationReceiptV1{}, false, err
 	}
+	// The receipt may have committed while this request waited on the lock.
+	if existing, found, err := s.rotationReceipt(ctx, tx, request.DeviceID, digest); err != nil || found {
+		if found && (existing.Kind != contracts.IdentityRotationKindSigning || existing.Sequence != request.Sequence) {
+			return contracts.IdentityRotationReceiptV1{}, false, &RepositoryRejection{Reason: contracts.EnvelopeRejectionReplay}
+		}
+		return existing, false, err
+	}
 	if taken, err := s.rotationSequenceTaken(ctx, tx, request.DeviceID, request.Sequence, digest); err != nil || taken {
 		if taken {
 			err = &RepositoryRejection{Reason: contracts.EnvelopeRejectionReplay, LastSequence: &device.lastSequence}
@@ -392,6 +399,17 @@ func (s *PostgresRepository) CompleteNetworkRotation(ctx context.Context, peer s
 			return contracts.IdentityRotationReceiptV1{}, false, &RepositoryRejection{Reason: contracts.EnvelopeRejectionUnknownDevice}
 		}
 		return contracts.IdentityRotationReceiptV1{}, false, err
+	}
+	// An exact retry that waited on the lock must see the committed receipt
+	// before the binding check. The current key is already the replacement.
+	if existing, found, err := s.rotationReceipt(ctx, tx, request.DeviceID, digest); err != nil || found {
+		if found && (existing.Kind != contracts.IdentityRotationKindNetwork || existing.Sequence != request.Sequence || (peer != existing.PreviousNetworkPublicKey && peer != existing.NetworkPublicKey)) {
+			if peer != existing.PreviousNetworkPublicKey && peer != existing.NetworkPublicKey {
+				return contracts.IdentityRotationReceiptV1{}, false, &RepositoryRejection{Reason: contracts.EnvelopeRejectionUnauthorizedPeer}
+			}
+			return contracts.IdentityRotationReceiptV1{}, false, &RepositoryRejection{Reason: contracts.EnvelopeRejectionReplay}
+		}
+		return existing, false, err
 	}
 	if peer != hex.EncodeToString(device.networkKey) {
 		return contracts.IdentityRotationReceiptV1{}, false, &RepositoryRejection{Reason: contracts.EnvelopeRejectionUnauthorizedPeer}

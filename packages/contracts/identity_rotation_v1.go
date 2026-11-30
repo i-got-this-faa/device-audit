@@ -387,7 +387,7 @@ func (v IdentityRotationReceiptV1) validateBody() error {
 		if *v.RejectionReason == EnvelopeRejectionReplay && (v.LastSequence == nil || *v.LastSequence < v.Sequence) {
 			return fmt.Errorf("replay requires a known high-water mark")
 		}
-		if v.LastSequence != nil && *v.LastSequence > MaxEnvelopeSequence {
+		if v.LastSequence != nil && (*v.LastSequence < 1 || *v.LastSequence > MaxEnvelopeSequence) {
 			return fmt.Errorf("invalid last_sequence")
 		}
 	}

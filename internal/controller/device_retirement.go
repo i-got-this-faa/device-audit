@@ -308,12 +308,17 @@ func (s *PostgresRepository) CompleteDeviceEvidenceCleanups(ctx context.Context)
 func (s *PostgresRepository) DeviceLifecycleHistory(ctx context.Context, deviceID string) (DeviceLifecycleHistoryV1, error) {
 	history := DeviceLifecycleHistoryV1{SchemaVersion: DeviceLifecycleHistoryVersion, DeploymentID: s.deploymentID, DeviceID: deviceID,
 		Keys: []DeviceKeyHistoryV1{}, NetworkKeys: []DeviceNetworkKeyHistoryV1{}, Events: []DeviceLifecycleEventV1{}}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return history, repositoryUnavailable(err)
+	}
+	defer tx.Rollback()
 	var revokedAt *time.Time
-	if err := s.db.QueryRowContext(ctx, `SELECT revoked_at FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2`,
+	if err := tx.QueryRowContext(ctx, `SELECT revoked_at FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2`,
 		s.deploymentID, deviceID).Scan(&revokedAt); err != nil {
 		return history, repositoryReadError(err)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT signing_key_id, valid_from, ended_at, COALESCE(end_reason,''), COALESCE(actor_issuer,''), COALESCE(actor_subject,'')
+	rows, err := tx.QueryContext(ctx, `SELECT signing_key_id, valid_from, ended_at, COALESCE(end_reason,''), COALESCE(actor_issuer,''), COALESCE(actor_subject,'')
 		FROM device_key_history WHERE deployment_id=$1 AND device_id=$2 ORDER BY valid_from, signing_key_id`, s.deploymentID, deviceID)
 	if err != nil {
 		return history, repositoryUnavailable(err)
@@ -334,7 +339,7 @@ func (s *PostgresRepository) DeviceLifecycleHistory(ctx context.Context, deviceI
 	if err := rows.Err(); err != nil {
 		return history, repositoryUnavailable(err)
 	}
-	netRows, err := s.db.QueryContext(ctx, `SELECT encode(network_public_key, 'hex'), valid_from, ended_at, COALESCE(end_reason, '')
+	netRows, err := tx.QueryContext(ctx, `SELECT encode(network_public_key, 'hex'), valid_from, ended_at, COALESCE(end_reason, '')
 		FROM device_network_key_history WHERE deployment_id=$1 AND device_id=$2 ORDER BY valid_from, network_public_key`, s.deploymentID, deviceID)
 	if err != nil {
 		return history, repositoryUnavailable(err)
@@ -360,7 +365,7 @@ func (s *PostgresRepository) DeviceLifecycleHistory(ctx context.Context, deviceI
 		history.State = DeviceStateRevoked
 	}
 	for _, action := range []string{DeviceActionRetire, DeviceActionRemove} {
-		event, found, err := s.lifecycleEvent(ctx, s.db, deviceID, action)
+		event, found, err := s.lifecycleEvent(ctx, tx, deviceID, action)
 		if err != nil {
 			return history, err
 		}
@@ -369,7 +374,7 @@ func (s *PostgresRepository) DeviceLifecycleHistory(ctx context.Context, deviceI
 			history.State = map[string]string{DeviceActionRetire: DeviceStateRetired, DeviceActionRemove: DeviceStateRemoved}[action]
 		}
 	}
-	history.EvidenceCleanup, err = s.cleanupRecord(ctx, s.db, deviceID)
+	history.EvidenceCleanup, err = s.cleanupRecord(ctx, tx, deviceID)
 	return history, err
 }
 

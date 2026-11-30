@@ -114,7 +114,7 @@ func (s *identityStore) readBounded(name string, limit int64) ([]byte, error) {
 func (s *identityStore) load(create bool) (*identity, error) {
 	// An accepted rotation is installed before any new identity can be created.
 	// A crash after acceptance must not mint a replacement or keep the old one.
-	if err := s.finishAcceptedRotation(); err != nil {
+	if _, err := s.finishAcceptedRotation(); err != nil {
 		return nil, err
 	}
 	data, err := s.read(keyFile)

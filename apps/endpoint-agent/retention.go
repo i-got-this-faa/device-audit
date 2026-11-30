@@ -242,13 +242,37 @@ func purgeLocalState(cfg serviceConfig) error {
 			return errors.New("refusing to remove the evidence spool lock")
 		}
 	}
+	// The journal can reinstall identity.keys. Remove and sync it first so an
+	// interruption leaves the old keys without a journal that would restore them.
+	var journals, rest []string
 	for _, path := range remove {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		switch filepath.Base(path) {
+		case rotationJournalFile, rotationJournalTemp:
+			journals = append(journals, path)
+		default:
+			rest = append(rest, path)
+		}
+	}
+	for _, path := range journals {
+		if err := removeEndpointFile(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errors.New("remove local endpoint file")
+		}
+	}
+	if len(journals) > 0 {
+		if err := syncDir(filepath.Dir(journals[0])); err != nil {
+			return err
+		}
+	}
+	for _, path := range rest {
+		if err := removeEndpointFile(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.New("remove local endpoint file")
 		}
 	}
 	return nil
 }
+
+// removeEndpointFile is os.Remove except in the interrupted-purge test.
+var removeEndpointFile = os.Remove
 
 func classifiedFiles(dir string, class func(string) (string, bool)) ([]string, error) {
 	info, err := os.Lstat(dir)

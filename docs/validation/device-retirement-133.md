@@ -38,7 +38,8 @@ Revoking a retired device is 409 `device is retired`.
 ## Guards in the database
 
 Triggers refuse to clear or change `revoked_at` once set, to change a device's
-signing key, to end a key history row twice or change another column, to
+signing key except inside the NET06 transaction that sets
+`device_audit.signing_rotation=admit`, to end a key history row twice or change another column, to
 delete or edit lifecycle events, and to edit or delete cleanup rows beyond
 completing one. A removal needs a revoked device and a retirement needs a device
 that is not removed. Migration 021 backfills key history from existing
