@@ -172,8 +172,20 @@ $cpu = Get-CimInstance Win32_Processor
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		cleanupScript := uninstall
+		// The supported prior package predates --apply-local-retention.
+		// When a fixture fails before upgrading, clean up the prior
+		// installation with its own packaged uninstaller.
+		if upgrade {
+			registration, queryErr := exec.Command(sc, "qc", serviceName).CombinedOutput()
+			priorImage := fmt.Sprintf(`"%s" --service --service-config "%s"`,
+				filepath.Join(program, "endpoint-agent.exe"), filepath.Join(root, "service.json"))
+			if queryErr == nil && strings.Contains(strings.ToLower(string(registration)), strings.ToLower(priorImage)) {
+				cleanupScript = filepath.Join(program, "Uninstall-EndpointService.ps1")
+			}
+		}
 		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-File",
-			uninstall, "-PurgeState").CombinedOutput()
+			cleanupScript, "-PurgeState").CombinedOutput()
 		if err != nil {
 			t.Errorf("uninstall: %s (%v)", out, err)
 			return
@@ -235,7 +247,7 @@ $cpu = Get-CimInstance Win32_Processor
 	t.Logf("verified %d signed real Windows telemetry envelopes against the fixture admission key", len(files))
 	if upgrade {
 		server.Close()
-		verifyWindowsReleaseUpgrade(t, root, program, uninstall, encodedKey, requests.Load)
+		verifyWindowsReleaseUpgrade(t, root, program, uninstall, private, encodedKey, requests.Load)
 	}
 }
 

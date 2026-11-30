@@ -1,6 +1,6 @@
 module github.com/i-got-this-faa/device-audit/networking/tailcat-lab
 
-go 1.27.1
+go 1.27.4
 
 require (
 	github.com/tailscale/tailcat v0.7.1-0.20261007201807-52fbad323e9d
@@ -28,7 +28,7 @@ require (
 	github.com/hdevalence/ed25519consensus v0.2.0 // indirect
 	github.com/jsimonetti/rtnetlink v1.4.2 // indirect
 	github.com/kamstrup/intmap v0.5.2 // indirect
-	github.com/klauspost/compress v1.20.0 // indirect
+	github.com/klauspost/compress v1.20.2 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/mdlayher/netlink v1.11.2 // indirect
 	github.com/mdlayher/socket v0.7.0 // indirect

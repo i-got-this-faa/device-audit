@@ -11,7 +11,7 @@ not a claim that the dependencies are free of undiscovered vulnerabilities.
 | Acceptance item | Status | Evidence and limit |
 | --- | --- | --- |
 | Pinned dependency, vulnerability, license and secret checks over controller, endpoint, model, frontend and contract release inputs, with reproducible reports | Met by the script and workflow; see [Results](#results) for what ran | [Inputs and checks](#inputs-and-checks). Scanner versions are pinned and verified before use. Lockfiles and `go.sum` pin the inputs. The live vulnerability databases are not pinned, so each report records the database timestamp. |
-| Triage every finding with affected version and release-blocking disposition; checked-in test credentials identified as fixtures; no reusable deployment secret in artifacts or logs | Met | `tools/release-audit/triage.json`. An untriaged finding, a `release_blocking` disposition, a check that did not run, or a stale entry fails the audit. Built binaries and every report are scanned for private-key blocks and declared fixture credentials. |
+| Triage every finding with affected version and release-blocking disposition; checked-in test credentials identified as fixtures; no reusable deployment secret in artifacts or logs | Met | `tools/release-audit/triage.json`. Untriaged and release-blocking findings fail the audit. Stale non-vulnerability entries also fail. Resolved vulnerability entries are reported and gate again if the finding returns. Built binaries and every report are scanned for private-key blocks and declared fixture credentials. |
 
 ## Inputs and checks
 
@@ -65,8 +65,7 @@ default).
 ## Results
 
 30 November 2026, Linux amd64, Go 1.27.4, `govulncheck` v1.10.0, `gitleaks`
-v8.28.0, `pip-audit` 2.9.0, in the `Release audit` workflow on the pull request
-that fixed the findings below. The workflow uploads the reports as an artifact.
+v8.28.0, `pip-audit` 2.9.0, in the [Release audit run for PR #304](https://github.com/i-got-this-faa/device-audit/actions/runs/46380631158). The workflow uploads the reports as an artifact.
 
 | Check | Result |
 | --- | --- |
@@ -80,8 +79,12 @@ that fixed the findings below. The workflow uploads the reports as an artifact.
 
 ### Findings from the first full run
 
-The first run on `main` found 17 vulnerabilities, all release blocking until
-fixed. Both were fixed by requiring newer versions:
+The [audit of main at `53edf8b`](https://github.com/i-got-this-faa/device-audit/actions/runs/46378357645)
+ran every check and reported 16 untriaged endpoint build findings. The Go
+advisory database was stamped `2026-11-24T15:56:00Z`. The Windows amd64,
+Linux amd64 and Darwin arm64 endpoint binaries matched all findings except
+GO-2026-6604, which matched Windows only. Binary symbol matches identify
+affected build inputs. Runtime reachability is outside this scan.
 
 | Advisory | Affected | Fixed in | Disposition |
 | --- | --- | --- | --- |
@@ -90,9 +93,14 @@ fixed. Both were fixed by requiring newer versions:
 | GO-2026-6859 | Go standard library 1.27.1 (net/http) | Go 1.27.4 | Fixed: Go 1.27.4 |
 | GO-2026-6865 | `github.com/klauspost/compress` v1.20.0 | v1.20.2 | Fixed: v1.20.2 |
 
-The same run flagged the audit's own `govulncheck` reports as secrets. The scan
-now excludes the report directory. No finding is accepted, so
-`triage.json` holds fixture entries only.
+PR #302 excluded the audit's generated reports from the working-tree secret
+scan. [FIX06N](endpoint-release-blockers-66.md) reproduced the 16 findings with
+Go 1.27.1 and the original dependencies. A separate scan with Go 1.27.4 and the
+original compression pin failed on GO-2026-6865 alone. With both patched pins
+the local audit exited 0 against the same Go advisory database timestamp. All
+checks ran, with zero vulnerability findings and seven declared secret fixture
+matches. [Triage](../../tools/release-audit/triage.json) records each affected
+version and will block if the finding reappears.
 
 The vulnerability databases are live, so a later run can report new advisories.
 That is the intended behavior: the weekly run turns them into triage entries or

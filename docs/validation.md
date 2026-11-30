@@ -817,3 +817,9 @@ The [load record](validation/fleet-load-144.md) and the
 or duplicated evidence after retry. Load-generator class on one host: synthetic
 devices, no sensing capability, no Docker, WireGuard or real endpoints, and no
 telemetry sample retention.
+
+## Endpoint release blockers, FIX06N #66
+
+The [endpoint triage record](validation/endpoint-release-blockers-66.md)
+links each observed failure to its affected build, records the regression
+results, and carries forward the acceptance cases awaiting new evidence.

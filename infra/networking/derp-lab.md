@@ -8,7 +8,7 @@ fresh private network namespace. No hosted relay or mocked transport is used.
 
 ## Run the experiment
 
-Install Go 1.27.1, util-linux `unshare`, iproute2 `ip`, and nftables `nft` on Linux.
+Install Go 1.27.4, util-linux `unshare`, iproute2 `ip`, and nftables `nft` on Linux.
 The kernel must allow unprivileged user and network namespaces and nftables in
 that namespace. The runner does not use `sudo`, Docker, the host Tailscale daemon,
 TUN, a bridge, host routes, or host firewall rules. Do not run it in an existing

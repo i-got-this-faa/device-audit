@@ -36,6 +36,102 @@
       "id": "secret:generic-api-key:networking/tailcat-lab/evidence/2026-10-16.md",
       "disposition": "fixture",
       "reason": "Lab evidence from a throwaway local run on 16 October 2026. It records two public keys and the one-run bootstrap address of that lab process. The lab is not a release input and the value was never used in a deployment."
+    },
+    {
+      "id": "vuln:go:GO-2026-6599:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6600:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6603:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6604:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6605:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6607:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6608:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6609:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6610:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6611:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6612:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6613:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6617:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6809:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6859:stdlib",
+      "affected": "stdlib v1.27.1",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with Go 1.27.4. The audit must fail if this finding returns."
+    },
+    {
+      "id": "vuln:go:GO-2026-6865:github.com/klauspost/compress",
+      "affected": "github.com/klauspost/compress v1.20.0",
+      "disposition": "release_blocking",
+      "reason": "SEC12 run 46378357645 reported this on endpoint release inputs at 53edf8b. Rebuild the affected binaries with github.com/klauspost/compress v1.20.2. The audit must fail if this finding returns."
     }
   ],
   "fixture_literals": [

@@ -123,7 +123,10 @@ if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     # only after the directory has been recognized, and only for purge.
     $out = & (Join-Path ([Environment]::SystemDirectory) 'takeown.exe') /F $Root /R /A /D Y 2>&1
     if ($LASTEXITCODE -ne 0) { throw "takeown failed ($LASTEXITCODE): $out" }
-    $out = & (Join-Path ([Environment]::SystemDirectory) 'icacls.exe') $Root /grant:r "*S-1-5-32-544:(OI)(CI)F" /T /C /Q 2>&1
+    # Grant on every item, including protected identity files that cannot
+    # inherit a grant from the root. Abort before deleting the image if any
+    # grant fails, so the operator can retry with the classifier available.
+    $out = & (Join-Path ([Environment]::SystemDirectory) 'icacls.exe') $Root /grant:r "*S-1-5-32-544:F" /T /Q 2>&1
     if ($LASTEXITCODE -ne 0) { throw "icacls grant failed ($LASTEXITCODE): $out" }
 }
 if ($classified) {
@@ -142,7 +145,9 @@ if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
             throw 'endpoint-agent.exe is unavailable; restore the image before purging a nonempty endpoint state directory'
         }
     }
-    Remove-Item -LiteralPath $Root -Recurse -Force
+    # Remove-Item -Force rewrites the attributes of every file before
+    # deleting it. Delete the classified tree without those extra writes.
+    [IO.Directory]::Delete($Root, $true)
 }
 Write-Host $(if ($Retention -eq 'purge') {
     "Removed $name and purged local keys, model and queued evidence"

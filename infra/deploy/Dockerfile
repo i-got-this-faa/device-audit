@@ -3,7 +3,7 @@
 # Go modules are verified by go.sum. GOTOOLCHAIN=local forbids a toolchain
 # download during the build. Build from the repository root:
 #   docker build -f infra/deploy/Dockerfile --target controller -t device-audit/controller:local .
-FROM golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e AS build
+FROM golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS build
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath
 WORKDIR /src
 COPY go.mod go.sum ./

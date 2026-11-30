@@ -23,7 +23,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
@@ -80,31 +79,70 @@ func enableFixtureBackupPrivileges(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil); err != nil {
-			t.Fatal(err)
+			t.Fatalf("enable %s for package fixture: %v", privilege, err)
 		}
 	}
 }
 
-func fixturePrivateFile(t *testing.T, path string, descriptor *windows.SECURITY_DESCRIPTOR) *os.File {
+func fixtureBackupRead(t *testing.T, path string) *os.File {
 	t.Helper()
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var attrs *windows.SecurityAttributes
-	access, creation := uint32(windows.GENERIC_READ), uint32(windows.OPEN_EXISTING)
-	if descriptor != nil {
-		attrs = &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
-		access, creation = windows.GENERIC_WRITE, windows.CREATE_NEW
-	}
-	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, attrs, creation, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open private fixture file %s for backup: %v", filepath.Base(path), err)
 	}
 	return os.NewFile(uintptr(handle), path)
 }
 
-func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, signingKey ed25519.PublicKey, enrollments func() int32) {
+// Restore the fixture address in backup mode while the service is stopped.
+// The staging directory is private to the package test. The installed
+// identity directory keeps its original ACL throughout provisioning.
+func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceSID, address string) {
+	t.Helper()
+	const filename = "mesh-address"
+	staged := filepath.Join(stagingDir, filename)
+	if err := os.WriteFile(staged, []byte(address), 0600); err != nil {
+		t.Fatal("stage private mesh fixture file")
+	}
+	defer os.Remove(staged)
+
+	protectFixtureMeshAddress(t, staged, serviceSID)
+	robocopy := filepath.Join(os.Getenv("SystemRoot"), "System32", "robocopy.exe")
+	out, err := exec.Command(robocopy, stagingDir, identityDir, filename,
+		"/B", "/COPY:DATSO", "/NODCOPY", "/R:0", "/W:0").CombinedOutput()
+	// The low bit records a copy and codes 8 and above report failures.
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode()&1 == 0 || exit.ExitCode() >= 8 {
+		t.Fatalf("restore private mesh fixture file: %v %s", err, out)
+	}
+}
+
+func protectFixtureMeshAddress(t *testing.T, path, serviceSID string) {
+	t.Helper()
+	icacls := filepath.Join(os.Getenv("SystemRoot"), "System32", "icacls.exe")
+	if out, err := exec.Command(icacls, path, "/setowner", "*S-1-5-32-544").CombinedOutput(); err != nil {
+		t.Fatalf("set private mesh fixture file owner: %v %s", err, out)
+	}
+	// Use the same split DACL operation as the service installer. The address
+	// is already in private staging, and the service never sees the staging path.
+	cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+$path = $env:DEVICE_AUDIT_FIXTURE_ADDRESS_PATH
+$sid = $env:DEVICE_AUDIT_FIXTURE_SERVICE_SID
+$acl = Get-Acl -LiteralPath $path
+$acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FA;;;$sid)(A;;RC;;;OW)", 'Access')
+Set-Acl -LiteralPath $path -AclObject $acl`)
+	cmd.Env = append(os.Environ(), "DEVICE_AUDIT_FIXTURE_ADDRESS_PATH="+path, "DEVICE_AUDIT_FIXTURE_SERVICE_SID="+serviceSID)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("protect staged private mesh fixture file: %v %s", err, out)
+	}
+}
+
+func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private string, signingKey ed25519.PublicKey, enrollments func() int32) {
 	t.Helper()
 	pwsh := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("pwsh", append([]string{"-NoProfile", "-NonInteractive"}, args...)...)
@@ -120,11 +158,11 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, 
 	identityDir := filepath.Join(root, "identity")
 	readPrivate := func(name string) []byte {
 		t.Helper()
-		file := fixturePrivateFile(t, filepath.Join(identityDir, name), nil)
+		file := fixtureBackupRead(t, filepath.Join(identityDir, name))
 		defer file.Close()
 		data, err := io.ReadAll(file)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("read private fixture file %s: %v", name, err)
 		}
 		return data
 	}
@@ -195,15 +233,11 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + sid.String() + ")(A;;RC;;;OW)")
-	if err != nil {
+	stagingDir := filepath.Join(private, "mesh")
+	if err := os.Mkdir(stagingDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	address := fixturePrivateFile(t, filepath.Join(identityDir, "mesh-address"), sd)
-	_, err = address.WriteString(node.Addr())
-	if err := errors.Join(err, address.Close()); err != nil {
-		t.Fatal(err)
-	}
+	provisionFixtureMeshAddress(t, stagingDir, identityDir, sid.String(), node.Addr())
 	configPath := filepath.Join(root, "service.json")
 	cfg, err := loadServiceConfig(configPath)
 	if err != nil {
