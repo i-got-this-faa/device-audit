@@ -1,7 +1,7 @@
 GO ?= go
 PYTHON ?= python3
 
-.PHONY: restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
+.PHONY: security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
 build:
 	mkdir -p bin
 	$(GO) build -o bin/controller ./apps/controller
@@ -44,6 +44,11 @@ database-check:
 restore-proof:
 	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for restore-proof" >&2; exit 1; }
 	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" DEVICE_AUDIT_RESTORE_PROOF=1 $(GO) test -race -count=1 -v ./infra/backup
+# SEC05 #62: release authorization boundary and evidence integrity probes. Needs
+# a disposable PostgreSQL database; forge and anvil on PATH add the contract probes.
+security-boundary-gate:
+	test -n "$(TEST_DATABASE_URL)" || { echo "TEST_DATABASE_URL is required for security-boundary-gate" >&2; exit 1; }
+	TEST_DATABASE_URL="$(TEST_DATABASE_URL)" GO="$(GO)" sh tools/security-boundary-gate.sh
 storage-crash-check:
 	TEST_POSTGRES_RESTART=1 $(GO) test -race -count=1 -v -run '^TestRepositoryPostgresCrashRecovery$$' ./internal/controller
 demo: build
