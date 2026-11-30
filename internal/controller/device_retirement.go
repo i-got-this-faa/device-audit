@@ -13,6 +13,7 @@ import (
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 // SEC11 #133: device retirement, removal and signing-key history.
@@ -29,19 +30,32 @@ import (
 // NET06 #130 adds later signing keys to this history. Retirement itself does
 // not rotate a key; it ends the one that is still open.
 
+// The wire types and their names live in packages/contracts (device-lifecycle-v1,
+// #314); the controller uses them unchanged.
 const (
-	DeviceLifecycleRequestVersion = "device-audit.device-lifecycle-request.v1"
-	DeviceLifecycleEventVersion   = "device-audit.device-lifecycle-event.v1"
-	DeviceLifecycleHistoryVersion = "device-audit.device-lifecycle-history.v1"
+	DeviceLifecycleRequestVersion = contracts.DeviceLifecycleRequestV1Version
+	DeviceLifecycleEventVersion   = contracts.DeviceLifecycleEventV1Version
+	DeviceLifecycleHistoryVersion = contracts.DeviceLifecycleHistoryV1Version
 
-	DeviceActionRetire = "retire"
-	DeviceActionRemove = "remove"
+	DeviceActionRetire = contracts.DeviceLifecycleActionRetire
+	DeviceActionRemove = contracts.DeviceLifecycleActionRemove
 
-	DeviceStateActive  = "active"
-	DeviceStateRevoked = "revoked"
-	DeviceStateRetired = "retired"
-	DeviceStateRemoved = "removed"
+	DeviceStateActive  = contracts.DeviceLifecycleStateActive
+	DeviceStateRevoked = contracts.DeviceLifecycleStateRevoked
+	DeviceStateRetired = contracts.DeviceLifecycleStateRetired
+	DeviceStateRemoved = contracts.DeviceLifecycleStateRemoved
 )
+
+type (
+	DeviceLifecycleRequestV1  = contracts.DeviceLifecycleRequestV1
+	DeviceEvidenceCleanupV1   = contracts.DeviceEvidenceCleanupV1
+	DeviceLifecycleEventV1    = contracts.DeviceLifecycleEventV1
+	DeviceKeyHistoryV1        = contracts.DeviceKeyHistoryV1
+	DeviceNetworkKeyHistoryV1 = contracts.DeviceNetworkKeyHistoryV1
+	DeviceLifecycleHistoryV1  = contracts.DeviceLifecycleHistoryV1
+)
+
+var opaqueDeviceID = regexp.MustCompile(contracts.OpaqueIDPattern)
 
 var (
 	ErrDeviceLifecycleInvalid = errors.New("invalid device lifecycle request")
@@ -49,73 +63,14 @@ var (
 	ErrDeviceLifecycleConflict = errors.New("device state does not allow this action")
 	// ErrDeviceRetired reports a revocation attempt on a retired device, which has no revocation record.
 	ErrDeviceRetired = errors.New("device is retired")
-
-	lifecycleReasonPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 )
 
-// DeviceLifecycleRequestV1 is the body of a retire or remove request; the action comes from the route.
-type DeviceLifecycleRequestV1 struct {
-	SchemaVersion   string `json:"schema_version"`
-	DeviceID        string `json:"device_id"`
-	ReasonReference string `json:"reason_reference"`
-}
-
-func (r DeviceLifecycleRequestV1) validate() error {
-	if r.SchemaVersion != DeviceLifecycleRequestVersion || !lifecycleReasonPattern.MatchString(r.DeviceID) || !lifecycleReasonPattern.MatchString(r.ReasonReference) {
+// validateLifecycleRequest applies the contract's request rules.
+func validateLifecycleRequest(r DeviceLifecycleRequestV1) error {
+	if r.Validate() != nil {
 		return ErrDeviceLifecycleInvalid
 	}
 	return nil
-}
-
-// DeviceEvidenceCleanupV1 says when a removed device's audit evidence will have been purged.
-type DeviceEvidenceCleanupV1 struct {
-	ScheduledAt   time.Time  `json:"scheduled_at"`
-	CompleteAfter time.Time  `json:"complete_after"`
-	CompletedAt   *time.Time `json:"completed_at"`
-}
-
-// DeviceLifecycleEventV1 is one durable retire or remove audit record.
-type DeviceLifecycleEventV1 struct {
-	SchemaVersion   string                   `json:"schema_version"`
-	DeploymentID    string                   `json:"deployment_id"`
-	DeviceID        string                   `json:"device_id"`
-	Action          string                   `json:"action"`
-	OccurredAt      time.Time                `json:"occurred_at"`
-	ReasonReference string                   `json:"reason_reference"`
-	SigningKeyID    string                   `json:"signing_key_id"`
-	ActorIssuer     string                   `json:"actor_issuer"`
-	ActorSubject    string                   `json:"actor_subject"`
-	EvidenceCleanup *DeviceEvidenceCleanupV1 `json:"evidence_cleanup,omitempty"`
-}
-
-// DeviceKeyHistoryV1 is one signing key a device was enrolled with.
-type DeviceKeyHistoryV1 struct {
-	SigningKeyID string     `json:"signing_key_id"`
-	ValidFrom    time.Time  `json:"valid_from"`
-	EndedAt      *time.Time `json:"ended_at"`
-	EndReason    string     `json:"end_reason,omitempty"`
-	ActorIssuer  string     `json:"actor_issuer,omitempty"`
-	ActorSubject string     `json:"actor_subject,omitempty"`
-}
-
-// DeviceNetworkKeyHistoryV1 is one X25519 key a device was admitted with.
-type DeviceNetworkKeyHistoryV1 struct {
-	NetworkPublicKey string     `json:"network_public_key"`
-	ValidFrom        time.Time  `json:"valid_from"`
-	EndedAt          *time.Time `json:"ended_at"`
-	EndReason        string     `json:"end_reason,omitempty"`
-}
-
-// DeviceLifecycleHistoryV1 is a device's state, key history and lifecycle events.
-type DeviceLifecycleHistoryV1 struct {
-	SchemaVersion   string                      `json:"schema_version"`
-	DeploymentID    string                      `json:"deployment_id"`
-	DeviceID        string                      `json:"device_id"`
-	State           string                      `json:"state"`
-	Keys            []DeviceKeyHistoryV1        `json:"keys"`
-	NetworkKeys     []DeviceNetworkKeyHistoryV1 `json:"network_keys"`
-	Events          []DeviceLifecycleEventV1    `json:"events"`
-	EvidenceCleanup *DeviceEvidenceCleanupV1    `json:"evidence_cleanup,omitempty"`
 }
 
 type lockedDevice struct {
@@ -180,7 +135,7 @@ func (s *PostgresRepository) endKeyHistory(ctx context.Context, tx *sql.Tx, devi
 // false when the device was already retired; the original record is returned.
 // A removed device conflicts. The actor must come from the authenticated session.
 func (s *PostgresRepository) RetireDevice(ctx context.Context, request DeviceLifecycleRequestV1, issuer, subject string) (DeviceLifecycleEventV1, bool, error) {
-	if err := request.validate(); err != nil {
+	if err := validateLifecycleRequest(request); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
 	tx, err := s.beginWrite(ctx)
@@ -232,7 +187,7 @@ func (s *PostgresRepository) RetireDevice(ctx context.Context, request DeviceLif
 // RemoveDevice records the removal of a retired or revoked device and schedules
 // cleanup of its audit evidence. created is false for a repeat.
 func (s *PostgresRepository) RemoveDevice(ctx context.Context, request DeviceLifecycleRequestV1, issuer, subject string) (DeviceLifecycleEventV1, bool, error) {
-	if err := request.validate(); err != nil {
+	if err := validateLifecycleRequest(request); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
 	tx, err := s.beginWrite(ctx)
@@ -411,10 +366,11 @@ func (s *RevocationService) lifecycleAction(action string) func(http.ResponseWri
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		defer r.Body.Close()
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
 		var request DeviceLifecycleRequestV1
-		if decoder.Decode(&request) != nil || decoder.Decode(&struct{}{}) != io.EOF || request.DeviceID != r.PathValue("id") {
+		body, readErr := io.ReadAll(r.Body)
+		// The contract reader refuses a repeated, differently cased, unknown
+		// or null key and trailing data (#314).
+		if readErr != nil || json.Unmarshal(body, &request) != nil || request.DeviceID != r.PathValue("id") {
 			http.Error(w, "invalid device lifecycle request", http.StatusBadRequest)
 			return
 		}
@@ -456,7 +412,7 @@ func (s *RevocationService) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if !lifecycleReasonPattern.MatchString(id) {
+	if !opaqueDeviceID.MatchString(id) {
 		http.Error(w, "enrolled device not found", http.StatusNotFound)
 		return
 	}
