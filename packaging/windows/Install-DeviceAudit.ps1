@@ -151,7 +151,7 @@ try {
             if (Get-Service -Name $name -ErrorAction SilentlyContinue) { Set-Service -Name $name -StartupType Disabled }
             & (Join-Path $stage 'Uninstall-EndpointService.ps1') -Root $root -InstallDir $installDir -PurgeState
         } catch {
-            Write-Warning 'Automatic rollback could not remove all service state. Follow the recovery instructions before retrying.'
+            Write-Warning "Automatic rollback could not remove all service state. Follow the recovery instructions before retrying. $($_.Exception.Message)"
         }
         # If stopping/removing the service failed, still delete the provisioned
         # credential independently. Its enclosing directory already has a private DACL.

@@ -80,7 +80,7 @@ func enableFixtureBackupPrivileges(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil); err != nil {
-			t.Fatal(err)
+			t.Fatalf("enable %s for package fixture: %v", privilege, err)
 		}
 	}
 }
@@ -99,7 +99,7 @@ func fixturePrivateFile(t *testing.T, path string, descriptor *windows.SECURITY_
 	}
 	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, attrs, creation, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open private fixture file %s (create=%t): %v", filepath.Base(path), descriptor != nil, err)
 	}
 	return os.NewFile(uintptr(handle), path)
 }
@@ -124,7 +124,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall string, 
 		defer file.Close()
 		data, err := io.ReadAll(file)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("read private fixture file %s: %v", name, err)
 		}
 		return data
 	}
