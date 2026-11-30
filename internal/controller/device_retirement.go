@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 )
 
 // SEC11 #133: device retirement, removal and signing-key history.
@@ -218,6 +219,9 @@ func (s *PostgresRepository) RetireDevice(ctx context.Context, request DeviceLif
 	if err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
+	if err := s.journalDevice(revocationjournal.KindDeviceRetired, request.DeviceID, request.ReasonReference, "", now, issuer, subject); err != nil {
+		return DeviceLifecycleEventV1{}, false, err
+	}
 	if err := repositoryCommit(tx); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
@@ -257,6 +261,9 @@ func (s *PostgresRepository) RemoveDevice(ctx context.Context, request DeviceLif
 	}
 	event, err := s.insertLifecycleEvent(ctx, tx, request, DeviceActionRemove, device.signingKeyID, now, issuer, subject)
 	if err != nil {
+		return DeviceLifecycleEventV1{}, false, err
+	}
+	if err := s.journalDevice(revocationjournal.KindDeviceRemoved, request.DeviceID, request.ReasonReference, "", now, issuer, subject); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
 	// Scoped to this device: only its audit evidence counts toward the schedule.

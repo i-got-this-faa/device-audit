@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/infra/database"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 )
 
 // RestoreOptions selects a backup and the clean host it is restored to.
@@ -24,6 +25,18 @@ type RestoreOptions struct {
 	StateDir       string
 	PGBinDir       string
 	Log            io.Writer
+
+	// JournalDir is the live revocation journal, kept apart from the backup. The
+	// restore verifies it before it touches the database, refuses it when it does
+	// not contain the head the backup recorded, and re-applies its entries.
+	JournalDir string
+	// Replayer re-applies the journal. Required with JournalDir.
+	Replayer Replayer
+	// AcceptMissingJournal lets a restore proceed with no journal at all, for the
+	// case where the journal was lost with the host. Every revocation, retirement
+	// and role removal made after the backup is then forgotten, and the report
+	// says so.
+	AcceptMissingJournal bool
 }
 
 // Report is the evidence a successful restore prints.
@@ -40,6 +53,11 @@ type Report struct {
 	// were live in the backup and are closed by the restore.
 	SessionsRevoked         int64 `json:"console_sessions_revoked"`
 	LoginTransactionsClosed int64 `json:"console_login_transactions_closed"`
+	// Journal is what the revocation journal held and what replaying it did.
+	Journal *JournalReport `json:"revocation_journal"`
+
+	// verified is the inventory of the restored database before any replay.
+	verified Inventory
 }
 
 func targetPrepared(path string) error {
@@ -76,6 +94,12 @@ func Restore(ctx context.Context, options RestoreOptions) (report *Report, err e
 		if err := targetPrepared(targets[name]); err != nil {
 			return nil, err
 		}
+	}
+	switch {
+	case options.JournalDir == "" && !options.AcceptMissingJournal:
+		return nil, errors.New("a restore needs the revocation journal (--journal-dir): without it, a device revoked after the backup is admitted again; pass --accept-missing-journal only when the journal was lost and you will repeat every later revocation by hand")
+	case options.JournalDir != "" && options.Replayer == nil:
+		return nil, errors.New("a revocation journal was given but no replayer to apply it")
 	}
 	pgRestore, err := pgBinary(options.PGBinDir, "pg_restore")
 	if err != nil {
@@ -135,6 +159,20 @@ func Restore(ctx context.Context, options RestoreOptions) (report *Report, err e
 		logf(options.Log, "%s: %d entries staged", name, len(component.Files))
 	}
 
+	// The journal is checked before the database is touched, with the key from
+	// the backup's own secrets.
+	var journal *revocationjournal.Contents
+	journalReport := &JournalReport{Missing: true}
+	if options.JournalDir != "" {
+		var checkErr error
+		if journal, journalReport, checkErr = checkJournal(options.JournalDir, filepath.Join(staged[componentSecrets], "ack.key"), manifest); checkErr != nil {
+			return nil, checkErr
+		}
+		logf(options.Log, "revocation journal verified: %d entries, %d after the backup", journalReport.Entries, journalReport.EntriesAfterBackup)
+	} else {
+		logf(options.Log, "WARNING: restoring without a revocation journal; repeat every revocation made after the backup by hand")
+	}
+
 	dumped, _ := manifest.component(componentDatabase)
 	dumpFile, err := os.Open(filepath.Join(backup.dir, dumped.File))
 	if err != nil {
@@ -167,6 +205,15 @@ func Restore(ctx context.Context, options RestoreOptions) (report *Report, err e
 	if err != nil {
 		return nil, err
 	}
+
+	if journal != nil {
+		journalReport.Applied, err = options.Replayer.Replay(ctx, db, manifest.DeploymentID, journal.Entries)
+		if err != nil {
+			return nil, fmt.Errorf("re-apply the revocation journal (the database was emptied again): %w", err)
+		}
+		logf(options.Log, "revocation journal re-applied: %v", journalReport.Applied)
+	}
+	report.Journal = journalReport
 
 	// The backup holds console sessions and login transactions that were live when
 	// it was taken. Restoring them would let a stolen session cookie or an
@@ -263,7 +310,7 @@ func verifyRestored(ctx context.Context, db *sql.DB, manifest Manifest) (*Report
 		}
 		return nil, fmt.Errorf("restored database does not match the backup inventory, refusing to start a partly recovered service:\n  - %s", strings.Join(shown, "\n  - "))
 	}
-	report := &Report{SchemaVersion: got.SchemaVersion, Tables: len(got.Tables), Counters: got.Counters, Artifacts: got.Artifacts}
+	report := &Report{SchemaVersion: got.SchemaVersion, Tables: len(got.Tables), Counters: got.Counters, Artifacts: got.Artifacts, verified: got}
 	for _, table := range got.Tables {
 		report.Rows += table.Rows
 	}

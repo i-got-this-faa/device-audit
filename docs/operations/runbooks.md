@@ -73,16 +73,22 @@ Follow [backup and restore](backup-restore.md) and the
    a failed restore: it would migrate it and run as a new deployment.
 4. Expect administrators to sign in again: the restore revokes every restored
    console session. Check `console_sessions_revoked` in the report.
-5. Run `drill` on the restored host. It exits non-zero when a required category
-   is empty or a limit you set is exceeded.
+5. Run `drill` on the restored host, with `--journal-dir`. It exits non-zero
+   when a required category is empty, a limit you set is exceeded, or the
+   revocation journal is missing, does not verify or is older than
+   `--max-journal-age`.
 
 Recovery limits you must accept:
 
-- A backup restores the state at its snapshot. **A revocation, retirement or
-  rotation made after the backup is lost with it**: the restored controller
-  re-admits that device until you repeat the action. After every restore, list
-  the devices revoked since the backup time and repeat each revocation (section
-  3) before pointing endpoints at the host.
+- A backup restores the state at its snapshot. A revocation, retirement,
+  removal or console role change made after it is kept in the **revocation
+  journal** (`--revocation-journal-dir`), outside the database, and the restore
+  re-applies it: pass `--journal-dir` and read `revocation_journal.applied` in
+  the report. Keep a copy of the journal off the host. **If the journal is lost
+  together with the host**, restore with `--accept-missing-journal`; the report
+  then says `journal_missing`, and you must list the devices revoked since the
+  backup time and repeat each revocation (section 3) before pointing endpoints
+  at the host. Repeated rotation is not journaled.
 - No point-in-time recovery, replication or incremental backup.
 - The passphrase cannot be rotated in place. Make a new backup under the new
   passphrase, verify it, then destroy the old backups.

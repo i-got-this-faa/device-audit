@@ -16,7 +16,7 @@ On the clean host, with an empty database and empty target directories:
 device-audit-backup drill --backup /backups/<name> \
   --secrets-dir /restore/secrets --config-dir /restore/config --state-dir /restore/state \
   --passphrase-file /run/backup-passphrase --database-url-file /run/restore-db-url \
-  --max-restore-duration 15m --max-backup-age 24h \
+  --journal-dir /journal --max-restore-duration 15m --max-backup-age 24h --max-journal-age 1h \
   --source-database-url-file /run/source-db-url   # optional, only if the source is still reachable
 ```
 
@@ -39,9 +39,16 @@ database. The command prints a JSON report and exits non-zero when it fails.
    | `receipts` | anchor requests, transactions and receipts |
    | `denied_devices` | retirement events, so retired devices stay denied |
 
-3. The restore runs with the full OPS03 checks.
+3. The revocation journal is given and exists. The restore runs with the full
+   OPS03 checks, and verifies the journal before it touches the database. A
+   missing, edited, truncated, wrong-deployment or wrong-history journal fails
+   the drill. The journal's last entry must be no older than
+   `--max-journal-age` (default 1h; the controller writes a checkpoint every
+   15 minutes), or the drill fails.
 4. Each category is recomputed from the restored database and its digest must
-   equal the backup's.
+   equal the backup's. When replaying the journal changed identity rows on
+   purpose, `identity` and `denied_devices` are compared with the verified
+   pre-replay inventory instead.
 5. Bounds: the restore must finish within `--max-restore-duration`, and the
    backup must be no older than `--max-backup-age`. A backup dated after the
    drill started fails with a clock warning.

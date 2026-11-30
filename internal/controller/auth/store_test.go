@@ -224,3 +224,59 @@ func openAuthTestDatabase(t *testing.T) *sql.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
+
+// SEC12 #311: a role change is written to the revocation journal inside its
+// transaction, and a journal failure rolls the change back.
+func TestRoleChangesAreJournaledBeforeTheyCommit(t *testing.T) {
+	db := openAuthTestDatabase(t)
+	ctx := context.Background()
+	if _, err := database.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	store := NewPostgresStore(db)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	issuer := "https://id.example.test"
+	for _, subject := range []string{"admin-1", "admin-2"} {
+		if err := store.CreateBinding(ctx, Binding{Issuer: issuer, Subject: subject, Role: RoleAdmin, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var journaled []Binding
+	var actors []string
+	failing := false
+	store.UseRoleJournal(func(_ context.Context, binding Binding, actorIssuer, actorSubject string) error {
+		if failing {
+			return errors.New("disk full")
+		}
+		journaled = append(journaled, binding)
+		actors = append(actors, actorIssuer+"|"+actorSubject)
+		return nil
+	})
+	asAdmin := context.WithValue(ctx, sessionKey{}, sessionContext{Session: Session{Issuer: issuer, Subject: "admin-1"}, Role: RoleAdmin})
+	demote := Binding{Issuer: issuer, Subject: "admin-2", Role: RoleViewer, CreatedAt: now, UpdatedAt: now.Add(time.Minute)}
+
+	if err := store.UpsertBinding(ctx, demote); err == nil {
+		t.Fatal("a role change with no authenticated administrator was journaled")
+	}
+	failing = true
+	if err := store.UpsertBinding(asAdmin, demote); err == nil || !strings.Contains(err.Error(), "revocation journal") {
+		t.Fatalf("journal failure: %v", err)
+	}
+	if b, _ := store.Binding(ctx, issuer, "admin-2"); b.Role != RoleAdmin {
+		t.Fatalf("a role change committed without its journal entry: %+v", b)
+	}
+	failing = false
+	if err := store.UpsertBinding(asAdmin, demote); err != nil {
+		t.Fatal(err)
+	}
+	if len(journaled) != 1 || journaled[0].Role != RoleViewer || journaled[0].Subject != "admin-2" || actors[0] != issuer+"|admin-1" {
+		t.Fatalf("journaled %+v %v", journaled, actors)
+	}
+	// An unchanged role writes nothing; the last admin guard still wins, before the journal.
+	if err := store.UpsertBinding(asAdmin, demote); err != nil || len(journaled) != 1 {
+		t.Fatalf("repeat: %v %d", err, len(journaled))
+	}
+	if err := store.UpsertBinding(asAdmin, Binding{Issuer: issuer, Subject: "admin-1", Role: RoleViewer, CreatedAt: now, UpdatedAt: now}); !errors.Is(err, ErrLastAdmin) || len(journaled) != 1 {
+		t.Fatalf("last admin: %v %d", err, len(journaled))
+	}
+}

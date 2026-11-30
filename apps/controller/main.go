@@ -24,6 +24,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"tailscale.com/tailcfg"
@@ -104,6 +105,8 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
 	chainDescriptorFile := flags.String("chain-descriptor-file", "", "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
+	journalDir := flags.String("revocation-journal-dir", "", "directory of the append-only revocation journal kept outside the database; every revocation, retirement, removal and console role change is written and fsynced there before it commits. A restore re-applies it. Needs --ack-key-file and --deployment-id (SEC12 #311)")
+	journalCheckpoint := flags.Duration("revocation-journal-checkpoint", 15*time.Minute, "how often the journal gets a checkpoint entry, which bounds how stale it can look to the DR drill")
 	metricsTokenFile := flags.String("metrics-token-file", "", "file holding a bearer token (at least 24 bytes) that enables GET /metrics; without it /metrics is not served")
 	admissionDefaults := map[string]controller.AdmissionConfig{}
 	for _, class := range controller.AdmissionClasses {
@@ -202,6 +205,40 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return fmt.Errorf("enrollment repository startup failed: %w", err)
 		}
 	}
+	var roleJournal auth.RoleJournal
+	if *journalDir != "" {
+		if repository == nil || *ackKeyFile == "" {
+			return errors.New("--revocation-journal-dir requires --deployment-id, a durable database and --ack-key-file")
+		}
+		ackKey, err := loadEd25519PrivateKey(*ackKeyFile, "--ack-key-file")
+		if err != nil {
+			return err
+		}
+		journalKey, err := revocationjournal.DeriveKey(ackKey)
+		if err != nil {
+			return err
+		}
+		journal, err := revocationjournal.Open(revocationjournal.Options{Dir: *journalDir, Key: journalKey, DeploymentID: *deploymentID})
+		if err != nil {
+			return fmt.Errorf("revocation journal startup failed: %w", err)
+		}
+		defer journal.Close()
+		repository.UseRevocationJournal(journal)
+		roleJournal = func(_ context.Context, binding auth.Binding, actorIssuer, actorSubject string) error {
+			_, err := journal.Append(revocationjournal.Entry{Kind: revocationjournal.KindConsoleRoleSet, At: binding.UpdatedAt,
+				Issuer: binding.Issuer, Subject: binding.Subject, Role: string(binding.Role), CreatedAt: binding.CreatedAt,
+				ActorIssuer: actorIssuer, ActorSubject: actorSubject})
+			return err
+		}
+		journalCtx, stopJournal := context.WithCancel(ctx)
+		defer stopJournal()
+		if *journalCheckpoint > 0 {
+			go controller.RunRevocationJournalCheckpoints(journalCtx, journal, *journalCheckpoint)
+		}
+		slog.Info("revocation journal open", "head_seq", journal.Head().Seq, "checkpoint_interval", *journalCheckpoint)
+	} else if repository != nil {
+		slog.Warn("no --revocation-journal-dir: a restore will not know about revocations made after the backup")
+	}
 	if repository != nil && *auditRetentionInterval > 0 {
 		retentionCtx, stopRetention := context.WithCancel(ctx)
 		defer stopRetention()
@@ -212,7 +249,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return errors.New("console auth requires --database-url for durable sessions and role bindings")
 		}
 		var err error
-		consoleAuth, err = configureAuth(ctx, db, authConfig, repository)
+		consoleAuth, err = configureAuth(ctx, db, authConfig, repository, roleJournal)
 		if err != nil {
 			return fmt.Errorf("console auth startup failed: %w", err)
 		}
@@ -546,7 +583,7 @@ func (f authFlags) configured() bool {
 
 // configureAuth builds console authentication. A nil repository means no
 // deployment is configured, so device pages have no enrolled inventory.
-func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *controller.PostgresRepository) (*auth.Service, error) {
+func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *controller.PostgresRepository, roleJournal auth.RoleJournal) (*auth.Service, error) {
 	required := []struct {
 		name  string
 		value string
@@ -575,6 +612,9 @@ func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *c
 	}
 
 	store := auth.NewPostgresStore(db)
+	if roleJournal != nil {
+		store.UseRoleJournal(roleJournal)
+	}
 	provider := auth.NewOIDCProvider(cfg.issuer, cfg.clientID, cfg.clientSecret, cfg.redirectURL, nil)
 	authConfig := auth.Config{
 		Issuer:       cfg.issuer,

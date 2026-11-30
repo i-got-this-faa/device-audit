@@ -46,6 +46,54 @@ A table added by a later migration is included without a code change: the
 inventory lists every table in the `public` schema. A database that holds
 objects in another schema is refused.
 
+## The revocation journal
+
+A restore returns the database to the backup's snapshot. A device revoked,
+retired or removed, or a console role changed, after the snapshot would be
+forgotten, and a revoked device would be admitted again. The controller
+therefore keeps an append-only **revocation journal** outside the database
+(`--revocation-journal-dir`, `DEVICE_AUDIT_JOURNAL_DIR` in Compose, mounted at
+`/journal`).
+
+- **What is written.** One line per revocation, retirement, removal and console
+  role change (a grant or a demotion), plus a checkpoint line every 15 minutes
+  (`--revocation-journal-checkpoint`). It holds device IDs, actor subjects and
+  reason references. No key, no evidence, no raw log, nothing on-chain.
+- **Write-ahead.** The line is written and fsynced before the database commit.
+  If it cannot be written the request fails with 503 and nothing commits, so a
+  revocation is never reported that the journal lacks. A write failure stops the
+  journal until the controller restarts and re-verifies it. The reverse is
+  possible: a line may exist for a change whose commit then failed. A device is
+  then stopped by the restore (the safe direction); a role entry would be
+  applied too.
+- **Trust.** Every line carries an HMAC-SHA256 under a key derived, with domain
+  separation, from `ack.key`, and names the MAC of the previous line. An edit, a
+  deleted, reordered or repeated line, a line from another journal, or the wrong
+  key fails verification. The restore derives the key from the `ack.key` inside
+  the backup. Whoever holds `ack.key` can forge the journal, so protect it as the
+  acknowledgement key already is. The journal is not secret.
+- **Backup.** `backup --journal-dir` records the journal's head (sequence and
+  MAC) in the signed manifest. Pass it every time.
+- **Restore.** `restore --journal-dir` verifies the journal **before the database
+  is touched** and refuses it when it fails authentication, is torn or truncated,
+  belongs to another deployment, or does not contain the head the backup
+  recorded. After the dump is verified, it re-applies every entry in order using
+  the controller's own code. An entry whose effect is already in the database is
+  counted, not repeated; a device enrolled after the backup is counted
+  `not_in_backup` (it is not admitted). The report lists
+  `device_revocations_applied`, `device_retirements_applied`,
+  `device_removals_applied`, `console_role_changes_applied` and the matching
+  `_already_present` counts. A journal that contradicts the database (another
+  enrollment digest for a device, or a role history with no administrator) fails
+  the restore and empties the database again.
+- **Limits.** A journal lost together with the host cannot be recovered; restore
+  with `--accept-missing-journal` and repeat the revocations by hand. Cutting the
+  journal's end at a line boundary after the last backup cannot be detected by a
+  restore; the drill's `--max-journal-age` and the checkpoints bound how stale the
+  end can look. Keep the journal on storage separate from the database volume and
+  copy it off the host, as you do backups. Key rotation of `ack.key` is not
+  supported, so neither is a journal key change.
+
 ## Secret-handling policy
 
 - **Everything is encrypted.** Each component is sealed with AES-256-GCM in
@@ -89,7 +137,7 @@ three optional variables in `infra/deploy/.env`
 dc="docker compose -f infra/deploy/compose.yaml --env-file infra/deploy/.env --profile backup"
 $dc run --rm backup backup --out /backups/$(date -u +%Y%m%dT%H%M%SZ) \
   --secrets-dir /secrets --config-dir /config --state-dir /state \
-  --passphrase-file /run/backup-passphrase
+  --journal-dir /journal --passphrase-file /run/backup-passphrase
 ```
 
 The `backup` service joins only the internal database network and mounts the
@@ -132,8 +180,12 @@ controller briefly and retry.
    ```sh
    $dc run --rm restore restore --backup /backups/<name> \
      --secrets-dir /restore/secrets --config-dir /restore/config --state-dir /restore/state \
-     --passphrase-file /run/backup-passphrase
+     --journal-dir /journal --passphrase-file /run/backup-passphrase
    ```
+
+   `/journal` is the live journal from the old host (set `DEVICE_AUDIT_JOURNAL_DIR`
+   to it). Without `--journal-dir` the restore refuses unless you pass
+   `--accept-missing-journal`.
 
 4. Point `DEVICE_AUDIT_SECRETS_DIR`, `DEVICE_AUDIT_CONFIG_DIR` and
    `DEVICE_AUDIT_STATE_DIR` in `.env` at `$DEVICE_AUDIT_RESTORE_ROOT/secrets`,
@@ -156,7 +208,8 @@ What the restore does, in order, and where it stops:
    sequence counter (maximum and sum); model artifact digests and sizes; and
    that no PostgreSQL identity sequence is behind its recorded value. A
    mismatch empties the database again and lists the differences.
-6. Only then renames the staged files into place and prints a JSON report.
+6. Re-applies the revocation journal (above), then closes console sessions.
+7. Only then renames the staged files into place and prints a JSON report.
 
 Because the files are installed last, a failed restore leaves no keys, config or
 state on the host, and the controller cannot start from a half-restored
@@ -180,4 +233,4 @@ major version for both.
   passphrase.
 - Rotation of the acknowledgement, audit, diagnostic and relay keys is still not
   implemented (see [deployment](deployment.md)).
-- Administrators sign in again after a restore. Their role bindings are restored, so a role removed after the backup returns until you remove it again.
+- Administrators sign in again after a restore. A role change made after the backup is re-applied from the revocation journal; without it (`--accept-missing-journal`) a role removed after the backup returns until you remove it again.

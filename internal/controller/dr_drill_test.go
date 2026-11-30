@@ -3,9 +3,12 @@ package controller
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
@@ -19,6 +22,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/infra/backup"
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"github.com/i-got-this-faa/device-audit/packages/audit"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/federated"
@@ -183,7 +187,30 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 	// backup cannot hold.
 	root := t.TempDir()
 	secrets, config, state := filepath.Join(root, "src", "secrets"), filepath.Join(root, "src", "config"), filepath.Join(root, "src", "state")
-	writeDrillTree(t, secrets, map[string]string{"ack.key": "ack", "audit.key": "audit", "diagnostic.key": "diagnostic", "relay-node.key": "relay", "model-publisher.pub": "publisher"})
+	// A real acknowledgement key: the revocation journal's MAC key derives from it.
+	_, ackPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ackDER, err := x509.MarshalPKCS8PrivateKey(ackPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalKey, err := revocationjournal.DeriveKey(ackPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalDir := filepath.Join(root, "journal")
+	journal, err := revocationjournal.Open(revocationjournal.Options{Dir: journalDir, Key: journalKey, DeploymentID: b.repo.deploymentID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { journal.Close() })
+	b.repo.UseRevocationJournal(journal)
+	if _, err := journal.Append(revocationjournal.Entry{Kind: revocationjournal.KindCheckpoint}); err != nil {
+		t.Fatal(err)
+	}
+	writeDrillTree(t, secrets, map[string]string{"ack.key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ackDER})), "audit.key": "audit", "diagnostic.key": "diagnostic", "relay-node.key": "relay", "model-publisher.pub": "publisher"})
 	writeDrillTree(t, config, map[string]string{"chain-descriptor.json": "{}", "derp-region.json": "{}", "relay-admission.json": "{}"})
 	writeDrillTree(t, state, map[string]string{"mesh/identity.json": `{"key":"mesh"}`})
 	passphrase := filepath.Join(root, "passphrase")
@@ -192,7 +219,7 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 	}
 	backupDir := filepath.Join(root, "backup")
 	if _, err := backup.Backup(ctx, backup.Options{DatabaseURL: b.url, SecretsDir: secrets, ConfigDir: config, StateDir: state, OutDir: backupDir,
-		PassphraseFile: passphrase, PGBinDir: binDir}); err != nil {
+		PassphraseFile: passphrase, PGBinDir: binDir, JournalDir: journalDir}); err != nil {
 		t.Fatalf("backup: %v", err)
 	}
 	var snapshot = map[string]uint64{}
@@ -209,6 +236,17 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 	if err := send(b.repo, endpointA, lostSequence); err != nil {
 		t.Fatalf("post-backup sample: %v", err)
 	}
+	// SEC12 #311: an administrator revokes endpoint B after the backup. The
+	// backup cannot know; the journal does.
+	if _, created, err := b.repo.RevokeDevice(ctx, contracts.DeviceRevocationRequestV1{SchemaVersion: contracts.DeviceRevocationRequestV1Version,
+		DeviceID: endpointB.id, ReasonReference: "compromised:after-backup"}, "https://id.example.test", "admin:drill"); err != nil || !created {
+		t.Fatalf("revoke after the backup: %v", err)
+	}
+	// The controller's periodic checkpoint, on the real clock; the test repository
+	// runs on a fake clock, so the revocation entry itself looks old.
+	if _, err := journal.Append(revocationjournal.Entry{Kind: revocationjournal.KindCheckpoint}); err != nil {
+		t.Fatal(err)
+	}
 
 	hostOptions := func(name string) (backup.DrillOptions, string) {
 		clean := filepath.Join(root, name)
@@ -218,7 +256,8 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 		target := emptyDrillDatabase(t, baseURL)
 		return backup.DrillOptions{BackupDir: backupDir, PassphraseFile: passphrase, DatabaseURL: target, SecretsDir: filepath.Join(clean, "secrets"),
 			ConfigDir: filepath.Join(clean, "config"), StateDir: filepath.Join(clean, "state"), PGBinDir: binDir, SourceDatabaseURL: b.url,
-			MaxRestore: 10 * time.Minute, MaxBackupAge: time.Hour}, target
+			MaxRestore: 10 * time.Minute, MaxBackupAge: time.Hour,
+			JournalDir: journalDir, MaxJournalAge: time.Hour, Replayer: JournalReplayer{}}, target
 	}
 
 	// A drill that exceeds its restore bound fails even though the restore verified.
@@ -228,10 +267,36 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 		t.Fatalf("restore bound: %v %+v", err, report)
 	}
 
+	// The drill fails, before it touches the target, when the journal is missing.
+	missing, missingTarget := hostOptions("no-journal")
+	missing.JournalDir = filepath.Join(root, "no-such-journal")
+	if report, err := backup.Drill(ctx, missing); !errors.Is(err, backup.ErrDrillFailed) || !strings.Contains(err.Error(), "revocation journal is missing") || report.Restore != nil {
+		t.Fatalf("missing journal: %v %+v", err, report)
+	}
+	if got := drillTableCount(t, missingTarget); got != 0 {
+		t.Fatalf("a drill without a journal touched the target: %d tables", got)
+	}
+	unset, _ := hostOptions("unset-journal")
+	unset.JournalDir = ""
+	if report, err := backup.Drill(ctx, unset); !errors.Is(err, backup.ErrDrillFailed) || !strings.Contains(err.Error(), "no revocation journal was given") || report.Restore != nil {
+		t.Fatalf("unset journal: %v %+v", err, report)
+	}
+	// It fails when the journal's last entry is older than the bound.
+	stale, _ := hostOptions("stale-journal")
+	stale.MaxJournalAge = time.Minute
+	stale.Now = func() time.Time { return time.Now().Add(30 * time.Minute) }
+	stale.MaxBackupAge = 0
+	if report, err := backup.Drill(ctx, stale); !errors.Is(err, backup.ErrDrillFailed) || !strings.Contains(err.Error(), "journal's last entry is") || report.JournalAgeSeconds < 1700 {
+		t.Fatalf("stale journal: %v %+v", err, report)
+	}
+
 	options, targetURL := hostOptions("clean")
 	report, err := backup.Drill(ctx, options)
 	if err != nil || !report.Pass {
 		t.Fatalf("drill: %v\n%+v", err, report)
+	}
+	if report.Restore.Journal == nil || report.Restore.Journal.Applied["device_revocations_applied"] != 1 || report.Restore.Journal.EntriesAfterBackup < 1 {
+		t.Fatalf("journal replay: %+v", report.Restore.Journal)
 	}
 	if report.RestoreSeconds <= 0 || report.RestoreSeconds > 600 || report.BackupAgeSeconds < 0 || report.BackupAgeSeconds > 3600 || report.Restore == nil || report.Restore.Rows == 0 {
 		t.Fatalf("recorded bounds: %+v", report)
@@ -306,7 +371,7 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 		t.Fatalf("different payload at a consumed sequence: %v", err)
 	}
 	// Older sequences are replays too.
-	if _, err := repo.AcceptEvidence(ctx, b.drillEvidence(t, endpointB, snapshot[endpointB.id]-1, meshTestTelemetry(t, endpointB.id, b.clock.Now()))); !errors.As(err, &rejection) || rejection.Reason != contracts.EnvelopeRejectionReplay {
+	if _, err := repo.AcceptEvidence(ctx, b.drillEvidence(t, endpointA, snapshot[endpointA.id]-1, meshTestTelemetry(t, endpointA.id, b.clock.Now()))); !errors.As(err, &rejection) || rejection.Reason != contracts.EnvelopeRejectionReplay {
 		t.Fatalf("older sequence: %v", err)
 	}
 	if rows(`SELECT count(*) FROM device_evidence`) != evidenceRows {
@@ -320,8 +385,31 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 	if got := rows(`SELECT last_sequence FROM device_enrollments WHERE device_id=$1`, endpointA.id); uint64(got) != lostSequence {
 		t.Fatalf("sequence after redelivery = %d, want %d", got, lostSequence)
 	}
-	if err := send(repo, endpointB, next[endpointB.id]); err != nil {
+	if err := send(repo, endpointA, lostSequence+1); err != nil {
 		t.Fatalf("next sequence from a live endpoint: %v", err)
+	}
+	// The endpoint revoked after the backup is denied on the recovered
+	// controller, also after the controller restarts on the same database.
+	restarted, err := NewPostgresRepository(ctx, restoredDB, RepositoryConfig{DeploymentID: b.repo.deploymentID, Now: b.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*PostgresRepository{repo, restarted} {
+		if _, err := r.NetworkPeerBinding(ctx, endpointB.peer); err == nil {
+			t.Fatal("an endpoint revoked after the backup was admitted to the tunnel after recovery")
+		}
+		if err := send(r, endpointB, next[endpointB.id]); err == nil {
+			t.Fatal("evidence from an endpoint revoked after the backup was accepted after recovery")
+		} else if !errors.As(err, &rejection) || (rejection.Reason != contracts.EnvelopeRejectionRevokedKey && rejection.Reason != contracts.EnvelopeRejectionUnknownDevice) {
+			t.Fatalf("revoked endpoint rejection: %v", err)
+		}
+	}
+	if rows(`SELECT count(*) FROM device_revocation_events WHERE device_id=$1 AND reason_reference='compromised:after-backup'`, endpointB.id) != 1 {
+		t.Fatal("the replayed revocation has no audit record")
+	}
+	if _, created, err := restarted.RevokeDevice(ctx, contracts.DeviceRevocationRequestV1{SchemaVersion: contracts.DeviceRevocationRequestV1Version,
+		DeviceID: endpointB.id, ReasonReference: "compromised:again"}, "https://id.example.test", "admin:drill"); err != nil || created {
+		t.Fatalf("a repeat revocation after recovery must return the original: created=%v err=%v", created, err)
 	}
 
 	// The retired endpoint stays denied: no tunnel admission and no new evidence.
@@ -344,4 +432,18 @@ func TestDisasterRecoveryDrillRebuildsACleanHostThatRefusesReplayAndRetiredDevic
 	if rows(`SELECT count(*) FROM device_lifecycle_events WHERE device_id=$1 AND action='retire'`, endpointRetired.id) != 1 {
 		t.Fatal("the retirement record did not survive recovery")
 	}
+}
+
+func drillTableCount(t *testing.T, databaseURL string) int {
+	t.Helper()
+	db, err := database.Open(context.Background(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }

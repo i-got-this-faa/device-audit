@@ -26,8 +26,8 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
-secrets=$work/secrets config=$work/config state=$work/state
-mkdir -p "$secrets" "$config" "$state"
+secrets=$work/secrets config=$work/config state=$work/state journal=$work/journal
+mkdir -p "$secrets" "$config" "$state" "$journal"
 tls() { # name, subject alternative names
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
 		-keyout "$secrets/$1.key" -out "$secrets/$1.crt" -subj "/CN=$1" -addext "subjectAltName=$2" 2>/dev/null
@@ -65,6 +65,7 @@ cat >"$work/env" <<ENV
 DEVICE_AUDIT_SECRETS_DIR=$secrets
 DEVICE_AUDIT_CONFIG_DIR=$config
 DEVICE_AUDIT_STATE_DIR=$state
+DEVICE_AUDIT_JOURNAL_DIR=$journal
 DEVICE_AUDIT_UID=$(id -u)
 DEVICE_AUDIT_GID=$(id -g)
 DEVICE_AUDIT_DEPLOYMENT_ID=smoke
@@ -96,10 +97,10 @@ done
 pass "no secret defaults; each required value stops Compose by name"
 
 # 2. Bootstrap, then start the pinned deployment.
-export DEVICE_AUDIT_SECRETS_DIR=$secrets DEVICE_AUDIT_CONFIG_DIR=$config DEVICE_AUDIT_STATE_DIR=$state
+export DEVICE_AUDIT_SECRETS_DIR=$secrets DEVICE_AUDIT_CONFIG_DIR=$config DEVICE_AUDIT_STATE_DIR=$state DEVICE_AUDIT_JOURNAL_DIR=$journal DEVICE_AUDIT_JOURNAL_DIR=$journal
 export DEVICE_AUDIT_RELAY_HOSTNAME=$relay_host DEVICE_AUDIT_RELAY_PORT=8443 DEVICE_AUDIT_RELAY_CERT_NAME=$relay_pin
 sh "$deploy/bootstrap.sh" >/dev/null
-unset DEVICE_AUDIT_SECRETS_DIR DEVICE_AUDIT_CONFIG_DIR DEVICE_AUDIT_STATE_DIR DEVICE_AUDIT_RELAY_HOSTNAME DEVICE_AUDIT_RELAY_PORT DEVICE_AUDIT_RELAY_CERT_NAME
+unset DEVICE_AUDIT_SECRETS_DIR DEVICE_AUDIT_CONFIG_DIR DEVICE_AUDIT_STATE_DIR DEVICE_AUDIT_JOURNAL_DIR DEVICE_AUDIT_RELAY_HOSTNAME DEVICE_AUDIT_RELAY_PORT DEVICE_AUDIT_RELAY_CERT_NAME
 if sh "$deploy/bootstrap.sh" >/dev/null 2>&1; then fail "bootstrap overwrote existing keys"; fi
 pass "bootstrap created keys and refuses to overwrite them"
 

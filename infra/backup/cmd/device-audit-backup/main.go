@@ -14,14 +14,19 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/infra/backup"
+	"github.com/i-got-this-faa/device-audit/internal/controller"
 )
 
 const usage = `usage:
-  device-audit-backup backup  --out DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE
+  device-audit-backup backup  --out DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE --journal-dir DIR
   device-audit-backup verify  --backup DIR --passphrase-file FILE
   device-audit-backup restore --backup DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE
-  device-audit-backup drill   --backup DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE
-                              [--max-restore-duration D] [--max-backup-age D] [--source-database-url-file FILE]
+                              (--journal-dir DIR | --accept-missing-journal)
+  device-audit-backup drill   --backup DIR --secrets-dir DIR --config-dir DIR --state-dir DIR --passphrase-file FILE --journal-dir DIR
+                              [--max-restore-duration D] [--max-backup-age D] [--max-journal-age D] [--source-database-url-file FILE]
+
+--journal-dir is the revocation journal directory the controller writes
+(--revocation-journal-dir), kept apart from the backup. A restore re-applies it.
 
 The database URL is read from --database-url-file or DEVICE_AUDIT_DATABASE_URL,
 never from an argument. backup and restore need the PostgreSQL client tools
@@ -45,8 +50,9 @@ func run(args []string) error {
 	var (
 		out, backupDir, secrets, config, state string
 		passphrase, urlFile, pgBin             string
-		sourceURLFile                          string
-		maxRestore, maxAge                     time.Duration
+		sourceURLFile, journalDir              string
+		acceptMissingJournal                   bool
+		maxRestore, maxAge, maxJournalAge      time.Duration
 	)
 	command.StringVar(&out, "out", "", "backup directory to create (must not exist)")
 	command.StringVar(&backupDir, "backup", "", "backup directory to verify or restore")
@@ -57,6 +63,9 @@ func run(args []string) error {
 	command.StringVar(&urlFile, "database-url-file", "", "file holding the database URL")
 	command.StringVar(&pgBin, "pg-bin-dir", os.Getenv("DEVICE_AUDIT_PG_BIN_DIR"), "directory with pg_dump and pg_restore")
 	command.StringVar(&sourceURLFile, "source-database-url-file", "", "drill only: file holding the URL of the still-reachable source database, to count rows written after the backup")
+	command.StringVar(&journalDir, "journal-dir", "", "revocation journal directory, kept apart from the backup")
+	command.BoolVar(&acceptMissingJournal, "accept-missing-journal", false, "restore only: proceed with no journal (it was lost); revocations made after the backup are forgotten")
+	command.DurationVar(&maxJournalAge, "max-journal-age", time.Hour, "drill only: fail when the journal's last entry is older (0 records without a limit)")
 	command.DurationVar(&maxRestore, "max-restore-duration", 0, "drill only: fail when the restore takes longer (0 records without a limit)")
 	command.DurationVar(&maxAge, "max-backup-age", 0, "drill only: fail when the backup is older, the data-loss bound (0 records without a limit)")
 	if err := command.Parse(args[1:]); err != nil {
@@ -69,7 +78,7 @@ func run(args []string) error {
 			return err
 		}
 		manifest, err := backup.Backup(ctx, backup.Options{DatabaseURL: databaseURL, SecretsDir: secrets, ConfigDir: config, StateDir: state,
-			OutDir: out, PassphraseFile: passphrase, PGBinDir: pgBin, Log: os.Stderr})
+			OutDir: out, PassphraseFile: passphrase, PGBinDir: pgBin, JournalDir: journalDir, Log: os.Stderr})
 		if err != nil {
 			return err
 		}
@@ -87,7 +96,8 @@ func run(args []string) error {
 			return err
 		}
 		report, err := backup.Restore(ctx, backup.RestoreOptions{BackupDir: backupDir, PassphraseFile: passphrase, DatabaseURL: databaseURL,
-			SecretsDir: secrets, ConfigDir: config, StateDir: state, PGBinDir: pgBin, Log: os.Stderr})
+			SecretsDir: secrets, ConfigDir: config, StateDir: state, PGBinDir: pgBin, Log: os.Stderr,
+			JournalDir: journalDir, Replayer: controller.JournalReplayer{}, AcceptMissingJournal: acceptMissingJournal})
 		if err != nil {
 			return err
 		}
@@ -107,7 +117,7 @@ func run(args []string) error {
 		}
 		report, err := backup.Drill(ctx, backup.DrillOptions{BackupDir: backupDir, PassphraseFile: passphrase, DatabaseURL: databaseURL,
 			SecretsDir: secrets, ConfigDir: config, StateDir: state, PGBinDir: pgBin, SourceDatabaseURL: sourceURL,
-			MaxRestore: maxRestore, MaxBackupAge: maxAge, Log: os.Stderr})
+			MaxRestore: maxRestore, MaxBackupAge: maxAge, JournalDir: journalDir, MaxJournalAge: maxJournalAge, Replayer: controller.JournalReplayer{}, Log: os.Stderr})
 		if report != nil {
 			if printErr := printJSON(report); printErr != nil && err == nil {
 				err = printErr
