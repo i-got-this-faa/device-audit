@@ -133,7 +133,8 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 | Self-hosted DERP with UDP blocked | RQ-03 | Local lab | [2026-10-21-derp](../networking/tailcat-lab/evidence/2026-10-21-derp.md), network namespace | Public deployment; Windows |
 | Admitted mesh adapter | RQ-03, RQ-02 | Local lab | [mesh-adapters-25](validation/mesh-adapters-25.md), 16 Nov, Linux, PostgreSQL 16.15 | NAT/WAN; deployed DERP; the target; LocalService |
 | Scoped relay and UDP-blocked fallback | RQ-03 | Local lab | [relay-fallback-88](validation/relay-fallback-88.md), 17 Nov; `relay-fallback` job | Public relay host, DNS, CA; NAT/WAN; the target |
-| Single-host Compose deployment of controller, PostgreSQL and relay | RQ-03, RQ-10 | Local lab | [OPS01 #56](validation/deployment-56.md), [guide](operations/deployment.md), Linux, 29 Nov | Live chain and OIDC provider, another host, backups, key rotation, bit-identical builds |
+| Single-host Compose deployment of controller, PostgreSQL and relay | RQ-03, RQ-10 | Local lab | [OPS01 #56](validation/deployment-56.md), [guide](operations/deployment.md), Linux, 29 Nov | Live chain and OIDC provider, another host, key rotation, bit-identical builds |
+| Consistent backup and clean-host restore of the database, keys, config and state | RQ-02, RQ-10 | Local lab | [OPS03 #134](validation/backup-restore-134.md), [guide](operations/backup-restore.md), Linux, PostgreSQL 16; `database` job | The Compose backup profile in Docker, PostgreSQL 17 locally, a second physical host, production data volumes, recovery time and point objectives, passphrase escrow, backup rotation |
 | Deployed relay, NAT/WAN, two machines | RQ-03 | Unsupported | [networking/README](../networking/README.md) | — |
 | Bootstrap enrollment over TLS | RQ-02 | Local lab | [enrollment README](../infra/enrollment/README.md), PostgreSQL 17 | Real IdP and proxy; rotation, rate limits |
 | Endpoint identity storage, Windows DPAPI and DACL | RQ-02 | Target hardware | [endpoint-keys-23](validation/endpoint-keys-23.md), CI account; created and reused by the LocalService service under its per-service SID in [windows-service-26](validation/windows-service-26.md), 18 Nov | Power loss |
@@ -141,7 +142,7 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 | Controller verification before ingestion | RQ-02 | Local lab | [evidence-verification-24](validation/evidence-verification-24.md), 17 Nov, Linux, PostgreSQL 17.11 | Rejections over a real tunnel; durable audit table |
 | Replay rejection and signed acknowledgements | RQ-02 | Local lab | [replay-acknowledgements-89](validation/replay-acknowledgements-89.md), Linux, PostgreSQL 17.11 | Acknowledgement-key rotation; Windows controller; deployed database |
 | Device revocation authority and audit record | RQ-02 | Local lab | [device-revocation-90](validation/device-revocation-90.md), 18 Nov, Linux, PostgreSQL 17.11 | Real IdP; rejection over a real tunnel; relay admission export; Windows controller |
-| Device retirement, removal and signing-key history | RQ-02 | Local lab | [device-retirement-133](validation/device-retirement-133.md), Linux, PostgreSQL 16 | Real IdP; a real tunnel; signing-key rotation (#130); deleting raw telemetry samples; a database backup restore |
+| Device retirement, removal and signing-key history | RQ-02 | Local lab | [device-retirement-133](validation/device-retirement-133.md), Linux, PostgreSQL 16 | Real IdP; a real tunnel; signing-key rotation (#130); deleting raw telemetry samples |
 | Durable signed spool and retry | RQ-02 | Local lab | [spool-drain-96](validation/spool-drain-96.md), Linux, PostgreSQL 18.7 | Installed LocalService delivery, NAT/WAN and power loss |
 | Identity rotation and re-enrollment | RQ-02 | Unsupported | Open in #130 | — |
 
@@ -149,7 +150,7 @@ commands per class are in [validation.md](validation.md#reproducing-the-capabili
 
 | Capability | RQ | Class | Evidence (date, environment) | Not shown |
 | --- | --- | --- | --- | --- |
-| PostgreSQL binding and migrations | RQ-02 | Local lab | [validation.md](validation.md#postgresql-binding-and-migrations-db01-19), PostgreSQL 17.11; `database` job | Backup/restore, TLS, least-privilege roles, retention |
+| PostgreSQL binding and migrations | RQ-02 | Local lab | [validation.md](validation.md#postgresql-binding-and-migrations-db01-19), PostgreSQL 17.11; `database` job | TLS, least-privilege roles, retention |
 | Inventory revisions | RQ-08, RQ-09 | Local lab | [validation.md](validation.md#inventory-revisions-api03-97-27-october-2026) | Physical component identity |
 | Administrator OIDC sessions | RQ-09 | Fixture | [validation.md](validation.md#administrative-authentication-sec06-82), fake TLS issuer; consistent route/loader access policy in [access-policy-55](validation/access-policy-55.md) | A real identity provider |
 | Console shell and device views | RQ-09 | Fixture | [validation.md](validation.md#console-shell-web01-29-27-october-2026), [console-fixtures-99](validation/console-fixtures-99.md), Chromium 155; WEB05 #53 fleet hierarchy, component trends, batch recommendations & diagnostic history in [console-fleet-hierarchy-53](validation/console-fleet-hierarchy-53.md) | Production fleet reads; Edge/Firefox; exports |

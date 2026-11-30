@@ -83,6 +83,41 @@ services:
       - "${DEVICE_AUDIT_RELAY_PORT:-443}:8443"
     networks: [edge]
 
+  # Operator tools, not part of `up`. They run only with their profile, for
+  # example `docker compose --profile backup run --rm backup backup ...`.
+  # See docs/operations/backup-restore.md.
+  backup:
+    profiles: ["backup"]
+    image: device-audit/backup:local
+    build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: backup}
+    user: *run-as
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
+    volumes:
+      - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
+      - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config:ro
+      - ${DEVICE_AUDIT_STATE_DIR:?set the controller state directory}:/state:ro
+      - ${DEVICE_AUDIT_BACKUP_DIR:-./backups}:/backups
+      - ${DEVICE_AUDIT_BACKUP_PASSPHRASE_FILE:-./backup-passphrase}:/run/backup-passphrase:ro
+    networks: [backend]
+
+  restore:
+    profiles: ["backup"]
+    image: device-audit/backup:local
+    build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: backup}
+    user: *run-as
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
+    volumes:
+      - ${DEVICE_AUDIT_BACKUP_DIR:-./backups}:/backups:ro
+      - ${DEVICE_AUDIT_BACKUP_PASSPHRASE_FILE:-./backup-passphrase}:/run/backup-passphrase:ro
+      - ${DEVICE_AUDIT_RESTORE_ROOT:-./restore}:/restore
+    networks: [backend]
+
 volumes:
   postgres-data:
 

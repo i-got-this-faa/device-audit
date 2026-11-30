@@ -2028,6 +2028,23 @@ return the original record. Signing-key rotation is not built, because
 re-enrollment under a new identity is #130, so each device has one key in its
 history. [Validation](validation/device-retirement-133.md).
 
+## OPS03 #134 backs up with one snapshot, always encrypted, and installs files only after the database verifies
+
+A backup is one PostgreSQL snapshot dump plus the secrets, config and state
+directories, all sealed under an operator passphrase, with a manifest signed under
+a key derived from it. There is no unencrypted mode, because the backup contains
+the controller's signing keys. The inventory covers every table by row count and
+content digest, so a later migration is included without a code change, and it
+carries the sequence counters and model artifact digests the issue names. A
+restore refuses a non-empty database or directory, restores in one transaction,
+recomputes the inventory and requires it to match, and installs keys and
+configuration last, so a failed restore leaves nothing a controller could start
+from. A mismatch empties the database it just filled. PostgreSQL identity
+sequences are checked as "not behind", not equal, because they are not
+transactional. Scrypt parameters are fixed by the format and refused if a
+manifest names others. Backup scheduling, offsite copy and passphrase escrow are
+left to the operator. [Validation](validation/backup-restore-134.md).
+
 ## PKG04 #137 uninstalls the service and chooses keep or purge locally
 
 Uninstall stops the Windows service and removes its image. The default

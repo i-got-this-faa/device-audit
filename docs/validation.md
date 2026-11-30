@@ -582,6 +582,12 @@ for clock boundary, interrupted and repeated runs and expired reporting.
 the bounded metrics export, the alert thresholds and the failure-injection tests
 for database, relay, chain, storage, ingestion, round and anchor conditions.
 
+## Backup and clean-host restore, OPS03 #134
+
+[Validation](validation/backup-restore-134.md) records the sealed backup format,
+the snapshot inventory, the automated clean-host restore, the failure paths and
+what was not tested, including the unbuilt Compose backup profile.
+
 ## Console report exports, WEB11 #131
 
 [Validation](validation/console-exports-131.md) records the export scope,

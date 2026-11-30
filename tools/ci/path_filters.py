@@ -118,6 +118,7 @@ DATABASE = (
     "apps/web-console/templates/**",
     "apps/web-console/static/**",
     "apps/web-console/fixtures/**",
+    "infra/backup/**",
     "infra/database/**",
     "internal/controller/**",
     "networking/mesh/**",
