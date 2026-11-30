@@ -60,9 +60,10 @@ commit publishes at once through the notifier, not on the 30 second tick.
 ## Not tested
 
 - Docker: the Compose change was not run (no Docker daemon). A real Linux
-  read-only mount
-  (the tests run as root, so an `EACCES` is simulated by an unusable target).
-- A deployed controller and relay, and a relay session cut at reconnect.
+  read-only mount (the tests run as root, so an `EACCES` is simulated by an
+  unusable target).
+- A deployed controller and relay (the e2e harness runs them on one host), and an
+  already open relay session being cut.
 
 ## Run
 
