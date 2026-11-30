@@ -8,6 +8,11 @@ selected Windows target. Its installed release cells remain untested.
 records the fixture checks and the procedure for release packages on the
 selected HP Victus. The physical install, upgrade and retention gate is open.
 
+[TST10 training and rollout qualification](validation/training-rollout-142.md)
+records the local training, authenticated update, staged activation and
+rollback checks. Installed Victus qualification and a two-physical-endpoint
+round remain untested.
+
 Follow-up: the [measured release capability matrix, CAP01 #58](requirements.md#measured-release-capability-matrix-cap01-58)
 classifies every claimed capability by where its evidence was measured. How to
 reproduce each class is [below](#reproducing-the-capability-matrix-cap01-58).

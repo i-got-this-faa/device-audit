@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,18 +21,14 @@ import (
 )
 
 func TestDownloadAndStageApprovedModel(t *testing.T) {
-	active, manifest, publisher, report := testInferenceBundle(t)
-	pinInferenceReport(t, &active, passingInferenceFixture(t, report))
-	wantActive, err := infer(active)
-	if err != nil {
-		t.Fatal(err)
-	}
+	active, manifest, publisher, report := activationFixture(t)
+	baseVersion := manifest.ModelVersion
 	artifact, err := os.ReadFile(active.Config.ArtifactFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, _, _, receipt := admittedStore(t)
-	defer store.close()
+	store, dir, _, receipt := admittedStore(t)
+	defer func() { store.close() }()
 
 	// The staged model is a distinct version with its own signed bytes.
 	artifact = bytes.ReplaceAll(artifact, []byte(manifest.ModelVersion), []byte("registry.1"))
@@ -48,7 +45,7 @@ func TestDownloadAndStageApprovedModel(t *testing.T) {
 	sign(&manifest, artifact)
 	metadata := contracts.ModelDownloadV1{
 		SchemaVersion: contracts.ModelDownloadV1Version, DeploymentID: receipt.DeploymentID,
-		Manifest: manifest, ArtifactByteSize: len(artifact), EvaluationSHA256: strings.Repeat("a", 64),
+		Manifest: manifest, ArtifactByteSize: len(artifact), EvaluationSHA256: writeActivationEvaluation(t, active, manifest, report),
 	}
 	public := publisher.Public().(ed25519.PublicKey)
 
@@ -112,6 +109,27 @@ func TestDownloadAndStageApprovedModel(t *testing.T) {
 		t.Fatalf("incorrect staged bundle: %v", err)
 	}
 
+	activate := func(run inferenceRunner) inferenceConfig {
+		return activateStagedModel(t.Context(), active.Config, store, receipt.DeploymentID, run, t.Logf)
+	}
+	scored := active
+	scored.Config = activate(runActivationInference)
+	wantActive, err := infer(scored)
+	if err != nil || wantActive.Model == nil || wantActive.Model.Version != "registry.1" || wantActive.Health.Probability == nil {
+		t.Fatalf("downloaded model did not score: %+v (%v)", wantActive, err)
+	}
+	selected, err := loadModelActivation(store)
+	if err != nil || selected.Outcome != activationApplied {
+		t.Fatalf("downloaded model did not commit: %+v (%v)", selected, err)
+	}
+	assertInferenceVersion(t, active, selected.LastWorking.config(dir, active.Config.PublisherKeyFile), baseVersion)
+
+	// Each failure targets a later version and must leave the committed pair intact.
+	artifact = bytes.ReplaceAll(artifact, []byte("registry.1"), []byte("registry.2"))
+	metadata.Manifest.ModelVersion = "registry.2"
+	sign(&metadata.Manifest, artifact)
+	metadata.EvaluationSHA256 = writeActivationEvaluation(t, active, metadata.Manifest, report)
+
 	for _, tc := range []struct {
 		name                       string
 		metadataCode, artifactCode int
@@ -162,9 +180,23 @@ func TestDownloadAndStageApprovedModel(t *testing.T) {
 			if _, err := store.root.Stat(stagedModelFile + ".tmp"); !os.IsNotExist(err) {
 				t.Fatalf("failed download left partial staging: %v", err)
 			}
-			actual, err := infer(active)
-			if err != nil || actual.Model == nil || *actual.Model != *wantActive.Model || *actual.Health.Probability != *wantActive.Health.Probability {
-				t.Fatalf("failed download changed active inference: %+v, %v", actual, err)
+			store.close()
+			reopened, err := openIdentityStore(dir, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store = reopened
+			scored.Config = activate(func(context.Context, inferenceRequest) (inferenceResult, error) {
+				t.Fatal("failed download triggered a new activation probe")
+				return inferenceResult{}, nil
+			})
+			actual, err := infer(scored)
+			if err != nil || !reflect.DeepEqual(actual, wantActive) {
+				t.Fatalf("failed download changed active inference: %+v (%v)", actual, err)
+			}
+			current, err := loadModelActivation(store)
+			if err != nil || current.Active != selected.Active || current.LastWorking != selected.LastWorking {
+				t.Fatalf("failed download changed committed slots: %+v (%v)", current, err)
 			}
 		})
 	}

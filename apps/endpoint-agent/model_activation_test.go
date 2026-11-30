@@ -46,14 +46,26 @@ func activationStage(t *testing.T, store *identityStore, req inferenceRequest, m
 	}
 	manifest.Signature = hex.EncodeToString(ed25519.Sign(key, message))
 
+	evaluationSHA := writeActivationEvaluation(t, req, manifest, report)
+	stage := stagedModel{Metadata: contracts.ModelDownloadV1{
+		SchemaVersion: contracts.ModelDownloadV1Version, DeploymentID: deployment, Manifest: manifest,
+		ArtifactByteSize: len(artifact), EvaluationSHA256: evaluationSHA,
+	}, Artifact: artifact}
+	writeActivationStage(t, store, stage)
+	return stage
+}
+
+func writeActivationEvaluation(t *testing.T, req inferenceRequest, manifest contracts.ModelManifestV1, report []byte) string {
+	t.Helper()
 	var evaluation map[string]json.RawMessage
 	if err := json.Unmarshal(report, &evaluation); err != nil {
 		t.Fatal(err)
 	}
-	evaluation["model"], err = json.Marshal(map[string]string{"version": version, "artifact_sha256": manifest.ArtifactSHA256})
+	model, err := json.Marshal(map[string]string{"version": manifest.ModelVersion, "artifact_sha256": manifest.ArtifactSHA256})
 	if err != nil {
 		t.Fatal(err)
 	}
+	evaluation["model"] = model
 	payload, err := json.Marshal(evaluation)
 	if err != nil {
 		t.Fatal(err)
@@ -62,12 +74,7 @@ func activationStage(t *testing.T, store *identityStore, req inferenceRequest, m
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(payload)
-	stage := stagedModel{Metadata: contracts.ModelDownloadV1{
-		SchemaVersion: contracts.ModelDownloadV1Version, DeploymentID: deployment, Manifest: manifest,
-		ArtifactByteSize: len(artifact), EvaluationSHA256: hex.EncodeToString(sum[:]),
-	}, Artifact: artifact}
-	writeActivationStage(t, store, stage)
-	return stage
+	return hex.EncodeToString(sum[:])
 }
 
 func writeActivationStage(t *testing.T, store *identityStore, staged stagedModel) {
