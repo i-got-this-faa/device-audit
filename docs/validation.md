@@ -878,3 +878,10 @@ that publication is refused without approval, an exact authorization, approved
 notes and an unused tag, and that a public download is compared with the
 approved candidate. **Nothing has been tagged or published.**
 [Validation](validation/release-publication-69.md).
+
+## Release-notes limits from #311 to #314
+
+[Limits for the approved release notes](operations/release-notes-limits.md):
+the lost revocation journal, the stale relay admission file on a failed write,
+untested Windows `service.json` rotation and no in-place controller key
+rotation. Neither developer has accepted them yet.
