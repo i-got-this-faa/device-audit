@@ -249,7 +249,7 @@ func TestRevocationRejectsSampleQueuedBehindIt(t *testing.T) {
 	envelope := meshReplayEvidence(t, b, device, 2)
 	response := make(chan *httptest.ResponseRecorder, 1)
 	go func() { response <- recordMeshEvidence(server, device.peer, envelope) }()
-	waitForLockedQuery(t, b.db, "SELECT public_key")
+	waitForLockedQuery(t, b.db, "SELECT signing_key_id, public_key")
 	clock.release()
 	if err := <-revoked; err != nil {
 		t.Fatal(err)

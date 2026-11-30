@@ -77,7 +77,10 @@ handler verifies the envelope version, deployment, device and signing key ID
 against the binding, the Ed25519 signature against the admitted signing public
 key, and the declared expiry and future-skew policy. The repository repeats its
 own signature, expiry, sequence and revocation checks inside the evidence
-transaction. This is not a device-revocation API or a key-rotation implementation.
+transaction. Device revocation is the separate SEC09 route. Signing and
+network rotation are the separate NET06 routes, recorded in
+[identity-rotation-130](../../docs/validation/identity-rotation-130.md). They
+do not replace this evidence check.
 
 Every rejected request writes one structured `evidence rejected` log record with
 `event=evidence_rejected` and the contract `reason`. The record names the tunnel
@@ -87,7 +90,10 @@ matches the opaque ID grammar, and `request_sha256` when the signed fields are
 well formed. It never contains the payload or the signature. Storage failures
 log at error level and security rejections at warning level.
 
-Only `POST /v1/evidence` is exposed on mesh TCP port 8080. The request is the
+`POST /v1/evidence` is the evidence route on mesh TCP port 8080. NET06 also
+exposes `POST /v1/identity/signing-rotation`,
+`POST /v1/identity/network-rotation/challenges` and
+`POST /v1/identity/network-rotation` on that server. The evidence request is the
 existing strict `device-audit.evidence.v1` contract, bounded to 400 KiB, without
 queries. HTTP 200 carries a signed `device-audit.acknowledgement.v1` with status
 `accepted` for committed evidence. Its `received_at` is the stored receive

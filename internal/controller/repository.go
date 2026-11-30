@@ -241,11 +241,12 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 		return time.Time{}, err
 	}
 	defer tx.Rollback()
+	var signingKeyID string
 	var publicKey []byte
 	var lastSequence uint64
 	var revokedAt *time.Time
-	err = tx.QueryRowContext(ctx, `SELECT public_key, last_sequence, revoked_at FROM device_enrollments
-		WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, envelope.DeviceID).Scan(&publicKey, &lastSequence, &revokedAt)
+	err = tx.QueryRowContext(ctx, `SELECT signing_key_id, public_key, last_sequence, revoked_at FROM device_enrollments
+		WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, envelope.DeviceID).Scan(&signingKeyID, &publicKey, &lastSequence, &revokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionUnknownDevice}
 	}
@@ -255,8 +256,35 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if revokedAt != nil {
 		return time.Time{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionRevokedKey}
 	}
+	historical := envelope.SigningKeyID != signingKeyID
+	if historical {
+		if err := tx.QueryRowContext(ctx, `SELECT public_key FROM device_key_history
+			WHERE deployment_id=$1 AND device_id=$2 AND signing_key_id=$3`, s.deploymentID, envelope.DeviceID, envelope.SigningKeyID).Scan(&publicKey); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return time.Time{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionKeyMismatch}
+			}
+			return time.Time{}, repositoryUnavailable(err)
+		}
+	}
 	if err := envelope.VerifySignature(publicKey); err != nil {
 		return time.Time{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidSignature}
+	}
+	if historical {
+		// A superseded signing key can prove an envelope it already committed.
+		// It cannot append a new sequence.
+		signingBytes, _ := envelope.SigningBytes()
+		requestDigest, _ := contracts.EnvelopeRequestSHA256V1(signingBytes, envelope.Signature)
+		var receivedAt time.Time
+		err := tx.QueryRowContext(ctx, `SELECT received_at FROM device_evidence
+			WHERE deployment_id=$1 AND device_id=$2 AND sequence=$3 AND request_sha256=$4`,
+			s.deploymentID, envelope.DeviceID, envelope.Sequence, decodeRepositoryDigest(requestDigest)).Scan(&receivedAt)
+		if err == nil {
+			return receivedAt, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return time.Time{}, repositoryUnavailable(err)
+		}
+		return time.Time{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionKeyMismatch}
 	}
 	signingBytes, _ := envelope.SigningBytes()
 	requestDigest, _ := contracts.EnvelopeRequestSHA256V1(signingBytes, envelope.Signature)

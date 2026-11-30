@@ -100,6 +100,18 @@ func (s *identityStore) initSequence(receipt contracts.EnrollmentAcceptedV1) err
 // crash after it leaves a gap, which the v1 contract allows. Missing, damaged
 // or exhausted state fails closed instead of restarting from admission.
 func (s *identityStore) reserveSequence(receipt contracts.EnrollmentAcceptedV1) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reserveSequenceLocked(receipt, false)
+}
+
+// reserveSequenceLocked commits the next mark. rotationReserve is set only while
+// a prepared rotation journal is adopting its own sequence. Any other open
+// journal fails closed so evidence cannot reuse or skip that mark.
+func (s *identityStore) reserveSequenceLocked(receipt contracts.EnrollmentAcceptedV1, rotationReserve bool) (uint64, error) {
+	if err := s.rotationBlocksSequence(rotationReserve); err != nil {
+		return 0, err
+	}
 	data, err := s.read(sequenceFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, errors.New("sequence state missing beside admission; refusing to reset; reconcile with operator")

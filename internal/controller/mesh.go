@@ -85,6 +85,15 @@ func MeshHTTPServer(cfg MeshConfig) (*http.Server, error) {
 		return nil, err
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/identity/signing-rotation", func(w http.ResponseWriter, r *http.Request) {
+		handleSigningRotation(w, r, cfg)
+	})
+	mux.HandleFunc("POST /v1/identity/network-rotation/challenges", func(w http.ResponseWriter, r *http.Request) {
+		handleNetworkRotationChallenge(w, r, cfg)
+	})
+	mux.HandleFunc("POST /v1/identity/network-rotation", func(w http.ResponseWriter, r *http.Request) {
+		handleNetworkRotation(w, r, cfg)
+	})
 	mux.HandleFunc("POST /v1/evidence", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		peer, _ := r.Context().Value(meshPeerContextKey{}).(string)
@@ -162,7 +171,7 @@ func admitEvidence(w http.ResponseWriter, r *http.Request, cfg MeshConfig, peer 
 		return reject(contracts.EnvelopeRejectionInvalidPayload)
 	}
 	attempt.envelope = &envelope
-	if reason := verifyEvidence(binding, envelope); reason != "" {
+	if reason := authorizeEvidence(ctx, cfg, binding, envelope); reason != "" {
 		return reject(reason)
 	}
 	receivedAt, err := cfg.Repository.AcceptEvidence(ctx, envelope)
@@ -212,6 +221,42 @@ func signEvidenceAcknowledgement(key ed25519.PrivateKey, keyID string, attempt e
 	}
 	ack.Signature = hex.EncodeToString(ed25519.Sign(key, message))
 	return ack, true
+}
+
+// authorizeEvidence checks the envelope against the peer's current signing key,
+// or against a key that rotation has kept in the admitted history. A historical
+// key can only recover an exact stored envelope; AcceptEvidence enforces that.
+func authorizeEvidence(ctx context.Context, cfg MeshConfig, binding DeviceNetworkBinding, envelope contracts.EvidenceEnvelopeV1) string {
+	if envelope.Validate() != nil {
+		return contracts.EnvelopeRejectionInvalidPayload
+	}
+	switch {
+	case envelope.DeploymentID != binding.DeploymentID:
+		return contracts.EnvelopeRejectionDeploymentMismatch
+	case envelope.DeviceID != binding.DeviceID:
+		return contracts.EnvelopeRejectionUnauthorizedPeer
+	}
+	key := binding.SigningPublicKey
+	if envelope.SigningKeyID != binding.SigningKeyID {
+		repo, ok := cfg.Repository.(interface {
+			AdmittedSigningKey(context.Context, string, string) (ed25519.PublicKey, error)
+		})
+		if !ok {
+			return contracts.EnvelopeRejectionKeyMismatch
+		}
+		historical, err := repo.AdmittedSigningKey(ctx, binding.DeviceID, envelope.SigningKeyID)
+		if errors.Is(err, ErrRepositoryNotFound) {
+			return contracts.EnvelopeRejectionKeyMismatch
+		}
+		if err != nil {
+			return contracts.EnvelopeRejectionStorageUnavailable
+		}
+		key = historical
+	}
+	if envelope.VerifySignature(key) != nil {
+		return contracts.EnvelopeRejectionInvalidSignature
+	}
+	return ""
 }
 
 // verifyEvidence authenticates an envelope against the admitted peer's binding.

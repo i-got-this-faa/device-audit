@@ -592,3 +592,9 @@ real controller.
 
 [Validation](validation/device-retirement-133.md) records the state rules, the
 database guards, the evidence cleanup schedule and what was not tested.
+
+## Identity rotation and revocation, NET06 #130
+
+[Validation](validation/identity-rotation-130.md) records independent signing
+and network rotation, admitted key history, revocation after rotation, and the
+interrupted-rotation checks. A real tunnel rejoin and power loss were not run.

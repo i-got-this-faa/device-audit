@@ -25,8 +25,8 @@ import (
 // is only ever purged by the SEC10 retention schedule, never earlier, and
 // manifests and their references are untouched.
 //
-// Signing-key rotation is not implemented: re-enrollment under a new identity
-// belongs to #130, so a device has exactly one key in its history today.
+// NET06 #130 adds later signing keys to this history. Retirement itself does
+// not rotate a key; it ends the one that is still open.
 
 const (
 	DeviceLifecycleRequestVersion = "device-audit.device-lifecycle-request.v1"
@@ -97,15 +97,24 @@ type DeviceKeyHistoryV1 struct {
 	ActorSubject string     `json:"actor_subject,omitempty"`
 }
 
+// DeviceNetworkKeyHistoryV1 is one X25519 key a device was admitted with.
+type DeviceNetworkKeyHistoryV1 struct {
+	NetworkPublicKey string     `json:"network_public_key"`
+	ValidFrom        time.Time  `json:"valid_from"`
+	EndedAt          *time.Time `json:"ended_at"`
+	EndReason        string     `json:"end_reason,omitempty"`
+}
+
 // DeviceLifecycleHistoryV1 is a device's state, key history and lifecycle events.
 type DeviceLifecycleHistoryV1 struct {
-	SchemaVersion   string                   `json:"schema_version"`
-	DeploymentID    string                   `json:"deployment_id"`
-	DeviceID        string                   `json:"device_id"`
-	State           string                   `json:"state"`
-	Keys            []DeviceKeyHistoryV1     `json:"keys"`
-	Events          []DeviceLifecycleEventV1 `json:"events"`
-	EvidenceCleanup *DeviceEvidenceCleanupV1 `json:"evidence_cleanup,omitempty"`
+	SchemaVersion   string                      `json:"schema_version"`
+	DeploymentID    string                      `json:"deployment_id"`
+	DeviceID        string                      `json:"device_id"`
+	State           string                      `json:"state"`
+	Keys            []DeviceKeyHistoryV1        `json:"keys"`
+	NetworkKeys     []DeviceNetworkKeyHistoryV1 `json:"network_keys"`
+	Events          []DeviceLifecycleEventV1    `json:"events"`
+	EvidenceCleanup *DeviceEvidenceCleanupV1    `json:"evidence_cleanup,omitempty"`
 }
 
 type lockedDevice struct {
@@ -202,6 +211,9 @@ func (s *PostgresRepository) RetireDevice(ctx context.Context, request DeviceLif
 	if err := s.endKeyHistory(ctx, tx, request.DeviceID, device.signingKeyID, "retired", now, issuer, subject); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
+	if err := endOpenNetworkKey(ctx, tx, s.deploymentID, request.DeviceID, "retired", now); err != nil {
+		return DeviceLifecycleEventV1{}, false, err
+	}
 	event, err := s.insertLifecycleEvent(ctx, tx, request, DeviceActionRetire, device.signingKeyID, now, issuer, subject)
 	if err != nil {
 		return DeviceLifecycleEventV1{}, false, err
@@ -238,6 +250,9 @@ func (s *PostgresRepository) RemoveDevice(ctx context.Context, request DeviceLif
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
 	if err := s.endKeyHistory(ctx, tx, request.DeviceID, device.signingKeyID, "removed", now, issuer, subject); err != nil {
+		return DeviceLifecycleEventV1{}, false, err
+	}
+	if err := endOpenNetworkKey(ctx, tx, s.deploymentID, request.DeviceID, "removed", now); err != nil {
 		return DeviceLifecycleEventV1{}, false, err
 	}
 	event, err := s.insertLifecycleEvent(ctx, tx, request, DeviceActionRemove, device.signingKeyID, now, issuer, subject)
@@ -292,7 +307,7 @@ func (s *PostgresRepository) CompleteDeviceEvidenceCleanups(ctx context.Context)
 // DeviceLifecycleHistory returns the device's state, full key history and lifecycle events.
 func (s *PostgresRepository) DeviceLifecycleHistory(ctx context.Context, deviceID string) (DeviceLifecycleHistoryV1, error) {
 	history := DeviceLifecycleHistoryV1{SchemaVersion: DeviceLifecycleHistoryVersion, DeploymentID: s.deploymentID, DeviceID: deviceID,
-		Keys: []DeviceKeyHistoryV1{}, Events: []DeviceLifecycleEventV1{}}
+		Keys: []DeviceKeyHistoryV1{}, NetworkKeys: []DeviceNetworkKeyHistoryV1{}, Events: []DeviceLifecycleEventV1{}}
 	var revokedAt *time.Time
 	if err := s.db.QueryRowContext(ctx, `SELECT revoked_at FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2`,
 		s.deploymentID, deviceID).Scan(&revokedAt); err != nil {
@@ -317,6 +332,27 @@ func (s *PostgresRepository) DeviceLifecycleHistory(ctx context.Context, deviceI
 		history.Keys = append(history.Keys, k)
 	}
 	if err := rows.Err(); err != nil {
+		return history, repositoryUnavailable(err)
+	}
+	netRows, err := s.db.QueryContext(ctx, `SELECT encode(network_public_key, 'hex'), valid_from, ended_at, COALESCE(end_reason, '')
+		FROM device_network_key_history WHERE deployment_id=$1 AND device_id=$2 ORDER BY valid_from, network_public_key`, s.deploymentID, deviceID)
+	if err != nil {
+		return history, repositoryUnavailable(err)
+	}
+	defer netRows.Close()
+	for netRows.Next() {
+		var key DeviceNetworkKeyHistoryV1
+		if err := netRows.Scan(&key.NetworkPublicKey, &key.ValidFrom, &key.EndedAt, &key.EndReason); err != nil {
+			return history, repositoryUnavailable(err)
+		}
+		key.ValidFrom = key.ValidFrom.UTC()
+		if key.EndedAt != nil {
+			t := key.EndedAt.UTC()
+			key.EndedAt = &t
+		}
+		history.NetworkKeys = append(history.NetworkKeys, key)
+	}
+	if err := netRows.Err(); err != nil {
 		return history, repositoryUnavailable(err)
 	}
 	history.State = DeviceStateActive

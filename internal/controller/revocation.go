@@ -78,6 +78,9 @@ func (s *PostgresRepository) RevokeDevice(ctx context.Context, request contracts
 	if err := s.endKeyHistory(ctx, tx, record.DeviceID, keyID, "revoked", record.RevokedAt, issuer, subject); err != nil {
 		return contracts.DeviceRevocationV1{}, false, err
 	}
+	if err := endOpenNetworkKey(ctx, tx, s.deploymentID, record.DeviceID, "revoked", record.RevokedAt); err != nil {
+		return contracts.DeviceRevocationV1{}, false, err
+	}
 	if err := repositoryCommit(tx); err != nil {
 		return contracts.DeviceRevocationV1{}, false, err
 	}

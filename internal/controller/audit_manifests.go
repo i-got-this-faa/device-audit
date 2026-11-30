@@ -516,7 +516,7 @@ func (s *PostgresRepository) auditVerifyInput(ctx context.Context, manifestID st
 	lookupErr := new(error)
 	input.DeviceKey = func(deviceID, signingKeyID string) (ed25519.PublicKey, bool) {
 		var key []byte
-		err := s.db.QueryRowContext(ctx, `SELECT public_key FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2 AND signing_key_id=$3`,
+		err := s.db.QueryRowContext(ctx, `SELECT public_key FROM device_key_history WHERE deployment_id=$1 AND device_id=$2 AND signing_key_id=$3`,
 			s.deploymentID, deviceID, signingKeyID).Scan(&key)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			*lookupErr = repositoryUnavailable(err)

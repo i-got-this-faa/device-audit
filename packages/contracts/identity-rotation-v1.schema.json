@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Identity rotation v1",
+  "oneOf": [
+    {"$ref": "#/$defs/signing"},
+    {"$ref": "#/$defs/networkStart"},
+    {"$ref": "#/$defs/network"},
+    {"$ref": "#/$defs/challenge"},
+    {"$ref": "#/$defs/receipt"}
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+    "keyId": {"type": "string", "pattern": "^ed25519:[0-9a-f]{64}$"},
+    "hex32": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{128}$"},
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "sequence": {"type": "integer", "minimum": 2, "maximum": 9007199254740991},
+    "signing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "deployment_id", "device_id", "signing_key_id", "sequence", "issued_at", "expires_at", "new_public_key", "new_signing_key_id", "network_public_key", "signature"],
+      "properties": {
+        "schema_version": {"const": "device-audit.signing-rotation.v1"},
+        "deployment_id": {"$ref": "#/$defs/id"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "signing_key_id": {"$ref": "#/$defs/keyId"},
+        "sequence": {"$ref": "#/$defs/sequence"},
+        "issued_at": {"$ref": "#/$defs/time"},
+        "expires_at": {"$ref": "#/$defs/time"},
+        "new_public_key": {"$ref": "#/$defs/hex32"},
+        "new_signing_key_id": {"$ref": "#/$defs/keyId"},
+        "network_public_key": {"$ref": "#/$defs/hex32"},
+        "signature": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "networkStart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "deployment_id", "device_id", "signing_key_id", "sequence", "issued_at", "expires_at", "network_public_key", "new_network_public_key", "signature"],
+      "properties": {
+        "schema_version": {"const": "device-audit.network-rotation-start.v1"},
+        "deployment_id": {"$ref": "#/$defs/id"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "signing_key_id": {"$ref": "#/$defs/keyId"},
+        "sequence": {"$ref": "#/$defs/sequence"},
+        "issued_at": {"$ref": "#/$defs/time"},
+        "expires_at": {"$ref": "#/$defs/time"},
+        "network_public_key": {"$ref": "#/$defs/hex32"},
+        "new_network_public_key": {"$ref": "#/$defs/hex32"},
+        "signature": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "deployment_id", "device_id", "signing_key_id", "sequence", "issued_at", "expires_at", "challenge_id", "network_public_key", "network_proof", "signature"],
+      "properties": {
+        "schema_version": {"const": "device-audit.network-rotation.v1"},
+        "deployment_id": {"$ref": "#/$defs/id"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "signing_key_id": {"$ref": "#/$defs/keyId"},
+        "sequence": {"$ref": "#/$defs/sequence"},
+        "issued_at": {"$ref": "#/$defs/time"},
+        "expires_at": {"$ref": "#/$defs/time"},
+        "challenge_id": {"$ref": "#/$defs/hex32"},
+        "network_public_key": {"$ref": "#/$defs/hex32"},
+        "network_proof": {"$ref": "#/$defs/hex32"},
+        "signature": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "challenge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "deployment_id", "device_id", "signing_key_id", "sequence", "challenge_id", "network_public_key", "previous_network_public_key", "network_challenge", "expires_at", "controller_key_id", "signature"],
+      "properties": {
+        "schema_version": {"const": "device-audit.network-rotation-challenge.v1"},
+        "deployment_id": {"$ref": "#/$defs/id"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "signing_key_id": {"$ref": "#/$defs/keyId"},
+        "sequence": {"$ref": "#/$defs/sequence"},
+        "challenge_id": {"$ref": "#/$defs/hex32"},
+        "network_public_key": {"$ref": "#/$defs/hex32"},
+        "previous_network_public_key": {"$ref": "#/$defs/hex32"},
+        "network_challenge": {"type": "string", "minLength": 108, "maxLength": 108, "pattern": "^[A-Za-z0-9+/]+=*$"},
+        "expires_at": {"$ref": "#/$defs/time"},
+        "controller_key_id": {"$ref": "#/$defs/keyId"},
+        "signature": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "status", "deployment_id", "device_id", "kind", "controller_key_id", "request_sha256", "sequence", "signing_key_id", "previous_signing_key_id", "network_public_key", "previous_network_public_key", "last_sequence", "rotated_at", "rejection_reason", "signature"],
+      "properties": {
+        "schema_version": {"const": "device-audit.identity-rotation-receipt.v1"},
+        "status": {"enum": ["accepted", "rejected"]},
+        "deployment_id": {"$ref": "#/$defs/id"},
+        "device_id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["signing", "network"]},
+        "controller_key_id": {"$ref": "#/$defs/keyId"},
+        "request_sha256": {"$ref": "#/$defs/hex32"},
+        "sequence": {"$ref": "#/$defs/sequence"},
+        "signing_key_id": {"$ref": "#/$defs/keyId"},
+        "previous_signing_key_id": {"$ref": "#/$defs/keyId"},
+        "network_public_key": {"$ref": "#/$defs/hex32"},
+        "previous_network_public_key": {"$ref": "#/$defs/hex32"},
+        "last_sequence": {"type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991},
+        "rotated_at": {"type": "string", "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+        "rejection_reason": {"type": ["string", "null"]},
+        "signature": {"$ref": "#/$defs/hex64"}
+      }
+    }
+  }
+}
