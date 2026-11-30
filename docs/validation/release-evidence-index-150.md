@@ -44,8 +44,8 @@ different set of six, only `docs/roadmap/gates.json` needs to change.
 - Task-to-record matching reads the first lines of validation records plus
   curated overrides in `gates.json`. A record listed for a task shows where to
   look, not that the task's acceptance is met. "none matched" means no record was found by that rule.
-- Three closed tasks (#23, #37, #99) name no merged PR; two more are noted in
-  the register (B-03).
+- Three closed tasks (#23, #37, #99) name no merged PR (register B-03). #93 was
+  traced by hand to PR #209 and recorded as an override.
 - Severity and ownership of register entries are this author's reading of the
   records and open issues. Both developers must review them in #68.
 - `docs/` edits do not start the CI check job on their own; run
