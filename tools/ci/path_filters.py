@@ -85,6 +85,7 @@ PROJECT_AUTOMATION = (
 )
 CHECK = (
     *MODULE_GO,
+    "tools/e2e/**",
     *MODELS,
     *SHARED_WITH_WINDOWS,
     "tools/replay_smoke.py",
@@ -114,6 +115,7 @@ RELAY_FALLBACK = (
 DATABASE = (
     "apps/controller/**",
     "apps/endpoint-agent/**",
+    "apps/relay/**",
     "apps/web-console/*.go",
     "apps/web-console/templates/**",
     "apps/web-console/static/**",
@@ -122,9 +124,12 @@ DATABASE = (
     "infra/database/**",
     "internal/controller/**",
     "networking/mesh/**",
+    "networking/relay/**",
     "packages/contracts/*.go",
     "packages/contracts/fixtures/envelopes/**",
     "packages/contracts/fixtures/telemetry/**",
+    "tools/e2e/**",
+    "tools/e2e-check.sh",
     MAKEFILE,
     *GO_MODULE,
     CHECK_WORKFLOW,

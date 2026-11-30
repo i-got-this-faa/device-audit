@@ -226,6 +226,18 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
         run: make fleet-load PROFILE=ci
+      - name: End-to-end system harness (real binaries, relay and PostgreSQL)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
+        run: make e2e-check
+      - name: Save end-to-end process logs
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: e2e-logs
+          path: artifacts/e2e/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Relay restart, controller restart and long-partition recovery
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/device_audit_test?sslmode=disable
