@@ -1,5 +1,9 @@
 # Initial scaffold validation
 
+[FIX06NR endpoint candidate requalification](validation/endpoint-release-requalification-147.md)
+records the reruns after FIX06N and PKG05. The installed Windows, deployed
+mesh and two-physical-endpoint release gates remain blocked.
+
 [TST06 installed endpoint qualification](validation/target-qualification-61.md)
 covers signed telemetry, ML05 inference and DIA06 diagnostic recovery for the
 selected Windows target. Its installed release cells remain untested.
