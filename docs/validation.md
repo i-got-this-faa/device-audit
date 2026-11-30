@@ -807,3 +807,9 @@ the release inputs they cover and the triage of every finding. `make release-aud
 reruns it and fails on an untriaged finding, a release-blocking one, a check
 that did not run, or a stale triage entry. It is not a legal review or a claim
 that no undiscovered vulnerability exists.
+
+## Endpoint release blockers, FIX06N #66
+
+The [endpoint triage record](validation/endpoint-release-blockers-66.md)
+links each observed failure to its affected build, records the regression
+results, and carries forward the acceptance cases awaiting new evidence.
