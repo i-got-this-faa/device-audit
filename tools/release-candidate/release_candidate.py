@@ -471,7 +471,8 @@ def verify(args) -> int:
         if manifest.get("published") is not False or manifest.get("release_tag") is not None \
                 or manifest.get("release_authorized") is not False:
             raise Refused("manifest claims publication, a tag or authorization; this tool never records those")
-        tags = release_tags(expected, ROOT)
+        allowed = getattr(args, "allow_release_tag", None)  # only REL02 verification of an authorized publication sets this
+        tags = [t for t in release_tags(expected, ROOT) if t != allowed]
         if tags:
             raise Refused(f"release tag(s) {tags} exist at the candidate commit; none may exist before authorization")
         report.append("no release tag at the candidate commit" if (ROOT / ".git").exists()
@@ -521,6 +522,7 @@ def main(argv=None) -> int:
     v.add_argument("candidate")
     v.add_argument("--signer-sha256", required=True)
     v.add_argument("--commit", required=True)
+    v.add_argument("--allow-release-tag", help="accept this one tag at the commit (verifying a published release)")
     v.add_argument("--require-private", action="store_true", help="refuse a source readable by group or others")
     args = parser.parse_args(argv)
     try:
