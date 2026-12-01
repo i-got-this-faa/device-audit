@@ -648,7 +648,9 @@ func recoveryScenario(t *testing.T, configured string, forced bool, partition ti
 	before := h.stored().count
 	visible := h.holdNoDelivery("long partition", partition, offset, before)
 	log := h.logSince(offset)
-	if visible < 0 || visible > visibleLimit || !strings.Contains(log, "evidence not sent") {
+	// The drain worker owns the "not sent" outcome: the relay error must
+	// appear on a line that keeps the spool head for a later retry.
+	if visible < 0 || visible > visibleLimit || !strings.Contains(firstLine(log, mesh.ErrRelayUnavailable.Error()), "retained, retry in") {
 		t.Fatalf("partition was not reported as an unavailable self-hosted relay:\n%s", log)
 	}
 	retries := strings.Count(log, "retry in")

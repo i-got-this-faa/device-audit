@@ -144,6 +144,67 @@ Also passed on the same tree: `make check`, `make cross-build`,
 namespace) and the CI path-filter tests. CI runs `make recovery-proof` in the
 `database` job.
 
+## B-15 rerun, 1 December 2026
+
+[B-15](../roadmap/blocker-register.md) recorded `make recovery-proof` failing
+in both modes after the long partition
+([requalification-147](endpoint-release-requalification-147.md#linux-reruns)).
+
+**Cause: a stale test assertion, not a product defect.** `341c035`
+(feat(diagnostics): recover offline and interrupted endpoint jobs) moved the
+relay preflight into `meshEvidenceSender.connect`, which evidence and
+diagnostic delivery now share, and dropped the evidence-specific
+`; evidence not sent` suffix from its error. The drain worker still logs the
+outcome as `spool sequence N retained, retry in D: ... self-hosted DERP relay
+unavailable: ...`. The long-partition check in
+`TestRelayRestartAndPartitionRecovery` still required the old suffix, so it
+failed right after the partition. The restoration and drain phases never ran.
+That is why B-15 recorded the drain limit as unreached rather than exceeded.
+
+Reproduced first on the unchanged tree (`4a0e779`): both modes failed at the
+same assertion. The service had logged `self-hosted DERP relay unavailable`
+on retained-head lines from about 1 s into the partition and kept retrying
+with capped backoff. The check now requires the first relay-unavailable line
+to be a `retained, retry in` line, so it still proves the head was kept for a
+retry. No product code, limit or retry policy changed.
+
+Same host and method as above: Linux amd64 (kernel 7.3.6), Go 1.27.4,
+PostgreSQL 17.12 in a disposable container on loopback, default 90 s
+partition, `4a0e779` plus the test change.
+
+```text
+direct steady: first record stored 5.047s after service start; relay non-disco packets +6
+direct relay restart: established direct session stored a record sampled after the relay stopped, 5.032s into the outage
+direct relay restart: relay back after 9.976s
+direct controller restart: process killed, replacement ready in 20ms, record sampled after readiness stored 25.829s later
+direct long partition: relay unavailable first logged 16.067s into the partition; 7 retries logged in 1m30s
+direct long partition: 1m30s with relay and controller down, then 15s with only the relay down; 24 queued records (sequences 8..31) stored 1.612s after relay restart (limit 1m30s)
+direct long partition: total outage 1m47s
+direct drain once: sequences 2..31 stored once each (30 rows), spool empty, no delivery stop
+derp steady: first record stored 5.127s after service start; relay non-disco packets +15
+derp relay restart: no evidence stored during 15s outage (0 logged retries); next record stored 2.723s after relay restart
+derp controller restart: process killed, replacement ready in 32ms, record sampled after readiness stored 20.721s later
+derp long partition: relay unavailable first logged 22.067s into the partition; 7 retries logged in 1m30s
+derp long partition: 1m30s with relay and controller down, then 15s with only the relay down; 21 queued records (sequences 11..31) stored 2.316s after relay restart (limit 1m30s)
+derp long partition: total outage 1m47s
+derp relay admission: running relay refused the key: self-hosted DERP relay unavailable: region 900 host relay.device-audit.test port 36631: connection closed (relay admission denied or relay failed): derp.Recv: EOF
+derp relay admission: endpoint key removed, nothing stored for 40s, relay unavailable logged after 24.842s; key restored without relay restart, next record stored 12.068s later
+derp drain once: sequences 2..42 stored once each (41 rows), spool empty, no delivery stop
+--- PASS: TestRelayRestartAndPartitionRecovery (361.30s)
+    --- PASS: TestRelayRestartAndPartitionRecovery/direct (152.91s)
+    --- PASS: TestRelayRestartAndPartitionRecovery/derp (208.39s)
+```
+
+The 90 s full-drain limit held in both modes: the backlog was stored 1.6 s
+(direct) and 2.3 s (derp) after the relay returned. This is one same-host
+run. The CI `database` job was not rerun for this record.
+
+Also passed on the same tree: `make check` (the nix shell lacks numpy, so
+`PYTHON` named a nixpkgs Python with the `models/test-requirements.txt`
+packages) and `make cross-build` with `CGO_ENABLED=0` (the nix shell exports
+`CC=gcc`, which turns on cgo for the darwin target and fails on `-arch`;
+CI builds without that variable). The Windows amd64 test binary compiled.
+
 ## Not covered
 
 - Two machines, LAN, WAN, NAT, the selected Windows laptop and the installed
