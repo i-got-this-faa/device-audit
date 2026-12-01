@@ -62,7 +62,7 @@ func postgresEnrollment(t *testing.T, configured, deploymentID string) (*httptes
 		t.Fatal(err)
 	}
 	store := auth.NewPostgresStore(db)
-	adminService, err := auth.NewService(auth.Config{Issuer: "https://id.example.test", PublicOrigin: "https://console.example.test", Store: store, Provider: auth.NewOIDCProvider("https://id.example.test", "test-client", "test-only", "https://console.example.test/auth/callback", nil)})
+	adminService, err := auth.NewService(auth.Config{Issuer: "https://id.example.test", PublicOrigin: "https://console.example.test", Store: store, Provider: auth.NewGitHubProvider(auth.GitHubConfig{})})
 	if err != nil {
 		t.Fatal(err)
 	}

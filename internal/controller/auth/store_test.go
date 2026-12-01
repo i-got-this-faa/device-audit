@@ -34,13 +34,6 @@ func TestPostgresStoreLifecycle(t *testing.T) {
 	if err != nil || binding.Role != RoleViewer {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
-	if err := store.CreateBinding(ctx, Binding{Issuer: issuer, Subject: "viewer-1", Role: RoleAdmin, CreatedAt: now.Add(time.Hour), UpdatedAt: now.Add(time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-	binding, err = store.Binding(ctx, issuer, "viewer-1")
-	if err != nil || binding.Role != RoleViewer {
-		t.Fatalf("create-only binding=%+v err=%v", binding, err)
-	}
 	if err := store.UpsertBinding(ctx, Binding{Issuer: issuer, Subject: "viewer-1", Role: RoleAdmin, CreatedAt: now.Add(time.Hour), UpdatedAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
@@ -60,12 +53,6 @@ func TestPostgresStoreLifecycle(t *testing.T) {
 	}
 	if err := store.UpsertBinding(ctx, Binding{Issuer: issuer, Subject: "viewer-1", Role: RoleViewer, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatalf("demote with another admin: %v", err)
-	}
-	if err := store.UpsertBinding(ctx, Binding{Issuer: issuer, Subject: "admin-2", Role: RoleViewer, CreatedAt: now, UpdatedAt: now}); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("last admin demotion error=%v", err)
-	}
-	if binding, err := store.Binding(ctx, issuer, "admin-2"); err != nil || binding.Role != RoleAdmin {
-		t.Fatalf("last admin binding changed: %+v err=%v", binding, err)
 	}
 
 	login := LoginTransaction{
@@ -237,7 +224,7 @@ func TestRoleChangesAreJournaledBeforeTheyCommit(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	issuer := "https://id.example.test"
 	for _, subject := range []string{"admin-1", "admin-2"} {
-		if err := store.CreateBinding(ctx, Binding{Issuer: issuer, Subject: subject, Role: RoleAdmin, CreatedAt: now, UpdatedAt: now}); err != nil {
+		if err := store.UpsertBinding(ctx, Binding{Issuer: issuer, Subject: subject, Role: RoleAdmin, CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -252,11 +239,11 @@ func TestRoleChangesAreJournaledBeforeTheyCommit(t *testing.T) {
 		actors = append(actors, actorIssuer+"|"+actorSubject)
 		return nil
 	})
-	asAdmin := context.WithValue(ctx, sessionKey{}, sessionContext{Session: Session{Issuer: issuer, Subject: "admin-1"}, Role: RoleAdmin})
+	asAdmin := context.WithValue(ctx, roleActorKey{}, roleActor{Issuer: issuer, Subject: "github-team:acme/admins"})
 	demote := Binding{Issuer: issuer, Subject: "admin-2", Role: RoleViewer, CreatedAt: now, UpdatedAt: now.Add(time.Minute)}
 
 	if err := store.UpsertBinding(ctx, demote); err == nil {
-		t.Fatal("a role change with no authenticated administrator was journaled")
+		t.Fatal("a role change with no actor was journaled")
 	}
 	failing = true
 	if err := store.UpsertBinding(asAdmin, demote); err == nil || !strings.Contains(err.Error(), "revocation journal") {
@@ -269,14 +256,11 @@ func TestRoleChangesAreJournaledBeforeTheyCommit(t *testing.T) {
 	if err := store.UpsertBinding(asAdmin, demote); err != nil {
 		t.Fatal(err)
 	}
-	if len(journaled) != 1 || journaled[0].Role != RoleViewer || journaled[0].Subject != "admin-2" || actors[0] != issuer+"|admin-1" {
+	if len(journaled) != 1 || journaled[0].Role != RoleViewer || journaled[0].Subject != "admin-2" || actors[0] != issuer+"|github-team:acme/admins" {
 		t.Fatalf("journaled %+v %v", journaled, actors)
 	}
-	// An unchanged role writes nothing; the last admin guard still wins, before the journal.
+	// An unchanged role writes nothing.
 	if err := store.UpsertBinding(asAdmin, demote); err != nil || len(journaled) != 1 {
 		t.Fatalf("repeat: %v %d", err, len(journaled))
-	}
-	if err := store.UpsertBinding(asAdmin, Binding{Issuer: issuer, Subject: "admin-1", Role: RoleViewer, CreatedAt: now, UpdatedAt: now}); !errors.Is(err, ErrLastAdmin) || len(journaled) != 1 {
-		t.Fatalf("last admin: %v %d", err, len(journaled))
 	}
 }

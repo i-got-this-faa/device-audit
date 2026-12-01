@@ -2,7 +2,7 @@
 # Create the keys and generated configuration a new deployment needs, using the
 # same binaries that will run it. It never overwrites an existing file. It does
 # not create the TLS certificates, the model publisher key, the chain
-# descriptor or the OIDC client: those are selected and held by the operator.
+# descriptor or the GitHub OAuth app: those are selected and held by the operator.
 #
 #   set -a; . infra/deploy/.env; set +a; sh infra/deploy/bootstrap.sh
 set -eu

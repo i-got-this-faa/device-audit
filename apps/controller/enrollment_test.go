@@ -58,7 +58,7 @@ func TestRunServesEnrollmentThroughConfiguredTLS(t *testing.T) {
 	defer cancel()
 	finished := make(chan error, 1)
 	go func() {
-		finished <- run(ctx, []string{"--listen", address}, environment{DatabaseURL: databaseURL, OIDCIssuer: "https://id.example.test", OIDCClientID: "test-client", OIDCClientSecret: "test-only", OIDCRedirectURL: origin + "/auth/callback", PublicOrigin: origin, BootstrapAdmin: "admin:test", DeploymentID: "deployment:startup", TLSCertFile: certFile, TLSKeyFile: keyFile})
+		finished <- run(ctx, []string{"--listen", address}, environment{DatabaseURL: databaseURL, GitHubClientID: "test-client", GitHubClientSecret: "test-only", GitHubOrg: "acme", GitHubAdminTeam: "console-admins", GitHubRedirectURL: origin + "/auth/callback", PublicOrigin: origin, DeploymentID: "deployment:startup", TLSCertFile: certFile, TLSKeyFile: keyFile})
 	}()
 	client.Timeout = time.Second
 	ready := false

@@ -2340,3 +2340,39 @@ diagnostic assignment record and list are deferred, each with its reason in
 [the record](validation/device-lifecycle-contract-314.md). Rejected: moving all
 four console records in one change, because the anchor and diagnostic views
 depend on state vocabularies still moving.
+
+## Console sign-in with GitHub team membership
+
+Status: accepted 1 December 2026. It supersedes the OpenID Connect issuer and
+the locally managed role bindings of [SRC04 #74](#console-and-administrator-identity-src04-74)
+and [SEC06 #82](#administrative-authentication-implementation-sec06-82).
+
+Operators sign in with a GitHub OAuth app: the web flow with state and PKCE
+S256, scopes `read:user` and `read:org`. At every sign-in the controller reads
+`GET /user` and `GET /orgs/{org}/teams/{team}/memberships/{login}`. An `active`
+member of the configured team is granted `admin`; every other account is denied
+and its open sessions are revoked. The session subject is the numeric GitHub
+user ID under the issuer `https://github.com`, because logins can be renamed.
+Sign-in requires `two_factor_authentication: true` unless the operator sets
+`DEVICE_AUDIT_GITHUB_REQUIRE_2FA=false`. The bootstrap administrator and the
+`POST /admin/role-bindings` route are removed: team membership is the only role
+source. The grant is still written as a role binding, and with the revocation
+journal enabled it is journaled with the team as the actor, so a restore
+re-applies it. There is no migration path from OIDC sessions or bindings; a
+session from the old issuer is revoked on its next use.
+
+Rejected: Dex in front of GitHub, because its ID tokens carry no `auth_time` and
+the controller rejects every sign-in without one. Rejected: keeping OIDC beside
+GitHub, because two identity paths double the review surface for one demo
+deployment.
+
+Limits. GitHub has no ID token and no nonce. The state cookie and PKCE verifier
+bind the callback to the login transaction; the provider echoes the
+transaction's nonce so the existing check stays uniform, but it proves nothing
+on its own. `AuthenticatedAt` is when the code exchange succeeded. GitHub
+re-authorizes an app the user already approved without a password or second
+factor prompt, so the five-minute fresh-administrator rule now means "a fresh
+GitHub authorization", not a fresh credential check. Removing a member takes
+effect at their next sign-in attempt or at the session's idle (15 minutes) or
+absolute (8 hours) limit, not instantly. The `viewer` role stays in the
+authorization model and its tests, but GitHub sign-in never grants it.

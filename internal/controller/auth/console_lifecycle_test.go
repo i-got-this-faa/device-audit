@@ -599,7 +599,7 @@ func TestConsoleLifecycleAuthAndDeniedHTTP(t *testing.T) {
 		Issuer:       "https://id.example.test",
 		PublicOrigin: "https://console.example.test",
 		Store:        store,
-		Provider:     NewOIDCProvider("https://id.example.test", "console", "secret", "https://console.example.test/auth/callback", nil),
+		Provider:     NewGitHubProvider(GitHubConfig{}),
 		Now:          clock,
 		Logger:       slog.New(slog.NewTextHandler(&strings.Builder{}, nil)),
 		Lifecycle:    fix,

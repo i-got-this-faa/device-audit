@@ -49,11 +49,12 @@ services:
       DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
       DEVICE_AUDIT_DEPLOYMENT_ID: ${DEVICE_AUDIT_DEPLOYMENT_ID:?name this deployment}
       DEVICE_AUDIT_PUBLIC_ORIGIN: ${DEVICE_AUDIT_PUBLIC_ORIGIN:?set the public HTTPS origin}
-      DEVICE_AUDIT_OIDC_ISSUER: ${DEVICE_AUDIT_OIDC_ISSUER:?set the OIDC issuer URL}
-      DEVICE_AUDIT_OIDC_CLIENT_ID: ${DEVICE_AUDIT_OIDC_CLIENT_ID:?set the OIDC client ID}
-      DEVICE_AUDIT_OIDC_CLIENT_SECRET: ${DEVICE_AUDIT_OIDC_CLIENT_SECRET:?set the OIDC client secret}
-      DEVICE_AUDIT_OIDC_REDIRECT_URL: ${DEVICE_AUDIT_OIDC_REDIRECT_URL:?set the OIDC callback URL}
-      DEVICE_AUDIT_BOOTSTRAP_ADMIN: ${DEVICE_AUDIT_BOOTSTRAP_ADMIN:?set the first administrator OIDC subject}
+      DEVICE_AUDIT_GITHUB_CLIENT_ID: ${DEVICE_AUDIT_GITHUB_CLIENT_ID:?set the GitHub OAuth app client ID}
+      DEVICE_AUDIT_GITHUB_CLIENT_SECRET: ${DEVICE_AUDIT_GITHUB_CLIENT_SECRET:?set the GitHub OAuth app client secret}
+      DEVICE_AUDIT_GITHUB_ORG: ${DEVICE_AUDIT_GITHUB_ORG:?set the GitHub organization}
+      DEVICE_AUDIT_GITHUB_ADMIN_TEAM: ${DEVICE_AUDIT_GITHUB_ADMIN_TEAM:?set the GitHub admin team slug}
+      DEVICE_AUDIT_GITHUB_REDIRECT_URL: ${DEVICE_AUDIT_GITHUB_REDIRECT_URL:?set the OAuth callback URL}
+      DEVICE_AUDIT_GITHUB_REQUIRE_2FA: ${DEVICE_AUDIT_GITHUB_REQUIRE_2FA:-true}
       DEVICE_AUDIT_CHAIN_RPC_URL: ${DEVICE_AUDIT_CHAIN_RPC_URL:?set the trusted chain RPC URL}
       DEVICE_AUDIT_CHAIN_SIGNER_URL: ${DEVICE_AUDIT_CHAIN_SIGNER_URL:?set the chain signer service URL}
       # Empty keeps receipts pending: nothing is reported finalized without it.

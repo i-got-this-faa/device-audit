@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -261,25 +262,48 @@ func (d *browserDevices) set(update func()) {
 	update()
 }
 
-// This fixture is compiled only by go test. It provides real OIDC/TLS routes
-// with synthetic accounts and an in-memory auth store, never a login bypass in
+// fixtureProvider signs in the synthetic account a browser test chose. It
+// stands in for GitHub so the browser suite can also drive viewer pages, a
+// role GitHub sign-in never grants.
+type fixtureProvider struct {
+	callback string
+	mu       sync.Mutex
+	subject  string
+	role     Role
+}
+
+func (p *fixtureProvider) use(subject string, role Role) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.subject, p.role = subject, role
+}
+
+func (p *fixtureProvider) AuthCodeURL(_ context.Context, state, _, _ string) (string, error) {
+	return p.callback + "?" + url.Values{"state": {state}, "code": {"fixture"}}.Encode(), nil
+}
+
+func (p *fixtureProvider) Exchange(_ context.Context, _, _, nonce string) (Identity, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return Identity{Issuer: GitHubIssuer, Subject: p.subject, Nonce: nonce, AuthenticatedAt: time.Now().UTC(),
+		AMR: []string{"mfa"}, Role: p.role, GrantedBy: "fixture"}, nil
+}
+
+// This fixture is compiled only by go test. It provides real TLS routes with
+// synthetic accounts and an in-memory auth store, never a login bypass in
 // the controller binary.
 func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	t.Helper()
-	s, issuer, app, _, clock, _ := newOIDCTestBed(t)
-	// The browser runs in real time. The issuer must stamp tokens from the
-	// same clock as the service, or every login is rejected as not fresh.
-	s.now = time.Now
-	issuer.mu.Lock()
-	issuer.now = time.Now
-	issuer.mu.Unlock()
-	issuer.SetSubject("viewer:browser")
-	if err := s.EnsureBinding(context.Background(), "viewer:browser", RoleViewer); err != nil {
+	mux := http.NewServeMux()
+	app := httptest.NewTLSServer(mux)
+	t.Cleanup(app.Close)
+	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
+	provider.use("viewer:browser", RoleViewer)
+	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EnsureBinding(context.Background(), "admin:browser", RoleAdmin); err != nil {
-		t.Fatal(err)
-	}
+	s.Register(mux)
 	store := s.store.(*memoryStore)
 	devices := &browserDevices{observed: map[string]time.Duration{}}
 	s.devices = devices
@@ -287,23 +311,22 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.UseDiagnostics(diagnostics)
 	s.UseLifecycle(newBrowserLifecycleFixture(t, s.now))
 	s.federated = browserFederated{}
-	mux := app.Config.Handler.(*http.ServeMux)
 	registerBrowserFleetFixture(s, mux, devices)
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {
 		case "expire":
 			store.mu.Lock()
 			for key, session := range store.sessions {
-				session.IdleExpiresAt = clock.Now()
+				session.IdleExpiresAt = time.Now()
 				store.sessions[key] = session
 			}
 			store.mu.Unlock()
 		case "viewer":
-			issuer.SetSubject("viewer:browser")
+			provider.use("viewer:browser", RoleViewer)
 		case "admin":
-			issuer.SetSubject("admin:browser")
+			provider.use("admin:browser", RoleAdmin)
 		case "unknown":
-			issuer.SetSubject("unknown:private")
+			provider.use("unknown:private", "")
 		case "outage":
 			store.setFail(true)
 		case "restore":

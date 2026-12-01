@@ -12,11 +12,13 @@ remain separate tasks.
 
 Implemented routes:
 
-- `GET /auth/login` starts OIDC Authorization Code + PKCE S256 login for the
-  configured issuer. The one-use state transaction expires after five minutes.
-- `GET /auth/callback` consumes the transaction, verifies the ID token and MFA
-  `amr` value, checks the local issuer/subject role binding and creates a
-  server-side session.
+- `GET /auth/login` starts the GitHub OAuth web flow with state and PKCE S256.
+  The one-use state transaction expires after five minutes.
+- `GET /auth/callback` consumes the transaction, exchanges the code, reads
+  `GET /user` and the configured team membership, requires GitHub two-factor
+  authentication, grants `admin` to an active team member and creates a
+  server-side session. Any other account is denied and its open sessions are
+  revoked.
 - `GET /auth/session` returns the signed-in subject, current role and CSRF
   token. `POST /auth/logout` requires CSRF and Origin checks, revokes the
   session and clears the cookie.
@@ -28,8 +30,8 @@ Implemented routes:
   a public 403 page with no bindings or account details.
 - `GET /console/assets/console.css|console.js` serves public embedded assets.
   These files contain no session or device data.
-- `GET|POST /admin/role-bindings` lists bindings and changes a subject's
-  `viewer`/`admin` role. Admin-only.
+- `GET /admin/role-bindings` lists the bindings sign-in has recorded.
+  Admin-only. Roles are changed in GitHub team membership, not here.
 - `GET /signed-out` is the public post-logout page.
 - With #18 enrollment configured, `POST /admin/bootstrap-tokens` issues a
   device-scoped ten-minute credential. It requires TLS, admin scope, CSRF,
@@ -41,10 +43,9 @@ controller migrates to schema version 8. The session browser state
 is the opaque `__Host-device-audit-session` cookie: `Secure`, `HttpOnly`,
 `Path=/`, no `Domain`, `SameSite=Lax`; the short-lived login transaction uses a
 second `__Host-` cookie. Idle expiry is 15 minutes and absolute expiry is
-eight hours. The controller does not create accounts, infer roles from email or
-group claims, or provide a public signup or password bypass. The operator
-preprovisions the first admin with `--bootstrap-admin` or
-`DEVICE_AUDIT_BOOTSTRAP_ADMIN`.
+eight hours. The controller does not create accounts or provide a public signup
+or password bypass. The only role source is membership of the configured GitHub
+team, re-read at every sign-in. Session subjects are numeric GitHub user IDs.
 
 The loopback fixture API (`POST /v1/telemetry` and `GET /v1/devices/{id}`) is
 separate. It has no administrator authentication and must not be exposed by the
@@ -189,27 +190,29 @@ records local evidence and remaining qualification work.
 
 ## Configure authentication
 
-All of these are required when auth is enabled, except the AMR and bootstrap
-values:
+Register a GitHub OAuth app with the callback URL
+`https://<public origin>/auth/callback`. All of these are required when auth is
+enabled:
 
 ```sh
 DEVICE_AUDIT_DATABASE_URL='postgres://user@127.0.0.1:5432/device_audit?sslmode=disable' \
-DEVICE_AUDIT_OIDC_ISSUER='https://id.example.test' \
-DEVICE_AUDIT_OIDC_CLIENT_ID='device-audit-console' \
-DEVICE_AUDIT_OIDC_CLIENT_SECRET='OPERATOR_SUPPLIED_SECRET' \
-DEVICE_AUDIT_OIDC_REDIRECT_URL='https://audit.example.test/auth/callback' \
+DEVICE_AUDIT_GITHUB_CLIENT_ID='OAUTH_APP_CLIENT_ID' \
+DEVICE_AUDIT_GITHUB_CLIENT_SECRET='OPERATOR_SUPPLIED_SECRET' \
+DEVICE_AUDIT_GITHUB_ORG='i-got-this-faa' \
+DEVICE_AUDIT_GITHUB_ADMIN_TEAM='device-audit-admins' \
+DEVICE_AUDIT_GITHUB_REDIRECT_URL='https://audit.example.test/auth/callback' \
 DEVICE_AUDIT_PUBLIC_ORIGIN='https://audit.example.test' \
-DEVICE_AUDIT_BOOTSTRAP_ADMIN='subject-from-the-idp' \
 go run ./apps/controller
 ```
 
-`DEVICE_AUDIT_OIDC_REQUIRED_AMR` defaults to `mfa`; set it to an empty value
-only when the issuer enforces MFA policy itself. The bootstrap flag creates a
-missing binding only and never overwrites an existing role. Remove it after the
-first administrator is provisioned. Prefer environment variables over the
-matching flags because command-line arguments are visible in process listings.
-The issuer and public origin must match the deployed HTTPS values; the
-controller trusts no forwarded identity headers.
+`DEVICE_AUDIT_GITHUB_REQUIRE_2FA` defaults to `true`; `false` admits team
+members without GitHub two-factor authentication. `DEVICE_AUDIT_GITHUB_WEB_URL`
+and `DEVICE_AUDIT_GITHUB_API_URL` default to github.com and exist for tests.
+Prefer environment variables over the matching flags because command-line
+arguments are visible in process listings. The redirect URL and public origin
+must match the deployed HTTPS values; the controller trusts no forwarded
+identity headers. The [deployment guide](../../docs/operations/deployment.md#console-sign-in)
+covers the organization's OAuth app approval and the fresh-administrator limit.
 
 ## Reproduce the local build
 
@@ -228,7 +231,7 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false -o bin/controller ./apps/contro
 TEST_DATABASE_URL='postgres://user@127.0.0.1:5432/device_audit_test?sslmode=disable' make database-check
 ```
 
-The auth HTTP tests use a temporary TLS OIDC issuer, not a real provider. The
+The auth HTTP tests use a temporary TLS fake GitHub, not github.com. The
 database test creates isolated databases. These commands do not assert
 bit-identical builds or a hosted CI result.
 
@@ -275,7 +278,9 @@ BROWSER_PATH=/absolute/path/to/chromium make browser-check
 ```
 
 The Go test starts the actual auth service and embedded console against a
-synthetic TLS OIDC issuer and in-memory test sessions. Test control routes exist
+test-only identity provider and in-memory test sessions. The provider stands in
+for GitHub so the suite can still drive viewer pages, a role GitHub sign-in never
+grants. Test control routes exist
 only in `_test.go`, and no authentication bypass is compiled into the controller.
 The browser ignores certificates only for this disposable loopback test. CI
 installs Chromium selected by the pinned Playwright package and runs this target.
@@ -283,7 +288,7 @@ The local validation used system Chromium 155.0.8059.84 instead. Remote CI has n
 been observed in this change.
 
 The suite covers anonymous direct navigation, allowlisted return paths, the
-OIDC/PKCE callback, viewer denial, admin navigation, logout with the browser's
+sign-in callback, viewer denial, admin navigation, logout with the browser's
 actual Origin, expired sessions, browser Back after logout, auth-store outages,
 keyboard focus, the skip link, 320-pixel navigation, horizontal overflow and
 login/navigation/logout without JavaScript. Screenshots are written to

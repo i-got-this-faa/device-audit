@@ -44,7 +44,7 @@ its listener first.
 | `console` | health, readiness, metrics, the fixture API, `/auth/*`, `/admin/*`, `/console/*`, enrollment | Browsers and operators, over HTTPS when a certificate and key are configured | One mux. Enrollment routes refuse a connection without TLS (`403 tls_required`). The unauthenticated fixture API (`/v1/telemetry`, `/v1/devices/{id}`) must stay on loopback and never behind the public proxy. |
 | `mesh` | `/v1/evidence`, `/v1/identity/*`, `/v1/federated/updates`, `/v1/diagnostics/*`, `/v1/models/active*` | Enrolled endpoints, over the admitted Tailcat tunnel | Only with `--transport mesh`. A request carries no credentials: the tunnel's peer key is the principal and is looked up in the admission table on every call. Administrator and bootstrap handlers cannot be reached through this mux. |
 
-Routes that depend on a configured service (database, OIDC, deployment ID, chain
+Routes that depend on a configured service (database, GitHub sign-in, deployment ID, chain
 signer, metrics token) are absent otherwise and answer `404` from the mux.
 `GET /healthz` reports which services are configured.
 
@@ -53,7 +53,7 @@ signer, metrics token) are absent otherwise and answer `404` from the mux.
 | Name | Used by | How it is presented | Rules |
 | --- | --- | --- | --- |
 | None | `/healthz`, `/readyz`, fixture API, `/auth/login`, `/auth/callback`, `/signed-out`, console assets | — | Loopback only for the fixture API. |
-| Session | `/auth/session`, `/console/*`, `/console/api/*`, `/admin/role-bindings` | Cookie `__Host-device-audit-session` set by OIDC sign-in | Idle and absolute expiry. The stored role must still match; a revoked or changed role ends the session. Roles are `viewer` and `admin`; `admin` also satisfies `viewer`. |
+| Session | `/auth/session`, `/console/*`, `/console/api/*`, `/admin/role-bindings` | Cookie `__Host-device-audit-session` set by GitHub sign-in | Idle and absolute expiry. The stored role must still match; a revoked or changed role ends the session. Roles are `viewer` and `admin`; `admin` also satisfies `viewer`. GitHub sign-in grants `admin` to active members of the configured team and denies everyone else. |
 | CSRF and Origin | Every `POST`, `PUT` | Header `Origin` equal to the configured public origin, and `X-CSRF-Token` equal to the `csrf_token` from `GET /auth/session` (form posts may send `_csrf`) | A mismatch is `403 forbidden`. |
 | Fresh administrator | Every state-changing console route and the evidence and assessment reads that create records | Session role `admin` authenticated within the last 5 minutes | An older session is `403 forbidden`; sign in again. |
 | Bootstrap bearer | `POST /v1/enrollment/challenges`, `POST /v1/enrollment` | `Authorization: Bearer <64 hex digits>`, issued once by `POST /admin/bootstrap-tokens` | Expiring and one use. Always over TLS. |
@@ -182,7 +182,6 @@ unauthenticated browser. `listed` means nothing ran the route.
 | POST | `/auth/logout` | console | session, CSRF | 303 to `/signed-out` | 401, 403, 503 | executed: 303 401 |
 | GET | `/signed-out` | console | none | 200 HTML | none | executed: 200 |
 | GET | `/admin/role-bindings` | console | admin session | 200 JSON | 503 | executed: 200 401 403 · examples: `role-bindings`, `role-bindings-forbidden` |
-| POST | `/admin/role-bindings` | console | fresh admin | 201 JSON binding | 400 `subject and role are required`; 409 `cannot remove the last admin`; 503 | executed: 201 400 401 403 |
 
 ### Console pages and exports
 
@@ -779,7 +778,7 @@ Copy the changes into the matching blocks and cells, and explain them in the
 pull request.
 
 Not checked: the body of any response that is not a named example, the real
-OIDC redirect (`GET /auth/login`), TLS enforcement, a Tailcat tunnel, accepted
+GitHub redirect (`GET /auth/login`), TLS enforcement, a Tailcat tunnel, accepted
 mesh envelopes, updates, results and rotations, admission-limiter overload
 bodies, browser downloads and the byte limits named in prose. The success
 statuses of the mesh rows and of the `POST` routes that the sweep only drove to

@@ -103,7 +103,6 @@ func TestSystem(t *testing.T) {
 
 	var (
 		admin          = s.newConsole()
-		viewer         = s.newConsole()
 		devA           = s.newEndpoint("device-a")
 		devB           = s.newEndpoint("device-b")
 		db             = s.openDB()
@@ -155,7 +154,7 @@ func TestSystem(t *testing.T) {
 	journey(t, "1 startup and health", func(t *testing.T) {
 		report, err := s.healthz()
 		must(t, err)
-		want := map[string]any{"status": "ok", "database": "connected", "auth": "oidc", "mesh": "mesh", "enrollment": "configured",
+		want := map[string]any{"status": "ok", "database": "connected", "auth": "github", "mesh": "mesh", "enrollment": "configured",
 			"model_registry": "configured", "audit_manifests": "configured", "diagnostics": "configured"}
 		for key, value := range want {
 			if report[key] != value {
@@ -194,27 +193,28 @@ func TestSystem(t *testing.T) {
 
 	journey(t, "2 operator sign-in and roles", func(t *testing.T) {
 		stranger := s.newConsole()
-		if status := stranger.login("e2e-stranger"); status == http.StatusOK {
-			t.Fatal("a subject with no role binding obtained a session")
+		if status := stranger.login(strangerLogin); status == http.StatusOK {
+			t.Fatal("a GitHub account outside the admin team obtained a session")
 		}
-		if status := admin.login(adminSubject); status != http.StatusOK || admin.role != "admin" {
+		no2FA := s.newConsole()
+		if status := no2FA.login(no2FALogin); status == http.StatusOK {
+			t.Fatal("a team member without two-factor authentication obtained a session")
+		}
+		if status := s.newConsole().loginWithWrongState(adminLogin); status != http.StatusBadRequest {
+			t.Errorf("callback with a wrong state = %d, want 400", status)
+		}
+		if status := admin.login(adminLogin); status != http.StatusOK || admin.role != "admin" {
 			t.Fatalf("admin sign-in: status %d role %q", status, admin.role)
 		}
-		if status, body := admin.doBare("POST", "/admin/role-bindings", map[string]string{"subject": "e2e-viewer", "role": "viewer"}); status != http.StatusForbidden {
+		var bindings struct {
+			Bindings []struct{ Subject, Role string } `json:"bindings"`
+		}
+		admin.get("/admin/role-bindings", &bindings)
+		if len(bindings.Bindings) != 1 || bindings.Bindings[0].Subject != adminSubject || bindings.Bindings[0].Role != "admin" {
+			t.Errorf("role bindings after sign-in = %+v, want only the team member's GitHub user ID as admin", bindings.Bindings)
+		}
+		if status, body := admin.doBare("POST", "/admin/bootstrap-tokens", contracts.BootstrapTokenRequestV1{SchemaVersion: contracts.BootstrapTokenRequestV1Version, DeviceID: "device-x"}); status != http.StatusForbidden {
 			t.Errorf("state change without Origin and CSRF = %d, want 403: %s", status, body)
-		}
-		if status, body := admin.do("POST", "/admin/role-bindings", map[string]string{"subject": "e2e-viewer", "role": "viewer"}); status != http.StatusCreated {
-			t.Fatalf("bind viewer = %d: %s", status, body)
-		}
-		if status := viewer.login("e2e-viewer"); status != http.StatusOK || viewer.role != "viewer" {
-			t.Fatalf("viewer sign-in: status %d role %q", status, viewer.role)
-		}
-		viewer.get("/console/api/devices?deployment_id="+deploymentID+"&limit=50", nil)
-		if status, _ := viewer.do("GET", "/admin/role-bindings", nil); status != http.StatusForbidden {
-			t.Errorf("viewer read role bindings = %d, want 403", status)
-		}
-		if status, _ := viewer.do("POST", "/admin/bootstrap-tokens", contracts.BootstrapTokenRequestV1{SchemaVersion: contracts.BootstrapTokenRequestV1Version, DeviceID: "device-x"}); status != http.StatusForbidden {
-			t.Errorf("viewer issue bootstrap token = %d, want 403", status)
 		}
 		// An administrator session older than five minutes may read but not change state.
 		if _, err := db.Exec(`UPDATE console_sessions SET authenticated_at = authenticated_at - interval '10 minutes' WHERE subject = $1`, adminSubject); err != nil {
@@ -223,7 +223,7 @@ func TestSystem(t *testing.T) {
 		if status, body := admin.do("POST", "/admin/bootstrap-tokens", contracts.BootstrapTokenRequestV1{SchemaVersion: contracts.BootstrapTokenRequestV1Version, DeviceID: "device-stale"}); status != http.StatusForbidden {
 			t.Errorf("stale administrator session issued a token: %d %s", status, body)
 		}
-		if status := admin.login(adminSubject); status != http.StatusOK {
+		if status := admin.login(adminLogin); status != http.StatusOK {
 			t.Fatalf("admin sign-in again: %d", status)
 		}
 	})
@@ -308,15 +308,15 @@ func TestSystem(t *testing.T) {
 		if n := evidenceRows("device-a"); n != 2 {
 			t.Fatalf("stored evidence = %d, want 2", n)
 		}
-		rows := devicePage(viewer)
+		rows := devicePage(admin)
 		if row, ok := rows["device-a"]; !ok || row.LastSequence != seqA(2) || row.RevokedAt != nil {
 			t.Fatalf("device-a in the console device list = %+v (present %v), want last_sequence %d and not revoked", row, ok, seqA(2))
 		}
-		_, detail := viewer.do("GET", "/console/api/devices/device-a?deployment_id="+deploymentID, nil)
+		_, detail := admin.do("GET", "/console/api/devices/device-a?deployment_id="+deploymentID, nil)
 		if !strings.Contains(string(detail), "22") {
 			t.Errorf("device detail does not show the latest cpu value 22: %s", detail)
 		}
-		_, history := viewer.do("GET", "/console/api/devices/device-a/history?deployment_id="+deploymentID+"&limit=50&from="+base.Add(-time.Minute).Format(time.RFC3339)+"&to="+base.Add(10*time.Minute).Format(time.RFC3339), nil)
+		_, history := admin.do("GET", "/console/api/devices/device-a/history?deployment_id="+deploymentID+"&limit=50&from="+base.Add(-time.Minute).Format(time.RFC3339)+"&to="+base.Add(10*time.Minute).Format(time.RFC3339), nil)
 		if !strings.Contains(string(history), "11") || !strings.Contains(string(history), "22") {
 			t.Errorf("device history does not show both samples: %s", history)
 		}
@@ -338,7 +338,7 @@ func TestSystem(t *testing.T) {
 		if n := evidenceRows("device-b"); n != 1 {
 			t.Fatalf("device-b evidence rows = %d, want 1 (the one stored before revocation)", n)
 		}
-		rows := devicePage(viewer)
+		rows := devicePage(admin)
 		if rows["device-b"].RevokedAt == nil {
 			t.Error("console does not show device-b as revoked")
 		}
@@ -488,7 +488,7 @@ func TestSystem(t *testing.T) {
 		n.startController()
 		n.waitHealthy("controller")
 		nAdmin := n.newConsole()
-		if status := nAdmin.login(adminSubject); status != http.StatusOK || nAdmin.role != "admin" {
+		if status := nAdmin.login(adminLogin); status != http.StatusOK || nAdmin.role != "admin" {
 			t.Fatalf("admin sign-in on the replacement deployment: %d %q", status, nAdmin.role)
 		}
 		oldAck, err := os.ReadFile(filepath.Join(s.secrets, "ack.key"))
@@ -565,7 +565,7 @@ func TestSystem(t *testing.T) {
 			t.Errorf("pre-restore session = %d, want 401", status)
 		}
 		restoredAdmin := r.newConsole()
-		if status := restoredAdmin.login(adminSubject); status != http.StatusOK || restoredAdmin.role != "admin" {
+		if status := restoredAdmin.login(adminLogin); status != http.StatusOK || restoredAdmin.role != "admin" {
 			t.Fatalf("admin sign-in on the restored controller: %d %q", status, restoredAdmin.role)
 		}
 		rows := devicePage(restoredAdmin)

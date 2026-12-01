@@ -83,13 +83,12 @@ The controller applies versioned migrations before listening and reports the
 schema version from `/healthz`. This still stores samples in memory; see the
 [database plan](infra/database/README.md).
 
-The controller also hosts a minimal OIDC console and administrator authentication
-surface when the database and OIDC settings are configured. The first admin is
-preprovisioned by subject; there is no public signup. The current console is one
-protected page plus role-binding management, not a fleet dashboard. The loopback
+The controller also hosts a console with GitHub sign-in when the database and
+GitHub OAuth settings are configured. Active members of one GitHub team sign in
+as administrators; every other account is denied and there is no public signup. The loopback
 fixture API remains unauthenticated and must not be exposed by the public proxy.
 See the [console plan](apps/web-console/README.md), the [API reference](docs/operations/api-reference.md) and
-[authentication decision](docs/decisions.md#administrative-authentication-implementation-sec06-82).
+[GitHub sign-in decision](docs/decisions.md#console-sign-in-with-github-team-membership).
 No real IdP, browser matrix or production identity qualification is claimed.
 
 With a deployment ID, administrator authentication and TLS certificate/key files,
@@ -176,8 +175,8 @@ and administrator HTTPS remain separate. The fixture demo accepts literal
 loopback addresses only. Deployed identity and production qualification remain
 open. A live fleet console, real collectors, predictions, diagnostics, federated
 coordination, lifecycle reports and contract transactions are not implemented.
-The administrative OIDC/session path remains a local implementation with an
-unqualified real-provider integration.
+The GitHub sign-in path is tested against a fake GitHub; the live github.com
+integration is not qualified by the test suite.
 [Architecture](docs/architecture.md) explains the boundaries.
 
 ## Decisions and source
