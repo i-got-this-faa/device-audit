@@ -4,7 +4,7 @@
 
 REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence commit `95c3168ea904`. This document states whether the recorded evidence permits approval; it is not an approval. Only the two developers can approve, by editing `release-approval.json` with a statement of what each reviewed. Calendar deadlines and a successful staging run are not evidence and cannot change this result.
 
-**Evidence verdict: BLOCKED.** 37 reason(s) block approval; 17 open P0 blocker(s). Sign-off: 0 of 2 recorded.
+**Evidence verdict: BLOCKED.** 35 reason(s) block approval; 16 open P0 blocker(s). Sign-off: 0 of 2 recorded.
 
 ## Sign-off
 
@@ -21,7 +21,7 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 | Claimed platform qualification | missing | B-04, B-05, B-16, B-17, B-18, B-19 | [integration-gate-31.md](../validation/integration-gate-31.md); [target-qualification-61.md](../validation/target-qualification-61.md); [windows-lifecycle-141.md](../validation/windows-lifecycle-141.md) | Each platform the release claims needs a passing physical run: delivery to a deployed controller, installed lifecycle, qualification matrix, soak and resource ceiling. |
 | Selected assets and scope | missing | B-01, B-14 | [release-scope.md](release-scope.md); [product-failure-gate-60.md](../validation/product-failure-gate-60.md) | Every selected asset (the console run on real devices, and each conditional scope row) is either evidenced or recorded as an exclusion the release notes state. |
 | Chain deployment and receipts | missing | B-13 | [chain-receipt-verification-127.md](../validation/chain-receipt-verification-127.md); [release-policy.md](../../contracts/release-policy.md) | A release-network deployment with independently verified receipts exists, or chain anchoring is recorded as outside this release. A local Anvil receipt does not count. |
-| Restore and recovery | missing | B-15, B-20 | [recovery-54.md](../validation/recovery-54.md); [server-requalification-148.md](../validation/server-requalification-148.md); [backup-restore.md](../operations/backup-restore.md) | Recovery after a long partition, deployment smoke and revocation after restore pass, or each limit is accepted by both developers in the release notes. |
+| Restore and recovery | missing | B-20 | [recovery-54.md](../validation/recovery-54.md); [server-requalification-148.md](../validation/server-requalification-148.md); [backup-restore.md](../operations/backup-restore.md) | Recovery after a long partition, deployment smoke and revocation after restore pass, or each limit is accepted by both developers in the release notes. |
 
 ## Reasons approval is blocked
 
@@ -35,7 +35,6 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 - open P0 blocker B-12: No verified rollout on real endpoints.
 - open P0 blocker B-13: No release-chain deployment or receipts.
 - open P0 blocker B-14: Console workflows not driven from real endpoints.
-- open P0 blocker B-15: Relay long-partition recovery fails.
 - open P0 blocker B-16: Physical Windows package lifecycle untested; hosted rollback fails.
 - open P0 blocker B-17: Installed endpoint qualification untested.
 - open P0 blocker B-18: No sustained physical soak.
@@ -59,6 +58,5 @@ REL01 [#68](https://github.com/i-got-this-faa/device-audit/issues/68). Evidence 
 - evidence class selected_asset is missing: B-01 is open
 - evidence class selected_asset is missing: B-14 is open
 - evidence class chain is missing: B-13 is open
-- evidence class restore is missing: B-15 is open
 - evidence class restore is missing: B-20 is open
 - task snapshot 0bc49e7d1479 and evidence commit 95c3168ea904 differ
