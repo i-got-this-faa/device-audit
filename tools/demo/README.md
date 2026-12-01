@@ -29,9 +29,12 @@ You need Docker with Compose, `openssl` and the nix dev shell (`nix develop`).
    Then start the stack:
 
    ```sh
-   DEMO_HOST=<this host's LAN IPv4> DEMO_AUTH_ENV=<sign-in env file> sh tools/demo/up.sh
+   DEMO_HOST=localhost DEMO_AUTH_ENV=<sign-in env file> sh tools/demo/up.sh
    ```
 
+   Use `localhost` when the console and the demo endpoints run on this host.
+   Use a LAN IPv4 address only if it stays fixed: the certificate, the origin
+   and the GitHub callback URL are all tied to it.
    Keys, certificates and state go to `~/.local/share/device-audit-demo`
    (`DEMO_DIR`), outside the repository. A rerun reuses them.
 3. Open `https://<host>/console`. Trust `ca.pem` from the demo directory, or
