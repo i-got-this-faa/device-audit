@@ -14,7 +14,10 @@ umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 : "${DEMO_HOST:?set DEMO_HOST to localhost or this machine's fixed LAN IPv4 address}"
 if [ "$DEMO_HOST" = localhost ]; then
-	endpoint_ip=127.0.0.1 controller_san="DNS:localhost,IP:127.0.0.1"
+	# Docker's default bridge gateway: reachable from host processes and from
+	# the controller container (connected below).
+	endpoint_ip=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+	controller_san="DNS:localhost,IP:127.0.0.1"
 else
 	endpoint_ip=$DEMO_HOST controller_san="IP:$DEMO_HOST,IP:127.0.0.1,DNS:localhost"
 fi
@@ -64,11 +67,13 @@ DEVICE_AUDIT_POSTGRES_PASSWORD=$(openssl rand -hex 24)
 EOF
 	set -a; . "$env_file"; set +a
 	sh "$repo/infra/deploy/bootstrap.sh"
-	# The controller reaches the relay by name on the compose network. Endpoints
-	# on the LAN have no DNS for it, so they get a region with the host address.
+	# The mesh address pins one DERP region, address included, so the controller
+	# and every endpoint must use the same file. Nothing resolves the relay name
+	# on this network, so the region carries an address both sides can reach.
 	docker run --rm --user "$(id -u):$(id -g)" device-audit/relay:local --print-region \
 		--hostname "$relay_name" --port "$relay_port" --ipv4 "$endpoint_ip" \
 		--cert-name "sha256-raw:$pin" >"$demo/endpoint-region.json"
+	cp "$demo/endpoint-region.json" "$config/derp-region.json"
 	# Right after bootstrap the admission file holds only the controller's mesh key.
 	sed -n 's/.*"network_public_keys":\["\([^"]*\)"\].*/\1/p' "$config/relay-admission.json" >"$demo/controller-mesh.pub"
 	openssl pkey -in "$secrets/ack.key" -pubout -out "$demo/controller-ack.pub"
@@ -84,5 +89,10 @@ fi
 [ -f "$auth_file" ] || { echo "missing $auth_file: pass DEMO_AUTH_ENV=<file with the sign-in settings>" >&2; exit 1; }
 
 docker compose -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" up -d --build
+# Also join Docker's default bridge, so the controller reaches the relay at the
+# same address the endpoints use (the mesh address pins one DERP region,
+# address included). Host firewalls commonly trust docker0 but not Compose
+# bridges. The default bridge takes no aliases, so this is done after start.
+docker network connect bridge device-audit-controller-1 2>/dev/null || true
 echo "console: https://$DEMO_HOST/console  (trust $demo/ca.pem or accept the warning)"
 echo "next: enroll endpoints from the Devices page, then sh tools/demo/fleet.sh"
