@@ -29,8 +29,12 @@ if [ ! -f "$env_file" ]; then
 	mkdir -p "$secrets" "$config"
 	# Private CA, then a controller certificate for the LAN address and a relay
 	# certificate the endpoints pin by hash.
+	# Name constraints limit the CA to the demo names, so trusting it in a browser
+	# cannot let it vouch for any other site even if its key leaks.
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
-		-subj "/CN=Device Audit demo CA" -keyout "$demo/ca.key" -out "$demo/ca.pem" 2>/dev/null
+		-subj "/CN=Device Audit demo CA" -keyout "$demo/ca.key" -out "$demo/ca.pem" \
+		-addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+		-addext "nameConstraints=critical,permitted;DNS:localhost,permitted;DNS:$relay_name,permitted;IP:127.0.0.1/255.255.255.255,permitted;IP:$endpoint_ip/255.255.255.255" 2>/dev/null
 	issue() { # name, subjectAltName
 		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$1" \
 			-keyout "$secrets/$1.key" -out "$demo/$1.csr" 2>/dev/null
