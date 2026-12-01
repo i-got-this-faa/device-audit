@@ -36,9 +36,21 @@ import (
 const (
 	deploymentID  = "e2e"
 	relayHostname = "relay.e2e.test"
-	oidcClientID  = "e2e-console"
-	adminSubject  = "e2e-admin"
+	githubClientID  = "e2e-console"
+	githubOrg       = "e2e-org"
+	githubAdminTeam = "e2e-admins"
+	// Accounts on the fake GitHub. A session subject is the numeric user ID.
+	adminLogin    = "e2e-admin"
+	adminSubject  = "5001"
+	strangerLogin = "e2e-stranger"
+	no2FALogin    = "e2e-no-2fa"
 )
+
+var githubUsers = map[string]fakeGitHubUser{
+	adminLogin:    {ID: 5001, TwoFactor: true, Member: true},
+	strangerLogin: {ID: 5002, TwoFactor: true, Member: false},
+	no2FALogin:    {ID: 5003, TwoFactor: false, Member: true},
+}
 
 // binaries are the real executables the journeys run, built once per run.
 type binaries struct {
@@ -47,7 +59,7 @@ type binaries struct {
 
 // stack is one self-contained deployment on this host: a database of its own,
 // the key and configuration directories the deploy bootstrap would create, an
-// OIDC issuer, and the controller and relay processes.
+// fake GitHub, and the controller and relay processes.
 type stack struct {
 	t     testing.TB
 	bins  binaries
@@ -63,7 +75,7 @@ type stack struct {
 	controllerCert         []byte
 	relayCert              []byte
 	meshKey                string // controller mesh public key, hex
-	issuer                 *fakeIssuer
+	github                 *fakeGitHub
 	trustFile              string
 
 	mu    sync.Mutex
@@ -86,7 +98,7 @@ func newStack(t testing.TB, bins binaries, baseURL, name string) *stack {
 	}
 	s.createDatabase(baseURL, name)
 	s.controllerPort, s.relayPort = freePort(t), freePort(t)
-	s.issuer = newFakeIssuer(t, oidcClientID, "e2e-client-secret")
+	s.github = newFakeGitHub(t, githubClientID, "e2e-client-secret", githubUsers)
 	s.provision()
 	t.Cleanup(s.shutdown)
 	return s
@@ -159,9 +171,9 @@ func (s *stack) provision() {
 	// The backup tool requires a chain descriptor file. Anchoring is not enabled
 	// in this stack: the controller is not given --chain-descriptor-file.
 	writeFile(t, filepath.Join(s.config, "chain-descriptor.json"), []byte(chainDescriptor), 0o600)
-	// The controller trusts the OIDC issuer's certificate only.
+	// The controller trusts the fake GitHub's certificate only.
 	s.trustFile = filepath.Join(s.root, "trust.pem")
-	writeFile(t, s.trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.issuer.server.Certificate().Raw}), 0o600)
+	writeFile(t, s.trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.github.server.Certificate().Raw}), 0o600)
 }
 
 const chainDescriptor = `{"policy_version":"device-audit.chain-policy.v1","adapter_id":"local-evm-registry-v1","environment":"local","chain_id":31337,"enabled":true,
@@ -198,11 +210,13 @@ func (s *stack) controllerEnv() []string {
 		"DEVICE_AUDIT_DATABASE_URL=" + s.dbURL,
 		"DEVICE_AUDIT_DEPLOYMENT_ID=" + deploymentID,
 		"DEVICE_AUDIT_PUBLIC_ORIGIN=" + s.origin(),
-		"DEVICE_AUDIT_OIDC_ISSUER=" + s.issuer.URL(),
-		"DEVICE_AUDIT_OIDC_CLIENT_ID=" + oidcClientID,
-		"DEVICE_AUDIT_OIDC_CLIENT_SECRET=e2e-client-secret",
-		"DEVICE_AUDIT_OIDC_REDIRECT_URL=" + s.origin() + "/auth/callback",
-		"DEVICE_AUDIT_BOOTSTRAP_ADMIN=" + adminSubject,
+		"DEVICE_AUDIT_GITHUB_CLIENT_ID=" + githubClientID,
+		"DEVICE_AUDIT_GITHUB_CLIENT_SECRET=e2e-client-secret",
+		"DEVICE_AUDIT_GITHUB_ORG=" + githubOrg,
+		"DEVICE_AUDIT_GITHUB_ADMIN_TEAM=" + githubAdminTeam,
+		"DEVICE_AUDIT_GITHUB_REDIRECT_URL=" + s.origin() + "/auth/callback",
+		"DEVICE_AUDIT_GITHUB_WEB_URL=" + s.github.URL(),
+		"DEVICE_AUDIT_GITHUB_API_URL=" + s.github.URL(),
 		"SSL_CERT_FILE=" + s.trustFile,
 	}
 }

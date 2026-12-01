@@ -18,7 +18,7 @@ decide whether the evidence is current, see [release requalification](release-re
 
 - **Secrets.** Never put a secret in a command line, a ticket, a chat or a log.
   Read them from a file with mode `0600` owned by the service user. `docker
-  inspect` shows the database password and OIDC client secret to anyone who can
+  inspect` shows the database password and GitHub client secret to anyone who can
   run it ([deployment](deployment.md)). The backup passphrase file stays on a
   different host from the backups it protects
   ([backup and restore](backup-restore.md#secret-handling-policy)). A bootstrap
@@ -168,7 +168,7 @@ Rotation:
   4. Record in the incident log which key was exposed, the cutover time, and that
      old evidence is verifiable only against the old deployment's keys. Say so
      rather than claiming a rotation.
-- **TLS certificates, OIDC client secret, database password, backup passphrase.**
+- **TLS certificates, GitHub client secret, database password, backup passphrase.**
   Replace the file or value and restart the service; for the passphrase, see
   section 2.
 

@@ -24,9 +24,10 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
 ## Start a new host
 
 1. Install Docker with Compose, `openssl`, and a TLS certificate and key for
-   the controller and a second pair for the relay hostname. Choose the OIDC
-   client, the model publisher key, and, only if you enable audit anchoring, the
-   chain descriptor ([CHAIN01](../validation/chain-policy-47.md)) yourself. This guide does not
+   the controller and a second pair for the relay hostname. Register a GitHub
+   OAuth app (see [Console sign-in](#console-sign-in)), and choose the model
+   publisher key and, only if you enable audit anchoring, the chain descriptor
+   ([CHAIN01](../validation/chain-policy-47.md)) yourself. This guide does not
    choose them.
 2. Copy `infra/deploy/.env.example` to `infra/deploy/.env` and fill every value.
    Compose stops with the variable name when a required one is empty. Use a
@@ -60,6 +61,36 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
    docker compose -f infra/deploy/compose.yaml --env-file infra/deploy/.env logs controller
    ```
 
+## Console sign-in
+
+Operators sign in with GitHub. Active members of one GitHub team are the
+console administrators; every other GitHub account is denied.
+
+1. In the organization's settings, open **Developer settings → OAuth Apps** and
+   register an app. Set the callback URL to
+   `$DEVICE_AUDIT_PUBLIC_ORIGIN/auth/callback`.
+2. Set `DEVICE_AUDIT_GITHUB_CLIENT_ID`, `DEVICE_AUDIT_GITHUB_CLIENT_SECRET`,
+   `DEVICE_AUDIT_GITHUB_ORG`, `DEVICE_AUDIT_GITHUB_ADMIN_TEAM` (the team slug)
+   and `DEVICE_AUDIT_GITHUB_REDIRECT_URL` (the same callback URL) in `.env`.
+3. If the organization restricts OAuth app access, approve the app for the
+   organization. Until then GitHub hides team membership from the app and every
+   sign-in is denied.
+
+The app asks for `read:user` and `read:org`. The controller uses the PKCE S256
+web flow, reads `GET /user` and the team membership at each sign-in, and keys
+the session and role binding by the numeric GitHub user ID, not the login.
+
+- **Two-factor authentication.** Sign-in is denied when `GET /user` does not
+  report two-factor authentication. Set `DEVICE_AUDIT_GITHUB_REQUIRE_2FA=false`
+  to allow it, for example in a demo organization.
+- **Removing an administrator.** Remove the account from the team. Its next
+  sign-in is denied and revokes its open sessions. A session that is never
+  used again ends at the normal idle (15 minutes) or absolute (8 hours) limit.
+- **Fresh administrator.** State-changing routes need a sign-in in the last 5
+  minutes. GitHub re-authorizes an app it already trusts without a password
+  prompt, so "fresh" means a fresh GitHub authorization, not a fresh password
+  or second factor.
+
 ## Migrations, bootstrap and health
 
 - **Migration.** The controller applies the embedded forward-only migrations
@@ -67,9 +98,10 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
   renamed applied migration or an unreachable database stops the controller with
   the reason in its log. A restart applies nothing twice.
   `GET /healthz` reports `database=connected` and the `schema_version`.
-- **Bootstrap.** `DEVICE_AUDIT_BOOTSTRAP_ADMIN` creates the first administrator
-  role binding only when the subject has none. It never changes an existing role.
-  Enrollment tokens are then issued by that administrator.
+- **Administrators.** There is no bootstrap administrator. An active member of
+  the GitHub team `DEVICE_AUDIT_GITHUB_ORG`/`DEVICE_AUDIT_GITHUB_ADMIN_TEAM`
+  becomes an administrator at sign-in. Enrollment tokens are then issued by that
+  administrator.
 - **Models.** `model-publisher.pub` is the trust root for model manifests. The
   controller refuses to start the registry without a deployment ID, a database
   and administrator sign-in.
@@ -125,7 +157,7 @@ the file by hand: the next publication overwrites it.
   host. A restore re-applies it; see
   [the journal section](backup-restore.md#the-revocation-journal).
 - Replace a certificate by replacing its file and restarting the service.
-- Compose passes the database password and OIDC client secret to the controller
+- Compose passes the database password and GitHub client secret to the controller
   as environment variables, so anyone who can run `docker inspect` can read them.
   Restrict that access.
 - Rotation of the acknowledgement, audit, diagnostic and relay keys is not

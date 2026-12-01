@@ -55,7 +55,7 @@
     {{else if eq .Section "access"}}
     <p class="intro">Accounts allowed to use this organization's console.</p>
     <dl class="binding-list">{{range .Bindings}}<div><dt>{{.Subject}}</dt><dd>{{.Role}}</dd></div>{{end}}</dl>
-    <p class="supporting">Viewers can read the console. Administrators can also manage access. Contact your identity administrator to change an account's access.</p>
+    <p class="supporting">Accounts are GitHub user IDs. Active members of the configured GitHub team sign in as administrators. Change access by changing that team's membership.</p>
     {{end}}
   </main>
 </div>

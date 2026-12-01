@@ -36,7 +36,7 @@ const (
 	classMeshPeer       = "mesh_peer"       // admitted, non-revoked network peer bound to one device
 	classMetricsToken   = "metrics_token"   // bearer token, only registered when configured
 	classOpsReadiness   = "ops_readiness"   // unauthenticated readiness without tenant data
-	classLoginTransient = "login_transient" // OIDC login transaction (state, nonce, PKCE)
+	classLoginTransient = "login_transient" // sign-in transaction (state, nonce, PKCE)
 )
 
 var reviewedRoutes = map[string]string{
@@ -70,7 +70,6 @@ var reviewedRoutes = map[string]string{
 	"POST /console/devices/{device}/diagnostics/{assignment}/cancel":   classFreshAdmin,
 	"POST /console/devices/{device}/lifecycle":                         classFreshAdmin,
 	"GET /admin/role-bindings":                                         classAdmin,
-	"POST /admin/role-bindings":                                        classFreshAdmin,
 	"POST /admin/bootstrap-tokens":                                     classFreshAdmin,
 	"POST /v1/enrollment/challenges":                                   classEnrollment,
 	"POST /v1/enrollment":                                              classEnrollment,

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +26,7 @@ import (
 )
 
 // console is an operator's browser-less client. It signs in through the real
-// OIDC flow, so cookies, CSRF and the Origin check run as they do for a browser.
+// GitHub OAuth flow, so cookies, CSRF and the Origin check run as they do for a browser.
 type console struct {
 	t      testing.TB
 	s      *stack
@@ -39,23 +40,53 @@ func (s *stack) newConsole() *console {
 	must(s.t, err)
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(s.controllerCert)
-	pool.AddCert(s.issuer.server.Certificate())
+	pool.AddCert(s.github.server.Certificate())
 	return &console{t: s.t, s: s, client: &http.Client{
 		Jar: jar, Timeout: 30 * time.Second,
 		Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}, DisableKeepAlives: true},
 	}}
 }
 
-// login completes the authorization code flow as subject and reads the session.
-// It returns the HTTP status of the session read after the flow.
-func (c *console) login(subject string) int {
+// login completes the authorization code flow as a GitHub login and reads the
+// session. It returns the HTTP status of the session read after the flow.
+func (c *console) login(login string) int {
 	c.t.Helper()
-	c.s.issuer.SetSubject(subject)
+	c.s.github.SetLogin(login)
 	response, err := c.client.Get(c.s.origin() + "/auth/login")
 	must(c.t, err)
 	io.Copy(io.Discard, response.Body)
 	response.Body.Close()
 	return c.refreshSession()
+}
+
+// loginWithWrongState runs the flow as login but returns to the callback with a
+// different state, and reports the callback status.
+func (c *console) loginWithWrongState(login string) int {
+	c.t.Helper()
+	c.s.github.SetLogin(login)
+	noFollow := *c.client
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	location := c.s.origin() + "/auth/login"
+	for range 2 { // controller -> GitHub authorize -> controller callback
+		response, err := noFollow.Get(location)
+		must(c.t, err)
+		io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusFound {
+			c.t.Fatalf("GET %s = %d, want 302", location, response.StatusCode)
+		}
+		location = response.Header.Get("Location")
+	}
+	callback, err := url.Parse(location)
+	must(c.t, err)
+	query := callback.Query()
+	query.Set("state", "wrong-"+query.Get("state"))
+	callback.RawQuery = query.Encode()
+	response, err := noFollow.Get(callback.String())
+	must(c.t, err)
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	return response.StatusCode
 }
 
 func (c *console) refreshSession() int {

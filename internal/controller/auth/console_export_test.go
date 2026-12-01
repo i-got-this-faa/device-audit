@@ -30,7 +30,7 @@ func newExportHarness(t *testing.T, now *time.Time) *http.ServeMux {
 		}
 	}
 	svc, err := NewService(Config{Issuer: "https://id.example.test", PublicOrigin: "https://console.example.test", Store: store,
-		Provider: NewOIDCProvider("https://id.example.test", "console", "secret", "https://console.example.test/auth/callback", nil),
+		Provider: NewGitHubProvider(GitHubConfig{}),
 		Now:      clock, Logger: slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), Lifecycle: newBrowserLifecycleFixture(t, clock)})
 	if err != nil {
 		t.Fatal(err)
