@@ -23,6 +23,10 @@ enroll)
 	IFS= read -r token
 	printf '%s' "$token" | "$repo/bin/endpoint-agent" --enroll --state-dir "$demo/endpoints/$device" \
 		--enrollment-origin "$origin" --ca-file "$demo/controller-ca.pem"
+	# The installer step after enrollment: give the endpoint the controller's
+	# private mesh address. It holds a PSK, so it is copied, never printed.
+	cp "$demo/state/mesh/mesh-address" "$demo/endpoints/$device/mesh-address"
+	chmod 600 "$demo/endpoints/$device/mesh-address"
 	;;
 run)
 	exec "$repo/bin/simfleet" --agent "$repo/bin/endpoint-agent" --endpoints-dir "$demo/endpoints" \
