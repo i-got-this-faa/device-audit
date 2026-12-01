@@ -70,18 +70,18 @@ DEVICE_AUDIT_RELAY_HOSTNAME=$relay_host
 DEVICE_AUDIT_RELAY_PORT=$relay_port
 DEVICE_AUDIT_CONTROLLER_PORT=$controller_port
 DEVICE_AUDIT_POSTGRES_PASSWORD=$(openssl rand -hex 16)
-DEVICE_AUDIT_OIDC_ISSUER=https://issuer.deploy.test
-DEVICE_AUDIT_OIDC_CLIENT_ID=smoke
-DEVICE_AUDIT_OIDC_CLIENT_SECRET=$(openssl rand -hex 16)
-DEVICE_AUDIT_OIDC_REDIRECT_URL=https://localhost:$controller_port/auth/callback
-DEVICE_AUDIT_BOOTSTRAP_ADMIN=smoke-admin
+DEVICE_AUDIT_GITHUB_CLIENT_ID=smoke
+DEVICE_AUDIT_GITHUB_CLIENT_SECRET=$(openssl rand -hex 16)
+DEVICE_AUDIT_GITHUB_ORG=smoke-org
+DEVICE_AUDIT_GITHUB_ADMIN_TEAM=smoke-admins
+DEVICE_AUDIT_GITHUB_REDIRECT_URL=https://localhost:$controller_port/auth/callback
 DEVICE_AUDIT_CHAIN_RPC_URL=https://rpc.deploy.test
 DEVICE_AUDIT_CHAIN_SIGNER_URL=https://signer.deploy.test
 ENV
 
 # 1. No secret defaults are checked in, and each required value stops Compose.
-if grep -nE '\$\{DEVICE_AUDIT_(POSTGRES_PASSWORD|OIDC_CLIENT_SECRET)[^}]*:-' "$deploy/compose.yaml"; then fail "a secret has a default in compose.yaml"; fi
-if grep -nE '^DEVICE_AUDIT_(POSTGRES_PASSWORD|OIDC_CLIENT_SECRET)=.' "$deploy/.env.example"; then fail ".env.example holds a secret value"; fi
+if grep -nE '\$\{DEVICE_AUDIT_(POSTGRES_PASSWORD|GITHUB_CLIENT_SECRET)[^}]*:-' "$deploy/compose.yaml"; then fail "a secret has a default in compose.yaml"; fi
+if grep -nE '^DEVICE_AUDIT_(POSTGRES_PASSWORD|GITHUB_CLIENT_SECRET)=.' "$deploy/.env.example"; then fail ".env.example holds a secret value"; fi
 for var in $(sed -n 's/^\(DEVICE_AUDIT_[A-Z_]*\)=.*/\1/p' "$work/env"); do
 	grep -v "^$var=" "$work/env" >"$work/env.missing"
 	# Anchoring is optional: its settings may be absent.
@@ -113,7 +113,7 @@ expected_schema=$(ls "$repo/infra/database/migrations" | sed -n 's/^\([0-9]*\)_.
 python3 -I - "$health" "$expected_schema" <<'PY' || fail "unexpected /healthz: $(cat "$health")"
 import json, sys
 h = json.load(open(sys.argv[1]))
-want = {"status": "ok", "database": "connected", "schema_version": int(sys.argv[2]), "auth": "oidc",
+want = {"status": "ok", "database": "connected", "schema_version": int(sys.argv[2]), "auth": "github",
         "mesh": "mesh", "enrollment": "configured", "model_registry": "configured",
         "audit_manifests": "configured", "diagnostics": "configured"}
 bad = {k: h.get(k) for k, v in want.items() if h.get(k) != v}
@@ -122,7 +122,7 @@ bad = {k: h.get(k) for k, v in want.items() if h.get(k) != v}
 if bad or h.get("audit_anchoring") != "not_configured":
     sys.exit("mismatch: %s anchoring=%s" % (bad, h.get("audit_anchoring")))
 PY
-pass "controller healthy: database connected, schema $expected_schema, OIDC, mesh, enrollment, models, audit configured, anchoring off"
+pass "controller healthy: database connected, schema $expected_schema, GitHub sign-in, mesh, enrollment, models, audit configured, anchoring off"
 
 dc logs controller 2>&1 | grep -q 'self-hosted DERP relay check passed' || { dc logs controller relay >&2; fail "controller could not reach the relay"; }
 pass "controller reached the relay at $relay_host:$relay_port on the Compose network with the pinned certificate"

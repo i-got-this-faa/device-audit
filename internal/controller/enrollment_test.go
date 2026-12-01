@@ -59,7 +59,7 @@ func newEnrollmentTestBed(t *testing.T) *enrollmentTestBed {
 	}
 	store := auth.NewPostgresStore(db)
 	logs := &bytes.Buffer{}
-	admin, err := auth.NewService(auth.Config{Issuer: "https://id.example.test", PublicOrigin: "https://console.example.test", Store: store, Provider: auth.NewOIDCProvider("https://id.example.test", "test-client", "test-only", "https://console.example.test/auth/callback", nil), Now: clock.Now, Logger: slog.New(slog.NewTextHandler(logs, nil))})
+	admin, err := auth.NewService(auth.Config{Issuer: "https://id.example.test", PublicOrigin: "https://console.example.test", Store: store, Provider: auth.NewGitHubProvider(auth.GitHubConfig{}), Now: clock.Now, Logger: slog.New(slog.NewTextHandler(logs, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,8 @@ func newEnrollmentTestBed(t *testing.T) *enrollmentTestBed {
 
 func (b *enrollmentTestBed) addSession(t *testing.T, subject string, role auth.Role, age time.Duration) (string, string) {
 	t.Helper()
-	if err := b.admin.EnsureBinding(context.Background(), subject, role); err != nil {
+	bound := b.clock.Now().UTC()
+	if err := b.authStore.UpsertBinding(context.Background(), auth.Binding{Issuer: "https://id.example.test", Subject: subject, Role: role, CreatedAt: bound, UpdatedAt: bound}); err != nil {
 		t.Fatal(err)
 	}
 	var secret, csrf [32]byte

@@ -120,12 +120,12 @@ func TestRunReportsConfiguredAuth(t *testing.T) {
 	args := []string{
 		"--listen", address,
 		"--database-url", databaseURL,
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "console",
-		"--oidc-client-secret", "secret",
-		"--oidc-redirect-url", "https://console.example.test/auth/callback",
+		"--github-client-id", "console",
+		"--github-client-secret", "secret",
+		"--github-org", "acme",
+		"--github-admin-team", "console-admins",
+		"--github-redirect-url", "https://console.example.test/auth/callback",
 		"--public-origin", "https://console.example.test",
-		"--bootstrap-admin", "admin-subject",
 	}
 	finished := make(chan error, 1)
 	go func() { finished <- run(ctx, args, environment{}) }()
@@ -151,7 +151,7 @@ func TestRunReportsConfiguredAuth(t *testing.T) {
 	if health == nil {
 		t.Fatal("controller did not become healthy")
 	}
-	if health["auth"] != "oidc" || health["schema_version"] != float64(22) {
+	if health["auth"] != "github" || health["schema_version"] != float64(22) {
 		t.Fatalf("health=%v", health)
 	}
 	response, err := client.Get(base + "/console")
@@ -171,10 +171,6 @@ func TestRunReportsConfiguredAuth(t *testing.T) {
 		t.Fatalf("anonymous admin status=%d", response.StatusCode)
 	}
 
-	if err := databaseURLIsBound(databaseURL, "admin-subject"); err != nil {
-		t.Fatalf("bootstrap binding: %v", err)
-	}
-
 	cancel()
 	select {
 	case err := <-finished:
@@ -186,29 +182,13 @@ func TestRunReportsConfiguredAuth(t *testing.T) {
 	}
 }
 
-func databaseURLIsBound(databaseURL, subject string) error {
-	ctx := context.Background()
-	db, err := database.Open(ctx, databaseURL)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	var role string
-	if err := db.QueryRowContext(ctx, `SELECT role FROM console_role_bindings WHERE issuer = $1 AND subject = $2`, "https://id.example.test", subject).Scan(&role); err != nil {
-		return err
-	}
-	if role != "admin" {
-		return fmt.Errorf("bootstrap role=%q", role)
-	}
-	return nil
-}
-
 func TestRunRejectsAuthWithoutDatabase(t *testing.T) {
 	err := run(context.Background(), []string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "console",
-		"--oidc-client-secret", "secret",
-		"--oidc-redirect-url", "https://console.example.test/auth/callback",
+		"--github-client-id", "console",
+		"--github-client-secret", "secret",
+		"--github-org", "acme",
+		"--github-admin-team", "console-admins",
+		"--github-redirect-url", "https://console.example.test/auth/callback",
 		"--public-origin", "https://console.example.test",
 	}, environment{})
 	if err == nil || !strings.Contains(err.Error(), "requires --database-url") {
@@ -216,35 +196,36 @@ func TestRunRejectsAuthWithoutDatabase(t *testing.T) {
 	}
 }
 
-func TestRunRejectsIncompleteOrUnboundAuth(t *testing.T) {
+func TestRunRejectsIncompleteAuth(t *testing.T) {
 	databaseURL := testDatabase(t)
 	base := []string{"--listen", freeAddress(t), "--database-url", databaseURL}
-	partial := append(append([]string{}, base...), "--oidc-issuer", "https://id.example.test")
+	partial := append(append([]string{}, base...), "--github-client-id", "console")
 	err := run(context.Background(), partial, environment{})
-	if err == nil || !strings.Contains(err.Error(), "--oidc-client-id is required") {
+	if err == nil || !strings.Contains(err.Error(), "--github-client-secret is required") {
 		t.Fatalf("incomplete auth error: %v", err)
 	}
-	full := append(append([]string{}, base...),
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "console",
-		"--oidc-client-secret", "secret",
-		"--oidc-redirect-url", "https://console.example.test/auth/callback",
+	wrongRedirect := append(append([]string{}, base...),
+		"--github-client-id", "console",
+		"--github-client-secret", "secret",
+		"--github-org", "acme",
+		"--github-admin-team", "console-admins",
+		"--github-redirect-url", "https://elsewhere.example.test/auth/callback",
 		"--public-origin", "https://console.example.test",
 	)
-	err = run(context.Background(), full, environment{})
-	if err == nil || !strings.Contains(err.Error(), "no admin role binding") {
-		t.Fatalf("auth without admin binding error: %v", err)
+	err = run(context.Background(), wrongRedirect, environment{})
+	if err == nil || !strings.Contains(err.Error(), "--github-redirect-url must be the /auth/callback path") {
+		t.Fatalf("foreign redirect error: %v", err)
 	}
 }
 
-func TestEnvironmentFromOSRequiredAMR(t *testing.T) {
-	t.Setenv("DEVICE_AUDIT_OIDC_REQUIRED_AMR", "")
-	if got := environmentFromOS().OIDCRequiredAMR; got != "" {
-		t.Fatalf("empty AMR override=%q", got)
+func TestEnvironmentFromOSRequire2FA(t *testing.T) {
+	t.Setenv("DEVICE_AUDIT_GITHUB_REQUIRE_2FA", "")
+	if !environmentFromOS().GitHubRequire2FA {
+		t.Fatal("2FA is not required by default")
 	}
-	t.Setenv("DEVICE_AUDIT_OIDC_REQUIRED_AMR", "pwd")
-	if got := environmentFromOS().OIDCRequiredAMR; got != "pwd" {
-		t.Fatalf("AMR override=%q", got)
+	t.Setenv("DEVICE_AUDIT_GITHUB_REQUIRE_2FA", "false")
+	if environmentFromOS().GitHubRequire2FA {
+		t.Fatal("DEVICE_AUDIT_GITHUB_REQUIRE_2FA=false did not disable the requirement")
 	}
 }
 
@@ -300,12 +281,12 @@ func TestCLIUsageDoesNotExposeCredentials(t *testing.T) {
 	}
 	for _, argument := range []string{"--help", "--invalid-argument"} {
 		command := exec.Command(binary, argument)
-		command.Env = append(os.Environ(), "DEVICE_AUDIT_DATABASE_URL=postgres://user:synthetic-database-password@127.0.0.1/db", "DEVICE_AUDIT_OIDC_CLIENT_SECRET=synthetic-oidc-secret")
+		command.Env = append(os.Environ(), "DEVICE_AUDIT_DATABASE_URL=postgres://user:synthetic-database-password@127.0.0.1/db", "DEVICE_AUDIT_GITHUB_CLIENT_SECRET=synthetic-github-secret")
 		output, err := command.CombinedOutput()
 		if err == nil {
 			t.Fatalf("%s should exit with help/parse status", argument)
 		}
-		for _, secret := range []string{"synthetic-database-password", "synthetic-oidc-secret"} {
+		for _, secret := range []string{"synthetic-database-password", "synthetic-github-secret"} {
 			if strings.Contains(string(output), secret) {
 				t.Errorf("%s exposed %s", argument, secret)
 			}
@@ -332,15 +313,15 @@ func TestDatabaseEnvironmentFallbackAndExplicitEmpty(t *testing.T) {
 	}
 }
 
-func TestOIDCSecretEnvironmentFallbackAndExplicitEmpty(t *testing.T) {
+func TestGitHubSecretEnvironmentFallbackAndExplicitEmpty(t *testing.T) {
 	for _, explicitEmpty := range []bool{false, true} {
 		args := []string{"--listen", "invalid-address"}
 		want := "console auth requires --database-url"
 		if explicitEmpty {
-			args = append(args, "--oidc-client-secret=")
+			args = append(args, "--github-client-secret=")
 			want = "listen failed"
 		}
-		err := run(context.Background(), args, environment{OIDCClientSecret: "synthetic-oidc-secret"})
+		err := run(context.Background(), args, environment{GitHubClientSecret: "synthetic-github-secret"})
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("explicit empty=%v: got %v want %s", explicitEmpty, err, want)
 		}

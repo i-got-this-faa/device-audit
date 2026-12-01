@@ -32,13 +32,15 @@ import (
 
 type environment struct {
 	DatabaseURL      string
-	OIDCIssuer       string
-	OIDCClientID     string
-	OIDCClientSecret string
-	OIDCRedirectURL  string
-	PublicOrigin     string
-	BootstrapAdmin   string
-	OIDCRequiredAMR  string
+	GitHubClientID     string
+	GitHubClientSecret string
+	GitHubOrg          string
+	GitHubAdminTeam    string
+	GitHubRedirectURL  string
+	GitHubWebURL       string
+	GitHubAPIURL       string
+	GitHubRequire2FA   bool
+	PublicOrigin       string
 	DeploymentID     string
 	TLSCertFile      string
 	TLSKeyFile       string
@@ -61,13 +63,15 @@ func main() {
 func environmentFromOS() environment {
 	env := environment{
 		DatabaseURL:            os.Getenv("DEVICE_AUDIT_DATABASE_URL"),
-		OIDCIssuer:             os.Getenv("DEVICE_AUDIT_OIDC_ISSUER"),
-		OIDCClientID:           os.Getenv("DEVICE_AUDIT_OIDC_CLIENT_ID"),
-		OIDCClientSecret:       os.Getenv("DEVICE_AUDIT_OIDC_CLIENT_SECRET"),
-		OIDCRedirectURL:        os.Getenv("DEVICE_AUDIT_OIDC_REDIRECT_URL"),
+		GitHubClientID:         os.Getenv("DEVICE_AUDIT_GITHUB_CLIENT_ID"),
+		GitHubClientSecret:     os.Getenv("DEVICE_AUDIT_GITHUB_CLIENT_SECRET"),
+		GitHubOrg:              os.Getenv("DEVICE_AUDIT_GITHUB_ORG"),
+		GitHubAdminTeam:        os.Getenv("DEVICE_AUDIT_GITHUB_ADMIN_TEAM"),
+		GitHubRedirectURL:      os.Getenv("DEVICE_AUDIT_GITHUB_REDIRECT_URL"),
+		GitHubWebURL:           os.Getenv("DEVICE_AUDIT_GITHUB_WEB_URL"),
+		GitHubAPIURL:           os.Getenv("DEVICE_AUDIT_GITHUB_API_URL"),
+		GitHubRequire2FA:       os.Getenv("DEVICE_AUDIT_GITHUB_REQUIRE_2FA") != "false",
 		PublicOrigin:           os.Getenv("DEVICE_AUDIT_PUBLIC_ORIGIN"),
-		BootstrapAdmin:         os.Getenv("DEVICE_AUDIT_BOOTSTRAP_ADMIN"),
-		OIDCRequiredAMR:        "mfa",
 		DeploymentID:           os.Getenv("DEVICE_AUDIT_DEPLOYMENT_ID"),
 		TLSCertFile:            os.Getenv("DEVICE_AUDIT_TLS_CERT_FILE"),
 		TLSKeyFile:             os.Getenv("DEVICE_AUDIT_TLS_KEY_FILE"),
@@ -75,11 +79,6 @@ func environmentFromOS() environment {
 		ChainSignerURL:         os.Getenv("DEVICE_AUDIT_CHAIN_SIGNER_URL"),
 		ChainDescriptorFile:    os.Getenv("DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE"),
 		ChainIndependentRPCURL: os.Getenv("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL"),
-	}
-	// An explicitly empty value disables local AMR enforcement; an unset value
-	// keeps the deployment default.
-	if value, ok := os.LookupEnv("DEVICE_AUDIT_OIDC_REQUIRED_AMR"); ok {
-		env.OIDCRequiredAMR = value
 	}
 	return env
 }
@@ -93,13 +92,15 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	regionFile := flags.String("derp-region-file", "", "local explicit self-hosted DERP region JSON")
 	ackKeyFile := flags.String("ack-key-file", "", "PKCS#8 PEM Ed25519 key that signs mesh evidence acknowledgements")
 	databaseURL := flags.String("database-url", "", "PostgreSQL URL; empty keeps development samples in memory")
-	oidcIssuer := flags.String("oidc-issuer", defaults.OIDCIssuer, "configured OIDC issuer URL")
-	oidcClientID := flags.String("oidc-client-id", defaults.OIDCClientID, "OIDC confidential client ID")
-	oidcClientSecret := flags.String("oidc-client-secret", "", "OIDC confidential client secret")
-	oidcRedirectURL := flags.String("oidc-redirect-url", defaults.OIDCRedirectURL, "exact OIDC callback URL")
+	githubClientID := flags.String("github-client-id", defaults.GitHubClientID, "GitHub OAuth app client ID")
+	githubClientSecret := flags.String("github-client-secret", "", "GitHub OAuth app client secret")
+	githubOrg := flags.String("github-org", defaults.GitHubOrg, "GitHub organization that owns the admin team")
+	githubAdminTeam := flags.String("github-admin-team", defaults.GitHubAdminTeam, "slug of the GitHub team whose active members sign in as admin")
+	githubRedirectURL := flags.String("github-redirect-url", defaults.GitHubRedirectURL, "exact OAuth callback URL: the /auth/callback path on --public-origin")
+	githubWebURL := flags.String("github-web-url", defaults.GitHubWebURL, "GitHub web base URL; empty means https://github.com")
+	githubAPIURL := flags.String("github-api-url", defaults.GitHubAPIURL, "GitHub API base URL; empty means https://api.github.com")
+	githubRequire2FA := flags.Bool("github-require-2fa", defaults.GitHubRequire2FA, "deny sign-in when the GitHub account has no two-factor authentication")
 	publicOrigin := flags.String("public-origin", defaults.PublicOrigin, "public HTTPS origin used for cookies and Origin checks")
-	bootstrapAdmin := flags.String("bootstrap-admin", defaults.BootstrapAdmin, "local OIDC subject to preprovision as the first admin")
-	requiredAMR := flags.String("oidc-required-amr", defaults.OIDCRequiredAMR, "required ID token amr value; empty relies on the issuer MFA policy")
 	deploymentID := flags.String("deployment-id", defaults.DeploymentID, "enable durable bootstrap enrollment for this configured deployment")
 	tlsCertFile := flags.String("tls-cert-file", defaults.TLSCertFile, "TLS certificate PEM file for the controller listener")
 	tlsKeyFile := flags.String("tls-key-file", defaults.TLSKeyFile, "TLS private-key PEM file for the controller listener")
@@ -135,8 +136,8 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	if !provided["database-url"] {
 		*databaseURL = defaults.DatabaseURL
 	}
-	if !provided["oidc-client-secret"] {
-		*oidcClientSecret = defaults.OIDCClientSecret
+	if !provided["github-client-secret"] {
+		*githubClientSecret = defaults.GitHubClientSecret
 	}
 	if *meshInit {
 		if *meshState == "" {
@@ -190,13 +191,15 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	authStatus := "not_configured"
 	var consoleAuth *auth.Service
 	authConfig := authFlags{
-		issuer:         *oidcIssuer,
-		clientID:       *oidcClientID,
-		clientSecret:   *oidcClientSecret,
-		redirectURL:    *oidcRedirectURL,
-		publicOrigin:   *publicOrigin,
-		bootstrapAdmin: *bootstrapAdmin,
-		requiredAMR:    *requiredAMR,
+		clientID:     *githubClientID,
+		clientSecret: *githubClientSecret,
+		org:          *githubOrg,
+		adminTeam:    *githubAdminTeam,
+		redirectURL:  *githubRedirectURL,
+		webURL:       *githubWebURL,
+		apiURL:       *githubAPIURL,
+		require2FA:   *githubRequire2FA,
+		publicOrigin: *publicOrigin,
 	}
 	var repository *controller.PostgresRepository
 	if *deploymentID != "" {
@@ -274,12 +277,12 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return errors.New("console auth requires --database-url for durable sessions and role bindings")
 		}
 		var err error
-		consoleAuth, err = configureAuth(ctx, db, authConfig, repository, roleJournal)
+		consoleAuth, err = configureAuth(db, authConfig, repository, roleJournal)
 		if err != nil {
 			return fmt.Errorf("console auth startup failed: %w", err)
 		}
-		authStatus = "oidc"
-		slog.Info("console authentication ready", "issuer", authConfig.issuer)
+		authStatus = "github"
+		slog.Info("console authentication ready", "github_org", authConfig.org, "github_admin_team", authConfig.adminTeam, "require_2fa", authConfig.require2FA)
 	}
 
 	var enrollment *controller.EnrollmentService
@@ -598,30 +601,33 @@ func loadPublisherKey(path string) (ed25519.PublicKey, error) {
 }
 
 type authFlags struct {
-	issuer         string
-	clientID       string
-	clientSecret   string
-	redirectURL    string
-	publicOrigin   string
-	bootstrapAdmin string
-	requiredAMR    string
+	clientID     string
+	clientSecret string
+	org          string
+	adminTeam    string
+	redirectURL  string
+	webURL       string
+	apiURL       string
+	require2FA   bool
+	publicOrigin string
 }
 
 func (f authFlags) configured() bool {
-	return f.issuer != "" || f.clientID != "" || f.clientSecret != "" || f.redirectURL != "" || f.publicOrigin != "" || f.bootstrapAdmin != ""
+	return f.clientID != "" || f.clientSecret != "" || f.org != "" || f.adminTeam != "" || f.redirectURL != "" || f.publicOrigin != ""
 }
 
 // configureAuth builds console authentication. A nil repository means no
 // deployment is configured, so device pages have no enrolled inventory.
-func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *controller.PostgresRepository, roleJournal auth.RoleJournal) (*auth.Service, error) {
+func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRepository, roleJournal auth.RoleJournal) (*auth.Service, error) {
 	required := []struct {
 		name  string
 		value string
 	}{
-		{"--oidc-issuer", cfg.issuer},
-		{"--oidc-client-id", cfg.clientID},
-		{"--oidc-client-secret", cfg.clientSecret},
-		{"--oidc-redirect-url", cfg.redirectURL},
+		{"--github-client-id", cfg.clientID},
+		{"--github-client-secret", cfg.clientSecret},
+		{"--github-org", cfg.org},
+		{"--github-admin-team", cfg.adminTeam},
+		{"--github-redirect-url", cfg.redirectURL},
 		{"--public-origin", cfg.publicOrigin},
 	}
 	for _, field := range required {
@@ -635,7 +641,7 @@ func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *c
 	}
 	redirect, err := url.Parse(cfg.redirectURL)
 	if err != nil || redirect.Scheme != origin.Scheme || redirect.Host != origin.Host || redirect.User != nil || redirect.Path != "/auth/callback" || redirect.RawQuery != "" || redirect.Fragment != "" {
-		return nil, errors.New("--oidc-redirect-url must be the /auth/callback path on --public-origin")
+		return nil, errors.New("--github-redirect-url must be the /auth/callback path on --public-origin")
 	}
 	if origin.Scheme != "https" && !(origin.Scheme == "http" && (origin.Hostname() == "127.0.0.1" || origin.Hostname() == "::1" || origin.Hostname() == "localhost")) {
 		return nil, errors.New("--public-origin must use https outside loopback development")
@@ -645,38 +651,30 @@ func configureAuth(ctx context.Context, db *sql.DB, cfg authFlags, repository *c
 	if roleJournal != nil {
 		store.UseRoleJournal(roleJournal)
 	}
-	provider := auth.NewOIDCProvider(cfg.issuer, cfg.clientID, cfg.clientSecret, cfg.redirectURL, nil)
+	provider := auth.NewGitHubProvider(auth.GitHubConfig{
+		ClientID:     cfg.clientID,
+		ClientSecret: cfg.clientSecret,
+		RedirectURL:  cfg.redirectURL,
+		Org:          cfg.org,
+		AdminTeam:    cfg.adminTeam,
+		WebURL:       cfg.webURL,
+		APIURL:       cfg.apiURL,
+	})
 	authConfig := auth.Config{
-		Issuer:       cfg.issuer,
+		Issuer:       auth.GitHubIssuer,
 		PublicOrigin: cfg.publicOrigin,
 		Store:        store,
 		Provider:     provider,
-		RequiredAMR:  strings.TrimSpace(cfg.requiredAMR),
+	}
+	if cfg.require2FA {
+		authConfig.RequiredAMR = "mfa"
 	}
 	// Assign only a non-nil repository: a typed nil would look configured.
 	if repository != nil {
 		authConfig.Devices = repository.ConsoleDevices()
 		authConfig.Federated = repository.ConsoleFederated()
 	}
-	service, err := auth.NewService(authConfig)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.bootstrapAdmin != "" {
-		if err := service.EnsureBinding(ctx, cfg.bootstrapAdmin, auth.RoleAdmin); err != nil {
-			return nil, fmt.Errorf("preprovision bootstrap admin: %w", err)
-		}
-	}
-	bindings, err := store.Bindings(ctx, cfg.issuer)
-	if err != nil {
-		return nil, fmt.Errorf("read console role bindings: %w", err)
-	}
-	for _, binding := range bindings {
-		if binding.Role == auth.RoleAdmin {
-			return service, nil
-		}
-	}
-	return nil, errors.New("console auth has no admin role binding; preprovision an admin subject; --bootstrap-admin only creates a missing binding and never changes an existing role")
+	return auth.NewService(authConfig)
 }
 
 // relayProbe reports whether the self-hosted DERP relay accepts a TCP

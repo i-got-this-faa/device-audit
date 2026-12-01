@@ -196,7 +196,7 @@ func TestConsoleHistoryPageSurvivesRestart(t *testing.T) {
 	serve := func(repo *PostgresRepository, target string, want int) string {
 		t.Helper()
 		console, err := auth.NewService(auth.Config{Issuer: "https://id.example.test", PublicOrigin: "https://console.example.test", Store: b.authStore,
-			Provider: auth.NewOIDCProvider("https://id.example.test", "test-client", "test-only", "https://console.example.test/auth/callback", nil),
+			Provider: auth.NewGitHubProvider(auth.GitHubConfig{}),
 			Now:      b.clock.Now, Logger: slog.New(slog.NewTextHandler(b.logs, nil)), Devices: repo.ConsoleDevices()})
 		if err != nil {
 			t.Fatal(err)
