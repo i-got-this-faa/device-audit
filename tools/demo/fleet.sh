@@ -1,7 +1,7 @@
 #!/bin/sh
 # Demo endpoints on this host, using the real endpoint-agent binary.
 #
-#   sh tools/demo/fleet.sh enroll <device-id>   # paste the console token on stdin
+#   sh tools/demo/fleet.sh enroll <device-id>   # paste the console credential on stdin
 #   sh tools/demo/fleet.sh run                  # keep every enrolled endpoint reporting
 #
 # Telemetry is synthetic and labeled source "fixture"; enrollment, signing,
@@ -19,7 +19,7 @@ mkdir -p "$demo/endpoints"
 case "${1:-}" in
 enroll)
 	device=${2:?usage: fleet.sh enroll <device-id>}
-	echo "paste the enrollment token for $device, then press Enter:" >&2
+	echo "paste the bootstrap credential JSON for $device from the console, then press Enter:" >&2
 	IFS= read -r token
 	printf '%s' "$token" | "$repo/bin/endpoint-agent" --enroll --state-dir "$demo/endpoints/$device" \
 		--enrollment-origin "$origin" --ca-file "$demo/controller-ca.pem"
