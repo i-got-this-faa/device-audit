@@ -42,7 +42,7 @@
     </div>
     <section class="availability"><h2>Available in this release</h2><p>Organization sign-in, protected navigation and enrolled device browsing are available. Device pages show each enrolled device's latest durable sample and its freshness. Synthetic fixture examples stay separately labelled. Diagnostic workflows are still being built.</p></section>
     {{else if eq .Section "devices"}}
-    {{if .Lifecycle}}{{template "lifecycle" .Lifecycle}}{{else if .Diagnostics}}{{template "diagnostics" .Diagnostics}}{{else if .Predictions}}{{template "predictions" .Predictions}}{{else if .History}}{{template "history" .History}}{{else if .Inventory}}{{template "inventory" .Inventory}}{{else}}{{if eq .Role "admin"}}{{template "enroll-device"}}{{end}}{{template "devices" .Devices}}{{end}}
+    {{if .Lifecycle}}{{template "lifecycle" .Lifecycle}}{{else if .Diagnostics}}{{template "diagnostics" .Diagnostics}}{{else if .Predictions}}{{template "predictions" .Predictions}}{{else if .History}}{{template "history" .History}}{{else if .Inventory}}{{if and (eq .Role "admin") (not .Inventory.IsDetail) (ne .Inventory.State "not-configured")}}{{template "enroll-device"}}{{end}}{{template "inventory" .Inventory}}{{else}}{{template "devices" .Devices}}{{end}}
     {{else if eq .Section "audit_manifests"}}
     {{if .AuditManifests}}{{template "audit-manifests" .AuditManifests}}{{end}}
     {{else if eq .Section "federated"}}
