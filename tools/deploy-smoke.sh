@@ -49,15 +49,11 @@ descriptor() { # contract address
 JSON
 }
 descriptor "$(addr 1)" >"$config/chain-descriptor.json"
-# The controller reaches the relay by its DNS name. The test resolves that name
-# on the Compose network, to the relay's container port, because a host firewall
-# may block container traffic to published ports.
+# compose.yaml already gives the relay its DNS name as an alias on the edge
+# network, so the controller dials it privately. The override adds nothing yet;
+# the expect_abort checks below still pass it.
 cat >"$work/override.yaml" <<YAML
-services:
-  relay:
-    networks:
-      edge:
-        aliases: ["$relay_host"]
+services: {}
 YAML
 relay_pin=sha256-raw:$(openssl x509 -in "$secrets/relay.crt" -outform DER | openssl dgst -sha256 -hex | awk '{print $NF}')
 
@@ -88,7 +84,8 @@ if grep -nE '\$\{DEVICE_AUDIT_(POSTGRES_PASSWORD|OIDC_CLIENT_SECRET)[^}]*:-' "$d
 if grep -nE '^DEVICE_AUDIT_(POSTGRES_PASSWORD|OIDC_CLIENT_SECRET)=.' "$deploy/.env.example"; then fail ".env.example holds a secret value"; fi
 for var in $(sed -n 's/^\(DEVICE_AUDIT_[A-Z_]*\)=.*/\1/p' "$work/env"); do
 	grep -v "^$var=" "$work/env" >"$work/env.missing"
-	case $var in DEVICE_AUDIT_UID|DEVICE_AUDIT_GID|DEVICE_AUDIT_RELAY_PORT|DEVICE_AUDIT_CONTROLLER_PORT) continue ;; esac
+	# Anchoring is optional: its settings may be absent.
+	case $var in DEVICE_AUDIT_UID|DEVICE_AUDIT_GID|DEVICE_AUDIT_RELAY_PORT|DEVICE_AUDIT_CONTROLLER_PORT|DEVICE_AUDIT_CHAIN_*) continue ;; esac
 	if docker compose -p "$project" -f "$deploy/compose.yaml" --env-file "$work/env.missing" config >/dev/null 2>"$work/err"; then
 		fail "compose accepted a missing $var"
 	fi
@@ -98,7 +95,7 @@ pass "no secret defaults; each required value stops Compose by name"
 
 # 2. Bootstrap, then start the pinned deployment.
 export DEVICE_AUDIT_SECRETS_DIR=$secrets DEVICE_AUDIT_CONFIG_DIR=$config DEVICE_AUDIT_STATE_DIR=$state DEVICE_AUDIT_JOURNAL_DIR=$journal DEVICE_AUDIT_JOURNAL_DIR=$journal
-export DEVICE_AUDIT_RELAY_HOSTNAME=$relay_host DEVICE_AUDIT_RELAY_PORT=8443 DEVICE_AUDIT_RELAY_CERT_NAME=$relay_pin
+export DEVICE_AUDIT_RELAY_HOSTNAME=$relay_host DEVICE_AUDIT_RELAY_PORT=$relay_port DEVICE_AUDIT_RELAY_CERT_NAME=$relay_pin
 sh "$deploy/bootstrap.sh" >/dev/null
 unset DEVICE_AUDIT_SECRETS_DIR DEVICE_AUDIT_CONFIG_DIR DEVICE_AUDIT_STATE_DIR DEVICE_AUDIT_JOURNAL_DIR DEVICE_AUDIT_RELAY_HOSTNAME DEVICE_AUDIT_RELAY_PORT DEVICE_AUDIT_RELAY_CERT_NAME
 if sh "$deploy/bootstrap.sh" >/dev/null 2>&1; then fail "bootstrap overwrote existing keys"; fi
@@ -120,13 +117,15 @@ want = {"status": "ok", "database": "connected", "schema_version": int(sys.argv[
         "mesh": "mesh", "enrollment": "configured", "model_registry": "configured",
         "audit_manifests": "configured", "diagnostics": "configured"}
 bad = {k: h.get(k) for k, v in want.items() if h.get(k) != v}
-if bad or h.get("audit_anchoring") in (None, "not_configured"):
+# No chain node runs here, so the deployment starts without anchoring; the
+# chain misconfiguration aborts below enable it explicitly.
+if bad or h.get("audit_anchoring") != "not_configured":
     sys.exit("mismatch: %s anchoring=%s" % (bad, h.get("audit_anchoring")))
 PY
-pass "controller healthy: database connected, schema $expected_schema, OIDC, mesh, enrollment, models, audit and anchoring configured"
+pass "controller healthy: database connected, schema $expected_schema, OIDC, mesh, enrollment, models, audit configured, anchoring off"
 
 dc logs controller 2>&1 | grep -q 'self-hosted DERP relay check passed' || { dc logs controller relay >&2; fail "controller could not reach the relay"; }
-pass "controller reached the relay at $relay_host:8443 on the Compose network with the pinned certificate"
+pass "controller reached the relay at $relay_host:$relay_port on the Compose network with the pinned certificate"
 
 # 3. Authentication is required, the fixture and device routes are closed, and
 # the database has no published port.
@@ -161,11 +160,14 @@ expect_abort() { # name, pattern, command...
 	grep -q "$pattern" "$work/abort.log" || { cat "$work/abort.log" >&2; fail "$name: no visible reason matching '$pattern'"; }
 	pass "$name aborts: $(grep -m1 "$pattern" "$work/abort.log" | sed 's/^.*error=//' | cut -c1-140)"
 }
+# Each abort starts its own controller; the running one holds the revocation
+# journal lock, which would abort them all for the same reason.
+dc stop controller >/dev/null 2>&1
 mkdir -p "$work/bad-config"
 cp "$config"/* "$work/bad-config/"
 descriptor "0x12" >"$work/bad-config/chain-descriptor.json"
-expect_abort "invalid chain address" "chain descriptor" env DEVICE_AUDIT_CONFIG_DIR="$work/bad-config" docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
-expect_abort "plaintext chain RPC address" "JSON-RPC endpoints must use HTTPS or loopback" env DEVICE_AUDIT_CHAIN_RPC_URL=http://203.0.113.9:8545 docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
+expect_abort "invalid chain address" "chain descriptor" env DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json DEVICE_AUDIT_CONFIG_DIR="$work/bad-config" docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
+expect_abort "plaintext chain RPC address" "JSON-RPC endpoints must use HTTPS or loopback" env DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json DEVICE_AUDIT_CHAIN_RPC_URL=http://203.0.113.9:8545 docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
 mkdir -p "$work/bad-secrets"
 cp "$secrets"/* "$work/bad-secrets/"
 rm "$work/bad-secrets/ack.key"
