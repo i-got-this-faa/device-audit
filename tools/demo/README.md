@@ -43,7 +43,7 @@ You need Docker with Compose, `openssl` and the nix dev shell (`nix develop`).
    Issuing a token needs a sign-in from the last five minutes. Then enroll it:
 
    ```sh
-   sh tools/demo/fleet.sh enroll lab-laptop-01   # paste the token
+   sh tools/demo/fleet.sh enroll lab-laptop-01   # paste the credential JSON
    ```
 
 5. Keep every enrolled endpoint reporting (every 30 s by default; set

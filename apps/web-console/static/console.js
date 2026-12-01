@@ -294,12 +294,14 @@ if (enrollForm) {
         say("error", [el("p", failures[res.status] || `The token was not issued (HTTP ${res.status}).`)]);
         return;
       }
+      // The agent reads the whole credential (deployment, device, secret and
+      // expiry), so hand over the response exactly as issued.
       const token = await res.json();
-      const command = `endpoint-agent --enroll --state-dir <state-dir> --enrollment-origin ${window.location.origin} < token.txt`;
+      const command = `endpoint-agent --enroll --state-dir <state-dir> --enrollment-origin ${window.location.origin} < bootstrap.json`;
       say("issued", [
-        el("p", `Token for ${token.device_id}, valid until ${new Date(token.expires_at).toLocaleString()}. It is shown only once.`),
-        el("code", token.token),
-        el("p", "On the endpoint, save the token to token.txt and run:"),
+        el("p", `Credential for ${token.device_id}, valid until ${new Date(token.expires_at).toLocaleString()}. It is shown only once.`),
+        el("code", JSON.stringify(token)),
+        el("p", "On the endpoint, save it as bootstrap.json and run:"),
         el("code", command),
       ]);
       enrollForm.reset();
