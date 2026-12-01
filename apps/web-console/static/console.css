@@ -163,3 +163,13 @@ section[aria-labelledby^="round-"] dd, .federated-rounds dd, .federated-reasons 
 .chain-verification [data-chain-verify-result] { margin-top: 12px; }
 .chain-verification .device-status[data-state="checking"], .chain-verification .device-status[data-state="idle"] { color: var(--muted); }
 .chain-references { padding-left: 1.2em; overflow-wrap: anywhere; font-size: .9rem; }
+
+/* Admin enrollment panel on the device list. */
+.enroll-device { margin: 8px 0 32px; padding: 20px 24px; border: 1px solid var(--line); border-radius: 4px; max-width: 72ch; }
+.enroll-device h2 { margin: 0 0 8px; }
+.enroll-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 16px; }
+.enroll-form label { display: grid; gap: 6px; flex: 1 1 18ch; min-width: 0; }
+.enroll-form input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; min-width: 0; }
+.enroll-result { margin-top: 16px; display: grid; gap: 8px; }
+.enroll-result code { display: block; padding: 10px 12px; background: var(--tint); border-radius: 4px; overflow-wrap: anywhere; user-select: all; }
+.enroll-result[data-state="error"] { padding: 12px 16px; border-left: 3px solid #ac802c; background: #fff8e8; }

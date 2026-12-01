@@ -1,0 +1,36 @@
+#!/bin/sh
+# Demo endpoints on this host, using the real endpoint-agent binary.
+#
+#   sh tools/demo/fleet.sh enroll <device-id>   # paste the console token on stdin
+#   sh tools/demo/fleet.sh run                  # keep every enrolled endpoint reporting
+#
+# Telemetry is synthetic and labeled source "fixture"; enrollment, signing,
+# sequence numbers, mesh delivery and acknowledgements are the real code paths.
+set -eu
+umask 077
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
+[ -f "$demo/.env" ] || { echo "run tools/demo/up.sh first" >&2; exit 1; }
+origin=$(sed -n 's/^DEVICE_AUDIT_PUBLIC_ORIGIN=//p' "$demo/.env")
+mkdir -p "$demo/endpoints"
+[ -x "$repo/bin/endpoint-agent" ] && [ -x "$repo/bin/simfleet" ] ||
+	{ echo "build first: go build -o bin/ ./apps/endpoint-agent ./tools/demo/simfleet" >&2; exit 1; }
+
+case "${1:-}" in
+enroll)
+	device=${2:?usage: fleet.sh enroll <device-id>}
+	echo "paste the enrollment token for $device, then press Enter:" >&2
+	IFS= read -r token
+	printf '%s' "$token" | "$repo/bin/endpoint-agent" --enroll --state-dir "$demo/endpoints/$device" \
+		--enrollment-origin "$origin" --ca-file "$demo/controller-ca.pem"
+	;;
+run)
+	exec "$repo/bin/simfleet" --agent "$repo/bin/endpoint-agent" --endpoints-dir "$demo/endpoints" \
+		--mesh-server-key "$(cat "$demo/controller-mesh.pub")" --ack-key-file "$demo/controller-ack.pub" \
+		--derp-region-file "$demo/endpoint-region.json" --interval "${DEMO_INTERVAL:-30s}"
+	;;
+*)
+	echo "usage: fleet.sh enroll <device-id> | fleet.sh run" >&2
+	exit 2
+	;;
+esac

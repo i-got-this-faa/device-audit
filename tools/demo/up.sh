@@ -1,0 +1,78 @@
+#!/bin/sh
+# Bring up a demo deployment on this host: controller, PostgreSQL and DERP relay
+# from infra/deploy, with a private CA for the LAN address, no chain anchoring,
+# and console sign-in configured from the environment. Endpoints are enrolled
+# from the console and kept reporting by tools/demo/fleet.sh.
+#
+#   DEMO_HOST=10.0.0.5 sh tools/demo/up.sh
+#
+# State lives in $DEMO_DIR (default ~/.local/share/device-audit-demo), outside
+# the repository. Re-running reuses it; `sh tools/demo/down.sh` stops it.
+set -eu
+umask 077
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+: "${DEMO_HOST:?set DEMO_HOST to this machine's LAN IPv4 address}"
+demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
+relay_name=relay.device-audit.demo
+relay_port=${DEMO_RELAY_PORT:-8444}
+mkdir -p "$demo"
+env_file=$demo/.env
+
+if [ ! -f "$env_file" ]; then
+	secrets=$demo/secrets config=$demo/config state=$demo/state journal=$demo/journal
+	mkdir -p "$secrets" "$config"
+	# Private CA, then a controller certificate for the LAN address and a relay
+	# certificate the endpoints pin by hash.
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+		-subj "/CN=Device Audit demo CA" -keyout "$demo/ca.key" -out "$demo/ca.pem" 2>/dev/null
+	issue() { # name, subjectAltName
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$1" \
+			-keyout "$secrets/$1.key" -out "$demo/$1.csr" 2>/dev/null
+		printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\n' "$2" >"$demo/$1.ext"
+		openssl x509 -req -in "$demo/$1.csr" -CA "$demo/ca.pem" -CAkey "$demo/ca.key" -CAcreateserial \
+			-days 30 -extfile "$demo/$1.ext" -out "$secrets/$1.crt" 2>/dev/null
+	}
+	issue controller "IP:$DEMO_HOST,IP:127.0.0.1,DNS:localhost"
+	issue relay "DNS:$relay_name,IP:$DEMO_HOST"
+	# The model publisher keeps its private key outside the controller's secrets.
+	openssl genpkey -algorithm ED25519 -out "$demo/model-publisher.key"
+	openssl pkey -in "$demo/model-publisher.key" -pubout -out "$secrets/model-publisher.pub"
+	pin=$(openssl x509 -in "$secrets/relay.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
+	cat >"$env_file" <<EOF
+DEVICE_AUDIT_SECRETS_DIR=$secrets
+DEVICE_AUDIT_CONFIG_DIR=$config
+DEVICE_AUDIT_STATE_DIR=$state
+DEVICE_AUDIT_JOURNAL_DIR=$journal
+DEVICE_AUDIT_UID=$(id -u)
+DEVICE_AUDIT_GID=$(id -g)
+DEVICE_AUDIT_DEPLOYMENT_ID=demo
+DEVICE_AUDIT_PUBLIC_ORIGIN=https://$DEMO_HOST
+DEVICE_AUDIT_RELAY_HOSTNAME=$relay_name
+DEVICE_AUDIT_RELAY_PORT=$relay_port
+DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$pin
+DEVICE_AUDIT_POSTGRES_PASSWORD=$(openssl rand -hex 24)
+EOF
+	set -a; . "$env_file"; set +a
+	sh "$repo/infra/deploy/bootstrap.sh"
+	# The controller reaches the relay by name on the compose network. Endpoints
+	# on the LAN have no DNS for it, so they get a region with the host address.
+	docker run --rm --user "$(id -u):$(id -g)" device-audit/relay:local --print-region \
+		--hostname "$relay_name" --port "$relay_port" --ipv4 "$DEMO_HOST" \
+		--cert-name "sha256-raw:$pin" >"$demo/endpoint-region.json"
+	# Right after bootstrap the admission file holds only the controller's mesh key.
+	sed -n 's/.*"network_public_keys":\["\([^"]*\)"\].*/\1/p' "$config/relay-admission.json" >"$demo/controller-mesh.pub"
+	openssl pkey -in "$secrets/ack.key" -pubout -out "$demo/controller-ack.pub"
+	cp "$demo/ca.pem" "$demo/controller-ca.pem"
+fi
+
+# Console sign-in settings come from the caller's environment and are written
+# to a separate file so the secret never lands in the shared .env.
+auth_file=$demo/auth.env
+if [ -n "${DEMO_AUTH_ENV:-}" ]; then
+	cp "$DEMO_AUTH_ENV" "$auth_file"
+fi
+[ -f "$auth_file" ] || { echo "missing $auth_file: pass DEMO_AUTH_ENV=<file with the sign-in settings>" >&2; exit 1; }
+
+docker compose -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" up -d --build
+echo "console: https://$DEMO_HOST/console  (trust $demo/ca.pem or accept the warning)"
+echo "next: enroll endpoints from the Devices page, then sh tools/demo/fleet.sh"

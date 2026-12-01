@@ -42,7 +42,6 @@ services:
       - --model-publisher-key-file=/secrets/model-publisher.pub
       - --audit-signing-key-file=/secrets/audit.key
       - --diagnostic-signing-key-file=/secrets/diagnostic.key
-      - --chain-descriptor-file=/config/chain-descriptor.json
       - --revocation-journal-dir=/journal
       - --relay-admission-file=/config/relay-admission.json
     environment:
@@ -54,8 +53,12 @@ services:
       DEVICE_AUDIT_OIDC_CLIENT_SECRET: ${DEVICE_AUDIT_OIDC_CLIENT_SECRET:?set the OIDC client secret}
       DEVICE_AUDIT_OIDC_REDIRECT_URL: ${DEVICE_AUDIT_OIDC_REDIRECT_URL:?set the OIDC callback URL}
       DEVICE_AUDIT_BOOTSTRAP_ADMIN: ${DEVICE_AUDIT_BOOTSTRAP_ADMIN:?set the first administrator OIDC subject}
-      DEVICE_AUDIT_CHAIN_RPC_URL: ${DEVICE_AUDIT_CHAIN_RPC_URL:?set the trusted chain RPC URL}
-      DEVICE_AUDIT_CHAIN_SIGNER_URL: ${DEVICE_AUDIT_CHAIN_SIGNER_URL:?set the chain signer service URL}
+      # Audit anchoring is optional. Set the descriptor path (for example
+      # /config/chain-descriptor.json) to enable it; the controller then requires
+      # the RPC and signer URLs. Empty runs without a chain.
+      DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE: ${DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE:-}
+      DEVICE_AUDIT_CHAIN_RPC_URL: ${DEVICE_AUDIT_CHAIN_RPC_URL:-}
+      DEVICE_AUDIT_CHAIN_SIGNER_URL: ${DEVICE_AUDIT_CHAIN_SIGNER_URL:-}
       # Empty keeps receipts pending: nothing is reported finalized without it.
       DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL: ${DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL:-}
     volumes:
@@ -76,7 +79,9 @@ services:
     restart: unless-stopped
     user: *run-as
     command:
-      - --listen=:8443
+      # Listen on the published port so the controller can dial the relay by its
+      # public name and port over the private edge network (see the alias below).
+      - --listen=:${DEVICE_AUDIT_RELAY_PORT:-443}
       - --hostname=${DEVICE_AUDIT_RELAY_HOSTNAME:?set the relay DNS name}
       - --tls-cert=/secrets/relay.crt
       - --tls-key=/secrets/relay.key
@@ -86,8 +91,11 @@ services:
       - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
       - ${DEVICE_AUDIT_CONFIG_DIR:?set the config directory}:/config:ro
     ports:
-      - "${DEVICE_AUDIT_RELAY_PORT:-443}:8443"
-    networks: [edge]
+      - "${DEVICE_AUDIT_RELAY_PORT:-443}:${DEVICE_AUDIT_RELAY_PORT:-443}"
+    networks:
+      # The controller resolves the relay's public name to this container, so a
+      # single host needs no hairpin route back through its own public address.
+      edge: {aliases: ["${DEVICE_AUDIT_RELAY_HOSTNAME:?set the relay DNS name}"]}
 
   # Operator tools, not part of `up`. They run only with their profile, for
   # example `docker compose --profile backup run --rm backup backup ...`.

@@ -254,3 +254,59 @@ if (chainRoot) {
   button.addEventListener("click", verify);
   verify();
 }
+
+// Admin enrollment: POST /admin/bootstrap-tokens needs a fresh admin session
+// and the session CSRF token. The token is shown once and never stored here.
+const enrollForm = document.getElementById("enroll-form");
+if (enrollForm) {
+  const result = document.getElementById("enroll-result");
+  const csrfInput = document.querySelector('form[action="/auth/logout"] input[name="_csrf"]');
+  const say = (state, nodes) => {
+    result.hidden = false;
+    result.dataset.state = state;
+    result.replaceChildren(...nodes);
+  };
+  const el = (tag, text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  };
+  const failures = {
+    401: "Your session has ended. Sign in again.",
+    403: "Sign in again: issuing a token needs a sign-in from the last five minutes.",
+    409: "This device ID is already enrolled or has an unused token.",
+  };
+  enrollForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = enrollForm.querySelector("button");
+    const deviceId = new FormData(enrollForm).get("device_id");
+    button.disabled = true;
+    say("pending", [el("p", "Issuing token…")]);
+    try {
+      const res = await fetch("/admin/bootstrap-tokens", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrfInput ? csrfInput.value : "" },
+        body: JSON.stringify({ schema_version: "device-audit.bootstrap-token-request.v1", device_id: deviceId }),
+      });
+      if (!res.ok) {
+        say("error", [el("p", failures[res.status] || `The token was not issued (HTTP ${res.status}).`)]);
+        return;
+      }
+      const token = await res.json();
+      const command = `endpoint-agent --enroll --state-dir <state-dir> --enrollment-origin ${window.location.origin} < token.txt`;
+      say("issued", [
+        el("p", `Token for ${token.device_id}, valid until ${new Date(token.expires_at).toLocaleString()}. It is shown only once.`),
+        el("code", token.token),
+        el("p", "On the endpoint, save the token to token.txt and run:"),
+        el("code", command),
+      ]);
+      enrollForm.reset();
+    } catch {
+      say("error", [el("p", "The request failed. No token was issued; try again.")]);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}

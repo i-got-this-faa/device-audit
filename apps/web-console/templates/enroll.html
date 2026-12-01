@@ -1,0 +1,11 @@
+{{define "enroll-device"}}
+<section class="enroll-device" aria-labelledby="enroll-heading">
+<h2 id="enroll-heading">Enroll a device</h2>
+<p class="supporting">Issue a one-use bootstrap token for one device ID. The token is shown once and expires; give it to the endpoint's installer.</p>
+<form id="enroll-form" class="enroll-form">
+<label>Device ID<input name="device_id" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" autocomplete="off" spellcheck="false"></label>
+<button type="submit">Issue enrollment token</button>
+</form>
+<div id="enroll-result" class="enroll-result" role="status" aria-live="polite" hidden></div>
+</section>
+{{end}}
