@@ -176,7 +176,7 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 			Issuer:       "https://id.example.test",
 			PublicOrigin: "https://console.example.test",
 			Store:        b.authStore,
-			Provider:     auth.NewOIDCProvider("https://id.example.test", "console", "secret", "https://console.example.test/auth/callback", nil),
+			Provider:     auth.NewGitHubProvider(auth.GitHubConfig{}),
 			Now:          b.clock.Now,
 			Logger:       slog.New(slog.NewTextHandler(b.logs, nil)),
 			Devices:      repo.ConsoleDevices(),

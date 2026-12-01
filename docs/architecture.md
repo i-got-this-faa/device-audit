@@ -13,7 +13,7 @@ receipts from becoming one untestable agent loop.
 The wire contracts reserve telemetry, model update metadata, model-versioned
 predictions, expiring diagnostic tasks, and audit/sustainability results. The
 fixture API exposes only telemetry ingestion and latest-sample retrieval. SEC06
-#82 adds a separate minimal OIDC console/authentication surface; it is not device
+#82 adds a separate console sign-in surface (now GitHub OAuth); it is not device
 authentication. SEC01 #18 adds TLS bootstrap routes that atomically bind separate
 signing and network keys after one-use token authorization and proof of both
 keys. Network binding is admission state, not a live mesh connection.

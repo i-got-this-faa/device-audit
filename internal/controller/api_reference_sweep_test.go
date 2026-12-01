@@ -326,8 +326,6 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		post("POST /console/api/devices/{id}/forecast-diagnostics", "/console/api/devices/"+dev+"/forecast-diagnostics", "admin", `{}`, 200),
 		{route: "PUT /console/api/devices/{id}/inventory", as: "admin", method: "PUT", target: "/console/api/devices/" + dev + "/inventory", body: `{}`, ctype: "application/json", want: 400},
 		{route: "PUT /console/api/model-references/{slot}", as: "admin", method: "PUT", target: "/console/api/model-references/candidate?" + dep, body: `{}`, ctype: "application/json", want: 400},
-		post("POST /admin/role-bindings", "/admin/role-bindings", "admin", `{}`, 400),
-		post("POST /admin/role-bindings", "/admin/role-bindings", "admin", `{"subject":"viewer:added","role":"viewer"}`, 201),
 		post("POST /admin/bootstrap-tokens", "/admin/bootstrap-tokens", "admin", `{}`, 400),
 		post("POST /v1/enrollment/challenges", "/v1/enrollment/challenges", "anon", `{}`, 403),
 		post("POST /v1/enrollment", "/v1/enrollment", "anon", `{}`, 403),

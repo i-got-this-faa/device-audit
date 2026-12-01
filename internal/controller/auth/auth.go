@@ -1,6 +1,6 @@
-// Package auth implements the console's OIDC login, server-side sessions and
-// role-based authorization. It does not create accounts or infer roles from
-// identity-provider claims.
+// Package auth implements the console's GitHub sign-in, server-side sessions
+// and role-based authorization. The identity provider decides the role at each
+// sign-in: for GitHub, active membership of one configured team grants admin.
 package auth
 
 import (
@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -71,14 +70,10 @@ type Binding struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-var (
-	ErrNotFound  = errors.New("console auth record not found")
-	ErrLastAdmin = errors.New("console role change would remove the last admin")
-)
+var ErrNotFound = errors.New("console auth record not found")
 
 // Store is the durable authorization and session boundary. An error other than
-// ErrNotFound or ErrLastAdmin must be treated as an unavailable store and fail
-// closed.
+// ErrNotFound must be treated as an unavailable store and fail closed.
 type Store interface {
 	PutLogin(ctx context.Context, transaction LoginTransaction) error
 	// ConsumeLogin atomically consumes an unexpired, unused transaction.
@@ -88,9 +83,6 @@ type Store interface {
 	TouchSession(ctx context.Context, idDigest []byte, now, idleExpires time.Time) error
 	RevokeSession(ctx context.Context, idDigest []byte, now time.Time) error
 	Binding(ctx context.Context, issuer, subject string) (Binding, error)
-	// CreateBinding inserts only when the issuer and subject are absent. It must
-	// not change an existing role.
-	CreateBinding(ctx context.Context, binding Binding) error
 	// UpsertBinding atomically revokes subject sessions when the role changes.
 	UpsertBinding(ctx context.Context, binding Binding) error
 	Bindings(ctx context.Context, issuer string) ([]Binding, error)
@@ -105,7 +97,7 @@ const (
 	defaultLoginLifetime = 5 * time.Minute
 )
 
-// Config describes one configured OIDC deployment. Issuer and PublicOrigin are
+// Config describes one configured sign-in deployment. Issuer and PublicOrigin are
 // operator configuration, never values supplied by a request.
 type Config struct {
 	Issuer          string
@@ -157,14 +149,14 @@ type Service struct {
 
 func NewService(cfg Config) (*Service, error) {
 	if cfg.Issuer == "" {
-		return nil, errors.New("OIDC issuer is required")
+		return nil, errors.New("sign-in issuer is required")
 	}
 	issuer, err := url.Parse(cfg.Issuer)
 	if err != nil || issuer.Scheme == "" || issuer.Host == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
-		return nil, errors.New("OIDC issuer must be an absolute URL without a query or fragment")
+		return nil, errors.New("sign-in issuer must be an absolute URL without a query or fragment")
 	}
 	if issuer.Scheme != "https" && !(issuer.Scheme == "http" && isLoopbackHost(issuer.Hostname())) {
-		return nil, errors.New("OIDC issuer must use https outside loopback development")
+		return nil, errors.New("sign-in issuer must use https outside loopback development")
 	}
 	origin, err := url.Parse(cfg.PublicOrigin)
 	if err != nil || origin.Scheme == "" || origin.Host == "" || origin.User != nil || (origin.Path != "" && origin.Path != "/") || origin.RawQuery != "" || origin.Fragment != "" {
@@ -178,7 +170,7 @@ func NewService(cfg Config) (*Service, error) {
 		return nil, errors.New("console auth store is required")
 	}
 	if cfg.Provider == nil {
-		return nil, errors.New("OIDC provider is required")
+		return nil, errors.New("identity provider is required")
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -229,20 +221,6 @@ func isLoopbackHost(host string) bool {
 	return host == "127.0.0.1" || host == "::1" || host == "localhost"
 }
 
-// EnsureBinding preprovisions an operator-managed local role when the subject
-// has no binding. It never changes an existing role; use the admin API for that.
-func (s *Service) EnsureBinding(ctx context.Context, subject string, role Role) error {
-	subject = strings.TrimSpace(subject)
-	if subject == "" {
-		return errors.New("binding subject is required")
-	}
-	if !role.Valid() {
-		return errors.New("binding role must be viewer or admin")
-	}
-	now := s.now().UTC()
-	return s.store.CreateBinding(ctx, Binding{Issuer: s.issuer, Subject: subject, Role: role, CreatedAt: now, UpdatedAt: now})
-}
-
 func (s *Service) Register(mux *http.ServeMux) {
 	webconsole.RegisterAssets(mux)
 	mux.HandleFunc("GET /auth/login", s.login)
@@ -270,7 +248,6 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/access", s.RequireRole(RoleAdmin, http.HandlerFunc(s.console)))
 	mux.Handle("GET /admin/role-bindings", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listBindings)))
-	mux.Handle("POST /admin/role-bindings", s.RequireFreshAdmin(http.HandlerFunc(s.upsertBinding)))
 }
 
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
@@ -314,7 +291,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	}
 	authorizationURL, err := s.provider.AuthCodeURL(r.Context(), state, nonce, verifier)
 	if err != nil {
-		s.logger.Error("oidc discovery failed", "error", err)
+		s.logger.Error("sign-in redirect failed", "error", err)
 		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -361,11 +338,14 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	identity, err := s.provider.Exchange(r.Context(), code, transaction.CodeVerifier)
+	identity, err := s.provider.Exchange(r.Context(), code, transaction.CodeVerifier, transaction.Nonce)
 	if err != nil {
 		s.rejectLogin(w, "identity_rejected", http.StatusBadRequest, err)
 		return
 	}
+	// The exchange takes real time and the provider stamps AuthenticatedAt
+	// when it finishes, so judge freshness against the clock after it.
+	now = s.now().UTC()
 	if identity.Issuer != s.issuer || subtle.ConstantTimeCompare([]byte(identity.Nonce), []byte(transaction.Nonce)) != 1 {
 		s.rejectLogin(w, "identity_mismatch", http.StatusForbidden, nil)
 		return
@@ -374,22 +354,24 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		s.rejectLogin(w, "fresh_authentication_required", http.StatusForbidden, nil)
 		return
 	}
+	if !identity.Role.Valid() {
+		// The role is decided at every sign-in. An account that no longer
+		// qualifies also loses the sessions it still holds.
+		if err := s.store.RevokeSubjectSessions(r.Context(), identity.Issuer, identity.Subject, now); err != nil {
+			s.logger.Error("console session revocation failed", "error", err)
+			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.rejectLogin(w, "no_role", http.StatusForbidden, nil)
+		return
+	}
 	if s.requiredAMR != "" && !contains(identity.AMR, s.requiredAMR) {
 		s.rejectLogin(w, "mfa_required", http.StatusForbidden, nil)
 		return
 	}
-	binding, err := s.store.Binding(r.Context(), identity.Issuer, identity.Subject)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			s.rejectLogin(w, "no_local_binding", http.StatusForbidden, nil)
-			return
-		}
-		s.logger.Error("console role lookup failed", "error", err)
+	if err := s.grantRole(r.Context(), identity, now); err != nil {
+		s.logger.Error("console role grant failed", "error", err)
 		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	if !binding.Role.Valid() {
-		s.rejectLogin(w, "invalid_role", http.StatusForbidden, nil)
 		return
 	}
 	sessionID, err := randomToken(32)
@@ -407,7 +389,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		CSRFToken:         csrfToken,
 		Issuer:            identity.Issuer,
 		Subject:           identity.Subject,
-		Role:              binding.Role,
+		Role:              identity.Role,
 		CreatedAt:         now,
 		AuthenticatedAt:   identity.AuthenticatedAt,
 		LastSeenAt:        now,
@@ -427,9 +409,32 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, s.cookie(s.sessionCookie, sessionID, session.AbsoluteExpiresAt))
-	s.logger.Info("console login", "issuer", identity.Issuer, "subject", identity.Subject, "role", binding.Role)
+	s.logger.Info("console login", "issuer", identity.Issuer, "subject", identity.Subject, "role", identity.Role, "granted_by", identity.GrantedBy)
 	http.Redirect(w, r, transaction.ReturnTo, http.StatusSeeOther)
 }
+
+// grantRole records the binding for the role this sign-in grants, with
+// identity.GrantedBy as the journal actor. An unchanged binding is not written.
+func (s *Service) grantRole(ctx context.Context, identity Identity, now time.Time) error {
+	binding, err := s.store.Binding(ctx, identity.Issuer, identity.Subject)
+	switch {
+	case err == nil && binding.Role == identity.Role:
+		return nil
+	case err == nil:
+		binding.Role, binding.UpdatedAt = identity.Role, now
+	case errors.Is(err, ErrNotFound):
+		binding = Binding{Issuer: identity.Issuer, Subject: identity.Subject, Role: identity.Role, CreatedAt: now, UpdatedAt: now}
+	default:
+		return err
+	}
+	ctx = context.WithValue(ctx, roleActorKey{}, roleActor{Issuer: identity.Issuer, Subject: identity.GrantedBy})
+	return s.store.UpsertBinding(ctx, binding)
+}
+
+type roleActorKey struct{}
+
+// roleActor is who changed a role binding, for the revocation journal.
+type roleActor struct{ Issuer, Subject string }
 
 func (s *Service) rejectLogin(w http.ResponseWriter, reason string, status int, err error) {
 	if err != nil {
@@ -857,56 +862,6 @@ func (s *Service) listBindings(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"issuer": s.issuer, "bindings": bindings})
 }
 
-func (s *Service) upsertBinding(w http.ResponseWriter, r *http.Request) {
-	current, _ := sessionFrom(r.Context())
-	now := s.now().UTC()
-	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	defer r.Body.Close()
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	var request struct {
-		Subject string `json:"subject"`
-		Role    Role   `json:"role"`
-	}
-	if err := decoder.Decode(&request); err != nil {
-		http.Error(w, "invalid role binding JSON", http.StatusBadRequest)
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		http.Error(w, "expected one JSON object", http.StatusBadRequest)
-		return
-	}
-	request.Subject = strings.TrimSpace(request.Subject)
-	if request.Subject == "" || !request.Role.Valid() {
-		http.Error(w, "subject and role are required", http.StatusBadRequest)
-		return
-	}
-	existing, err := s.store.Binding(r.Context(), s.issuer, request.Subject)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		s.logger.Error("console role read failed", "error", err)
-		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	binding := Binding{Issuer: s.issuer, Subject: request.Subject, Role: request.Role, CreatedAt: now, UpdatedAt: now}
-	if err == nil {
-		binding.CreatedAt = existing.CreatedAt
-	}
-	if err := s.store.UpsertBinding(r.Context(), binding); err != nil {
-		if errors.Is(err, ErrLastAdmin) {
-			http.Error(w, "cannot remove the last admin", http.StatusConflict)
-			return
-		}
-		s.logger.Error("console role update failed", "error", err)
-		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	s.logger.Info("console role updated", "issuer", s.issuer, "actor_subject", current.Session.Subject, "subject", request.Subject, "role", request.Role)
-	noStore(w)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(binding)
-}
-
 type sessionKey struct{}
 
 type sessionContext struct {
@@ -1184,7 +1139,7 @@ type PostgresStore struct {
 
 // RoleJournal records a console role change outside the database (SEC12 #311).
 // It is called inside the role-change transaction, before commit, with the
-// authenticated administrator from the request context. An error rolls the
+// GitHub team whose membership granted the role as the actor. An error rolls the
 // change back, so a role change is never committed without its journal entry.
 type RoleJournal func(ctx context.Context, binding Binding, actorIssuer, actorSubject string) error
 
@@ -1274,41 +1229,17 @@ func (s *PostgresStore) Binding(ctx context.Context, issuer, subject string) (Bi
 	return binding, err
 }
 
-func (s *PostgresStore) CreateBinding(ctx context.Context, binding Binding) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO console_role_bindings
-		(issuer, subject, role, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (issuer, subject) DO NOTHING`,
-		binding.Issuer, binding.Subject, string(binding.Role), binding.CreatedAt, binding.UpdatedAt)
-	return err
-}
-
 func (s *PostgresStore) UpsertBinding(ctx context.Context, binding Binding) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	// Serialize role changes for one issuer so two concurrent demotions cannot
-	// both observe the same remaining administrator.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, binding.Issuer); err != nil {
-		return err
-	}
 	var existing Role
 	err = tx.QueryRowContext(ctx, `SELECT role FROM console_role_bindings
 		WHERE issuer = $1 AND subject = $2 FOR UPDATE`, binding.Issuer, binding.Subject).Scan(&existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
-	}
-	if err == nil && existing == RoleAdmin && binding.Role != RoleAdmin {
-		var admins int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM console_role_bindings
-			WHERE issuer = $1 AND role = 'admin'`, binding.Issuer).Scan(&admins); err != nil {
-			return err
-		}
-		if admins <= 1 {
-			return ErrLastAdmin
-		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO console_role_bindings
 		(issuer, subject, role, created_at, updated_at)
@@ -1323,11 +1254,11 @@ func (s *PostgresStore) UpsertBinding(ctx context.Context, binding Binding) erro
 			return err
 		}
 		if s.roleJournal != nil {
-			actorIssuer, actorSubject, ok := SessionIdentity(ctx)
+			actor, ok := ctx.Value(roleActorKey{}).(roleActor)
 			if !ok {
-				return errors.New("a console role change needs an authenticated administrator for the revocation journal")
+				return errors.New("a console role change needs an actor for the revocation journal")
 			}
-			if err := s.roleJournal(ctx, binding, actorIssuer, actorSubject); err != nil {
+			if err := s.roleJournal(ctx, binding, actor.Issuer, actor.Subject); err != nil {
 				return fmt.Errorf("revocation journal: %w", err)
 			}
 		}

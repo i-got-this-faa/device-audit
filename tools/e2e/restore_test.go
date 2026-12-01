@@ -55,7 +55,7 @@ func restoreStack(t *testing.T, s *stack) *stack {
 	}
 
 	r := &stack{t: t, bins: s.bins, procs: map[string]*proc{}, controllerPort: s.controllerPort, relayPort: s.relayPort,
-		controllerCert: s.controllerCert, relayCert: s.relayCert, meshKey: s.meshKey, issuer: s.issuer, trustFile: s.trustFile, admin: s.admin}
+		controllerCert: s.controllerCert, relayCert: s.relayCert, meshKey: s.meshKey, github: s.github, trustFile: s.trustFile, admin: s.admin}
 	r.root = filepath.Join(s.root, "restored")
 	r.logs = filepath.Join(r.root, "logs")
 	r.secrets, r.config, r.state = filepath.Join(r.root, "secrets"), filepath.Join(r.root, "config"), filepath.Join(r.root, "state")
