@@ -396,6 +396,17 @@
           "command": "make recovery-proof"
         },
         {
+          "doc": "docs/validation/recovery-54.md#b-15-rerun-1-december-2026",
+          "rqs": [
+            "RQ-03",
+            "RQ-10"
+          ],
+          "revision": "4a0e779 plus the B-15 test fix, 1 Dec 2026, Linux amd64, Go 1.27.4, PostgreSQL 17.12",
+          "thresholds": "full backlog drain within 90 s",
+          "result": "make recovery-proof passed direct and forced-DERP modes; the 90 s partition backlog was stored 1.6 s and 2.3 s after the relay returned. The earlier failure was a stale log assertion.",
+          "command": "make recovery-proof"
+        },
+        {
           "doc": "docs/validation/console-fleet-hierarchy-53.md",
           "rqs": [
             "RQ-08",

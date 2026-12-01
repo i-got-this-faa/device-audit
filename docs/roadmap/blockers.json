@@ -276,7 +276,7 @@
     "severity": "P0",
     "kind": "failed_metric",
     "title": "Relay long-partition recovery fails.",
-    "detail": "make recovery-proof fails in direct and forced-DERP modes: after a 90 s partition the test expected 'evidence not sent' and saw 'retained, retry in'. Full backlog drain within 90 s is unreached. The database CI job's recovery step fails on main for the same reason.",
+    "detail": "make recovery-proof failed in direct and forced-DERP modes: after a 90 s partition the test expected 'evidence not sent' and saw 'retained, retry in', so restoration and full backlog drain were unreached. The cause was a stale test assertion: 341c035 moved the relay preflight into the connect step shared with diagnostic delivery and dropped that suffix; the service still logged the unavailable relay on retained-head retry lines. The check now requires that line. On 1 Dec 2026 make recovery-proof passed both modes on one Linux host; the backlog was stored 1.6 s (direct) and 2.3 s (forced DERP) after the relay returned, within the unchanged 90 s limit. The CI database job was not rerun for the record.",
     "evidence": [
       "docs/validation/endpoint-release-requalification-147.md#linux-reruns",
       "docs/validation/recovery-54.md"
@@ -288,7 +288,7 @@
       "RQ-10"
     ],
     "tasks": [],
-    "status": "open"
+    "status": "closed"
   },
   {
     "id": "B-16",
@@ -419,8 +419,8 @@
       "docs/validation/identity-rotation-130.md",
       "docs/validation/revocation-journal-311.md",
       "docs/validation/relay-admission-312.md",
-   "docs/validation/rotation-operator-313.md",
-   "docs/validation/device-lifecycle-contract-314.md"
+      "docs/validation/rotation-operator-313.md",
+      "docs/validation/device-lifecycle-contract-314.md"
     ],
     "owner": "Both developers (REL01 #68 joint review)",
     "closes_when": "Each issue is fixed with evidence or its limit is accepted in the release notes by both developers.",
