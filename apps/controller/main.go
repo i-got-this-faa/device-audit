@@ -31,7 +31,7 @@ import (
 )
 
 type environment struct {
-	DatabaseURL      string
+	DatabaseURL        string
 	GitHubClientID     string
 	GitHubClientSecret string
 	GitHubOrg          string
@@ -41,11 +41,11 @@ type environment struct {
 	GitHubAPIURL       string
 	GitHubRequire2FA   bool
 	PublicOrigin       string
-	DeploymentID     string
-	TLSCertFile      string
-	TLSKeyFile       string
-	ChainRPCURL      string
-	ChainSignerURL   string
+	DeploymentID       string
+	TLSCertFile        string
+	TLSKeyFile         string
+	ChainRPCURL        string
+	ChainSignerURL     string
 	// ChainDescriptorFile enables anchoring when set; empty runs without a chain.
 	ChainDescriptorFile string
 	// ChainIndependentRPCURL is the CHAIN01 independent node for receipt

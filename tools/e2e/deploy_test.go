@@ -34,8 +34,8 @@ import (
 )
 
 const (
-	deploymentID  = "e2e"
-	relayHostname = "relay.e2e.test"
+	deploymentID    = "e2e"
+	relayHostname   = "relay.e2e.test"
 	githubClientID  = "e2e-console"
 	githubOrg       = "e2e-org"
 	githubAdminTeam = "e2e-admins"
