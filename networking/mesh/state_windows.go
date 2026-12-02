@@ -22,8 +22,8 @@ type serverState struct {
 }
 
 // meshPrincipal matches the endpoint store: an enabled per-service SID when
-// present, otherwise the user SID. LocalService without a service SID fails
-// closed. This is not LocalService qualification.
+// present, otherwise the user SID. LocalSystem or LocalService without a
+// service SID fails closed. This is not service-account qualification.
 func meshPrincipal() (string, error) {
 	token := windows.GetCurrentProcessToken()
 	user, err := token.GetTokenUser()
@@ -39,7 +39,10 @@ func meshPrincipal() (string, error) {
 			return group.Sid.String(), nil
 		}
 	}
-	if user.User.Sid.String() == "S-1-5-19" {
+	switch user.User.Sid.String() {
+	case "S-1-5-18":
+		return "", errors.New("LocalSystem requires an enabled per-service SID")
+	case "S-1-5-19":
 		return "", errors.New("LocalService requires an enabled per-service SID")
 	}
 	return user.User.Sid.String(), nil

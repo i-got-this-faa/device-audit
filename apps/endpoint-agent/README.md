@@ -45,15 +45,15 @@ an empty file; never delete it while any endpoint operation is running.
 Windows stores the key bundle through user-scoped DPAPI with UI disabled.
 The directory has a protected DACL granting full access to SYSTEM and the
 enabled per-service SID. OWNER RIGHTS grants only READ_CONTROL to suppress the
-owner's implicit WRITE_DAC, so another LocalService process does not obtain
-access solely by sharing the owner SID. Files inherit this DACL. Each open
+owner's implicit WRITE_DAC, so another process running as the same service
+account does not obtain access solely by sharing the owner SID. Files inherit this DACL. Each open
 checks the owner, exact allowed ACL and file/link type. Unexpected grants or
 unreadable ACLs fail without repairing permissions or replacing keys.
 
-LocalService without an enabled per-service SID fails. Interactive development
-uses the process user SID instead. Run provisioning and later reads under the
-same account and service token. Interactive provisioning does not qualify or
-initialize the LocalService installation. The service host below (#26)
+LocalSystem or LocalService without an enabled per-service SID fails.
+Interactive development uses the process user SID instead. Run provisioning
+and later reads under the same account and service token. Interactive
+provisioning does not qualify or initialize the LocalSystem installation. The service host below (#26)
 enrolls under its own token; the release installer and operator walkthrough
 remain #57/#64. Administrators and SYSTEM can
 override filesystem protection; this does not defend against a compromised
@@ -197,10 +197,10 @@ than the payload's `collected_at`. A failed or timed-out read is logged once
 and the payload is sent without `condition`; the rest of the sample is never
 dropped. Other platforms send no `condition` block.
 
-Whether LocalService may read each counter on the target laptop has not been
-measured. The NVMe health log and `IOCTL_STORAGE_PREDICT_FAILURE` are the
-calls most likely to be denied without administrator rights; such denials
-report `permission_denied`, not zero.
+The service runs as LocalSystem so it can open the physical drives and battery
+devices. Whether each counter is readable on the target laptop has not been
+measured. A denied call still reports `permission_denied`, not zero. A host
+with no battery device reports an empty battery list.
 
 ## Scheduled sampling, TEL08 #94
 
@@ -323,19 +323,22 @@ Start-Service DeviceAuditEndpoint
 
 `--service --service-config <file>` runs only under the service control
 manager. The installer creates `DeviceAuditEndpoint` as
-`NT AUTHORITY\LocalService` with an unrestricted per-service SID, restricts its
-token to `SeChangeNotifyPrivilege` (`sc.exe privs`), and restarts it on
-failure, including a non-zero service exit code (`sc.exe failureflag 1`). At
-start the service refuses LocalSystem, NetworkService, any other account, an
-elevated token, a missing service SID and any privilege outside that set.
+LocalSystem with an unrestricted per-service SID, restricts its token to
+`SeChangeNotifyPrivilege` (`sc.exe privs`), and restarts it on failure,
+including a non-zero service exit code (`sc.exe failureflag 1`). LocalSystem
+is required to open `\\.\PhysicalDriveN` and the battery devices for the
+condition readings. The privilege list removes SeDebug, SeTcb, SeBackup,
+SeRestore and the other LocalSystem defaults. At start the service refuses
+LocalService, NetworkService, any other account, a missing service SID and any
+privilege outside that set.
 
 Under `%ProgramData%\DeviceAudit\Endpoint` the installer replaces every DACL
 with SYSTEM and Administrators full access plus the service SID's own right. The
 service SID gets read and create-folder access on the root, modify access on
 `evidence` and `enrollment`, and read access on the config files. The service
 requires an OWNER RIGHTS entry on evidence directories and files. This keeps
-another LocalService process from changing their ACL through implicit owner
-rights. When upgrading an installation that predates the entry, reinstall
+another process under the same account from changing their ACL through
+implicit owner rights. When upgrading an installation that predates the entry, reinstall
 with the updated script and keep the existing state. It creates `identity` itself
 with the private DACL described above, so provisioning and every later read use
 the same service token. On first start without an admission receipt, it

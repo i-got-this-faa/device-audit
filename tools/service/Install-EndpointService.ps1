@@ -6,8 +6,8 @@ Installs endpoint-agent as the DeviceAuditEndpoint Windows service (TEL02 #26).
 .DESCRIPTION
 Development and qualification install, not the signed release installer (#57).
 Run it elevated. It copies the agent to Program Files, creates the service as
-NT AUTHORITY\LocalService with an unrestricted per-service SID, restricts the
-token to SeChangeNotifyPrivilege, configures restart-on-failure, and prepares:
+LocalSystem with an unrestricted per-service SID, restricts the token to
+SeChangeNotifyPrivilege, configures restart-on-failure, and prepares:
 
   <Root>\service.json   service config, readable by the service
   <Root>\sampling.json  optional sampling config copy
@@ -83,7 +83,7 @@ try {
     # The service SID only resolves once the service exists, so create it first.
     $binPath = "`"$exe`" --service --service-config `"$config`""
     $start = if ($StartType -eq 'Automatic') { 'auto' } else { 'demand' }
-    Invoke-Native $sc @('create', $name, 'binPath=', $binPath, 'obj=', 'NT AUTHORITY\LocalService', 'start=', $start, 'DisplayName=', 'Device Audit endpoint collector')
+    Invoke-Native $sc @('create', $name, 'binPath=', $binPath, 'obj=', 'LocalSystem', 'start=', $start, 'DisplayName=', 'Device Audit endpoint collector')
     $registered = $true
     Invoke-Native $sc @('description', $name, 'Samples endpoint telemetry and signs it with the admitted device identity (TEL02 #26).')
     Invoke-Native $sc @('sidtype', $name, 'unrestricted')
@@ -157,4 +157,4 @@ try {
     }
     throw
 }
-Write-Host "Installed $name ($StartType) as NT AUTHORITY\LocalService; config $config"
+Write-Host "Installed $name ($StartType) as LocalSystem; config $config"

@@ -79,6 +79,11 @@ func deviceIoControl(h windows.Handle, code uint32, in, out []byte) ([]byte, err
 // A slot whose tag is BATTERY_TAG_INVALID holds no battery and is skipped.
 func probeBatteries(ctx context.Context) ([]BatteryProbe, error) {
 	paths, err := windows.CM_Get_Device_Interface_List("", &guidDeviceBattery, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
+	// x/sys reports a successful but empty list as this error. A desktop or
+	// a VM without a battery device has no battery to report.
+	if errors.Is(err, windows.ERROR_NO_SUCH_DEVICE_INTERFACE) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, sensorErr(errors.New("telemetry: battery interface enumeration failed"), "battery_enumeration_failed")
 	}

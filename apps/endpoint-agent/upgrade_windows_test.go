@@ -142,6 +142,52 @@ Set-Acl -LiteralPath $path -AclObject $acl`)
 	}
 }
 
+// refuseAccountChangeUpgrade handles a prior package that installed the
+// service as LocalService. Its identity keys are DPAPI-protected under the
+// LocalService profile, so a LocalSystem candidate cannot open them. The
+// updater must refuse before it stops the service or writes a recovery
+// record. It returns true when the prior package needs that refusal, which
+// leaves no in-place upgrade to exercise.
+func refuseAccountChangeUpgrade(t *testing.T, pwsh func(...string) ([]byte, error)) bool {
+	t.Helper()
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\DeviceAuditEndpoint`, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	read := func(name string) string {
+		t.Helper()
+		v, _, err := key.GetStringValue(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if account := read("ObjectName"); strings.EqualFold(account, "LocalSystem") || strings.EqualFold(account, `NT AUTHORITY\SYSTEM`) {
+		return false
+	}
+	image := read("ImagePath")
+	update, err := filepath.Abs("../../packaging/windows/Update-DeviceAudit.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pwsh("-File", update, "-PackageDir", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_PACKAGE"),
+		"-SignerSHA256", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), "-SourceCommit", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"),
+		"-ModelPublisherSHA256", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_MODEL_PIN"), "-StartupTimeoutSeconds", "45")
+	if err == nil || !strings.Contains(string(out), "cannot be upgraded in place") {
+		t.Fatalf("account-changing upgrade was not refused: %v %s", err, out)
+	}
+	if read("ImagePath") != image {
+		t.Fatal("refused upgrade changed the service image")
+	}
+	status, err := pwsh("-Command", "(Get-Service DeviceAuditEndpoint).Status")
+	if err != nil || strings.TrimSpace(string(status)) != "Running" {
+		t.Fatalf("refused upgrade stopped the prior service: %v %s", err, status)
+	}
+	t.Log("prior package runs as LocalService; the updater refused the in-place upgrade to LocalSystem and left the prior service running. The trial, rollback and delivery checks need a prior LocalSystem release.")
+	return true
+}
+
 func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private string, signingKey ed25519.PublicKey, enrollments func() int32) {
 	t.Helper()
 	pwsh := func(args ...string) ([]byte, error) {
@@ -152,6 +198,9 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 		if out, err := pwsh("-Command", "Stop-Service DeviceAuditEndpoint"); err != nil {
 			t.Fatalf("stop: %v %s", err, out)
 		}
+	}
+	if refuseAccountChangeUpgrade(t, pwsh) {
+		return
 	}
 	stop()
 	enableFixtureBackupPrivileges(t)

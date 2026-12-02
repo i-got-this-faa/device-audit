@@ -11,7 +11,8 @@ scaffold implements the claims, patent conformance, or legal coverage.
   and `--collect-errors` read the Windows collectors in `packages/telemetry`.
   `--run-probe` runs one allowlisted read-only probe from `packages/workflows`.
   `--service` hosts the signed sampling pipeline under the Windows SCM;
-  `tools/service` installs it as LocalService.
+  `tools/service` installs it as LocalSystem with a per-service SID and
+  a restricted privilege list.
   Synthetic loopback telemetry requires `--fixture`; there is no default mode.
 - `packages/contracts`: versioned telemetry, prediction, workflow, and audit types.
 - `packages/health`, `packages/federated`, `packages/lifecycle`, `packages/audit`:

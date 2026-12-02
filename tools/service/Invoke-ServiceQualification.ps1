@@ -15,7 +15,7 @@ created. It installs the service with the harness's bootstrap file, then:
   4. kills the process, waits for the SCM recovery restart, and requires a new
      signed envelope from the replacement process;
   5. lowers the spool record limit and verifies retention at capacity;
-  6. checks that LocalSystem and an extra privilege are refused;
+  6. checks that LocalService and an extra privilege are refused;
   7. copies the evidence, service log and identity ACL to <HarnessDir>\evidence,
      uninstalls the service and purges its test identity.
 
@@ -165,9 +165,9 @@ try {
     Add-Result 'full_spool_retains_records' ($before -gt 0 -and $retained -eq $before -and $recordsUnchanged -and $full -and $s.ExitCode -eq 0) @{ before = $before; retained = $retained; log_reports_full = $full }
     $null = Invoke-Sc @('failureflag', $name, '0')
     # 6. Unsupported runtime; failureflag is already off, so no restarts.
-    $null = Invoke-Sc @('config', $name, 'obj=', 'LocalSystem')
-    Start-AndExpectRefusal 'local_system_refused' 2 'refuses LocalSystem'
     $null = Invoke-Sc @('config', $name, 'obj=', 'NT AUTHORITY\LocalService', 'password=', '')
+    Start-AndExpectRefusal 'local_service_refused' 2 'refuses LocalService'
+    $null = Invoke-Sc @('config', $name, 'obj=', 'LocalSystem')
     $null = Invoke-Sc @('privs', $name, 'SeChangeNotifyPrivilege/SeImpersonatePrivilege')
     Start-AndExpectRefusal 'extra_privilege_refused' 2 'outside the documented privileges'
     $null = Invoke-Sc @('privs', $name, 'SeChangeNotifyPrivilege')

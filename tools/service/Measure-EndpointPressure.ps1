@@ -32,8 +32,8 @@ if ($MemoryMiB * 1KB -gt $os.FreePhysicalMemory / 2) {
 function Get-RunningService {
     $service = Get-CimInstance Win32_Service -Filter "Name='DeviceAuditEndpoint'"
     if ($null -eq $service -or $service.State -ne 'Running' -or
-        $service.StartName -notin @('NT AUTHORITY\LocalService', 'LocalService')) {
-        throw 'Start the installed DeviceAuditEndpoint service as LocalService.'
+        $service.StartName -notin @('LocalSystem', 'NT AUTHORITY\SYSTEM')) {
+        throw 'Start the installed DeviceAuditEndpoint service as LocalSystem.'
     }
     $service
 }

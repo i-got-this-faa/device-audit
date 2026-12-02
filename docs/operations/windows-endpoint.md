@@ -67,7 +67,7 @@ A model-bearing package also requires `-ModelPublisherSHA256` with the
 independently trusted hash of the exact publisher PEM. Use the telemetry-only
 package if the deployment has no approved model.
 
-The installer starts SCM under LocalService. That worker enrolls using the
+The installer starts SCM under LocalSystem. That worker enrolls using the
 provisioned copy, stores its DPAPI identity and signs its first sample. The
 installer waits for signed queueing and bootstrap removal before enabling
 Automatic startup and restart recovery. Remove the original private
@@ -95,7 +95,7 @@ Select-String -LiteralPath (Join-Path $evidence 'service.log') `
     -SimpleMatch 'first endpoint telemetry snapshot signed and queued' -Quiet
 ```
 
-Expect `RUNNING`, `AUTO_START`, `NT AUTHORITY\LocalService`, SID type
+Expect `RUNNING`, `AUTO_START`, `LocalSystem`, SID type
 `UNRESTRICTED`, and only `SeChangeNotifyPrivilege` in the required privilege
 list. The image should be under Program Files with `--service --service-config`
 and the ProgramData `service.json` path. The last two checks should return
@@ -110,7 +110,7 @@ Require a durable sample observed after this install. A device row with
 `No sample` only establishes enrollment. Check relay admission and delivery
 entries in the private service log if a sample does not arrive.
 
-## Verify sensor access under LocalService
+## Verify sensor access under the service account
 
 The package grants the per-service SID read/execute access to the install
 image, read access to config, read/traverse and create-directory access at the
@@ -127,12 +127,13 @@ worker can reopen its private identity.
 | CPU and memory | Read Windows system time counters and physical memory status. |
 | Fixed disks and network | Query fixed-volume capacity and local interface counters. |
 | Battery | Read system power status. |
-| Thermal and GPU engine | Read the PDH Thermal Zone Information and GPU Engine counters where the OS exposes them to LocalService. |
+| Thermal and GPU engine | Read the PDH Thermal Zone Information and GPU Engine counters where the OS exposes them to the service. |
+| Battery and drive condition | Open the battery devices and `\\.\PhysicalDriveN` for read-only IOCTLs. This is why the service runs as LocalSystem. |
 | NVIDIA GPU | Execute the existing vendor tool at `%SystemRoot%\System32\nvidia-smi.exe` and read bounded utilization output. |
 
 The installer grants no sensor-specific privileges. Preserve defaults when
 a provider denies access. Use the recorded reason to determine which source
-needs follow-up. Avoid elevating the worker, adding performance or event-log
+needs follow-up. Avoid widening the privilege list, adding performance or event-log
 reader groups, changing WMI ACLs, or installing drivers to make a check pass.
 The separate `--collect-errors` CLI uses read access to System and Application
 event metadata and error presence. The packaged sampler does not run that
@@ -289,7 +290,7 @@ model checks.
 | Ran `make check cross-build` with the model test environment | Passed Go vet, race tests, 106 model tests, fake-controller scenarios and the formatting check. Windows amd64 and Darwin arm64 cross-builds passed. The Windows endpoint test binary also cross-compiled. |
 
 A fresh physical Windows walkthrough was not performed. Windows installer ACLs,
-SCM start and restart, DPAPI enrollment, LocalService sensor reads, real
+SCM start and restart, DPAPI enrollment, LocalSystem sensor reads, real
 controller receipt, upgrade and rollback, and offline keep, reinstall and
 purge still need execution on the selected laptop. The local dry-run used
 telemetry-only fixture-signed packages. See the

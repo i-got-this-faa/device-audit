@@ -2376,3 +2376,25 @@ GitHub authorization", not a fresh credential check. Removing a member takes
 effect at their next sign-in attempt or at the session's idle (15 minutes) or
 absolute (8 hours) limit, not instantly. The `viewer` role stays in the
 authorization model and its tests, but GitHub sign-in never grants it.
+
+## Endpoint service runs as LocalSystem
+
+On 2 December 2026 the owner directed that the endpoint service run as a
+privileged service. The battery capacity, NVMe health log and SATA SMART
+readings open `\\.\PhysicalDriveN` and the battery devices, which
+LocalService cannot do. `DeviceAuditEndpoint` is now created as LocalSystem.
+It keeps the unrestricted per-service SID, which still owns the identity,
+evidence and enrollment ACLs, and `sc.exe privs` still limits the token to
+`SeChangeNotifyPrivilege`, so SeDebug, SeTcb, SeBackup, SeRestore and the
+other LocalSystem defaults are absent. The service refuses LocalService,
+NetworkService, any other account, a missing service SID and any extra
+privilege. The elevation check is removed because a LocalSystem token is
+always elevated.
+
+This supersedes the account choice in the TEL02 #26 section above. The
+LocalService evidence recorded before this date, such as
+[windows-service-26](validation/windows-service-26.md), does not qualify the
+LocalSystem service and needs a rerun on the target. Keys are DPAPI-protected
+under the service account's profile, so a LocalService installation cannot be
+upgraded in place. `Update-DeviceAudit.ps1` refuses it before stopping the
+service. Uninstall with `-PurgeState` and install with a new bootstrap.

@@ -76,7 +76,7 @@ try {
         $out = & $sc @Arguments 2>&1
         if ($LASTEXITCODE -ne 0) { throw "sc.exe $($Arguments -join ' ') failed ($LASTEXITCODE): $out" }
     }
-    Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'NT AUTHORITY\LocalService', 'start=', 'auto', 'DisplayName=', 'Device Audit endpoint collector')
+    Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'LocalSystem', 'start=', 'auto', 'DisplayName=', 'Device Audit endpoint collector')
     Invoke-Sc @('description', $name, 'Samples endpoint telemetry and signs it with the admitted device identity.')
     Invoke-Sc @('sidtype', $name, 'unrestricted')
     Invoke-Sc @('privs', $name, 'SeChangeNotifyPrivilege')

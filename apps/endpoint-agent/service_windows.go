@@ -121,9 +121,13 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// checkServiceToken requires NT AUTHORITY\LocalService, an enabled
-// per-service SID, no elevation and no privilege outside the documented set.
-// It returns a one-line description for the service log.
+// checkServiceToken requires NT AUTHORITY\\SYSTEM (LocalSystem), an enabled
+// per-service SID and no privilege outside the documented set. LocalSystem
+// opens the storage and battery devices that the condition collectors read.
+// The privilege restriction removes SeDebug, SeTcb, SeBackup and the other
+// LocalSystem defaults from the token. A LocalSystem token is always
+// elevated, so elevation is not checked. It returns a one-line description
+// for the service log.
 func checkServiceToken() (string, error) {
 	token := windows.GetCurrentProcessToken()
 	user, err := token.GetTokenUser()
@@ -131,17 +135,14 @@ func checkServiceToken() (string, error) {
 		return "", errors.New("read service account")
 	}
 	switch sid := user.User.Sid.String(); sid {
-	case "S-1-5-19":
 	case "S-1-5-18":
-		return "", errors.New("service mode refuses LocalSystem; run as NT AUTHORITY\\LocalService")
+	case "S-1-5-19":
+		return "", errors.New("service mode refuses LocalService; run as LocalSystem")
 	case "S-1-5-20":
-		return "", errors.New("service mode refuses NetworkService; run as NT AUTHORITY\\LocalService")
+		return "", errors.New("service mode refuses NetworkService; run as LocalSystem")
 	default:
-		return "", errors.New("service mode requires NT AUTHORITY\\LocalService")
+		return "", errors.New("service mode requires LocalSystem")
 	}
-	// Privileges first: Windows marks a token holding a sensitive privilege
-	// such as SeImpersonatePrivilege as elevated, and the privilege is the
-	// actionable cause.
 	privileges, err := tokenPrivileges(token)
 	if err != nil {
 		return "", err
@@ -151,14 +152,11 @@ func checkServiceToken() (string, error) {
 			return "", fmt.Errorf("service token holds %s outside the documented privileges; reinstall with sc.exe privs", name)
 		}
 	}
-	if token.IsElevated() {
-		return "", errors.New("service mode refuses an elevated token")
-	}
 	serviceSID, err := storagePrincipal()
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("account=LocalService elevated=false service_sid=%s privileges=%s", serviceSID, strings.Join(privileges, ",")), nil
+	return fmt.Sprintf("account=LocalSystem service_sid=%s privileges=%s", serviceSID, strings.Join(privileges, ",")), nil
 }
 
 // checkEvidenceACL refuses an evidence directory, or an existing evidence
