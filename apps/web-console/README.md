@@ -22,7 +22,13 @@ Implemented routes:
 - `GET /auth/session` returns the signed-in subject, current role and CSRF
   token. `POST /auth/logout` requires CSRF and Origin checks, revokes the
   session and clears the cookie.
-- `GET /console` is the protected workspace. `GET /console/devices` and
+- `GET /console` is the protected workspace. It reads up to
+  `OverviewPageLimit` inventory pages and shows fleet freshness counts, a
+  worst-first roster of each device's latest signed sample on an age ruler,
+  fixture-source and unknown-health notices. A read failure returns 503 with no
+  counts. `console.js` moves the age markers as time passes; the freshness
+  labels stay the server's classification until the page is refreshed.
+  `GET /console/devices` and
   `GET /console/devices/{device}` show enrolled devices to viewers and admins.
   Adding `?fixture=<scenario>` shows the named fixture catalogue instead.
   `GET /console/workflows` retains its explicit unavailable state.

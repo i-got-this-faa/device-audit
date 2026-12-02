@@ -500,6 +500,13 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: minTime(current.Session.IdleExpiresAt, current.Session.AbsoluteExpiresAt).Format(time.RFC3339Nano)}
 	status := http.StatusOK
 	switch r.URL.Path {
+	case "/console":
+		view, err := webconsole.Overview(r.Context(), s.devices, current.Role == RoleAdmin, s.now())
+		if err != nil {
+			s.logger.Error("console overview read failed", "error", err)
+			status = http.StatusServiceUnavailable
+		}
+		page.Overview = view
 	case "/console/devices":
 		page.Title, page.Section = "Devices", "devices"
 		status = s.devicePage(r, &page, "")

@@ -1,0 +1,292 @@
+package webconsole
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
+)
+
+// OverviewPageLimit bounds how many inventory pages the workspace reads to
+// count the fleet. Beyond it the counts are reported as partial.
+const OverviewPageLimit = 20
+
+// OverviewRosterLimit is how many devices the workspace lists, worst first.
+const OverviewRosterLimit = 12
+
+// FreshnessRevoked is a workspace-only category: a revoked device is counted
+// apart from the freshness of its last sample.
+const FreshnessRevoked Freshness = "revoked"
+
+// The age ruler maps a sample age onto a piecewise scale so the current band
+// stays readable next to the much longer stale and offline bands.
+const (
+	rulerStalePercent   = 40.0
+	rulerOfflinePercent = 78.0
+	rulerHorizon        = time.Hour
+	rulerEndPercent     = 97.0
+)
+
+// RulerPercent is the horizontal position of a sample age on the age ruler.
+// console.js repeats this mapping to move markers as time passes.
+func RulerPercent(age time.Duration) float64 {
+	switch {
+	case age <= 0:
+		return 0
+	case age < StaleAfter:
+		return rulerStalePercent * float64(age) / float64(StaleAfter)
+	case age < OfflineAfter:
+		return rulerStalePercent + (rulerOfflinePercent-rulerStalePercent)*float64(age-StaleAfter)/float64(OfflineAfter-StaleAfter)
+	case age < rulerHorizon:
+		return rulerOfflinePercent + (rulerEndPercent-rulerOfflinePercent)*float64(age-OfflineAfter)/float64(rulerHorizon-OfflineAfter)
+	default:
+		return rulerEndPercent
+	}
+}
+
+// OverviewCount is one fleet category with its share of the counted devices.
+type OverviewCount struct {
+	State          Freshness
+	Label          string
+	Count          int
+	Offset, Width  string // SVG percentages for the ledger bar
+	HasDevices     bool
+	ListedInLegend bool
+}
+
+// OverviewReading is one compact metric on a roster row.
+type OverviewReading struct {
+	Name, Short, Value, Unit string
+	Known, Percent           bool
+	Fill                     string // SVG width for percent meters
+}
+
+// OverviewRow is one device on the workspace roster.
+type OverviewRow struct {
+	ID, URL        string
+	Freshness      Freshness
+	FreshnessLabel string
+	Revoked        bool
+	FixtureSource  bool
+	HasSample      bool
+	AgeLabel       string
+	AgeSeconds     int64
+	Marker         string // SVG x percentage on the age ruler
+	ClockAhead     bool
+	Sequence       uint64
+	Readings       []OverviewReading
+}
+
+// OverviewView is the workspace dashboard. State is one of ready, empty,
+// not-configured or error.
+type OverviewView struct {
+	State                      string
+	EvaluatedAt, EvaluatedTime string
+	EvaluatedUnixMS            int64
+	StaleAfter, OfflineAfter   string
+	StaleSeconds               int64
+	OfflineSeconds             int64
+	StaleMarker, OfflineMarker string
+	Total                      int
+	Partial                    bool
+	Counts                     []OverviewCount
+	Reporting                  int
+	FixtureCount               int
+	Headline                   string
+	Rows                       []OverviewRow
+	MoreRows                   int
+	CanAdmin                   bool
+}
+
+var overviewOrder = []Freshness{FreshnessOffline, FreshnessStale, FreshnessNoSample, FreshnessRevoked, FreshnessCurrent}
+
+var overviewLabels = map[Freshness]string{
+	FreshnessCurrent: "Current", FreshnessStale: "Stale", FreshnessOffline: "Offline",
+	FreshnessNoSample: "No sample", FreshnessRevoked: "Revoked",
+}
+
+// Overview reads the enrolled inventory and summarizes it for the workspace.
+// A nil reader means no deployment is configured. A read failure returns the
+// error for logging and a view with no counts; nothing is guessed.
+func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Time) (*OverviewView, error) {
+	view := &OverviewView{EvaluatedAt: utc(now), EvaluatedTime: now.UTC().Format("15:04:05"),
+		EvaluatedUnixMS: now.UnixMilli(), CanAdmin: admin,
+		StaleAfter: humanAge(StaleAfter), OfflineAfter: humanAge(OfflineAfter),
+		StaleSeconds: int64(StaleAfter / time.Second), OfflineSeconds: int64(OfflineAfter / time.Second),
+		StaleMarker: percent(rulerStalePercent), OfflineMarker: percent(rulerOfflinePercent)}
+	if reader == nil {
+		view.State = "not-configured"
+		return view, nil
+	}
+	var states []contracts.DeviceStateV1
+	after := ""
+	for range OverviewPageLimit {
+		page, err := reader.DeviceStates(ctx, after, contracts.DeviceStatePageMaxV1)
+		if err != nil {
+			view.State = "error"
+			return view, err
+		}
+		states = append(states, page.Devices...)
+		if page.NextAfter == nil {
+			after = ""
+			break
+		}
+		after = *page.NextAfter
+	}
+	view.Partial = after != ""
+	if len(states) == 0 {
+		view.State = "empty"
+		return view, nil
+	}
+	view.State, view.Total = "ready", len(states)
+
+	counts := map[Freshness]int{}
+	rows := make([]OverviewRow, 0, len(states))
+	for _, state := range states {
+		row := overviewRow(state, now)
+		counts[row.Freshness]++
+		if row.FixtureSource {
+			view.FixtureCount++
+		}
+		rows = append(rows, row)
+	}
+	rank := map[Freshness]int{}
+	for i, state := range overviewOrder {
+		rank[state] = i
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rank[rows[i].Freshness] != rank[rows[j].Freshness] {
+			return rank[rows[i].Freshness] < rank[rows[j].Freshness]
+		}
+		if rows[i].AgeSeconds != rows[j].AgeSeconds {
+			return rows[i].AgeSeconds > rows[j].AgeSeconds
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	if len(rows) > OverviewRosterLimit {
+		view.MoreRows = len(rows) - OverviewRosterLimit
+		rows = rows[:OverviewRosterLimit]
+	}
+	view.Rows = rows
+
+	offset := 0.0
+	for _, state := range []Freshness{FreshnessCurrent, FreshnessStale, FreshnessOffline, FreshnessNoSample, FreshnessRevoked} {
+		share := 100 * float64(counts[state]) / float64(view.Total)
+		view.Counts = append(view.Counts, OverviewCount{State: state, Label: overviewLabels[state], Count: counts[state],
+			Offset: percent(offset), Width: percent(share), HasDevices: counts[state] > 0,
+			ListedInLegend: counts[state] > 0 || state != FreshnessRevoked})
+		offset += share
+	}
+	view.Reporting = counts[FreshnessCurrent]
+	view.Headline = headline(view.Reporting, view.Total, view.Partial)
+	return view, nil
+}
+
+func headline(reporting, total int, partial bool) string {
+	scope := strconv.Itoa(total)
+	if partial {
+		scope = "the first " + scope
+	}
+	noun := "devices"
+	if total == 1 {
+		noun = "device"
+	}
+	switch {
+	case reporting == total:
+		return fmt.Sprintf("All %s enrolled %s reported in the last %s.", scope, noun, humanAge(StaleAfter))
+	case reporting == 0:
+		return fmt.Sprintf("None of %s enrolled %s reported in the last %s.", scope, noun, humanAge(StaleAfter))
+	default:
+		return fmt.Sprintf("%d of %s enrolled %s reported in the last %s.", reporting, scope, noun, humanAge(StaleAfter))
+	}
+}
+
+func overviewRow(state contracts.DeviceStateV1, now time.Time) OverviewRow {
+	freshness := ClassifyFreshness(state.Latest, now)
+	row := OverviewRow{ID: state.DeviceID, URL: "/console/devices/" + url.PathEscape(state.DeviceID), Freshness: freshness}
+	if state.RevokedAt != nil {
+		row.Revoked, row.Freshness = true, FreshnessRevoked
+	}
+	row.FreshnessLabel = overviewLabels[row.Freshness]
+	var metrics contracts.MetricsV2
+	if latest := state.Latest; latest != nil {
+		metrics = latest.Metrics
+		row.HasSample, row.Sequence = true, latest.Sequence
+		row.FixtureSource = latest.Source != "endpoint"
+		age := now.Sub(latest.CollectedAt)
+		if age < 0 {
+			row.ClockAhead, row.AgeLabel = true, "ahead of clock"
+			age = 0
+		} else {
+			row.AgeLabel = humanAge(age) + " ago"
+		}
+		row.AgeSeconds = int64(age / time.Second)
+		row.Marker = percent(RulerPercent(age))
+	}
+	for _, item := range []struct {
+		name, short string
+		percent     bool
+		metric      *contracts.MetricV2
+	}{
+		{"CPU utilization", "CPU", true, metrics.CPUUtilization},
+		{"Memory utilization", "Mem", true, metrics.MemoryPercent},
+		{"Disk space used", "Disk", true, metrics.DiskUsedPercent},
+		{"Temperature", "Temp", false, metrics.TemperatureC},
+	} {
+		reading := OverviewReading{Name: item.name, Short: item.short, Value: "—", Percent: item.percent}
+		if item.metric != nil && item.metric.Value != nil {
+			v := *item.metric.Value
+			reading.Known, reading.Value = true, compactNumber(v)
+			reading.Unit = unitSymbol(item.metric.Unit)
+			if item.percent {
+				reading.Fill = percent(min(max(v, 0), 100))
+			}
+		}
+		row.Readings = append(row.Readings, reading)
+	}
+	return row
+}
+
+func compactNumber(v float64) string {
+	s := strconv.FormatFloat(v, 'f', 1, 64)
+	return strings.TrimSuffix(s, ".0")
+}
+
+func unitSymbol(unit string) string {
+	switch unit {
+	case "percent":
+		return "%"
+	case "celsius":
+		return "°C"
+	case "milliseconds":
+		return "ms"
+	}
+	return " " + unit
+}
+
+func percent(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) + "%" }
+
+// humanAge renders an age at the precision an operator reads at a glance.
+func humanAge(d time.Duration) string {
+	d = d.Truncate(time.Second)
+	switch {
+	case d < time.Minute:
+		return strconv.Itoa(int(d/time.Second)) + "s"
+	case d < time.Hour:
+		m, s := int(d/time.Minute), int(d%time.Minute/time.Second)
+		if s == 0 {
+			return strconv.Itoa(m) + "m"
+		}
+		return fmt.Sprintf("%dm %02ds", m, s)
+	case d < 48*time.Hour:
+		h, m := int(d/time.Hour), int(d%time.Hour/time.Minute)
+		return fmt.Sprintf("%dh %02dm", h, m)
+	default:
+		return strconv.Itoa(int(d/(24*time.Hour))) + "d"
+	}
+}
