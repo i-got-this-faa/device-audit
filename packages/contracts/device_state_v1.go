@@ -35,6 +35,9 @@ type LatestSampleV1 struct {
 	RequestSHA256 string          `json:"request_sha256"`
 	Metrics       MetricsV2       `json:"metrics"`
 	Sensors       []SensorStateV1 `json:"sensors"`
+	// Condition is the sample's condition.v1 block, or absent when the
+	// sample did not report one.
+	Condition *ConditionV1 `json:"condition,omitempty"`
 }
 
 // DeviceStateV1 is one enrolled device with its latest durable sample.

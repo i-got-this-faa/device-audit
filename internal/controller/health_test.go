@@ -216,6 +216,11 @@ func enrollTestDevice(t *testing.T, b *enrollmentTestBed, device string) enrollm
 
 func acceptTelemetrySample(t *testing.T, b *enrollmentTestBed, device string, keys enrollmentKeys, seq uint64, collected time.Time, logRefs []contracts.LogReferenceV2) string {
 	t.Helper()
+	return acceptTelemetrySampleWithCondition(t, b, device, keys, seq, collected, logRefs, nil)
+}
+
+func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, device string, keys enrollmentKeys, seq uint64, collected time.Time, logRefs []contracts.LogReferenceV2, condition *contracts.ConditionV1) string {
+	t.Helper()
 	if delta := collected.Sub(b.clock.Now()); delta > 0 {
 		b.clock.Advance(delta)
 	}
@@ -234,6 +239,7 @@ func acceptTelemetrySample(t *testing.T, b *enrollmentTestBed, device string, ke
 		},
 		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
 		LogReferences: logRefs,
+		Condition:     condition,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -564,5 +570,64 @@ func TestEvaluateDeviceHealthModelFailuresAndBoundaries(t *testing.T) {
 	_ = b.db.Close()
 	if _, err := b.repo.EvaluateDeviceHealth(ctx, cfg, dev, asOf); !errors.Is(err, ErrRepositoryUnavailable) {
 		t.Fatalf("expected ErrRepositoryUnavailable on closed db, got %v", err)
+	}
+}
+
+// The public path reads SMART counters from each day's latest condition.v1
+// sample and must reach the same verdict as the injected fixture reader.
+func TestEvaluateDeviceHealthReadsConditionCounters(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	publisher := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{21}, 32))
+	evalDir := t.TempDir()
+	hddDev, ssdDev := "device:condition-hdd", "device:condition-ssd"
+	hddKeys := enrollTestDevice(t, b, hddDev)
+	ssdKeys := enrollTestDevice(t, b, ssdDev)
+
+	healthyArtifact := artifactWithVersion(t, loadBaselineModelBytes(t), "baseline.healthy.v1")
+	manifest := buildSignedControllerManifest(t, publisher, healthyArtifact, health.ControllerInferenceRuntime())
+	report, digest := buildPassingML05Report(t, manifest, 0.0, 2.0)
+	writeEvalReportFile(t, evalDir, digest, report)
+	registerAndActivateModel(t, b.repo, publisher, healthyArtifact, health.ControllerInferenceRuntime(), digest, health.ML05PolicyVersion)
+	cfg := HealthConfig{PublisherKey: publisher.Public().(ed25519.PublicKey), EvaluationReports: EvaluationReportDir(evalDir)}
+
+	metric := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+	disk := func(media string, s5, s9, s197 float64) *contracts.ConditionV1 {
+		return &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
+			Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: media, BusType: "sata",
+				ReallocatedSectors: metric(s5, "count"), PowerOnHours: metric(s9, "hours"), PendingSectors: metric(s197, "count")}}}
+	}
+	startDay := b.clock.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 2).Add(12 * time.Hour)
+	seq := uint64(2)
+	for i := range 28 {
+		at := startDay.AddDate(0, 0, i)
+		hours := float64(11000 + 24*(i-21))
+		// An earlier sample the same day carries different counters; only the
+		// day's latest may be read.
+		acceptTelemetrySampleWithCondition(t, b, hddDev, hddKeys, seq, at.Add(-time.Hour), nil, disk("hdd", 500, 1, 500))
+		acceptTelemetrySampleWithCondition(t, b, hddDev, hddKeys, seq+1, at, nil, disk("hdd", 0, hours, 0))
+		acceptTelemetrySampleWithCondition(t, b, ssdDev, ssdKeys, seq, at.Add(-time.Hour), nil, disk("ssd", 0, hours, 0))
+		acceptTelemetrySampleWithCondition(t, b, ssdDev, ssdKeys, seq+1, at, nil, disk("ssd", 0, hours, 0))
+		seq += 2
+	}
+	asOf := startDay.AddDate(0, 0, 27).Add(20 * time.Minute)
+	b.clock.Advance(asOf.Sub(b.clock.Now()))
+
+	got, err := b.repo.EvaluateDeviceHealth(ctx, cfg, hddDev, asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantHealthyProb = 0.24889408556703072
+	if got.Features.Vector.Status != contracts.FeatureStatusComplete || got.Assessment.Health.Status != health.HealthStatusHealthy ||
+		got.Assessment.Health.Probability == nil || math.Abs(*got.Assessment.Health.Probability-wantHealthyProb) >= 1e-12 {
+		t.Fatalf("hard-disk condition counters: features=%s assessment=%+v", got.Features.Vector.Status, got.Assessment.Health)
+	}
+	ssd, err := b.repo.EvaluateDeviceHealth(ctx, cfg, ssdDev, asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ssd.Features.Vector.Status != contracts.FeatureStatusIncomplete || ssd.Assessment.Health.Status != health.HealthStatusUnknown ||
+		ssd.Assessment.Health.Probability != nil {
+		t.Fatalf("an SSD must not feed the hard-disk model: %+v", ssd.Assessment.Health)
 	}
 }
