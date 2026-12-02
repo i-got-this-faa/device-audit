@@ -66,6 +66,10 @@ IDs are application identifiers; this schema says
 nothing about network authentication, device signatures, or chain identity,
 and no device identifier or raw log belongs on-chain.
 
+A sample may also carry the optional [component condition v1](condition-v1.md)
+block: battery capacities and cycle count, and per-drive SMART and NVMe health
+counters. Absence means not reported, never healthy.
+
 ## Federated rounds, updates and promotion v1, #77
 
 [The federated specification](federated-v1.md) defines authorized round records,
