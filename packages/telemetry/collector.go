@@ -19,7 +19,11 @@ import (
 // The caller supplies the admitted device ID; the collector never reads a
 // hardware identifier. Inventory and log references are empty until their
 // collectors exist. The payload is validated before it is returned.
-func EndpointTelemetryV2(sample SensorSample, deviceID string) (contracts.TelemetryV2, error) {
+//
+// condition is the optional condition.v1 block from a ConditionReader; nil
+// omits it. A block that does not validate is dropped rather than failing the
+// sample, so a condition fault never costs the rest of the telemetry.
+func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contracts.ConditionV1) (contracts.TelemetryV2, error) {
 	if sample.CollectedAt.IsZero() {
 		return contracts.TelemetryV2{}, errors.New("telemetry: sample has no collection time")
 	}
@@ -31,6 +35,9 @@ func EndpointTelemetryV2(sample SensorSample, deviceID string) (contracts.Teleme
 		Metrics:       sample.MetricsV2(),
 		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
 		LogReferences: []contracts.LogReferenceV2{},
+	}
+	if condition != nil && condition.Validate() == nil {
+		payload.Condition = condition
 	}
 	if err := payload.Validate(); err != nil {
 		return contracts.TelemetryV2{}, err
