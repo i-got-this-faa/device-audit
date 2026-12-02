@@ -110,13 +110,13 @@ type DeviceHealth struct {
 // and assigns evidence-backed health under health-rules.v1.
 //
 // Unknown devices return ErrRepositoryNotFound and invalid queries return
-// ErrDeviceStateInvalid. Real telemetry v2 carries no SMART counter, so
-// a ready model with fresh telemetry yields unknown (insufficient_evidence)
-// rather than inventing a numerical failure risk.
+// ErrDeviceStateInvalid. SMART counters come from each day's latest sample
+// that reports a hard disk in its condition.v1 block. A device without one
+// (an SSD-only laptop, or a sample without condition) has an incomplete
+// vector, so a ready model yields unknown (insufficient_evidence) rather than
+// inventing a numerical failure risk.
 func (s *PostgresRepository) EvaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time) (DeviceHealth, error) {
-	return s.evaluateDeviceHealth(ctx, cfg, deviceID, asOf, func(r evidenceRef) health.SMARTReading {
-		return health.SMARTReading{ObservedAt: r.CollectedAt}
-	})
+	return s.evaluateDeviceHealth(ctx, cfg, deviceID, asOf, nil)
 }
 
 func (s *PostgresRepository) evaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readSMART func(evidenceRef) health.SMARTReading) (DeviceHealth, error) {
@@ -166,6 +166,11 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 	out.ModelStatus = modelStatus
 	out.ModelError = modelErrCode
 
+	if readSMART == nil {
+		if readSMART, err = s.payloadSMARTReader(ctx, q, deviceID, asOf); err != nil {
+			return DeviceHealth{}, err
+		}
+	}
 	features, err := buildDeviceFeatures(ctx, txFeatureEvidence{repo: s, q: q}, deviceID, asOf, readSMART)
 	if err != nil {
 		return DeviceHealth{}, err

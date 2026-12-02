@@ -80,6 +80,7 @@ type OverviewRow struct {
 	ClockAhead     bool
 	Sequence       uint64
 	Readings       []OverviewReading
+	Condition      ConditionSummary
 }
 
 // OverviewView is the workspace dashboard. State is one of ready, empty,
@@ -100,7 +101,15 @@ type OverviewView struct {
 	Headline                   string
 	Rows                       []OverviewRow
 	MoreRows                   int
+	Condition                  OverviewConditionCounts
 	CanAdmin                   bool
+}
+
+// OverviewConditionCounts counts devices by their latest condition-rules.v1
+// grade. NotReported devices sent no condition block.
+type OverviewConditionCounts struct {
+	Critical, Degraded, Healthy, Unknown, NotReported int
+	Reported, UnknownTotal                            int
 }
 
 var overviewOrder = []Freshness{FreshnessOffline, FreshnessStale, FreshnessNoSample, FreshnessRevoked, FreshnessCurrent}
@@ -150,6 +159,18 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 	for _, state := range states {
 		row := overviewRow(state, now)
 		counts[row.Freshness]++
+		switch c := &view.Condition; {
+		case !row.Condition.Reported:
+			c.NotReported++
+		case row.Condition.Status == "critical":
+			c.Critical++
+		case row.Condition.Status == "degraded":
+			c.Degraded++
+		case row.Condition.Status == "healthy":
+			c.Healthy++
+		default:
+			c.Unknown++
+		}
 		if row.FixtureSource {
 			view.FixtureCount++
 		}
@@ -173,6 +194,8 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 		rows = rows[:OverviewRosterLimit]
 	}
 	view.Rows = rows
+	view.Condition.Reported = view.Total - view.Condition.NotReported
+	view.Condition.UnknownTotal = view.Condition.Unknown + view.Condition.NotReported
 
 	offset := 0.0
 	for _, state := range []Freshness{FreshnessCurrent, FreshnessStale, FreshnessOffline, FreshnessNoSample, FreshnessRevoked} {
@@ -213,6 +236,7 @@ func overviewRow(state contracts.DeviceStateV1, now time.Time) OverviewRow {
 		row.Revoked, row.Freshness = true, FreshnessRevoked
 	}
 	row.FreshnessLabel = overviewLabels[row.Freshness]
+	row.Condition = SummarizeCondition(state.Latest)
 	var metrics contracts.MetricsV2
 	if latest := state.Latest; latest != nil {
 		metrics = latest.Metrics

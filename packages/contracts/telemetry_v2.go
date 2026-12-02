@@ -219,10 +219,16 @@ type TelemetryV2 struct {
 	Metrics       MetricsV2        `json:"metrics"`
 	Inventory     InventoryV2      `json:"inventory"`
 	LogReferences []LogReferenceV2 `json:"log_references"`
+	// Condition is the optional condition.v1 block. Absent means not
+	// reported, never healthy.
+	Condition *ConditionV1 `json:"condition,omitempty"`
 }
 
 func (t *TelemetryV2) UnmarshalJSON(data []byte) error {
-	if err := requireJSONFieldNames(data, "schema_version", "device_id", "collected_at", "source", "metrics", "inventory", "log_references"); err != nil {
+	if err := requireJSONFieldNames(data, "schema_version", "device_id", "collected_at", "source", "metrics", "inventory", "log_references", "condition"); err != nil {
+		return err
+	}
+	if err := rejectNullFields(data, "condition"); err != nil {
 		return err
 	}
 	type telemetryAlias TelemetryV2
@@ -248,6 +254,11 @@ func (t TelemetryV2) Validate() error {
 	}
 	if t.LogReferences == nil || len(t.LogReferences) > 8 {
 		return fmt.Errorf("log_references are required and limited to 8")
+	}
+	if t.Condition != nil {
+		if err := t.Condition.Validate(); err != nil {
+			return err
+		}
 	}
 	known := 0
 	for _, item := range []struct {

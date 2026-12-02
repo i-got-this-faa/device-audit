@@ -42,7 +42,7 @@
         <li class="roster-row" data-state="{{.Freshness}}"{{if .HasSample}} data-age-seconds="{{.AgeSeconds}}"{{end}}>
           <div class="roster-id">
             <a href="{{.URL}}">{{.ID}}</a>
-            <span class="roster-tags"><span class="device-status" data-state="{{.Freshness}}">{{.FreshnessLabel}}</span>{{if .FixtureSource}}<span class="fixture-badge">Fixture source</span>{{end}}</span>
+            <span class="roster-tags"><span class="device-status" data-state="{{.Freshness}}">{{.FreshnessLabel}}</span>{{if .FixtureSource}}<span class="fixture-badge">Fixture source</span>{{end}}{{if or (eq .Condition.Status "critical") (eq .Condition.Status "degraded")}}<span class="device-status condition-chip" data-state="{{.Condition.Status}}">{{.Condition.Chip}}</span>{{end}}</span>
           </div>
           <div class="roster-ruler">
             {{if .HasSample}}
@@ -81,6 +81,22 @@
         <h2 id="health-heading">Unknown on every device</h2>
         <p>No failure forecast is issued from live telemetry. The only trained baseline predicts hard-disk failure from a 2013 public dataset and fails its held-out gates.</p>
         <p class="supporting">Disk space used is not disk health, and battery charge is not battery life.</p>
+      </section>
+      <section class="side-card" aria-labelledby="condition-summary-heading">
+        <p class="eyebrow">Component condition</p>
+        {{if .Condition.Reported}}
+        <h2 id="condition-summary-heading">{{if .Condition.Critical}}{{.Condition.Critical}} critical{{if .Condition.Degraded}}, {{.Condition.Degraded}} degraded{{end}}{{else if .Condition.Degraded}}{{.Condition.Degraded}} degraded{{else}}No condition findings{{end}}</h2>
+        <ul class="condition-tally">
+          <li data-state="critical"><span class="legend-count">{{.Condition.Critical}}</span> Critical</li>
+          <li data-state="degraded"><span class="legend-count">{{.Condition.Degraded}}</span> Degraded</li>
+          <li data-state="healthy"><span class="legend-count">{{.Condition.Healthy}}</span> Healthy</li>
+          <li data-state="unknown"><span class="legend-count">{{.Condition.UnknownTotal}}</span> Unknown</li>
+        </ul>
+        <p>Battery capacity and drive SMART/NVMe counters checked against fixed thresholds. Open a device's predictions page for each counter.</p>
+        {{else}}
+        <h2 id="condition-summary-heading">Not reported</h2>
+        <p>No device has sent battery or drive condition counters yet, so component condition is unknown.</p>
+        {{end}}
       </section>
       {{if .FixtureCount}}
       <section class="side-card fixture-card" aria-labelledby="fixture-heading">

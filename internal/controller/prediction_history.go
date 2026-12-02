@@ -53,9 +53,7 @@ func parsePredictionHistoryCursor(raw string) (predictionHistoryCursor, error) {
 // persists the resulting prediction/health record and all provenance inside one
 // repeatable-read snapshot transaction.
 func (s *PostgresRepository) EvaluateAndRecordDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time) (contracts.PredictionHistoryRecordV1, error) {
-	return s.evaluateAndRecordDeviceHealth(ctx, cfg, deviceID, asOf, func(r evidenceRef) health.SMARTReading {
-		return health.SMARTReading{ObservedAt: r.CollectedAt}
-	})
+	return s.evaluateAndRecordDeviceHealth(ctx, cfg, deviceID, asOf, nil)
 }
 
 func (s *PostgresRepository) evaluateAndRecordDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readSMART func(evidenceRef) health.SMARTReading) (contracts.PredictionHistoryRecordV1, error) {
