@@ -138,6 +138,9 @@
       "items": {
         "$ref": "#/$defs/logReference"
       }
+    },
+    "condition": {
+      "$ref": "#/$defs/condition"
     }
   },
   "$defs": {
@@ -356,6 +359,379 @@
         "window_end": {
           "type": "string",
           "format": "date-time"
+        }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "batteries",
+        "storage"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "device-audit.condition.v1"
+        },
+        "batteries": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "design_capacity_mwh": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "milliwatt_hours"
+                      },
+                      "value": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 10000000.0
+                      }
+                    }
+                  }
+                ]
+              },
+              "full_charge_capacity_mwh": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "milliwatt_hours"
+                      },
+                      "value": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 10000000.0
+                      }
+                    }
+                  }
+                ]
+              },
+              "cycle_count": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "count"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "storage": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "media_type",
+              "bus_type"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "media_type": {
+                "enum": [
+                  "ssd",
+                  "hdd",
+                  "unknown"
+                ]
+              },
+              "bus_type": {
+                "enum": [
+                  "nvme",
+                  "sata",
+                  "sas",
+                  "usb",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "failure_predicted": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "flag"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              "power_on_hours": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "hours"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 10000000
+                      }
+                    }
+                  }
+                ]
+              },
+              "reallocated_sectors": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "count"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000000000000.0
+                      }
+                    }
+                  }
+                ]
+              },
+              "pending_sectors": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "count"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000000000000.0
+                      }
+                    }
+                  }
+                ]
+              },
+              "uncorrectable_sectors": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "count"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000000000000.0
+                      }
+                    }
+                  }
+                ]
+              },
+              "percentage_used": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "percent"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 255
+                      }
+                    }
+                  }
+                ]
+              },
+              "available_spare_percent": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "percent"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100
+                      }
+                    }
+                  }
+                ]
+              },
+              "available_spare_threshold_percent": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "percent"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100
+                      }
+                    }
+                  }
+                ]
+              },
+              "media_errors": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "count"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000000000000000.0
+                      }
+                    }
+                  }
+                ]
+              },
+              "unsafe_shutdowns": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "count"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000000000000.0
+                      }
+                    }
+                  }
+                ]
+              },
+              "temperature_c": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "celsius"
+                      },
+                      "value": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": -40,
+                        "maximum": 150
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       }
     }
