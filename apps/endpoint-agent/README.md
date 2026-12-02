@@ -141,9 +141,11 @@ ending at `--as-of`. It reads no collector, needs no state directory and signs
 nothing. A line over 256 KiB, an invalid payload or an unknown field stops it
 with no output.
 
-The feature vector does not read the optional condition block (below), so the
-vector is always `incomplete` with `no_observation` on all six features. That
-is the declared outcome, not an error; a model must not read it. The command
+The SMART 5, 9 and 197 counters come from the first hard disk (`media_type`
+`hdd`) in each sample's optional condition block (below). SSDs, unknown media,
+null counters and samples without the block are not observed. A vector missing
+a counter on any window day is `incomplete` with `no_observation`; that is the
+declared outcome, not an error, and a model must not read it. The command
 exists to run the endpoint pipeline on real output. It does not predict health.
 
 ## Endpoint telemetry, TEL05 #91
