@@ -240,7 +240,7 @@ func TestEndpointTelemetryV2(t *testing.T) {
 		{Source: SensorCPU, Readings: []SensorReading{{Metric: MetricCPUUtilization, Unit: UnitPercent, Value: f64(12.5)}}},
 		{Source: SensorDisk, Readings: []SensorReading{{Metric: MetricVolumeUsed, Unit: UnitPercent, MissingReason: ReasonPermissionDenied}}},
 	}}
-	payload, err := EndpointTelemetryV2(sample, "device-1")
+	payload, err := EndpointTelemetryV2(sample, "device-1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,13 +260,13 @@ func TestEndpointTelemetryV2(t *testing.T) {
 	}
 
 	allNull := SensorSample{CollectedAt: sample.CollectedAt, Sources: sample.Sources[1:]}
-	if _, err := EndpointTelemetryV2(allNull, "device-1"); err == nil {
+	if _, err := EndpointTelemetryV2(allNull, "device-1", nil); err == nil {
 		t.Fatal("payload without a known metric accepted")
 	}
-	if _, err := EndpointTelemetryV2(sample, "bad id with spaces"); err == nil {
+	if _, err := EndpointTelemetryV2(sample, "bad id with spaces", nil); err == nil {
 		t.Fatal("invalid device ID accepted")
 	}
-	if _, err := EndpointTelemetryV2(SensorSample{}, "device-1"); err == nil {
+	if _, err := EndpointTelemetryV2(SensorSample{}, "device-1", nil); err == nil {
 		t.Fatal("zero collection time accepted")
 	}
 }
