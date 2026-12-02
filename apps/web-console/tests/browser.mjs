@@ -240,6 +240,8 @@ try {
   assert.match(await page.locator(".prediction-list").innerText(), /Expired reference/);
   await page.goto(origin + "/console/devices/endpoint:browser-fixture/predictions");
   assert.match(await page.locator(".prediction-current").innerText(), /No assessment has been recorded/);
+  assert.match(await page.locator(".condition").innerText(), /Component condition[\s\S]*carries no battery or storage condition/);
+  assert.equal(await page.locator(".condition-card[data-kind=\"cpu\"]").count(), 1);
   await control("predictions-denied");
   assert.equal((await page.goto(origin + "/console/devices/endpoint:browser-a/predictions")).status(), 502);
   assert.match(await page.getByRole("alert").innerText(), /Evidence denied/);
