@@ -35,12 +35,7 @@
   <main id="main" tabindex="-1">
     <header class="page-heading"><p class="eyebrow">IT operations / {{.Title}}</p><h1>{{.Title}}</h1></header>
     {{if eq .Section "overview"}}
-    <p class="intro">Review devices and follow diagnostic work from one workspace.</p>
-    <div class="section-list">
-      <a class="section-link" href="/console/devices"><span><strong>Devices</strong><span>Inventory and device evidence</span></span><span aria-hidden="true">→</span></a>
-      <a class="section-link" href="/console/workflows"><span><strong>Workflows</strong><span>Scheduled and health-triggered diagnostics</span></span><span aria-hidden="true">→</span></a>
-    </div>
-    <section class="availability"><h2>Available in this release</h2><p>Organization sign-in, protected navigation and enrolled device browsing are available. Device pages show each enrolled device's latest durable sample and its freshness. Synthetic fixture examples stay separately labelled. Diagnostic workflows are still being built.</p></section>
+    {{if .Overview}}{{template "overview" .Overview}}{{end}}
     {{else if eq .Section "devices"}}
     {{if .Lifecycle}}{{template "lifecycle" .Lifecycle}}{{else if .Diagnostics}}{{template "diagnostics" .Diagnostics}}{{else if .Predictions}}{{template "predictions" .Predictions}}{{else if .History}}{{template "history" .History}}{{else if .Inventory}}{{if and (eq .Role "admin") (not .Inventory.IsDetail) (ne .Inventory.State "not-configured")}}{{template "enroll-device"}}{{end}}{{template "inventory" .Inventory}}{{else}}{{template "devices" .Devices}}{{end}}
     {{else if eq .Section "audit_manifests"}}
