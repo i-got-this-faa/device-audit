@@ -215,37 +215,39 @@ func (r *ConditionReader) Current(ctx context.Context) (*contracts.ConditionV1, 
 		err error
 	}
 	done := make(chan outcome, 1)
+	// The worker publishes its result and frees the slot in one critical
+	// section, before the caller can see the outcome. Only one read runs at
+	// a time, so no older read can overwrite a newer one, and a call after
+	// the interval always finds the slot free.
 	go func() {
+		out := outcome{err: errors.New("telemetry: condition reader panicked")}
 		defer func() {
+			recover()
 			r.mu.Lock()
+			r.last = out.c
+			if out.err != nil {
+				r.last = nil
+			}
 			r.inFlight = false
 			r.mu.Unlock()
-		}()
-		defer func() {
-			if recover() != nil {
-				done <- outcome{err: errors.New("telemetry: condition reader panicked")}
-			}
+			done <- out
 		}()
 		c, err := r.Read(ctx)
-		done <- outcome{c: c, err: err}
+		out = outcome{c: c, err: err}
+		if err == nil && c != nil {
+			if verr := c.Validate(); verr != nil {
+				out = outcome{err: verr}
+			}
+		}
 	}()
 	var out outcome
 	select {
 	case out = <-done:
 	case <-ctx.Done():
+		// The worker is still running and keeps the slot until it returns.
+		// Its late result is published then.
 		out.err = ctx.Err()
 	}
-	if out.err == nil && out.c != nil {
-		if err := out.c.Validate(); err != nil {
-			out = outcome{err: err}
-		}
-	}
-	r.mu.Lock()
-	r.last = out.c
-	if out.err != nil {
-		r.last = nil
-	}
-	r.mu.Unlock()
 	if out.err != nil {
 		return nil, out.err
 	}

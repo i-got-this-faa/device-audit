@@ -332,7 +332,9 @@ const overview = document.querySelector("[data-overview]");
 if (overview) {
   const stale = Number(overview.dataset.staleSeconds);
   const offline = Number(overview.dataset.offlineSeconds);
-  const loaded = Date.now();
+  // Count from navigation start, not script start, so time spent loading the
+  // page is included. It avoids comparing the client clock with the server's.
+  const loaded = performance.timeOrigin || Date.now();
   const position = (age) => {
     if (age <= 0) return 0;
     if (age < stale) return 40 * age / stale;

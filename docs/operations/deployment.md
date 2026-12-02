@@ -29,7 +29,9 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
    publisher key and, only if you enable audit anchoring, the chain descriptor
    ([CHAIN01](../validation/chain-policy-47.md)) yourself. This guide does not
    choose them.
-2. Copy `infra/deploy/.env.example` to `infra/deploy/.env` and fill every value.
+2. Copy `infra/deploy/.env.example` to `infra/deploy/.env` and fill every
+   required value. Leave `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE` and the
+   `DEVICE_AUDIT_CHAIN_*_URL` settings empty unless you enable audit anchoring.
    Compose stops with the variable name when a required one is empty. Use a
    URL-safe database password, such as `openssl rand -hex 24`.
 3. Create the three directories named in `.env`, then generate the node-local
@@ -112,8 +114,11 @@ the session and role binding by the numeric GitHub user ID, not the login.
   upgraded from a release that always passed the descriptor must add
   `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json` to its
   `.env` before recreating the controller. The controller refuses to start
-  when any chain URL is set without a descriptor, so anchoring is never
-  dropped silently. Without `DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`, no receipt is
+  when any chain URL is set without a descriptor. It cannot detect a
+  replaced `.env` that leaves the descriptor and every chain URL empty; that
+  starts without anchoring. After any upgrade of an anchored deployment,
+  check that `GET /healthz` reports an `audit_anchoring` evidence class, not
+  `not_configured`. Without `DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`, no receipt is
   reported finalized. Chain commitments stay separate from device signatures and
   from relay and mesh keys. Nothing on-chain contains raw logs or device IDs.
 - **Health.** `GET /healthz` also reports `auth`, `mesh`, enrollment, model

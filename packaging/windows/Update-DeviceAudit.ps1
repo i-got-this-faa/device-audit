@@ -204,7 +204,7 @@ try {
     # Identity keys are DPAPI-protected under the service account's profile.
     # A LocalService install cannot hand them to a LocalSystem candidate.
     if ($registration.Account -notin @('LocalSystem', 'NT AUTHORITY\SYSTEM')) {
-        throw 'The installed endpoint runs as a different service account than LocalSystem. Its identity cannot be upgraded in place; uninstall with -PurgeState and install this release with a new bootstrap.'
+        throw 'The installed endpoint runs as a different service account than LocalSystem. Its identity cannot be upgraded in place. Confirm its queued evidence was delivered (-PurgeState deletes it), uninstall with -PurgeState and install this release with a new bootstrap.'
     }
     $prior = Get-ActiveSlot $registration.Image
     Assert-CompatibleInstall $prior

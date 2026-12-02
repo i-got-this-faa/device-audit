@@ -124,10 +124,11 @@ func (s *PostgresRepository) featureEvidence(ctx context.Context, q dbQueryer, d
 	return s.deploymentID, refs, nil
 }
 
-// payloadSMARTReader decodes only the latest sample of each UTC day in the
-// feature window and reads its condition.v1 hard-disk counters. Preprocess
-// keeps exactly each day's latest reading, so the other samples need no
-// decoding. Every other sample reads as not observed.
+// payloadSMARTReader decodes, for each UTC day in the feature window, the
+// latest sample whose condition.v1 block reports a hard disk, and reads that
+// disk's counters. A later sample of the same day without a hard disk does
+// not displace it. Preprocess keeps each day's latest reading, so the other
+// samples need no decoding. Every other sample reads as not observed.
 func (s *PostgresRepository) payloadSMARTReader(ctx context.Context, q dbQueryer, deviceID string, asOf time.Time) (func(evidenceRef) health.SMARTReading, error) {
 	asOf = asOf.UTC()
 	end := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC)
@@ -136,6 +137,7 @@ func (s *PostgresRepository) payloadSMARTReader(ctx context.Context, q dbQueryer
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT ON (date_trunc('day', collected_at AT TIME ZONE 'UTC')) sequence, payload_bytes
 		FROM device_evidence
 		WHERE deployment_id=$1 AND device_id=$2 AND collected_at >= $3 AND collected_at < $4
+		AND convert_from(payload_bytes, 'UTF8')::jsonb @@ '$.condition.storage[*].media_type == "hdd"'
 		ORDER BY date_trunc('day', collected_at AT TIME ZONE 'UTC'), collected_at DESC, sequence DESC`, s.deploymentID, deviceID, from, to)
 	if err != nil {
 		return nil, repositoryUnavailable(err)

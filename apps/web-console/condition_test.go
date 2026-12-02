@@ -67,6 +67,11 @@ func TestDeviceConditionStates(t *testing.T) {
 	if !strings.Contains(html, "carries no battery or storage condition") {
 		t.Fatal("not-reported state must say condition is unknown")
 	}
+	fixture := sampledDevice("device:plain", "fixture", evaluatedAt, contracts.MetricsV2{CPUUtilization: cmetric(10, "percent")})
+	view, _ = DeviceCondition(context.Background(), &fakeReader{state: fixture}, "device:plain", evaluatedAt)
+	if html := renderPredictions(t, &PredictionView{State: "empty", Condition: view}, 200); view.State != "not-reported" || !strings.Contains(html, "Fixture source") {
+		t.Fatal("a fixture sample without condition must keep the fixture warning")
+	}
 	view, err = DeviceCondition(context.Background(), &fakeReader{err: errors.New("down")}, "device:plain", evaluatedAt)
 	if err == nil || view.State != "error" || len(view.Groups) != 0 {
 		t.Fatalf("error = %+v", view)
@@ -85,5 +90,19 @@ func TestSummarizeCondition(t *testing.T) {
 	}
 	if got := SummarizeCondition(nil); got.Reported || got.Chip != "" {
 		t.Fatalf("nil summary = %+v", got)
+	}
+}
+
+// A battery and a drive may share an ID; each keeps its own card.
+func TestConditionGroupsKeepKindsApart(t *testing.T) {
+	state := conditionDevice(evaluatedAt.Add(-time.Minute))
+	state.Latest.Condition.Batteries[0].ID = "shared"
+	state.Latest.Condition.Storage[0].ID = "shared"
+	view, err := DeviceCondition(context.Background(), &fakeReader{state: state}, "device:cond", evaluatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Groups) < 2 || view.Groups[0].Kind != "battery" || view.Groups[1].Kind != "storage" || view.Groups[1].Title != "NVMe SSD" {
+		t.Fatalf("groups = %+v", view.Groups)
 	}
 }

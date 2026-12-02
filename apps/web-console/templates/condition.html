@@ -12,7 +12,7 @@
   {{else if eq .State "no-sample"}}
   <p class="state-warning">No sample is retained for this device, so component condition is unknown.</p>
   {{else}}
-  {{if eq .State "not-reported"}}<p class="state-warning">The latest sample, observed <time>{{.SampleAt}}</time>, carries no battery or storage condition. Their condition is unknown, not healthy.</p>
+  {{if eq .State "not-reported"}}<p class="state-warning">The latest sample, observed <time>{{.SampleAt}}</time>, carries no battery or storage condition. Their condition is unknown, not healthy.{{if .FixtureSource}} <span class="fixture-badge">Fixture source</span> The processor figures below are synthetic.{{end}}</p>
   {{else}}<p class="supporting">Counters observed <time>{{.SampleAt}}</time>.{{if .FixtureSource}} <span class="fixture-badge">Fixture source</span> These counters are synthetic.{{end}}</p>{{end}}
   <div class="condition-grid">
     {{range .Groups}}

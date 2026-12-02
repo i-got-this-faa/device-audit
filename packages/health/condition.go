@@ -138,8 +138,9 @@ func batteryFindings(b contracts.BatteryConditionV1) []ConditionFinding {
 		Unit: "percent", Status: ConditionUnknown,
 		Rule: fmt.Sprintf("Full-charge capacity as a share of design capacity: degraded below %g%%, critical below %g%%.", BatteryDegradedBelowPercent, BatteryCriticalBelowPercent)}
 	if pct, ok := b.BatteryHealthPercent(); ok {
-		pct = math.Round(pct*10) / 10
-		health.Value = &pct
+		// Grade the exact share; round only the displayed value.
+		shown := math.Round(pct*10) / 10
+		health.Value = &shown
 		switch {
 		case pct < BatteryCriticalBelowPercent:
 			health.Status = ConditionCritical
@@ -236,12 +237,12 @@ func cpuFinding(load CPULoad) ConditionFinding {
 		f.MissingReason = "sensor_unavailable"
 		return f
 	}
-	avg := math.Round(*load.Average*10) / 10
-	f.Value = &avg
+	shown := math.Round(*load.Average*10) / 10
+	f.Value = &shown
 	switch {
 	case load.Samples < SustainedCPUMinSamples:
 		f.Status = ConditionInfo
-	case avg >= SustainedCPUPercent:
+	case *load.Average >= SustainedCPUPercent:
 		f.Status = ConditionDegraded
 	default:
 		f.Status = ConditionHealthy

@@ -7,17 +7,18 @@ demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
 # The project name up.sh recorded, never the default device-audit project.
 project=$(cat "$demo/project" 2>/dev/null || echo device-audit-demo)
 mode=${1:-}
-compose() {
-	if [ -f "$demo/.env" ] && [ -f "$demo/auth.env" ]; then
-		docker compose -p "$project" -f "$repo/infra/deploy/compose.yaml" --env-file "$demo/.env" --env-file "$demo/auth.env" "$@"
-	else
-		# An unfinished initialization has no running stack to stop.
-		return 0
-	fi
-}
+if [ -f "$demo/.initialized" ]; then
+	# Containers may be running. Teardown must succeed before any state goes.
+	for f in .env auth.env; do
+		[ -f "$demo/$f" ] || { echo "cannot stop the demo: $demo/$f is missing; restore it and retry" >&2; exit 1; }
+	done
+	args=down
+	[ "$mode" = "--purge" ] && args="down -v"
+	# shellcheck disable=SC2086
+	docker compose -p "$project" -f "$repo/infra/deploy/compose.yaml" --env-file "$demo/.env" --env-file "$demo/auth.env" $args
+fi
+# An unfinished initialization never started Compose, so there is nothing to
+# stop; --purge only removes its files.
 if [ "$mode" = "--purge" ]; then
-	compose down -v
 	rm -rf "$demo"
-else
-	compose down
 fi

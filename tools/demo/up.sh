@@ -33,9 +33,10 @@ relay_port=${DEMO_RELAY_PORT:-8444}
 mkdir -p "$demo"
 env_file=$demo/.env
 marker=$demo/.initialized
-outputs="$demo/endpoint-region.json $demo/controller-mesh.pub $demo/controller-ack.pub $demo/controller-ca.pem"
 outputs_present() {
-	for f in $outputs; do [ -s "$f" ] || return 1; done
+	for name in endpoint-region.json controller-mesh.pub controller-ack.pub controller-ca.pem; do
+		[ -s "$demo/$name" ] || return 1
+	done
 }
 # Adopt a demo initialized before the marker existed.
 if [ ! -f "$marker" ] && [ -f "$env_file" ] && outputs_present; then

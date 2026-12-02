@@ -138,6 +138,11 @@ try {
         enrollment         = $enrollmentConfig
     } | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8NoBOM
     Set-PrivateAcl $config "(A;;FR;;;$sid)"
+    # Identity keys are DPAPI-protected under the service account's profile.
+    # Record the account so a later reinstall can refuse a different one.
+    $account = Join-Path $Root 'service-account'
+    Set-Content -LiteralPath $account -Value 'LocalSystem' -Encoding utf8NoBOM -NoNewline
+    Set-PrivateAcl $account "(A;;FR;;;$sid)"
     # The credential moves last, so every earlier failure leaves it in place.
     if ($EnrollmentOrigin) {
         Move-Item -LiteralPath $BootstrapFile -Destination $bootstrapPath -Force

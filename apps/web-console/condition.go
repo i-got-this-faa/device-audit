@@ -188,10 +188,12 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 		}
 	}
 	var groups []ConditionGroup
-	index := map[string]int{}
+	// IDs are unique only within a kind, so a battery and a drive may share one.
+	index := map[[2]string]int{}
 	rank := map[string]int{health.ConditionHealthy: 1, health.ConditionDegraded: 2, health.ConditionCritical: 3}
 	for _, f := range findings {
-		i, ok := index[f.Component]
+		key := [2]string{f.Kind, f.Component}
+		i, ok := index[key]
 		if !ok {
 			g := ConditionGroup{Kind: f.Kind, Status: health.ConditionUnknown}
 			switch f.Kind {
@@ -205,7 +207,7 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 			}
 			groups = append(groups, g)
 			i = len(groups) - 1
-			index[f.Component] = i
+			index[key] = i
 		}
 		row := ConditionRow{Label: f.Label, Status: f.Status, StatusLabel: conditionStatusLabels[f.Status], Rule: f.Rule, Value: "Unknown"}
 		if f.Value != nil {

@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,6 +149,8 @@ Set-Acl -LiteralPath $path -AclObject $acl`)
 // updater must refuse before it stops the service or writes a recovery
 // record. It returns true when the prior package needs that refusal, which
 // leaves no in-place upgrade to exercise.
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
 func refuseAccountChangeUpgrade(t *testing.T, pwsh func(...string) ([]byte, error)) bool {
 	t.Helper()
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\DeviceAuditEndpoint`, registry.QUERY_VALUE)
@@ -174,7 +177,9 @@ func refuseAccountChangeUpgrade(t *testing.T, pwsh func(...string) ([]byte, erro
 	out, err := pwsh("-File", update, "-PackageDir", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_PACKAGE"),
 		"-SignerSHA256", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), "-SourceCommit", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"),
 		"-ModelPublisherSHA256", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_MODEL_PIN"), "-StartupTimeoutSeconds", "45")
-	if err == nil || !strings.Contains(string(out), "cannot be upgraded in place") {
+	// PowerShell colors and wraps the error record, so compare plain words.
+	plain := strings.Join(strings.Fields(strings.NewReplacer("|", " ").Replace(ansiEscape.ReplaceAllString(string(out), ""))), " ")
+	if err == nil || !strings.Contains(plain, "cannot be upgraded in place") {
 		t.Fatalf("account-changing upgrade was not refused: %v %s", err, out)
 	}
 	if read("ImagePath") != image {

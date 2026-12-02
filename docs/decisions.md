@@ -2396,5 +2396,15 @@ LocalService evidence recorded before this date, such as
 [windows-service-26](validation/windows-service-26.md), does not qualify the
 LocalSystem service and needs a rerun on the target. Keys are DPAPI-protected
 under the service account's profile, so a LocalService installation cannot be
-upgraded in place. `Update-DeviceAudit.ps1` refuses it before stopping the
-service. Uninstall with `-PurgeState` and install with a new bootstrap.
+upgraded or reinstalled in place. `Update-DeviceAudit.ps1` refuses it before
+stopping the service. The installer records the account in
+`service-account`, and `Reinstall-DeviceAudit.ps1` refuses a retained identity
+without the LocalSystem record before it registers anything.
+
+`-PurgeState` deletes the keys, the local model and every queued evidence
+record, and uninstall does not contact the controller. Before migrating,
+confirm that the controller has received the device's latest sample and that
+no `spool-*.json` file remains in the evidence directory. If the queue cannot
+be drained, for example because the controller is unreachable, the unsent
+evidence is lost by the purge. Proceed only once that loss is accepted, then
+install with a new bootstrap.

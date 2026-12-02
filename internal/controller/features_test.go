@@ -256,3 +256,46 @@ func closeFeatureVectors(a, b contracts.FeatureVectorV1) bool {
 	}
 	return reflect.DeepEqual(a, b)
 }
+
+// A later sample of the same day without a hard disk must not hide the
+// day's hard-disk reading.
+func TestPayloadSMARTReaderSkipsSamplesWithoutAHardDisk(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	token := b.issue(t, "device:hdd")
+	keys := newEnrollmentKeys(t)
+	b.submit(t, token, admissionForChallenge(t, b.clock, b.challenge(t, token, keys), keys), http.StatusCreated)
+	asOf := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	value := func(v float64) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: "count"} }
+	insert := func(seq int, collected time.Time, condition *contracts.ConditionV1) {
+		t.Helper()
+		cpu := 3.0
+		payload, err := json.Marshal(contracts.TelemetryV2{SchemaVersion: contracts.TelemetryV2Version, DeviceID: "device:hdd", CollectedAt: collected, Source: "endpoint",
+			LogReferences: []contracts.LogReferenceV2{}, Metrics: contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Value: &cpu, Unit: "percent"}}, Condition: condition})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.db.Exec(`INSERT INTO device_evidence (deployment_id, device_id, sequence, envelope, payload_bytes, request_sha256, collected_at, received_at)
+			VALUES ($1,$2,$3,'{}',$4,decode($5,'hex'),$6,$7)`, b.repo.deploymentID, "device:hdd", seq, payload, strings.Repeat("ab", 32), collected, collected.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hdd := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
+		Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: "hdd", BusType: "sata", ReallocatedSectors: value(8), PowerOnHours: value(900), PendingSectors: value(1)}}}
+	ssd := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
+		Storage: []contracts.StorageConditionV1{{ID: "disk-1", MediaType: "ssd", BusType: "nvme"}}}
+	morning := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	insert(2, morning, hdd)
+	insert(3, morning.Add(time.Hour), ssd)
+	insert(4, morning.Add(2*time.Hour), nil)
+	read, err := b.repo.payloadSMARTReader(context.Background(), b.db, "device:hdd", asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := read(evidenceRef{Sequence: 2, CollectedAt: morning})
+	if got.SMART5Raw == nil || *got.SMART5Raw != 8 || got.SMART9Raw == nil || *got.SMART9Raw != 900 || got.SMART197Raw == nil || *got.SMART197Raw != 1 {
+		t.Fatalf("hard-disk reading = %+v", got)
+	}
+	if later := read(evidenceRef{Sequence: 4, CollectedAt: morning.Add(2 * time.Hour)}); later.SMART5Raw != nil {
+		t.Fatalf("sample without a hard disk was decoded: %+v", later)
+	}
+}

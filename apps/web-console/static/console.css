@@ -2,7 +2,8 @@
   color-scheme: light;
   --ink: #13222e;
   --muted: #566a7a;
-  --faint: #8597a4;
+  /* Text color: 5.2:1 on the white surface, 4.6:1 on paper (WCAG AA). */
+  --faint: #5c6f7d;
   --paper: #edf1f3;
   --surface: #ffffff;
   --line: #d8e0e5;
@@ -200,7 +201,8 @@ h2 { font-size: 1.2rem; font-weight: 650; line-height: 1.35; letter-spacing: -.0
   .overview-grid { grid-template-columns: minmax(0, 1fr); }
   .overview-side { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; }
 }
-@container (max-width: 700px) {
+/* The four tracks need 40.9rem, plus three 22px gaps and 48px padding. */
+@container (max-width: 780px) {
   .roster-scale { display: none; }
   .roster-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; padding-left: 18px; padding-right: 18px; }
   .roster-id { grid-column: 1; }

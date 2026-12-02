@@ -91,3 +91,20 @@ func TestCPULoadSkipsUnknownAndNeedsSustainedSamples(t *testing.T) {
 		t.Fatalf("no samples = %+v", got)
 	}
 }
+
+// Thresholds apply to the exact value; only the displayed value is rounded.
+func TestConditionGradesBeforeRounding(t *testing.T) {
+	b := batteryFindings(contracts.BatteryConditionV1{ID: "battery-0", DesignCapacity: cm(5000, "milliwatt_hours"), FullChargeCapacity: cm(2998, "milliwatt_hours")})[0]
+	if b.Status != ConditionCritical || b.Value == nil || *b.Value != 60 {
+		t.Fatalf("59.96%% battery = %s %v", b.Status, b.Value)
+	}
+	avg := 84.96
+	c := cpuFinding(CPULoad{Window: time.Hour, Samples: SustainedCPUMinSamples, Average: &avg})
+	if c.Status != ConditionHealthy || *c.Value != 85 {
+		t.Fatalf("84.96%% CPU = %s %v", c.Status, *c.Value)
+	}
+	avg = 85
+	if c := cpuFinding(CPULoad{Window: time.Hour, Samples: SustainedCPUMinSamples, Average: &avg}); c.Status != ConditionDegraded {
+		t.Fatalf("85%% CPU = %s", c.Status)
+	}
+}
