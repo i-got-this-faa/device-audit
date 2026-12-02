@@ -950,6 +950,955 @@
           }
         ]
       }
+    },
+    {
+      "name": "condition v1 battery capacities and NVMe and SATA storage counters",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": 412,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              }
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8,
+                "unit": "count"
+              },
+              "pending_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition v1 with no batteries or storage devices",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": []
+        }
+      }
+    },
+    {
+      "name": "condition wrong counter unit",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": 412,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "ratio"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              }
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8,
+                "unit": "count"
+              },
+              "pending_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition fractional sector count",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": 412,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              }
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8.5,
+                "unit": "count"
+              },
+              "pending_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition unknown media type",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": 412,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "flash",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              }
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8,
+                "unit": "count"
+              },
+              "pending_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition hardware serial property",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": 412,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              },
+              "serial_number": "S4EVNX0N123"
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8,
+                "unit": "count"
+              },
+              "pending_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition null counter object",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": 412,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              }
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8,
+                "unit": "count"
+              },
+              "pending_sectors": null,
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition wrong version",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v2",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": 412,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              }
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8,
+                "unit": "count"
+              },
+              "pending_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition null counter without reason",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [
+            {
+              "id": "battery-0",
+              "design_capacity_mwh": {
+                "value": 57000,
+                "unit": "milliwatt_hours"
+              },
+              "full_charge_capacity_mwh": {
+                "value": 44460,
+                "unit": "milliwatt_hours"
+              },
+              "cycle_count": {
+                "value": null,
+                "unit": "count"
+              }
+            }
+          ],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              },
+              "power_on_hours": {
+                "value": 8123,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 112,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 37,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 41.5,
+                "unit": "celsius"
+              }
+            },
+            {
+              "id": "disk-1",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "failure_predicted": {
+                "value": null,
+                "unit": "flag",
+                "missing_reason": "permission_denied"
+              },
+              "power_on_hours": {
+                "value": 30210,
+                "unit": "hours"
+              },
+              "reallocated_sectors": {
+                "value": 8,
+                "unit": "count"
+              },
+              "pending_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "uncorrectable_sectors": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "sensor_unavailable"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "null condition block",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "fixture-node",
+        "collected_at": "2026-10-13T06:00:00Z",
+        "source": "fixture",
+        "metrics": {
+          "cpu_utilization": {
+            "value": null,
+            "unit": "percent",
+            "missing_reason": "sensor_unavailable"
+          },
+          "memory_percent": {
+            "value": 22,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": null
+      }
     }
   ]
 }

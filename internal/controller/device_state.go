@@ -54,6 +54,7 @@ func (s *PostgresRepository) scanDeviceState(row deviceStateScanner) (contracts.
 	state.Latest = &contracts.LatestSampleV1{
 		Sequence: state.LastSequence, Source: telemetry.Source, CollectedAt: collectedAt.UTC(), ReceivedAt: receivedAt.UTC(),
 		RequestSHA256: hex.EncodeToString(digest), Metrics: telemetry.Metrics, Sensors: contracts.SensorStates(telemetry.Metrics),
+		Condition: telemetry.Condition,
 	}
 	return state, nil
 }
