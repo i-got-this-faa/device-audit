@@ -273,7 +273,7 @@ if (enrollForm) {
   };
   const failures = {
     401: "Your session has ended. Sign in again.",
-    403: "Sign in again: issuing a token needs a sign-in from the last five minutes.",
+    403: "Token issuance was refused. It needs HTTPS and an administrator sign-in from the last five minutes; sign in again over HTTPS.",
     409: "This device ID is already enrolled or has an unused token.",
   };
   enrollForm.addEventListener("submit", async (event) => {
@@ -291,7 +291,16 @@ if (enrollForm) {
         body: JSON.stringify({ schema_version: "device-audit.bootstrap-token-request.v1", device_id: deviceId }),
       });
       if (!res.ok) {
-        say("error", [el("p", failures[res.status] || `The token was not issued (HTTP ${res.status}).`)]);
+        // A 403 has several causes. Use the reported reason when there is one.
+        let reason = "";
+        try {
+          reason = (await res.json()).reason || "";
+        } catch {}
+        const message =
+          res.status === 403 && reason === "tls_required"
+            ? "Token issuance needs HTTPS. Open the console over https:// and try again."
+            : failures[res.status] || `The token was not issued (HTTP ${res.status}).`;
+        say("error", [el("p", message)]);
         return;
       }
       // The agent reads the whole credential (deployment, device, secret and
@@ -306,7 +315,10 @@ if (enrollForm) {
       ]);
       enrollForm.reset();
     } catch {
-      say("error", [el("p", "The request failed. No token was issued; try again.")]);
+      // The server may have issued the token before the response was lost.
+      say("error", [
+        el("p", `Token issuance could not be confirmed. A token may already exist for ${deviceId}; if a retry reports it is already enrolled or has an unused token, wait for it to expire.`),
+      ]);
     } finally {
       button.disabled = false;
     }

@@ -341,6 +341,9 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		}
 	}
 	var auditAnchors *controller.AuditAnchorService
+	if err := requireDescriptorForChainURLs(*chainDescriptorFile, defaults.ChainRPCURL, defaults.ChainSignerURL, defaults.ChainIndependentRPCURL); err != nil {
+		return err
+	}
 	if *chainDescriptorFile != "" {
 		if auditManifests == nil {
 			return errors.New("audit anchoring requires --audit-signing-key-file and audit manifests")

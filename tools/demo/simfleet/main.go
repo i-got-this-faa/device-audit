@@ -71,6 +71,9 @@ func main() {
 }
 
 func run(ctx context.Context, c config) error {
+	if c.interval <= 0 {
+		return fmt.Errorf("--interval must be positive, got %s", c.interval)
+	}
 	ticker := time.NewTicker(c.interval)
 	defer ticker.Stop()
 	known := map[string]*endpoint{}

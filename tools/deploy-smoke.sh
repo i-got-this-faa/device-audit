@@ -75,8 +75,6 @@ DEVICE_AUDIT_GITHUB_CLIENT_SECRET=$(openssl rand -hex 16)
 DEVICE_AUDIT_GITHUB_ORG=smoke-org
 DEVICE_AUDIT_GITHUB_ADMIN_TEAM=smoke-admins
 DEVICE_AUDIT_GITHUB_REDIRECT_URL=https://localhost:$controller_port/auth/callback
-DEVICE_AUDIT_CHAIN_RPC_URL=https://rpc.deploy.test
-DEVICE_AUDIT_CHAIN_SIGNER_URL=https://signer.deploy.test
 ENV
 
 # 1. No secret defaults are checked in, and each required value stops Compose.
@@ -167,7 +165,8 @@ mkdir -p "$work/bad-config"
 cp "$config"/* "$work/bad-config/"
 descriptor "0x12" >"$work/bad-config/chain-descriptor.json"
 expect_abort "invalid chain address" "chain descriptor" env DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json DEVICE_AUDIT_CONFIG_DIR="$work/bad-config" docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
-expect_abort "plaintext chain RPC address" "JSON-RPC endpoints must use HTTPS or loopback" env DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json DEVICE_AUDIT_CHAIN_RPC_URL=http://203.0.113.9:8545 docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
+expect_abort "plaintext chain RPC address" "JSON-RPC endpoints must use HTTPS or loopback" env DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json DEVICE_AUDIT_CHAIN_RPC_URL=http://203.0.113.9:8545 DEVICE_AUDIT_CHAIN_SIGNER_URL=https://signer.deploy.test docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
+expect_abort "chain URLs without a descriptor" "DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE is empty" env DEVICE_AUDIT_CHAIN_RPC_URL=https://rpc.deploy.test DEVICE_AUDIT_CHAIN_SIGNER_URL=https://signer.deploy.test docker compose -p "$project" -f "$deploy/compose.yaml" -f "$work/override.yaml" --env-file "$work/env" run --rm -T controller
 mkdir -p "$work/bad-secrets"
 cp "$secrets"/* "$work/bad-secrets/"
 rm "$work/bad-secrets/ack.key"

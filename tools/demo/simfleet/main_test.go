@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"math/rand/v2"
 	"testing"
+	"time"
 )
 
 func TestSyntheticSamplesValidate(t *testing.T) {
@@ -14,6 +16,15 @@ func TestSyntheticSamplesValidate(t *testing.T) {
 			if err := e.next().Validate(); err != nil {
 				t.Fatalf("profile %d: %v", profile, err)
 			}
+		}
+	}
+}
+
+// time.NewTicker panics on a zero or negative interval.
+func TestRunRejectsNonpositiveInterval(t *testing.T) {
+	for _, interval := range []time.Duration{0, -time.Second} {
+		if err := run(context.Background(), config{interval: interval}); err == nil {
+			t.Fatalf("interval %s accepted", interval)
 		}
 	}
 }

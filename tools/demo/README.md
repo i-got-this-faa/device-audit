@@ -63,7 +63,20 @@ directory.
 
 ## Network notes
 
-The controller reaches the relay by its name over the private Compose network.
-LAN endpoints get `endpoint-region.json`, which carries the host address. A
-Windows endpoint on the LAN needs TCP 443 and the relay port (8444 by default)
-open on the host's firewall.
+The demo replaces the controller's DERP region with `endpoint-region.json`, so
+the controller and every endpoint dial the same address: the relay's
+host-published port (`DEMO_RELAY_PORT`, 8444 by default) on the Docker bridge
+gateway for `DEMO_HOST=localhost`, or on `DEMO_HOST` for a LAN demo. The
+controller does not use the relay's Compose alias here. `up.sh` connects the
+controller to Docker's default bridge so it can reach that address; host
+firewalls usually trust `docker0` but not Compose bridges. If mesh delivery
+fails, check that the relay port is reachable from `docker0` and, for a LAN
+demo, that the host firewall also allows TCP 443 and the relay port from the
+LAN.
+
+Compose runs as project `device-audit-demo`, so the demo has its own
+containers and database volume and `down.sh --purge` cannot remove a default
+`device-audit` deployment. A demo started before this change ran as
+`device-audit`; stop it once with
+`docker compose -p device-audit -f infra/deploy/compose.yaml --env-file ~/.local/share/device-audit-demo/.env --env-file ~/.local/share/device-audit-demo/auth.env down`
+before running `up.sh` again. Its data stays in that project's volume.

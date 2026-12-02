@@ -108,7 +108,12 @@ the session and role binding by the numeric GitHub user ID, not the login.
 - **Chain.** Anchoring is optional and off by default. Set
   `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json` to enable
   it; `DEVICE_AUDIT_CHAIN_RPC_URL` and `DEVICE_AUDIT_CHAIN_SIGNER_URL` are then
-  required and must be distinct HTTPS addresses. Without `DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`, no receipt is
+  required and must be distinct HTTPS addresses. An anchored deployment
+  upgraded from a release that always passed the descriptor must add
+  `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json` to its
+  `.env` before recreating the controller. The controller refuses to start
+  when any chain URL is set without a descriptor, so anchoring is never
+  dropped silently. Without `DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`, no receipt is
   reported finalized. Chain commitments stay separate from device signatures and
   from relay and mesh keys. Nothing on-chain contains raw logs or device IDs.
 - **Health.** `GET /healthz` also reports `auth`, `mesh`, enrollment, model

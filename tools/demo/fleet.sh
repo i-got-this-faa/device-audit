@@ -11,7 +11,8 @@ umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
 [ -f "$demo/.env" ] || { echo "run tools/demo/up.sh first" >&2; exit 1; }
-origin=$(sed -n 's/^DEVICE_AUDIT_PUBLIC_ORIGIN=//p' "$demo/.env")
+[ -f "$demo/.initialized" ] || { echo "demo initialization did not finish; rerun tools/demo/up.sh" >&2; exit 1; }
+origin=$(sed -n "s/^DEVICE_AUDIT_PUBLIC_ORIGIN='\{0,1\}\([^']*\)'\{0,1\}\$/\1/p" "$demo/.env")
 mkdir -p "$demo/endpoints"
 [ -x "$repo/bin/endpoint-agent" ] && [ -x "$repo/bin/simfleet" ] ||
 	{ echo "build first: go build -o bin/ ./apps/endpoint-agent ./tools/demo/simfleet" >&2; exit 1; }
@@ -19,6 +20,9 @@ mkdir -p "$demo/endpoints"
 case "${1:-}" in
 enroll)
 	device=${2:?usage: fleet.sh enroll <device-id>}
+	# Enrollment consumes the one-use token, so check the copied file first.
+	[ -r "$demo/state/mesh/mesh-address" ] ||
+		{ echo "controller mesh address is not ready: $demo/state/mesh/mesh-address; start the controller and retry" >&2; exit 1; }
 	echo "paste the bootstrap credential JSON for $device from the console, then press Enter:" >&2
 	IFS= read -r token
 	printf '%s' "$token" | "$repo/bin/endpoint-agent" --enroll --state-dir "$demo/endpoints/$device" \

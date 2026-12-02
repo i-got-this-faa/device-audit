@@ -9,6 +9,8 @@
 #
 # State lives in $DEMO_DIR (default ~/.local/share/device-audit-demo), outside
 # the repository. Re-running reuses it; `sh tools/demo/down.sh` stops it.
+# Compose runs as project device-audit-demo, or $DEMO_PROJECT at first run, so
+# the demo never shares containers or volumes with a default deployment.
 set -eu
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -22,12 +24,33 @@ else
 	endpoint_ip=$DEMO_HOST controller_san="IP:$DEMO_HOST,IP:127.0.0.1,DNS:localhost"
 fi
 demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
+# .env values are single-quoted for both sh and Compose, so the path may hold
+# spaces but not a quote or a newline.
+case $demo in *"'"* | *'
+'*) echo "DEMO_DIR must not contain a single quote or newline" >&2; exit 1 ;; esac
 relay_name=relay.device-audit.demo
 relay_port=${DEMO_RELAY_PORT:-8444}
 mkdir -p "$demo"
 env_file=$demo/.env
+marker=$demo/.initialized
+outputs="$demo/endpoint-region.json $demo/controller-mesh.pub $demo/controller-ack.pub $demo/controller-ca.pem"
+outputs_present() {
+	for f in $outputs; do [ -s "$f" ] || return 1; done
+}
+# Adopt a demo initialized before the marker existed.
+if [ ! -f "$marker" ] && [ -f "$env_file" ] && outputs_present; then
+	: >"$marker"
+fi
+# bootstrap.sh never overwrites keys, so a failed first run cannot be resumed
+# in place. Nothing was enrolled because Compose had not started.
+if [ ! -f "$marker" ] && [ -e "$env_file" ]; then
+	echo "a previous initialization of $demo did not finish; nothing was enrolled." >&2
+	echo "remove it with: DEMO_DIR='$demo' sh tools/demo/down.sh --purge, then rerun up.sh" >&2
+	exit 1
+fi
 
-if [ ! -f "$env_file" ]; then
+if [ ! -f "$marker" ]; then
+	printf '%s\n' "${DEMO_PROJECT:-device-audit-demo}" >"$demo/project"
 	secrets=$demo/secrets config=$demo/config state=$demo/state journal=$demo/journal
 	mkdir -p "$secrets" "$config"
 	# Private CA, then a controller certificate for the LAN address and a relay
@@ -52,10 +75,10 @@ if [ ! -f "$env_file" ]; then
 	openssl pkey -in "$demo/model-publisher.key" -pubout -out "$secrets/model-publisher.pub"
 	pin=$(openssl x509 -in "$secrets/relay.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
 	cat >"$env_file" <<EOF
-DEVICE_AUDIT_SECRETS_DIR=$secrets
-DEVICE_AUDIT_CONFIG_DIR=$config
-DEVICE_AUDIT_STATE_DIR=$state
-DEVICE_AUDIT_JOURNAL_DIR=$journal
+DEVICE_AUDIT_SECRETS_DIR='$secrets'
+DEVICE_AUDIT_CONFIG_DIR='$config'
+DEVICE_AUDIT_STATE_DIR='$state'
+DEVICE_AUDIT_JOURNAL_DIR='$journal'
 DEVICE_AUDIT_UID=$(id -u)
 DEVICE_AUDIT_GID=$(id -g)
 DEVICE_AUDIT_DEPLOYMENT_ID=demo
@@ -78,7 +101,10 @@ EOF
 	sed -n 's/.*"network_public_keys":\["\([^"]*\)"\].*/\1/p' "$config/relay-admission.json" >"$demo/controller-mesh.pub"
 	openssl pkey -in "$secrets/ack.key" -pubout -out "$demo/controller-ack.pub"
 	cp "$demo/ca.pem" "$demo/controller-ca.pem"
+	outputs_present || { echo "initialization did not produce every endpoint file" >&2; exit 1; }
+	: >"$marker"
 fi
+project=$(cat "$demo/project" 2>/dev/null || echo device-audit-demo)
 
 # Console sign-in settings come from the caller's environment and are written
 # to a separate file so the secret never lands in the shared .env.
@@ -88,11 +114,11 @@ if [ -n "${DEMO_AUTH_ENV:-}" ]; then
 fi
 [ -f "$auth_file" ] || { echo "missing $auth_file: pass DEMO_AUTH_ENV=<file with the sign-in settings>" >&2; exit 1; }
 
-docker compose -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" up -d --build
+docker compose -p "$project" -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" up -d --build
 # Also join Docker's default bridge, so the controller reaches the relay at the
 # same address the endpoints use (the mesh address pins one DERP region,
 # address included). Host firewalls commonly trust docker0 but not Compose
 # bridges. The default bridge takes no aliases, so this is done after start.
-docker network connect bridge device-audit-controller-1 2>/dev/null || true
+docker network connect bridge "$project-controller-1" 2>/dev/null || true
 echo "console: https://$DEMO_HOST/console  (trust $demo/ca.pem or accept the warning)"
 echo "next: enroll endpoints from the Devices page, then sh tools/demo/fleet.sh"
