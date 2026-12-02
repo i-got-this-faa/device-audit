@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -10,8 +11,7 @@ import (
 )
 
 // evidenceRef is when one persisted sample was collected and its evidence
-// sequence. A feature window needs nothing else while no telemetry payload holds
-// a SMART counter; when one does, the reference gains that counter.
+// sequence. SMART counters are read separately by payloadSMARTReader.
 type evidenceRef struct {
 	Sequence    uint64
 	CollectedAt time.Time
@@ -76,8 +76,9 @@ func buildDeviceFeatures(ctx context.Context, evidence featureEvidence, deviceID
 }
 
 // FeatureEvidence reads only the collection time and sequence of one device's
-// samples in one query. It does not decode payloads: none holds a SMART counter,
-// and 37,000 decoded payloads cost seconds and 450 MB for a 15 s sampler's week.
+// samples in one query. It does not decode payloads: 37,000 decoded payloads
+// cost seconds and 450 MB for a 15 s sampler's week. payloadSMARTReader decodes
+// only each day's latest sample.
 // An unknown device is ErrRepositoryNotFound, not an empty window.
 func (s *PostgresRepository) FeatureEvidence(ctx context.Context, deviceID string, from, to time.Time) (string, []evidenceRef, error) {
 	return s.featureEvidence(ctx, s.db, deviceID, from, to)
@@ -121,4 +122,46 @@ func (s *PostgresRepository) featureEvidence(ctx context.Context, q dbQueryer, d
 		return "", nil, repositoryUnavailable(err)
 	}
 	return s.deploymentID, refs, nil
+}
+
+// payloadSMARTReader decodes only the latest sample of each UTC day in the
+// feature window and reads its condition.v1 hard-disk counters. Preprocess
+// keeps exactly each day's latest reading, so the other samples need no
+// decoding. Every other sample reads as not observed.
+func (s *PostgresRepository) payloadSMARTReader(ctx context.Context, q dbQueryer, deviceID string, asOf time.Time) (func(evidenceRef) health.SMARTReading, error) {
+	asOf = asOf.UTC()
+	end := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC)
+	from := end.AddDate(0, 0, -(contracts.FeatureWindowDays - 1))
+	to := asOf.Truncate(time.Microsecond).Add(time.Microsecond)
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT ON (date_trunc('day', collected_at AT TIME ZONE 'UTC')) sequence, payload_bytes
+		FROM device_evidence
+		WHERE deployment_id=$1 AND device_id=$2 AND collected_at >= $3 AND collected_at < $4
+		ORDER BY date_trunc('day', collected_at AT TIME ZONE 'UTC'), collected_at DESC, sequence DESC`, s.deploymentID, deviceID, from, to)
+	if err != nil {
+		return nil, repositoryUnavailable(err)
+	}
+	defer rows.Close()
+	readings := map[uint64]health.SMARTReading{}
+	for rows.Next() {
+		var seq uint64
+		var payload []byte
+		if err := rows.Scan(&seq, &payload); err != nil {
+			return nil, repositoryUnavailable(err)
+		}
+		var telemetry contracts.TelemetryV2
+		if err := json.Unmarshal(payload, &telemetry); err != nil {
+			return nil, repositoryUnavailable(fmt.Errorf("stored sample %d: invalid telemetry payload", seq))
+		}
+		readings[seq] = health.ReadingFromTelemetry(telemetry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, repositoryUnavailable(err)
+	}
+	return func(r evidenceRef) health.SMARTReading {
+		if reading, ok := readings[r.Sequence]; ok {
+			reading.ObservedAt = r.CollectedAt
+			return reading
+		}
+		return health.SMARTReading{ObservedAt: r.CollectedAt}
+	}, nil
 }
