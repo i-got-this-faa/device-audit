@@ -83,6 +83,7 @@ type PredictionView struct {
 	From, To, MaxWindow        string
 	Presets                    []HistoryPreset
 	Current                    *PredictionCurrent
+	Condition                  *ConditionView
 	Records                    []PredictionRecord
 	NextURL                    string
 	Paged                      bool
@@ -159,7 +160,11 @@ func DevicePredictions(ctx context.Context, reader DeviceReader, query url.Value
 	if page.NextAfter != nil {
 		view.NextURL = predictionsURL(view.DeviceURL, from, to, *page.NextAfter)
 	}
-	return view, http.StatusOK, nil
+	// A failed condition read is logged by the caller and shown as such; it
+	// does not withhold the verified prediction history.
+	condition, condErr := DeviceCondition(ctx, reader, deviceID, now)
+	view.Condition = condition
+	return view, http.StatusOK, condErr
 }
 
 func predictionFailure(view *PredictionView, err error) (*PredictionView, int, error) {

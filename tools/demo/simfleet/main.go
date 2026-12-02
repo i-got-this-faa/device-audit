@@ -41,6 +41,12 @@ type endpoint struct {
 	cpu, mem      float64
 	disk, battery float64
 	charging      bool
+	// Slow-moving condition counters. profile picks the device's hardware.
+	profile                    int
+	designMWh, fullMWh, cycles float64
+	powerOnHours, wear         float64
+	mediaErrors, reallocated   float64
+	pending                    float64
 }
 
 func main() {
@@ -112,11 +118,19 @@ func load(ctx context.Context, c config, dir string) (*endpoint, error) {
 	h.Write([]byte(receipt.DeviceID))
 	seed := h.Sum64()
 	rng := rand.New(rand.NewPCG(seed, seed>>7))
-	return &endpoint{
+	e := &endpoint{
 		dir: dir, deviceID: receipt.DeviceID, rng: rng,
 		cpu: 10 + rng.Float64()*30, mem: 35 + rng.Float64()*30,
 		disk: 30 + rng.Float64()*55, battery: 40 + rng.Float64()*60,
-	}, nil
+		profile: int(seed % 3), designMWh: 45000 + float64(rng.IntN(6))*3000,
+		cycles: float64(80 + rng.IntN(900)), powerOnHours: float64(2000 + rng.IntN(30000)),
+		wear: float64(rng.IntN(70)),
+	}
+	e.fullMWh = e.designMWh * (0.97 - e.cycles/1800)
+	if e.profile == 2 {
+		e.reallocated = float64(rng.IntN(40))
+	}
+	return e, nil
 }
 
 // next advances a bounded random walk so each device has a stable character.
@@ -150,7 +164,68 @@ func (e *endpoint) next() contracts.TelemetryV2 {
 		},
 		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
 		LogReferences: []contracts.LogReferenceV2{},
+		Condition:     e.condition(),
 	}
+}
+
+// condition ages the device's hardware a little each sample: battery capacity
+// fades with charge cycles, the SSD wears and the hard disk of profile 2 grows
+// reallocated and pending sectors. Profile 0 is a laptop with an NVMe SSD,
+// profile 1 a laptop whose drive cannot read SMART without admin rights, and
+// profile 2 a desktop with a SATA SSD and a hard disk.
+func (e *endpoint) condition() *contracts.ConditionV1 {
+	e.powerOnHours += 0.25
+	if e.rng.Float64() < 0.02 {
+		e.cycles++
+		e.fullMWh = math.Max(e.designMWh*0.35, e.fullMWh-e.designMWh*0.0006)
+	}
+	if e.rng.Float64() < 0.01 {
+		e.wear = math.Min(130, e.wear+1)
+	}
+	n := func(v float64, unit string) *contracts.MetricV2 {
+		v = math.Round(v)
+		return &contracts.MetricV2{Value: &v, Unit: unit}
+	}
+	denied := func(unit string) *contracts.MetricV2 {
+		return &contracts.MetricV2{Unit: unit, MissingReason: "permission_denied"}
+	}
+	c := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{}, Storage: []contracts.StorageConditionV1{}}
+	if e.profile != 2 {
+		c.Batteries = append(c.Batteries, contracts.BatteryConditionV1{ID: "battery-0",
+			DesignCapacity: n(e.designMWh, "milliwatt_hours"), FullChargeCapacity: n(e.fullMWh, "milliwatt_hours"), CycleCount: n(e.cycles, "count")})
+	}
+	switch e.profile {
+	case 0:
+		if e.rng.Float64() < 0.003 {
+			e.mediaErrors++
+		}
+		temp := math.Round((34+e.cpu*0.2)*10) / 10
+		c.Storage = append(c.Storage, contracts.StorageConditionV1{ID: "disk-0", MediaType: "ssd", BusType: "nvme",
+			FailurePredicted: n(0, "flag"), PowerOnHours: n(e.powerOnHours, "hours"), PercentageUsed: n(e.wear, "percent"),
+			AvailableSpare: n(100-e.wear/4, "percent"), AvailableSpareThreshold: n(10, "percent"), MediaErrors: n(e.mediaErrors, "count"),
+			UnsafeShutdowns: n(12+e.cycles/40, "count"), TemperatureC: &contracts.MetricV2{Value: &temp, Unit: "celsius"}})
+	case 1:
+		c.Storage = append(c.Storage, contracts.StorageConditionV1{ID: "disk-0", MediaType: "ssd", BusType: "sata",
+			FailurePredicted: denied("flag"), PowerOnHours: denied("hours"), ReallocatedSectors: denied("count"), PendingSectors: denied("count")})
+	default:
+		if e.rng.Float64() < 0.02 {
+			e.reallocated++
+		}
+		if e.rng.Float64() < 0.01 {
+			e.pending = math.Min(64, e.pending+1)
+		}
+		predicted := 0.0
+		if e.reallocated > 60 {
+			predicted = 1
+		}
+		c.Storage = append(c.Storage,
+			contracts.StorageConditionV1{ID: "disk-0", MediaType: "ssd", BusType: "sata", FailurePredicted: n(0, "flag"),
+				PowerOnHours: n(e.powerOnHours*0.6, "hours"), ReallocatedSectors: n(0, "count"), PendingSectors: n(0, "count")},
+			contracts.StorageConditionV1{ID: "disk-1", MediaType: "hdd", BusType: "sata", FailurePredicted: n(predicted, "flag"),
+				PowerOnHours: n(e.powerOnHours, "hours"), ReallocatedSectors: n(e.reallocated, "count"), PendingSectors: n(e.pending, "count"),
+				UncorrectableSectors: n(math.Floor(e.pending/4), "count")})
+	}
+	return c
 }
 
 func report(ctx context.Context, c config, e *endpoint) error {
