@@ -388,7 +388,6 @@ func TestMiddlewareRejectsUnauthenticatedExpiredAndWrongScope(t *testing.T) {
 	_ = viewerCSRF
 }
 
-
 func readBody(response *http.Response) string {
 	body, _ := io.ReadAll(response.Body)
 	return string(body)

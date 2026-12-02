@@ -312,3 +312,55 @@ if (enrollForm) {
     }
   });
 }
+
+// Workspace roster: move each age marker as time passes since the server
+// evaluated it. Labels keep the server's classification; only the markers and
+// ages are projected, and a moved marker is flagged until the page is refreshed.
+const overview = document.querySelector("[data-overview]");
+if (overview) {
+  const stale = Number(overview.dataset.staleSeconds);
+  const offline = Number(overview.dataset.offlineSeconds);
+  const loaded = Date.now();
+  const position = (age) => {
+    if (age <= 0) return 0;
+    if (age < stale) return 40 * age / stale;
+    if (age < offline) return 40 + 38 * (age - stale) / (offline - stale);
+    if (age < 3600) return 78 + 19 * (age - offline) / (3600 - offline);
+    return 97;
+  };
+  const human = (s) => {
+    s = Math.floor(s);
+    if (s < 60) return `${s}s`;
+    if (s < 3600) {
+      const m = Math.floor(s / 60), r = s % 60;
+      return r ? `${m}m ${String(r).padStart(2, "0")}s` : `${m}m`;
+    }
+    if (s < 172800) return `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
+    return `${Math.floor(s / 86400)}d`;
+  };
+  const band = (age) => (age >= offline ? "offline" : age >= stale ? "stale" : "current");
+  const rows = [...overview.querySelectorAll(".roster-row[data-age-seconds]")].map((row) => ({
+    row, base: Number(row.dataset.ageSeconds),
+    age: row.querySelector("[data-age]"),
+    marker: row.querySelector(".ruler-marker"),
+    trail: row.querySelector(".ruler-trail"),
+  }));
+  const since = overview.querySelector("[data-since]");
+  const tick = () => {
+    const elapsed = (Date.now() - loaded) / 1000;
+    if (since && elapsed >= 5) {
+      since.hidden = false;
+      since.textContent = ` (${human(elapsed)} ago)`;
+    }
+    for (const r of rows) {
+      const age = r.base + elapsed;
+      const x = `${position(age).toFixed(2)}%`;
+      r.marker?.setAttribute("cx", x);
+      r.trail?.setAttribute("x2", x);
+      if (r.age) r.age.textContent = `${human(age)} ago`;
+      const state = r.row.dataset.state;
+      if (state !== "revoked" && band(age) !== state) r.row.dataset.drift = band(age);
+    }
+  };
+  window.setInterval(tick, 1000);
+}
