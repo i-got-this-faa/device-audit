@@ -184,6 +184,22 @@ func refuseAccountChangeUpgrade(t *testing.T, pwsh func(...string) ([]byte, erro
 	if err != nil || strings.TrimSpace(string(status)) != "Running" {
 		t.Fatalf("refused upgrade stopped the prior service: %v %s", err, status)
 	}
+	// The prior uninstaller grants Administrators with (OI)(CI), which is
+	// invalid on the protected identity files, so its purge is denied. The
+	// current uninstaller needs --apply-local-retention, which the prior
+	// binary lacks. Remove the disposable fixture the way the current
+	// uninstaller does, so the shared cleanup finds nothing left.
+	purge := `$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$root = Join-Path $env:ProgramData 'DeviceAudit\Endpoint'
+Stop-Service DeviceAuditEndpoint -Force
+& "$env:SystemRoot\System32\sc.exe" delete DeviceAuditEndpoint | Out-Null
+& "$env:SystemRoot\System32\takeown.exe" /F $root /R /A /D Y | Out-Null
+& "$env:SystemRoot\System32\icacls.exe" $root /grant:r '*S-1-5-32-544:F' /T /Q | Out-Null
+[IO.Directory]::Delete($root, $true)`
+	if out, err := pwsh("-Command", purge); err != nil {
+		t.Fatalf("purge LocalService fixture: %v %s", err, out)
+	}
 	t.Log("prior package runs as LocalService; the updater refused the in-place upgrade to LocalSystem and left the prior service running. The trial, rollback and delivery checks need a prior LocalSystem release.")
 	return true
 }
