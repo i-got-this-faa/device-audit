@@ -141,8 +141,8 @@ ending at `--as-of`. It reads no collector, needs no state directory and signs
 nothing. A line over 256 KiB, an invalid payload or an unknown field stops it
 with no output.
 
-Telemetry v2 carries no SMART counter and no endpoint collector reads one, so
-the vector is always `incomplete` with `no_observation` on all six features. That
+The feature vector does not read the optional condition block (below), so the
+vector is always `incomplete` with `no_observation` on all six features. That
 is the declared outcome, not an error; a model must not read it. The command
 exists to run the endpoint pipeline on real output. It does not predict health.
 
@@ -161,6 +161,44 @@ from the admission receipt. Per-source providers, observation times and network
 rates are not on the v2 wire. On non-Windows hosts no source is selected, so the
 command fails rather than emitting nulls only. See
 [telemetry-91.md](../../docs/validation/telemetry-91.md).
+
+## Component condition (condition.v1)
+
+On Windows, `--collect-telemetry`, `--sample` and `--service` add the optional
+[`condition`](../../packages/contracts/condition-v1.md) block. It is read with
+read-only IOCTLs only, under its own 5 s deadline, by
+`packages/telemetry/condition_windows.go`:
+
+| Call | What it reads | Fills |
+| --- | --- | --- |
+| `CM_Get_Device_Interface_List(GUID_DEVICE_BATTERY)` | present battery interfaces | `battery-N` by enumeration index |
+| `IOCTL_BATTERY_QUERY_TAG`, `IOCTL_BATTERY_QUERY_INFORMATION` (`BatteryInformation`) on a `GENERIC_READ` handle | `BATTERY_INFORMATION` | design and full-charge capacity, cycle count |
+| `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProperty`, `StorageDeviceSeekPenaltyProperty` on `\\.\PhysicalDrive0`-`15` opened with zero access | bus type; seek penalty | `bus_type`; `media_type` (`hdd`/`ssd`) |
+| `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProtocolSpecificProperty`, NVMe log page 02h | SMART / Health Information log | NVMe counters, temperature, `failure_predicted` |
+| `IOCTL_STORAGE_PREDICT_FAILURE` | failure flag and the ATA SMART attribute table | `failure_predicted`; on SATA also SMART 5, 9, 192, 197, 198 raw |
+
+Only `BusType` is read from the storage descriptor; its vendor, product,
+revision and serial strings are discarded inside the wrapper. Relative battery
+capacities, zero cycle counts and unknown capacities are `sensor_unavailable`.
+Non-system and short-term batteries (a UPS) are left out. A denied open or
+query becomes `permission_denied` on the affected counters. An unsupported
+request becomes `sensor_unavailable`. A value outside the contract range
+becomes `collection_error` and is never clamped. A drive that does not exist or
+cannot be opened for any reason other than denial is skipped. Only a failed
+battery enumeration drops the whole block, because an empty battery list
+would claim there is none.
+
+The counters change over days, so sampling and the service read them at most
+once every 10 minutes (`telemetry.ConditionInterval`) and attach the last block
+to each payload in between. A block can therefore be up to 10 minutes older
+than the payload's `collected_at`. A failed or timed-out read is logged once
+and the payload is sent without `condition`; the rest of the sample is never
+dropped. Other platforms send no `condition` block.
+
+Whether LocalService may read each counter on the target laptop has not been
+measured. The NVMe health log and `IOCTL_STORAGE_PREDICT_FAILURE` are the
+calls most likely to be denied without administrator rights; such denials
+report `permission_denied`, not zero.
 
 ## Scheduled sampling, TEL08 #94
 

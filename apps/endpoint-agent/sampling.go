@@ -40,7 +40,10 @@ func loadSamplingConfig(path string) (telemetry.SamplingConfig, error) {
 
 // runSampling runs the scheduler for duration and writes one telemetry v2
 // payload per snapshot to out. A snapshot without any known metric is not a
-// valid payload; it is counted on errOut instead of being padded.
+// valid payload; it is counted on errOut instead of being padded. The
+// condition block is read at most once per telemetry.ConditionInterval and
+// reused in between; a failed condition read is reported once and the
+// snapshot is written without it.
 func runSampling(ctx context.Context, scheduler telemetry.Scheduler, deviceID string, duration time.Duration, out, errOut io.Writer) (telemetry.SamplingReport, error) {
 	if duration < time.Second || duration > maxSamplingRun {
 		return telemetry.SamplingReport{}, fmt.Errorf("sampling duration must be from 1s to %s", maxSamplingRun)
@@ -53,8 +56,15 @@ func runSampling(ctx context.Context, scheduler telemetry.Scheduler, deviceID st
 	ctx, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	encoder := json.NewEncoder(out)
+	condition := telemetry.NewConditionReader()
+	conditionFailed := false
 	return scheduler.Run(ctx, func(sample telemetry.SensorSample) error {
-		payload, err := telemetry.EndpointTelemetryV2(sample, deviceID)
+		block, conditionErr := condition.Current(ctx)
+		if conditionErr != nil && !conditionFailed {
+			conditionFailed = true
+			fmt.Fprintf(errOut, "condition block not read: %s\n", conditionErr)
+		}
+		payload, err := telemetry.EndpointTelemetryV2(sample, deviceID, block)
 		if err != nil {
 			fmt.Fprintf(errOut, "snapshot at %s not emitted: %s\n", sample.CollectedAt.Format(time.RFC3339), err)
 			return nil
