@@ -28,7 +28,7 @@ Set-StrictMode -Version Latest
 $PSNativeCommandUseErrorActionPreference = $false
 if ($PurgeState) { $Retention = 'purge' }
 $name = 'DeviceAuditEndpoint'
-$owned = 'service.json', 'sampling.json', 'evidence', 'enrollment', 'identity', 'endpoint-state.version', 'retention.json'
+$owned = 'service.json', 'sampling.json', 'evidence', 'enrollment', 'identity', 'endpoint-state.version', 'retention.json', 'service-account'
 $Root = [IO.Path]::GetFullPath($Root)
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 $config = Join-Path $Root 'service.json'

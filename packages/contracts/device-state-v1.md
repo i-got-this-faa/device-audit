@@ -16,6 +16,9 @@ the Go types are the source of truth.
 - `sensors` lists all seven metrics in a fixed order. `available` has a value.
   `missing` is reported null with a `missing_reason`. `not_reported` was absent
   from the sample. Absence never means a zero reading.
+- `latest.condition` repeats the sample's optional
+  [condition.v1](condition-v1.md) block. It is omitted when the sample did not
+  report one.
 - `DeviceStatePageV1` is a keyset page ordered by `device_id` with `next_after`
   (null on the last page). Page size is 1 to 100; default 50.
 

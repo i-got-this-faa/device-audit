@@ -147,8 +147,9 @@ on any failure, removing the partial directory. A backup fails, rather than
 producing something incomplete, when:
 
 - a required file is missing (secrets: `ack.key`, `audit.key`, `diagnostic.key`,
-  `relay-node.key`, `model-publisher.pub`; config: `chain-descriptor.json`,
-  `derp-region.json`, `relay-admission.json`; state: a non-empty `mesh/`);
+  `relay-node.key`, `model-publisher.pub`; config: `derp-region.json`,
+  `relay-admission.json`, plus `chain-descriptor.json` when present; state: a
+  non-empty `mesh/`);
 - a directory holds a symbolic link, socket or device;
 - a directory changes while it is archived (stop the writer and retry);
 - a stored model artifact or audit evidence digest does not match its bytes;

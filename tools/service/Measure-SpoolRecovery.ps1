@@ -21,8 +21,8 @@ if (-not $IsWindows) { throw 'Run this checkpoint on the Windows test endpoint.'
 function Get-StoppedEndpoint {
     $endpoint = Get-CimInstance Win32_Service -Filter "Name='DeviceAuditEndpoint'"
     if ($null -eq $endpoint -or $endpoint.State -ne 'Stopped' -or
-        $endpoint.StartName -notin @('NT AUTHORITY\LocalService', 'LocalService')) {
-        throw 'Stop the installed LocalService endpoint before taking a checkpoint.'
+        $endpoint.StartName -notin @('LocalSystem', 'NT AUTHORITY\SYSTEM')) {
+        throw 'Stop the installed LocalSystem endpoint before taking a checkpoint.'
     }
     $endpoint
 }

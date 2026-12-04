@@ -35,7 +35,8 @@ var componentOrder = []string{componentDatabase, componentSecrets, componentConf
 // can be reissued, so they are not required.
 var requiredFiles = map[string][]string{
 	componentSecrets: {"ack.key", "audit.key", "diagnostic.key", "relay-node.key", "model-publisher.pub"},
-	componentConfig:  {"chain-descriptor.json", "derp-region.json", "relay-admission.json"},
+	// chain-descriptor.json is backed up when present; anchoring is optional.
+	componentConfig: {"derp-region.json", "relay-admission.json"},
 }
 
 // requiredDirs must exist and hold at least one file.

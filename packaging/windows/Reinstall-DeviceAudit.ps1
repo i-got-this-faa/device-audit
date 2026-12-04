@@ -65,6 +65,13 @@ try {
         Write-Host 'Local identity was purged. Reinstall will not start a worker or enroll the previous device. Remove empty DeviceAudit directories and run Install-DeviceAudit.ps1 with a new bootstrap.'
         return
     }
+    # The retained keys open only under the account that created them. An
+    # identity without the LocalSystem record came from a LocalService release.
+    $account = Join-Path $root 'service-account'
+    $recorded = if (Test-Path -LiteralPath $account -PathType Leaf) { [IO.File]::ReadAllText($account).Trim() } else { '' }
+    if ($recorded -cne 'LocalSystem') {
+        throw 'The retained identity was not created by a LocalSystem service, so this release cannot open it. Uninstall with -PurgeState after its queued evidence is delivered, then run Install-DeviceAudit.ps1 with a new bootstrap.'
+    }
     if (-not (Test-Path -LiteralPath $installDir)) { throw 'The Program Files installation directory is missing.' }
     Copy-Item -LiteralPath $agent -Destination (Join-Path $installDir 'endpoint-agent.exe') -Force
     foreach ($file in 'Uninstall-EndpointService.ps1', 'provenance.json', 'provenance.p7s') {
@@ -76,7 +83,7 @@ try {
         $out = & $sc @Arguments 2>&1
         if ($LASTEXITCODE -ne 0) { throw "sc.exe $($Arguments -join ' ') failed ($LASTEXITCODE): $out" }
     }
-    Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'NT AUTHORITY\LocalService', 'start=', 'auto', 'DisplayName=', 'Device Audit endpoint collector')
+    Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'LocalSystem', 'start=', 'auto', 'DisplayName=', 'Device Audit endpoint collector')
     Invoke-Sc @('description', $name, 'Samples endpoint telemetry and signs it with the admitted device identity.')
     Invoke-Sc @('sidtype', $name, 'unrestricted')
     Invoke-Sc @('privs', $name, 'SeChangeNotifyPrivilege')

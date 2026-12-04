@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -142,6 +143,72 @@ Set-Acl -LiteralPath $path -AclObject $acl`)
 	}
 }
 
+// refuseAccountChangeUpgrade handles a prior package that installed the
+// service as LocalService. Its identity keys are DPAPI-protected under the
+// LocalService profile, so a LocalSystem candidate cannot open them. The
+// updater must refuse before it stops the service or writes a recovery
+// record. It returns true when the prior package needs that refusal, which
+// leaves no in-place upgrade to exercise.
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+func refuseAccountChangeUpgrade(t *testing.T, pwsh func(...string) ([]byte, error)) bool {
+	t.Helper()
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\DeviceAuditEndpoint`, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	read := func(name string) string {
+		t.Helper()
+		v, _, err := key.GetStringValue(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if account := read("ObjectName"); strings.EqualFold(account, "LocalSystem") || strings.EqualFold(account, `NT AUTHORITY\SYSTEM`) {
+		return false
+	}
+	image := read("ImagePath")
+	update, err := filepath.Abs("../../packaging/windows/Update-DeviceAudit.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pwsh("-File", update, "-PackageDir", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_PACKAGE"),
+		"-SignerSHA256", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), "-SourceCommit", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"),
+		"-ModelPublisherSHA256", os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_MODEL_PIN"), "-StartupTimeoutSeconds", "45")
+	// PowerShell colors and wraps the error record, so compare plain words.
+	plain := strings.Join(strings.Fields(strings.NewReplacer("|", " ").Replace(ansiEscape.ReplaceAllString(string(out), ""))), " ")
+	if err == nil || !strings.Contains(plain, "cannot be upgraded in place") {
+		t.Fatalf("account-changing upgrade was not refused: %v %s", err, out)
+	}
+	if read("ImagePath") != image {
+		t.Fatal("refused upgrade changed the service image")
+	}
+	status, err := pwsh("-Command", "(Get-Service DeviceAuditEndpoint).Status")
+	if err != nil || strings.TrimSpace(string(status)) != "Running" {
+		t.Fatalf("refused upgrade stopped the prior service: %v %s", err, status)
+	}
+	// The prior uninstaller grants Administrators with (OI)(CI), which is
+	// invalid on the protected identity files, so its purge is denied. The
+	// current uninstaller needs --apply-local-retention, which the prior
+	// binary lacks. Remove the disposable fixture the way the current
+	// uninstaller does, so the shared cleanup finds nothing left.
+	purge := `$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$root = Join-Path $env:ProgramData 'DeviceAudit\Endpoint'
+Stop-Service DeviceAuditEndpoint -Force
+& "$env:SystemRoot\System32\sc.exe" delete DeviceAuditEndpoint | Out-Null
+& "$env:SystemRoot\System32\takeown.exe" /F $root /R /A /D Y | Out-Null
+& "$env:SystemRoot\System32\icacls.exe" $root /grant:r '*S-1-5-32-544:F' /T /Q | Out-Null
+[IO.Directory]::Delete($root, $true)`
+	if out, err := pwsh("-Command", purge); err != nil {
+		t.Fatalf("purge LocalService fixture: %v %s", err, out)
+	}
+	t.Log("prior package runs as LocalService; the updater refused the in-place upgrade to LocalSystem and left the prior service running. The trial, rollback and delivery checks need a prior LocalSystem release.")
+	return true
+}
+
 func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private string, signingKey ed25519.PublicKey, enrollments func() int32) {
 	t.Helper()
 	pwsh := func(args ...string) ([]byte, error) {
@@ -152,6 +219,9 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 		if out, err := pwsh("-Command", "Stop-Service DeviceAuditEndpoint"); err != nil {
 			t.Fatalf("stop: %v %s", err, out)
 		}
+	}
+	if refuseAccountChangeUpgrade(t, pwsh) {
+		return
 	}
 	stop()
 	enableFixtureBackupPrivileges(t)

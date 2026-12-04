@@ -52,6 +52,20 @@ try {
   await page.screenshot({ path: resolve(artifacts, "devices-desktop.png"), fullPage: true });
   console.log("PASS real TLS OIDC/PKCE callback returns to requested protected page");
 
+  assert.equal((await page.goto(origin + "/console")).status(), 200);
+  await heading("Workspace");
+  assert.equal(await page.locator(".pulse-headline").innerText(), "All 3 enrolled devices reported in the last 3m.");
+  assert.deepEqual(await page.locator(".roster-row").evaluateAll(rows => rows.map(r => r.dataset.state)), ["current", "current", "current"]);
+  assert.match(await page.locator(".fixture-card").innerText(), /1 of 3 devices send synthetic values/);
+  assert.match(await page.locator(".health-card").innerText(), /Unknown on every device/);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `workspace overflow at ${width}px`);
+  }
+  await page.screenshot({ path: resolve(artifacts, "workspace-narrow.png"), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  console.log("PASS workspace fleet status: counts, worst-first roster, fixture and unknown-health notices at 1280 and 320px");
+
   const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `horizontal overflow at ${page.url()}`);
   const freshness = async () => Object.fromEntries(await page.locator(".device-list > li").evaluateAll(rows => rows.map(row => [row.querySelector("a").textContent, row.querySelector(".device-status").dataset.state])));
   const enrolled = await page.goto(origin + "/console/devices");
@@ -226,6 +240,8 @@ try {
   assert.match(await page.locator(".prediction-list").innerText(), /Expired reference/);
   await page.goto(origin + "/console/devices/endpoint:browser-fixture/predictions");
   assert.match(await page.locator(".prediction-current").innerText(), /No assessment has been recorded/);
+  assert.match(await page.locator(".condition").innerText(), /Component condition[\s\S]*carries no battery or storage condition/);
+  assert.equal(await page.locator(".condition-card[data-kind=\"cpu\"]").count(), 1);
   await control("predictions-denied");
   assert.equal((await page.goto(origin + "/console/devices/endpoint:browser-a/predictions")).status(), 502);
   assert.match(await page.getByRole("alert").innerText(), /Evidence denied/);

@@ -24,10 +24,10 @@ function Get-Endpoint {
 
 function Get-RunIdentity {
     $service = Get-Endpoint
-    if ($null -eq $service -or $service.StartName -notin @('NT AUTHORITY\LocalService', 'LocalService') -or
+    if ($null -eq $service -or $service.StartName -notin @('LocalSystem', 'NT AUTHORITY\SYSTEM') -or
         $service.PathName -notmatch '^"([^"]+)" --service --service-config "([^"]+)"$' -or
         $Matches[2] -ne $configPath) {
-        throw 'The installed LocalService command must reference the supplied config.'
+        throw 'The installed LocalSystem command must reference the supplied config.'
     }
     $exe = $Matches[1]
     $os = Get-CimInstance Win32_OperatingSystem

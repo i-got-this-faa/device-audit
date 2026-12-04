@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-// Outside the SCM, and under any account but LocalService, service mode
+// Outside the SCM, and under any account but LocalSystem, service mode
 // refuses to start instead of running with a different identity or privilege.
 func TestServiceRefusesUnsupportedRuntime(t *testing.T) {
 	if err := runService(`C:\absent\service.json`, ""); err == nil || !strings.Contains(err.Error(), "service control manager") {
 		t.Fatalf("interactive --service = %v", err)
 	}
-	if _, err := checkServiceToken(); err == nil || !strings.Contains(err.Error(), "LocalService") {
+	if _, err := checkServiceToken(); err == nil || !strings.Contains(err.Error(), "LocalSystem") {
 		t.Fatalf("interactive token accepted: %v", err)
 	}
 }

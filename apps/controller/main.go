@@ -46,6 +46,8 @@ type environment struct {
 	TLSKeyFile         string
 	ChainRPCURL        string
 	ChainSignerURL     string
+	// ChainDescriptorFile enables anchoring when set; empty runs without a chain.
+	ChainDescriptorFile string
 	// ChainIndependentRPCURL is the CHAIN01 independent node for receipt
 	// cross-checks (#126). Without it nothing is reported as finalized.
 	ChainIndependentRPCURL string
@@ -75,6 +77,7 @@ func environmentFromOS() environment {
 		TLSKeyFile:             os.Getenv("DEVICE_AUDIT_TLS_KEY_FILE"),
 		ChainRPCURL:            os.Getenv("DEVICE_AUDIT_CHAIN_RPC_URL"),
 		ChainSignerURL:         os.Getenv("DEVICE_AUDIT_CHAIN_SIGNER_URL"),
+		ChainDescriptorFile:    os.Getenv("DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE"),
 		ChainIndependentRPCURL: os.Getenv("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL"),
 	}
 	return env
@@ -104,7 +107,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	publisherKeyFile := flags.String("model-publisher-key-file", "", "PKIX PEM Ed25519 public key that model manifests must verify against; enables the model registry")
 	auditKeyFile := flags.String("audit-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs off-chain audit manifests; enables audit manifests")
 	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
-	chainDescriptorFile := flags.String("chain-descriptor-file", "", "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
+	chainDescriptorFile := flags.String("chain-descriptor-file", defaults.ChainDescriptorFile, "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
 	journalDir := flags.String("revocation-journal-dir", "", "directory of the append-only revocation journal kept outside the database; every revocation, retirement, removal and console role change is written and fsynced there before it commits. A restore re-applies it. Needs --ack-key-file and --deployment-id (SEC12 #311)")
 	journalCheckpoint := flags.Duration("revocation-journal-checkpoint", 15*time.Minute, "how often the journal gets a checkpoint entry, which bounds how stale it can look to the DR drill")
@@ -338,6 +341,9 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		}
 	}
 	var auditAnchors *controller.AuditAnchorService
+	if err := requireDescriptorForChainURLs(*chainDescriptorFile, defaults.ChainRPCURL, defaults.ChainSignerURL, defaults.ChainIndependentRPCURL); err != nil {
+		return err
+	}
 	if *chainDescriptorFile != "" {
 		if auditManifests == nil {
 			return errors.New("audit anchoring requires --audit-signing-key-file and audit manifests")

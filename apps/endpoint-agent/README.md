@@ -45,15 +45,15 @@ an empty file; never delete it while any endpoint operation is running.
 Windows stores the key bundle through user-scoped DPAPI with UI disabled.
 The directory has a protected DACL granting full access to SYSTEM and the
 enabled per-service SID. OWNER RIGHTS grants only READ_CONTROL to suppress the
-owner's implicit WRITE_DAC, so another LocalService process does not obtain
-access solely by sharing the owner SID. Files inherit this DACL. Each open
+owner's implicit WRITE_DAC, so another process running as the same service
+account does not obtain access solely by sharing the owner SID. Files inherit this DACL. Each open
 checks the owner, exact allowed ACL and file/link type. Unexpected grants or
 unreadable ACLs fail without repairing permissions or replacing keys.
 
-LocalService without an enabled per-service SID fails. Interactive development
-uses the process user SID instead. Run provisioning and later reads under the
-same account and service token. Interactive provisioning does not qualify or
-initialize the LocalService installation. The service host below (#26)
+LocalSystem or LocalService without an enabled per-service SID fails.
+Interactive development uses the process user SID instead. Run provisioning
+and later reads under the same account and service token. Interactive
+provisioning does not qualify or initialize the LocalSystem installation. The service host below (#26)
 enrolls under its own token; the release installer and operator walkthrough
 remain #57/#64. Administrators and SYSTEM can
 override filesystem protection; this does not defend against a compromised
@@ -141,9 +141,11 @@ ending at `--as-of`. It reads no collector, needs no state directory and signs
 nothing. A line over 256 KiB, an invalid payload or an unknown field stops it
 with no output.
 
-Telemetry v2 carries no SMART counter and no endpoint collector reads one, so
-the vector is always `incomplete` with `no_observation` on all six features. That
-is the declared outcome, not an error; a model must not read it. The command
+The SMART 5, 9 and 197 counters come from the first hard disk (`media_type`
+`hdd`) in each sample's optional condition block (below). SSDs, unknown media,
+null counters and samples without the block are not observed. A vector missing
+a counter on any window day is `incomplete` with `no_observation`; that is the
+declared outcome, not an error, and a model must not read it. The command
 exists to run the endpoint pipeline on real output. It does not predict health.
 
 ## Endpoint telemetry, TEL05 #91
@@ -161,6 +163,44 @@ from the admission receipt. Per-source providers, observation times and network
 rates are not on the v2 wire. On non-Windows hosts no source is selected, so the
 command fails rather than emitting nulls only. See
 [telemetry-91.md](../../docs/validation/telemetry-91.md).
+
+## Component condition (condition.v1)
+
+On Windows, `--collect-telemetry`, `--sample` and `--service` add the optional
+[`condition`](../../packages/contracts/condition-v1.md) block. It is read with
+read-only IOCTLs only, under its own 5 s deadline, by
+`packages/telemetry/condition_windows.go`:
+
+| Call | What it reads | Fills |
+| --- | --- | --- |
+| `CM_Get_Device_Interface_List(GUID_DEVICE_BATTERY)` | present battery interfaces | `battery-N` by enumeration index |
+| `IOCTL_BATTERY_QUERY_TAG`, `IOCTL_BATTERY_QUERY_INFORMATION` (`BatteryInformation`) on a `GENERIC_READ` handle | `BATTERY_INFORMATION` | design and full-charge capacity, cycle count |
+| `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProperty`, `StorageDeviceSeekPenaltyProperty` on `\\.\PhysicalDrive0`-`15` opened with zero access | bus type; seek penalty | `bus_type`; `media_type` (`hdd`/`ssd`) |
+| `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProtocolSpecificProperty`, NVMe log page 02h | SMART / Health Information log | NVMe counters, temperature, `failure_predicted` |
+| `IOCTL_STORAGE_PREDICT_FAILURE` | failure flag and the ATA SMART attribute table | `failure_predicted`; on SATA also SMART 5, 9, 192, 197, 198 raw |
+
+Only `BusType` is read from the storage descriptor; its vendor, product,
+revision and serial strings are discarded inside the wrapper. Relative battery
+capacities, zero cycle counts and unknown capacities are `sensor_unavailable`.
+Non-system and short-term batteries (a UPS) are left out. A denied open or
+query becomes `permission_denied` on the affected counters. An unsupported
+request becomes `sensor_unavailable`. A value outside the contract range
+becomes `collection_error` and is never clamped. A drive that does not exist or
+cannot be opened for any reason other than denial is skipped. Only a failed
+battery enumeration drops the whole block, because an empty battery list
+would claim there is none.
+
+The counters change over days, so sampling and the service read them at most
+once every 10 minutes (`telemetry.ConditionInterval`) and attach the last block
+to each payload in between. A block can therefore be up to 10 minutes older
+than the payload's `collected_at`. A failed or timed-out read is logged once
+and the payload is sent without `condition`; the rest of the sample is never
+dropped. Other platforms send no `condition` block.
+
+The service runs as LocalSystem so it can open the physical drives and battery
+devices. Whether each counter is readable on the target laptop has not been
+measured. A denied call still reports `permission_denied`, not zero. A host
+with no battery device reports an empty battery list.
 
 ## Scheduled sampling, TEL08 #94
 
@@ -283,19 +323,22 @@ Start-Service DeviceAuditEndpoint
 
 `--service --service-config <file>` runs only under the service control
 manager. The installer creates `DeviceAuditEndpoint` as
-`NT AUTHORITY\LocalService` with an unrestricted per-service SID, restricts its
-token to `SeChangeNotifyPrivilege` (`sc.exe privs`), and restarts it on
-failure, including a non-zero service exit code (`sc.exe failureflag 1`). At
-start the service refuses LocalSystem, NetworkService, any other account, an
-elevated token, a missing service SID and any privilege outside that set.
+LocalSystem with an unrestricted per-service SID, restricts its token to
+`SeChangeNotifyPrivilege` (`sc.exe privs`), and restarts it on failure,
+including a non-zero service exit code (`sc.exe failureflag 1`). LocalSystem
+is required to open `\\.\PhysicalDriveN` and the battery devices for the
+condition readings. The privilege list removes SeDebug, SeTcb, SeBackup,
+SeRestore and the other LocalSystem defaults. At start the service refuses
+LocalService, NetworkService, any other account, a missing service SID and any
+privilege outside that set.
 
 Under `%ProgramData%\DeviceAudit\Endpoint` the installer replaces every DACL
 with SYSTEM and Administrators full access plus the service SID's own right. The
 service SID gets read and create-folder access on the root, modify access on
 `evidence` and `enrollment`, and read access on the config files. The service
 requires an OWNER RIGHTS entry on evidence directories and files. This keeps
-another LocalService process from changing their ACL through implicit owner
-rights. When upgrading an installation that predates the entry, reinstall
+another process under the same account from changing their ACL through
+implicit owner rights. When upgrading an installation that predates the entry, reinstall
 with the updated script and keep the existing state. It creates `identity` itself
 with the private DACL described above, so provisioning and every later read use
 the same service token. On first start without an admission receipt, it

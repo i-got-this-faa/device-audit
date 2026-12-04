@@ -48,6 +48,7 @@
 <p class="state-warning">No assessment has been recorded for this device. Health is unknown, not healthy.</p>
 {{end}}
 </section>
+{{with .Condition}}{{template "condition" .}}{{end}}
 <h2>Prediction history</h2>
 <nav aria-label="Prediction window"><ul class="history-presets">{{range .Presets}}<li><a href="{{.URL}}">{{.Label}}</a></li>{{end}}</ul></nav>
 <form method="get" class="history-window"><label>From (RFC 3339)<input name="from" value="{{.From}}" required></label><label>To (RFC 3339)<input name="to" value="{{.To}}" required></label><button type="submit">Show window</button></form>

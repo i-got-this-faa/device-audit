@@ -15,18 +15,44 @@ import (
 var ErrIncompleteFeatures = errors.New("feature vector is incomplete")
 
 // SMARTReading is one endpoint observation of the CT03 SMART counters. Nil is
-// not observed, never zero. No endpoint collector produces counters yet, so
-// every reading built today comes from ReadingFromTelemetry and is all nil.
+// not observed, never zero.
 type SMARTReading struct {
 	ObservedAt                        time.Time
 	SMART5Raw, SMART9Raw, SMART197Raw *int64
 }
 
-// ReadingFromTelemetry is the endpoint's only source of readings today.
-// Telemetry v2 has no SMART metric, and host uptime or disk_used_percent are not
-// substitutes (features-v1.md), so every counter stays not observed.
+// ReadingFromTelemetry reads the CT03 counters from a sample's condition.v1
+// block. hdd-smart-7d.v1 was trained on hard disks, so only a storage device
+// reported as media_type hdd counts; the first by ID is used. An SSD, an
+// unknown medium, a null counter or a sample without condition stays not
+// observed. Host uptime and disk_used_percent are never substitutes
+// (features-v1.md).
 func ReadingFromTelemetry(t contracts.TelemetryV2) SMARTReading {
-	return SMARTReading{ObservedAt: t.CollectedAt}
+	reading := SMARTReading{ObservedAt: t.CollectedAt}
+	if t.Condition == nil {
+		return reading
+	}
+	var disk *contracts.StorageConditionV1
+	for i := range t.Condition.Storage {
+		s := &t.Condition.Storage[i]
+		if s.MediaType == "hdd" && (disk == nil || s.ID < disk.ID) {
+			disk = s
+		}
+	}
+	if disk == nil {
+		return reading
+	}
+	counter := func(m *contracts.MetricV2) *int64 {
+		if m == nil || m.Value == nil {
+			return nil
+		}
+		v := int64(*m.Value)
+		return &v
+	}
+	reading.SMART5Raw = counter(disk.ReallocatedSectors)
+	reading.SMART9Raw = counter(disk.PowerOnHours)
+	reading.SMART197Raw = counter(disk.PendingSectors)
+	return reading
 }
 
 // Preprocess returns the frozen feature vector for what the endpoint held at

@@ -205,8 +205,8 @@ func TestPreprocessRejectsAnAsOfOutsideTheContractRange(t *testing.T) {
 	}
 }
 
-// Real endpoint telemetry carries no SMART counter, so the declared outcome is an
-// incomplete vector that a model cannot read.
+// Telemetry without a condition block carries no SMART counter, so the declared
+// outcome is an incomplete vector that a model cannot read.
 func TestTelemetryYieldsAnIncompleteVectorThatNeverReachesAModel(t *testing.T) {
 	data, err := os.ReadFile("../contracts/fixtures/telemetry/v2-vectors.json")
 	if err != nil {
@@ -230,6 +230,9 @@ func TestTelemetryYieldsAnIncompleteVectorThatNeverReachesAModel(t *testing.T) {
 		var telemetry contracts.TelemetryV2
 		if err := json.Unmarshal(v.Telemetry, &telemetry); err != nil {
 			t.Fatal(err)
+		}
+		if telemetry.Condition != nil {
+			continue
 		}
 		all = append(all, ReadingFromTelemetry(telemetry))
 		if telemetry.CollectedAt.After(latest) {
@@ -273,5 +276,25 @@ func TestModelInputReturnsTheFrozenOrderOnlyForACompleteVector(t *testing.T) {
 	reordered.Features = append([]contracts.FeatureValueV1{reordered.Features[1], reordered.Features[0]}, reordered.Features[2:]...)
 	if _, err := ModelInput(reordered); err == nil || errors.Is(err, ErrIncompleteFeatures) {
 		t.Fatalf("a reordered vector was read: %v", err)
+	}
+}
+
+func TestReadingFromTelemetryUsesOnlyHardDiskCounters(t *testing.T) {
+	at := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	n := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+	denied := &contracts.MetricV2{Unit: "count", MissingReason: "permission_denied"}
+	sample := contracts.TelemetryV2{CollectedAt: at, Condition: &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
+		Batteries: []contracts.BatteryConditionV1{}, Storage: []contracts.StorageConditionV1{
+			{ID: "disk-0", MediaType: "ssd", BusType: "nvme", PowerOnHours: n(10, "hours")},
+			{ID: "disk-2", MediaType: "hdd", BusType: "sata", ReallocatedSectors: n(99, "count")},
+			{ID: "disk-1", MediaType: "hdd", BusType: "sata", ReallocatedSectors: n(8, "count"), PowerOnHours: n(30210, "hours"), PendingSectors: denied},
+		}}}
+	got := ReadingFromTelemetry(sample)
+	if got.SMART5Raw == nil || *got.SMART5Raw != 8 || got.SMART9Raw == nil || *got.SMART9Raw != 30210 || got.SMART197Raw != nil {
+		t.Fatalf("reading = %+v", got)
+	}
+	sample.Condition.Storage = sample.Condition.Storage[:1]
+	if got := ReadingFromTelemetry(sample); got.SMART5Raw != nil || got.SMART9Raw != nil || got.SMART197Raw != nil {
+		t.Fatalf("an SSD must not feed the hard-disk model: %+v", got)
 	}
 }

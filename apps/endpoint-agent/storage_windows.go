@@ -25,16 +25,21 @@ func storagePrincipal() (string, error) {
 			return group.Sid.String(), nil
 		}
 	}
-	// Interactive development uses the user SID. LocalService must have a service SID.
-	if user.User.Sid.String() == "S-1-5-19" {
+	// Interactive development uses the user SID. A service account must have
+	// a service SID, so storage is never shared with every LocalSystem or
+	// LocalService process.
+	switch user.User.Sid.String() {
+	case "S-1-5-18":
+		return "", errors.New("LocalSystem requires an enabled per-service SID")
+	case "S-1-5-19":
 		return "", errors.New("LocalService requires an enabled per-service SID")
 	}
 	return user.User.Sid.String(), nil
 }
 
 func privateDescriptor(principal string) (*windows.SECURITY_DESCRIPTOR, error) {
-	// OWNER RIGHTS suppresses the owner's implicit WRITE_DAC right, including
-	// other services sharing LocalService but lacking this service SID.
+	// OWNER RIGHTS suppresses the owner's implicit WRITE_DAC right, so the
+	// file owner gains no ACL rights beyond this descriptor.
 	return windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + principal + ")(A;OICI;RC;;;OW)")
 }
 

@@ -254,3 +254,127 @@ if (chainRoot) {
   button.addEventListener("click", verify);
   verify();
 }
+
+// Admin enrollment: POST /admin/bootstrap-tokens needs a fresh admin session
+// and the session CSRF token. The token is shown once and never stored here.
+const enrollForm = document.getElementById("enroll-form");
+if (enrollForm) {
+  const result = document.getElementById("enroll-result");
+  const csrfInput = document.querySelector('form[action="/auth/logout"] input[name="_csrf"]');
+  const say = (state, nodes) => {
+    result.hidden = false;
+    result.dataset.state = state;
+    result.replaceChildren(...nodes);
+  };
+  const el = (tag, text) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  };
+  const failures = {
+    401: "Your session has ended. Sign in again.",
+    403: "Token issuance was refused. It needs HTTPS and an administrator sign-in from the last five minutes; sign in again over HTTPS.",
+    409: "This device ID is already enrolled or has an unused token.",
+  };
+  enrollForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = enrollForm.querySelector("button");
+    const deviceId = new FormData(enrollForm).get("device_id");
+    button.disabled = true;
+    say("pending", [el("p", "Issuing token…")]);
+    try {
+      const res = await fetch("/admin/bootstrap-tokens", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrfInput ? csrfInput.value : "" },
+        body: JSON.stringify({ schema_version: "device-audit.bootstrap-token-request.v1", device_id: deviceId }),
+      });
+      if (!res.ok) {
+        // A 403 has several causes. Use the reported reason when there is one.
+        let reason = "";
+        try {
+          reason = (await res.json()).reason || "";
+        } catch {}
+        const message =
+          res.status === 403 && reason === "tls_required"
+            ? "Token issuance needs HTTPS. Open the console over https:// and try again."
+            : failures[res.status] || `The token was not issued (HTTP ${res.status}).`;
+        say("error", [el("p", message)]);
+        return;
+      }
+      // The agent reads the whole credential (deployment, device, secret and
+      // expiry), so hand over the response exactly as issued.
+      const token = await res.json();
+      const command = `endpoint-agent --enroll --state-dir <state-dir> --enrollment-origin ${window.location.origin} < bootstrap.json`;
+      say("issued", [
+        el("p", `Credential for ${token.device_id}, valid until ${new Date(token.expires_at).toLocaleString()}. It is shown only once.`),
+        el("code", JSON.stringify(token)),
+        el("p", "On the endpoint, save it as bootstrap.json and run:"),
+        el("code", command),
+      ]);
+      enrollForm.reset();
+    } catch {
+      // The server may have issued the token before the response was lost.
+      say("error", [
+        el("p", `Token issuance could not be confirmed. A token may already exist for ${deviceId}; if a retry reports it is already enrolled or has an unused token, wait for it to expire.`),
+      ]);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+// Workspace roster: move each age marker as time passes since the server
+// evaluated it. Labels keep the server's classification; only the markers and
+// ages are projected, and a moved marker is flagged until the page is refreshed.
+const overview = document.querySelector("[data-overview]");
+if (overview) {
+  const stale = Number(overview.dataset.staleSeconds);
+  const offline = Number(overview.dataset.offlineSeconds);
+  // Count from navigation start, not script start, so time spent loading the
+  // page is included. It avoids comparing the client clock with the server's.
+  const loaded = performance.timeOrigin || Date.now();
+  const position = (age) => {
+    if (age <= 0) return 0;
+    if (age < stale) return 40 * age / stale;
+    if (age < offline) return 40 + 38 * (age - stale) / (offline - stale);
+    if (age < 3600) return 78 + 19 * (age - offline) / (3600 - offline);
+    return 97;
+  };
+  const human = (s) => {
+    s = Math.floor(s);
+    if (s < 60) return `${s}s`;
+    if (s < 3600) {
+      const m = Math.floor(s / 60), r = s % 60;
+      return r ? `${m}m ${String(r).padStart(2, "0")}s` : `${m}m`;
+    }
+    if (s < 172800) return `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
+    return `${Math.floor(s / 86400)}d`;
+  };
+  const band = (age) => (age >= offline ? "offline" : age >= stale ? "stale" : "current");
+  const rows = [...overview.querySelectorAll(".roster-row[data-age-seconds]")].map((row) => ({
+    row, base: Number(row.dataset.ageSeconds),
+    age: row.querySelector("[data-age]"),
+    marker: row.querySelector(".ruler-marker"),
+    trail: row.querySelector(".ruler-trail"),
+  }));
+  const since = overview.querySelector("[data-since]");
+  const tick = () => {
+    const elapsed = (Date.now() - loaded) / 1000;
+    if (since && elapsed >= 5) {
+      since.hidden = false;
+      since.textContent = ` (${human(elapsed)} ago)`;
+    }
+    for (const r of rows) {
+      const age = r.base + elapsed;
+      const x = `${position(age).toFixed(2)}%`;
+      r.marker?.setAttribute("cx", x);
+      r.trail?.setAttribute("x2", x);
+      if (r.age) r.age.textContent = `${human(age)} ago`;
+      const state = r.row.dataset.state;
+      if (state !== "revoked" && band(age) !== state) r.row.dataset.drift = band(age);
+    }
+  };
+  window.setInterval(tick, 1000);
+}

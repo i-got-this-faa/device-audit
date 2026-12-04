@@ -28,6 +28,7 @@ type Page struct {
 	ExpiresAt       string
 	Message         string
 	Bindings        []Binding
+	Overview        *OverviewView
 	Devices         *DeviceView
 	Inventory       *InventoryView
 	History         *HistoryView

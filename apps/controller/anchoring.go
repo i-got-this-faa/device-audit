@@ -12,6 +12,23 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/audit"
 )
 
+// requireDescriptorForChainURLs refuses chain URLs without a descriptor. An
+// anchored deployment upgraded from a release that always passed the
+// descriptor keeps its URLs but has no DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE;
+// starting would silently stop anchoring. A deployment with no chain leaves
+// all four empty.
+func requireDescriptorForChainURLs(descriptorFile string, urls ...string) error {
+	if descriptorFile != "" {
+		return nil
+	}
+	for _, u := range urls {
+		if u != "" {
+			return errors.New("chain URLs are set but DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE is empty: set it (for example /config/chain-descriptor.json) to keep anchoring, or clear the chain URLs to run without it")
+		}
+	}
+	return nil
+}
+
 // configureAnchoring wires CHAIN03 #52. The descriptor must be enabled and
 // valid; the RPC, signer and independent node URLs come from the environment, never from the
 // descriptor, manifests or requests, and are not logged.

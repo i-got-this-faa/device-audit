@@ -1,0 +1,228 @@
+package contracts
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+)
+
+// ConditionV1Version names the component-condition block that telemetry v2
+// may carry. The block is optional: a sample without it says nothing about
+// component condition, and a reader must not infer healthy hardware.
+const ConditionV1Version = "device-audit.condition.v1"
+
+// Bounds on one condition block.
+const (
+	MaxConditionBatteriesV1 = 4
+	MaxConditionStorageV1   = 16
+)
+
+// Storage media and bus types. Unknown is explicit, never a default guess.
+var (
+	storageMediaTypesV1 = map[string]bool{"ssd": true, "hdd": true, "unknown": true}
+	storageBusTypesV1   = map[string]bool{"nvme": true, "sata": true, "sas": true, "usb": true, "other": true, "unknown": true}
+)
+
+// ConditionV1 reports the condition counters an endpoint read from its own
+// batteries and storage devices. Each counter is a MetricV2 with a fixed unit;
+// an unreadable counter is null with its missing reason.
+type ConditionV1 struct {
+	SchemaVersion string               `json:"schema_version"`
+	Batteries     []BatteryConditionV1 `json:"batteries"`
+	Storage       []StorageConditionV1 `json:"storage"`
+}
+
+// BatteryConditionV1 is one system battery. Health is derived by readers as
+// full_charge_capacity / design_capacity; it is not sent, so it cannot disagree
+// with the capacities it comes from.
+type BatteryConditionV1 struct {
+	ID                 string    `json:"id"`
+	DesignCapacity     *MetricV2 `json:"design_capacity_mwh,omitempty"`
+	FullChargeCapacity *MetricV2 `json:"full_charge_capacity_mwh,omitempty"`
+	CycleCount         *MetricV2 `json:"cycle_count,omitempty"`
+}
+
+// StorageConditionV1 is one physical storage device. SMART attribute numbers
+// are named in the field comments; NVMe values come from the SMART / Health
+// Information log page (02h).
+type StorageConditionV1 struct {
+	ID        string `json:"id"`
+	MediaType string `json:"media_type"`
+	BusType   string `json:"bus_type"`
+	// FailurePredicted is the drive's own failure prediction: 1 predicted, 0 not.
+	FailurePredicted *MetricV2 `json:"failure_predicted,omitempty"`
+	// PowerOnHours is ATA SMART 9 raw or NVMe Power On Hours.
+	PowerOnHours *MetricV2 `json:"power_on_hours,omitempty"`
+	// ReallocatedSectors is ATA SMART 5 raw.
+	ReallocatedSectors *MetricV2 `json:"reallocated_sectors,omitempty"`
+	// PendingSectors is ATA SMART 197 raw.
+	PendingSectors *MetricV2 `json:"pending_sectors,omitempty"`
+	// UncorrectableSectors is ATA SMART 198 raw.
+	UncorrectableSectors *MetricV2 `json:"uncorrectable_sectors,omitempty"`
+	// PercentageUsed is NVMe Percentage Used: share of rated endurance consumed. It may exceed 100.
+	PercentageUsed *MetricV2 `json:"percentage_used,omitempty"`
+	// AvailableSpare and AvailableSpareThreshold are the NVMe spare-capacity percentages.
+	AvailableSpare          *MetricV2 `json:"available_spare_percent,omitempty"`
+	AvailableSpareThreshold *MetricV2 `json:"available_spare_threshold_percent,omitempty"`
+	// MediaErrors is NVMe Media and Data Integrity Errors.
+	MediaErrors *MetricV2 `json:"media_errors,omitempty"`
+	// UnsafeShutdowns is NVMe Unsafe Shutdowns or ATA SMART 192 raw.
+	UnsafeShutdowns *MetricV2 `json:"unsafe_shutdowns,omitempty"`
+	TemperatureC    *MetricV2 `json:"temperature_c,omitempty"`
+}
+
+type conditionMetric struct {
+	name, unit string
+	metric     *MetricV2
+	min, max   float64
+	integer    bool
+}
+
+func (b BatteryConditionV1) metrics() []conditionMetric {
+	return []conditionMetric{
+		{"design_capacity_mwh", "milliwatt_hours", b.DesignCapacity, 0, 1e7, false},
+		{"full_charge_capacity_mwh", "milliwatt_hours", b.FullChargeCapacity, 0, 1e7, false},
+		{"cycle_count", "count", b.CycleCount, 0, 1e6, true},
+	}
+}
+
+func (s StorageConditionV1) metrics() []conditionMetric {
+	return []conditionMetric{
+		{"failure_predicted", "flag", s.FailurePredicted, 0, 1, true},
+		{"power_on_hours", "hours", s.PowerOnHours, 0, 1e7, true},
+		{"reallocated_sectors", "count", s.ReallocatedSectors, 0, 1e12, true},
+		{"pending_sectors", "count", s.PendingSectors, 0, 1e12, true},
+		{"uncorrectable_sectors", "count", s.UncorrectableSectors, 0, 1e12, true},
+		{"percentage_used", "percent", s.PercentageUsed, 0, 255, true},
+		{"available_spare_percent", "percent", s.AvailableSpare, 0, 100, true},
+		{"available_spare_threshold_percent", "percent", s.AvailableSpareThreshold, 0, 100, true},
+		{"media_errors", "count", s.MediaErrors, 0, 1e15, true},
+		{"unsafe_shutdowns", "count", s.UnsafeShutdowns, 0, 1e12, true},
+		{"temperature_c", "celsius", s.TemperatureC, -40, 150, false},
+	}
+}
+
+// Validate checks bounds, IDs, units and nullable counters.
+func (c ConditionV1) Validate() error {
+	if c.SchemaVersion != ConditionV1Version {
+		return fmt.Errorf("condition schema_version must be %s", ConditionV1Version)
+	}
+	if c.Batteries == nil || len(c.Batteries) > MaxConditionBatteriesV1 {
+		return fmt.Errorf("condition batteries are required and limited to %d", MaxConditionBatteriesV1)
+	}
+	if c.Storage == nil || len(c.Storage) > MaxConditionStorageV1 {
+		return fmt.Errorf("condition storage is required and limited to %d", MaxConditionStorageV1)
+	}
+	seen := map[string]bool{}
+	for _, b := range c.Batteries {
+		if !opaqueIDPattern.MatchString(b.ID) || seen["battery:"+b.ID] {
+			return fmt.Errorf("battery condition needs a unique opaque id")
+		}
+		seen["battery:"+b.ID] = true
+		if err := validateConditionMetrics("battery", b.metrics()); err != nil {
+			return err
+		}
+	}
+	for _, s := range c.Storage {
+		if !opaqueIDPattern.MatchString(s.ID) || seen["storage:"+s.ID] {
+			return fmt.Errorf("storage condition needs a unique opaque id")
+		}
+		seen["storage:"+s.ID] = true
+		if !storageMediaTypesV1[s.MediaType] || !storageBusTypesV1[s.BusType] {
+			return fmt.Errorf("storage %s has an unknown media_type or bus_type", s.ID)
+		}
+		if err := validateConditionMetrics("storage", s.metrics()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateConditionMetrics(kind string, metrics []conditionMetric) error {
+	for _, item := range metrics {
+		m := item.metric
+		if m == nil {
+			continue
+		}
+		if m.Unit != item.unit {
+			return fmt.Errorf("%s %s unit must be %s", kind, item.name, item.unit)
+		}
+		if m.Value == nil {
+			if !missingReasonV2(m.MissingReason) {
+				return fmt.Errorf("%s %s null value requires a missing_reason", kind, item.name)
+			}
+			continue
+		}
+		if m.MissingReason != "" {
+			return fmt.Errorf("%s %s known value cannot have missing_reason", kind, item.name)
+		}
+		v := *m.Value
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < item.min || v > item.max || (item.integer && v != math.Trunc(v)) {
+			return fmt.Errorf("%s %s is outside its allowed range", kind, item.name)
+		}
+	}
+	return nil
+}
+
+func (c *ConditionV1) UnmarshalJSON(data []byte) error {
+	if err := requireJSONFieldNames(data, "schema_version", "batteries", "storage"); err != nil {
+		return err
+	}
+	type alias ConditionV1
+	return decodeStrict(data, (*alias)(c))
+}
+
+func (b *BatteryConditionV1) UnmarshalJSON(data []byte) error {
+	if err := requireJSONFieldNames(data, "id", "design_capacity_mwh", "full_charge_capacity_mwh", "cycle_count"); err != nil {
+		return err
+	}
+	if err := rejectNullFields(data, "design_capacity_mwh", "full_charge_capacity_mwh", "cycle_count"); err != nil {
+		return err
+	}
+	type alias BatteryConditionV1
+	return decodeStrict(data, (*alias)(b))
+}
+
+var storageConditionFieldsV1 = []string{"failure_predicted", "power_on_hours", "reallocated_sectors", "pending_sectors",
+	"uncorrectable_sectors", "percentage_used", "available_spare_percent", "available_spare_threshold_percent",
+	"media_errors", "unsafe_shutdowns", "temperature_c"}
+
+func (s *StorageConditionV1) UnmarshalJSON(data []byte) error {
+	if err := requireJSONFieldNames(data, append([]string{"id", "media_type", "bus_type"}, storageConditionFieldsV1...)...); err != nil {
+		return err
+	}
+	if err := rejectNullFields(data, storageConditionFieldsV1...); err != nil {
+		return err
+	}
+	type alias StorageConditionV1
+	return decodeStrict(data, (*alias)(s))
+}
+
+func rejectNullFields(data []byte, names ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if value, ok := fields[name]; ok && string(bytes.TrimSpace(value)) == "null" {
+			return fmt.Errorf("%s cannot be null", name)
+		}
+	}
+	return nil
+}
+
+func decodeStrict(data []byte, out any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(out)
+}
+
+// BatteryHealthPercent derives full-charge capacity as a percentage of design
+// capacity. It returns false when either capacity is unknown or design is zero.
+func (b BatteryConditionV1) BatteryHealthPercent() (float64, bool) {
+	if b.DesignCapacity == nil || b.FullChargeCapacity == nil || b.DesignCapacity.Value == nil || b.FullChargeCapacity.Value == nil || *b.DesignCapacity.Value <= 0 {
+		return 0, false
+	}
+	return 100 * *b.FullChargeCapacity.Value / *b.DesignCapacity.Value, true
+}

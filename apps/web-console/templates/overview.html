@@ -1,0 +1,122 @@
+{{define "overview"}}
+{{if eq .State "error"}}
+<section class="empty-state" role="alert"><span class="status">Read error</span><h2>Fleet status could not be loaded</h2><p>The enrolled device inventory could not be read. Freshness and measurements are unknown, and no earlier values are shown.</p><a href="/console">Try again</a></section>
+{{else if eq .State "not-configured"}}
+<section class="empty-state"><span class="status">Not configured</span><h2>No deployment is configured</h2><p>This controller has no enrolled device inventory to read. Synthetic examples are available separately.</p><a href="/console/devices?fixture=live">Open fixture examples</a></section>
+{{else if eq .State "empty"}}
+<section class="empty-state"><span class="status">No devices</span><h2>No devices are enrolled yet</h2><p>An empty fleet is not evidence that your organization's devices are healthy or absent.{{if .CanAdmin}} Issue an enrollment token to add the first one.{{end}}</p><a href="/console/devices">{{if .CanAdmin}}Enroll a device{{else}}Open devices{{end}} <span aria-hidden="true">→</span></a></section>
+{{else}}
+<div class="overview" data-overview data-stale-seconds="{{.StaleSeconds}}" data-offline-seconds="{{.OfflineSeconds}}">
+  <section class="pulse" aria-labelledby="pulse-headline">
+    <div class="pulse-head">
+      <h2 id="pulse-headline" class="pulse-headline">{{.Headline}}</h2>
+      <p class="pulse-meta">Evaluated <time datetime="{{.EvaluatedAt}}">{{.EvaluatedTime}} UTC</time><span class="pulse-since" data-since hidden></span> · <a href="/console">Refresh</a></p>
+    </div>
+    <svg class="ledger" aria-hidden="true" focusable="false">
+      {{range .Counts}}{{if .HasDevices}}<rect class="ledger-segment" data-state="{{.State}}" x="{{.Offset}}" y="0" width="{{.Width}}" height="100%"></rect>{{end}}{{end}}
+    </svg>
+    <ul class="legend" aria-label="Devices by state">
+      {{range .Counts}}{{if .ListedInLegend}}<li data-state="{{.State}}" {{if not .HasDevices}}data-empty{{end}}><span class="legend-count">{{.Count}}</span> {{.Label}}</li>{{end}}{{end}}
+    </ul>
+    {{if .Partial}}<p class="supporting">Counts cover the first {{.Total}} enrolled devices only. <a href="/console/devices">Browse every page</a>.</p>{{end}}
+  </section>
+
+  <div class="overview-grid">
+    <section class="roster" aria-labelledby="roster-heading">
+      <header class="roster-head">
+        <h2 id="roster-heading">Latest signed sample</h2>
+        <p class="supporting">Worst first. Each marker is the age of the device's latest accepted observation: stale from {{.StaleAfter}}, offline from {{.OfflineAfter}}.</p>
+      </header>
+      <div class="roster-scale" aria-hidden="true">
+        <span></span>
+        <svg class="scale-svg" focusable="false">
+          <text x="0" y="12" text-anchor="start">now</text>
+          <text x="{{.StaleMarker}}" y="12" text-anchor="middle">{{.StaleAfter}}</text>
+          <text x="{{.OfflineMarker}}" y="12" text-anchor="middle">{{.OfflineAfter}}</text>
+          <text x="100%" y="12" text-anchor="end">1h+</text>
+        </svg>
+        <span></span><span></span>
+      </div>
+      <ol class="roster-list">
+        {{range .Rows}}
+        <li class="roster-row" data-state="{{.Freshness}}"{{if .HasSample}} data-age-seconds="{{.AgeSeconds}}"{{end}}>
+          <div class="roster-id">
+            <a href="{{.URL}}">{{.ID}}</a>
+            <span class="roster-tags"><span class="device-status" data-state="{{.Freshness}}">{{.FreshnessLabel}}</span>{{if .FixtureSource}}<span class="fixture-badge">Fixture source</span>{{end}}{{if or (eq .Condition.Status "critical") (eq .Condition.Status "degraded")}}<span class="device-status condition-chip" data-state="{{.Condition.Status}}">{{.Condition.Chip}}</span>{{end}}</span>
+          </div>
+          <div class="roster-ruler">
+            {{if .HasSample}}
+            <svg class="ruler" aria-hidden="true" focusable="false">
+              <rect class="ruler-band" data-band="current" x="0" y="9" width="{{$.StaleMarker}}" height="4"></rect>
+              <rect class="ruler-band" data-band="stale" x="{{$.StaleMarker}}" y="9" width="38%" height="4"></rect>
+              <rect class="ruler-band" data-band="offline" x="{{$.OfflineMarker}}" y="9" width="22%" height="4"></rect>
+              <line class="ruler-trail" x1="0" y1="11" x2="{{.Marker}}" y2="11"></line>
+              <circle class="ruler-marker" cx="{{.Marker}}" cy="11" r="5"></circle>
+            </svg>
+            {{else}}
+            <span class="ruler-none">No retained sample</span>
+            {{end}}
+          </div>
+          <div class="roster-age">
+            {{if .HasSample}}<span class="age" data-age>{{.AgeLabel}}</span><span class="seq">seq {{.Sequence}}</span>{{else}}<span class="age">Unknown</span>{{end}}
+          </div>
+          <dl class="readings">
+            {{range .Readings}}
+            <div class="reading" {{if not .Known}}data-unknown{{end}}>
+              <dt><abbr title="{{.Name}}">{{.Short}}</abbr></dt>
+              <dd>{{if .Known}}{{.Value}}<span class="reading-unit">{{.Unit}}</span>{{else}}<span aria-hidden="true">—</span><span class="visually-hidden">Unknown</span>{{end}}</dd>
+              {{if .Percent}}<svg class="meter" aria-hidden="true" focusable="false"><rect class="meter-track" width="100%" height="3"></rect>{{if .Known}}<rect class="meter-fill" width="{{.Fill}}" height="3"></rect>{{end}}</svg>{{end}}
+            </div>
+            {{end}}
+          </dl>
+        </li>
+        {{end}}
+      </ol>
+      <p class="roster-foot"><a href="/console/devices">{{if .MoreRows}}{{.MoreRows}} more on the device list{{else}}Open the device list{{end}} <span aria-hidden="true">→</span></a></p>
+    </section>
+
+    <aside class="overview-side" aria-label="Fleet context">
+      <section class="side-card health-card" aria-labelledby="health-heading">
+        <p class="eyebrow">Health assessment</p>
+        <h2 id="health-heading">Unknown on every device</h2>
+        <p>No failure forecast is issued from live telemetry. The only trained baseline predicts hard-disk failure from a 2013 public dataset and fails its held-out gates.</p>
+        <p class="supporting">Disk space used is not disk health, and battery charge is not battery life.</p>
+      </section>
+      <section class="side-card" aria-labelledby="condition-summary-heading">
+        <p class="eyebrow">Component condition</p>
+        {{if .Condition.Reported}}
+        <h2 id="condition-summary-heading">{{if .Condition.Critical}}{{.Condition.Critical}} critical{{if .Condition.Degraded}}, {{.Condition.Degraded}} degraded{{end}}{{else if .Condition.Degraded}}{{.Condition.Degraded}} degraded{{else}}No condition findings{{end}}</h2>
+        <ul class="condition-tally">
+          <li data-state="critical"><span class="legend-count">{{.Condition.Critical}}</span> Critical</li>
+          <li data-state="degraded"><span class="legend-count">{{.Condition.Degraded}}</span> Degraded</li>
+          <li data-state="healthy"><span class="legend-count">{{.Condition.Healthy}}</span> Healthy</li>
+          <li data-state="unknown"><span class="legend-count">{{.Condition.UnknownTotal}}</span> Unknown</li>
+        </ul>
+        <p>Battery capacity and drive SMART/NVMe counters checked against fixed thresholds. Open a device's predictions page for each counter.</p>
+        {{else}}
+        <h2 id="condition-summary-heading">Not reported</h2>
+        <p>No device has sent battery or drive condition counters yet, so component condition is unknown.</p>
+        {{end}}
+      </section>
+      {{if .FixtureCount}}
+      <section class="side-card fixture-card" aria-labelledby="fixture-heading">
+        <span class="fixture-badge">Fixture source</span>
+        <h2 id="fixture-heading">{{.FixtureCount}} of {{.Total}} devices send synthetic values</h2>
+        <p>Their samples are signed, sequenced and acknowledged for real, but declare a fixture source. Treat their measurements as test data.</p>
+      </section>
+      {{end}}
+      <section class="side-card" aria-labelledby="sections-heading">
+        <h2 id="sections-heading" class="side-title">Go to</h2>
+        <ul class="jump-list">
+          <li><a href="/console/devices"><strong>Devices</strong><span>Inventory, history and diagnostics</span></a></li>
+          <li><a href="/console/fleet"><strong>Fleet trends</strong><span>Groups, segments and component cohorts</span></a></li>
+          <li><a href="/console/workflows"><strong>Workflows</strong><span>Read-only diagnostic probes</span></a></li>
+          <li><a href="/console/federated"><strong>Federated rounds</strong><span>Training round evidence</span></a></li>
+          {{if .CanAdmin}}<li><a href="/console/audit-manifests"><strong>Audit reports</strong><span>Signed lifecycle manifests</span></a></li>{{end}}
+        </ul>
+      </section>
+    </aside>
+  </div>
+</div>
+{{end}}
+{{end}}

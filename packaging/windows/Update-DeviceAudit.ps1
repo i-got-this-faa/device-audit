@@ -88,6 +88,7 @@ function Get-Registration {
         return @{
             Image = $key.GetValue('ImagePath', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
             Start = $key.GetValue('Start')
+            Account = $key.GetValue('ObjectName')
         }
     } finally { $key.Dispose() }
 }
@@ -200,6 +201,11 @@ try {
 
     $registration = Get-Registration
     if ($registration.Start -ne 2) { throw 'The installed endpoint must be configured for Automatic startup.' }
+    # Identity keys are DPAPI-protected under the service account's profile.
+    # A LocalService install cannot hand them to a LocalSystem candidate.
+    if ($registration.Account -notin @('LocalSystem', 'NT AUTHORITY\SYSTEM')) {
+        throw 'The installed endpoint runs as a different service account than LocalSystem. Its identity cannot be upgraded in place. Confirm its queued evidence was delivered (-PurgeState deletes it), uninstall with -PurgeState and install this release with a new bootstrap.'
+    }
     $prior = Get-ActiveSlot $registration.Image
     Assert-CompatibleInstall $prior
     New-PrivateDirectory $stage

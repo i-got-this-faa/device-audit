@@ -25,10 +25,13 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
 
 1. Install Docker with Compose, `openssl`, and a TLS certificate and key for
    the controller and a second pair for the relay hostname. Register a GitHub
-   OAuth app (see [Console sign-in](#console-sign-in)), and choose the model publisher key, and the chain descriptor
+   OAuth app (see [Console sign-in](#console-sign-in)), and choose the model
+   publisher key and, only if you enable audit anchoring, the chain descriptor
    ([CHAIN01](../validation/chain-policy-47.md)) yourself. This guide does not
    choose them.
-2. Copy `infra/deploy/.env.example` to `infra/deploy/.env` and fill every value.
+2. Copy `infra/deploy/.env.example` to `infra/deploy/.env` and fill every
+   required value. Leave `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE` and the
+   `DEVICE_AUDIT_CHAIN_*_URL` settings empty unless you enable audit anchoring.
    Compose stops with the variable name when a required one is empty. Use a
    URL-safe database password, such as `openssl rand -hex 24`.
 3. Create the three directories named in `.env`, then generate the node-local
@@ -49,7 +52,7 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
    | Directory | File |
    | --- | --- |
    | Secrets | `controller.crt`, `controller.key`, `relay.crt`, `relay.key`, `model-publisher.pub` |
-   | Config | `chain-descriptor.json` (an enabled descriptor) |
+   | Config | `chain-descriptor.json` (an enabled descriptor), only with anchoring |
 
    All files must be readable by `DEVICE_AUDIT_UID`:`DEVICE_AUDIT_GID` (default
    65532). `relay-node.key` and the mesh state must stay private to that user.
@@ -104,9 +107,18 @@ the session and role binding by the numeric GitHub user ID, not the login.
 - **Models.** `model-publisher.pub` is the trust root for model manifests. The
   controller refuses to start the registry without a deployment ID, a database
   and administrator sign-in.
-- **Chain.** The descriptor, `DEVICE_AUDIT_CHAIN_RPC_URL` and
-  `DEVICE_AUDIT_CHAIN_SIGNER_URL` are required and must be distinct HTTPS
-  addresses. Without `DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`, no receipt is
+- **Chain.** Anchoring is optional and off by default. Set
+  `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json` to enable
+  it; `DEVICE_AUDIT_CHAIN_RPC_URL` and `DEVICE_AUDIT_CHAIN_SIGNER_URL` are then
+  required and must be distinct HTTPS addresses. An anchored deployment
+  upgraded from a release that always passed the descriptor must add
+  `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json` to its
+  `.env` before recreating the controller. The controller refuses to start
+  when any chain URL is set without a descriptor. It cannot detect a
+  replaced `.env` that leaves the descriptor and every chain URL empty; that
+  starts without anchoring. After any upgrade of an anchored deployment,
+  check that `GET /healthz` reports an `audit_anchoring` evidence class, not
+  `not_configured`. Without `DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL`, no receipt is
   reported finalized. Chain commitments stay separate from device signatures and
   from relay and mesh keys. Nothing on-chain contains raw logs or device IDs.
 - **Health.** `GET /healthz` also reports `auth`, `mesh`, enrollment, model

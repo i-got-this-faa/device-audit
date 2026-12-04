@@ -300,8 +300,18 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 	defer inference.close()
 	unsigned, overflow := 0, 0
 	firstSample := true
+	// Condition counters change slowly: read them at most once per
+	// telemetry.ConditionInterval and sign the last block with each sample.
+	condition := telemetry.NewConditionReader()
+	conditionFailed := false
 	report, err := newScheduler(sampling).Run(ctx, func(sample telemetry.SensorSample) error {
-		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID)
+		block, conditionErr := condition.Current(ctx)
+		if conditionErr != nil && !conditionFailed {
+			conditionFailed = true
+			reason, detail := telemetry.ClassifySensorError(conditionErr)
+			logf("condition block not read (%s, %s); samples are signed without it", reason, detail)
+		}
+		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block)
 		if err != nil {
 			// A snapshot with no known metric is not valid telemetry v2. It is
 			// counted rather than padded; sampling continues.
