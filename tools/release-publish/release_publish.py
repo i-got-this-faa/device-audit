@@ -11,15 +11,14 @@ and without `--execute` it changes nothing and only reports the gates.
         --published-notes body.md --authorization authorization.json --notes approved-notes.md \
         --signer-sha256 PIN --commit COMMIT --tag vX.Y.Z
 
-Gates for `publish`, all required, checked in this order:
+Gates for `publish`, all required, checked in this order (the REL01 approval-record gate was removed by owner decision):
 
-1. REL01 approval: `release_approval.py verdict` exits 0 (zero open P0, both developers signed).
-2. An authorization file that binds this exact candidate: commit, tag, SHA-256 of the signed
+1. An authorization file that binds this exact candidate: commit, tag, SHA-256 of the signed
    manifest, signer pin, SHA-256 of the approved notes, and both required developers.
-3. The candidate verifies from a clean copy (`release_candidate.py verify`) against the pin.
-4. The approved notes name tested platforms, limitations, migration and rollback, are not a
+2. The candidate verifies from a clean copy (`release_candidate.py verify`) against the pin.
+3. The approved notes name tested platforms, limitations, migration and rollback, are not a
    draft, name the commit and tag, and make no unsupported claim.
-5. The tag exists neither locally nor on the remote.
+4. The tag exists neither locally nor on the remote.
 
 `--execute` then tags the commit, pushes the tag, creates the GitHub release with every
 candidate file as an asset, downloads the public assets and notes back, and runs
@@ -54,8 +53,8 @@ def _load(name: str, rel: str):
 
 
 rc = _load("release_candidate", "tools/release-candidate/release_candidate.py")
-ra = _load("release_approval", "tools/release-approval/release_approval.py")
 
+REQUIRED_DEVELOPERS = ["CierCier", "jR4dh3y"]
 AUTH_SCHEMA = "device-audit.release-authorization.v1"
 AUTH_KEYS = {"schema", "commit", "tag", "candidate_manifest_sha256", "signer_sha256", "notes_sha256",
              "authorized_by", "statement"}
@@ -140,17 +139,14 @@ def run(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True)
 
 
-def gates(args, runner=run, approval=None) -> tuple[dict, bytes]:
+def gates(args, runner=run) -> tuple[dict, bytes]:
     """Evaluate every gate. Returns the parsed authorization and notes; raises Refused on the first failure."""
     pin, commit, tag = args.signer_sha256.lower(), args.commit.lower(), args.tag
     if not rc.PIN.match(pin) or not rc.COMMIT.match(commit) or not TAG.match(tag):
         raise Refused("--signer-sha256 needs 64 hex digits, --commit 40, and --tag the form vMAJOR.MINOR.PATCH")
-    if (approval or ra.verdict)() != 0:
-        raise Refused("REL01 approval is not recorded: release_approval.py verdict did not exit 0")
     notes = Path(args.notes).read_bytes()
     auth = json.loads(Path(args.authorization).read_text())
-    record = ra.ev.read_json(ra.RECORD)
-    check_authorization(auth, Path(args.candidate), notes, pin, commit, tag, record["required_developers"])
+    check_authorization(auth, Path(args.candidate), notes, pin, commit, tag, REQUIRED_DEVELOPERS)
     code = rc.main(["verify", args.candidate, "--signer-sha256", pin, "--commit", commit, "--require-private"])
     if code != 0:
         raise Refused("the candidate does not verify")
@@ -165,8 +161,7 @@ def verify_published(args) -> int:
     candidate, download = Path(args.candidate), Path(args.download)
     notes = Path(args.notes).read_bytes()
     auth = json.loads(Path(args.authorization).read_text())
-    record = ra.ev.read_json(ra.RECORD)
-    check_authorization(auth, candidate, notes, pin, commit, tag, record["required_developers"])
+    check_authorization(auth, candidate, notes, pin, commit, tag, REQUIRED_DEVELOPERS)
     expected = {asset_name(rel): p for rel, p in candidate_files(candidate).items()}
     got = {p.name: p for p in sorted(download.iterdir())}
     if any(not p.is_file() or p.is_symlink() for p in got.values()):
@@ -195,8 +190,8 @@ def verify_published(args) -> int:
     return 0
 
 
-def publish(args, runner=run, approval=None) -> int:
-    auth, notes = gates(args, runner, approval)
+def publish(args, runner=run) -> int:
+    auth, notes = gates(args, runner)
     candidate = Path(args.candidate)
     files = candidate_files(candidate)
     print(f"gates pass for {args.tag} at {args.commit[:12]}: {len(files)} assets, approved notes {auth['notes_sha256'][:12]}")

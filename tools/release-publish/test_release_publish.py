@@ -113,11 +113,11 @@ class Publish(cand_tests.Candidate):
                                signer_sha256=self.pin, commit=COMMIT, tag=TAG, repo="o/n", remote="origin",
                                execute=execute)
 
-    def run_publish(self, fake, execute=False, approval=lambda: 0):
+    def run_publish(self, fake, execute=False):
         err, out = io.StringIO(), io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             try:
-                code = rp.publish(self.args(execute), runner=fake, approval=approval)
+                code = rp.publish(self.args(execute), runner=fake)
             except rp.Refused as e:
                 code = 1
                 err.write(f"refused: {e}")
@@ -136,14 +136,6 @@ class Publish(cand_tests.Candidate):
         self.assertEqual(code, 0, output)
         self.assertIn("dry run", output)
         self.assertEqual(fake.mutating(), [])
-
-    def test_publish_refused_without_release_approval(self):
-        self.refused("approval is not recorded", approval=lambda: 1)
-
-    def test_committed_approval_blocks_by_default(self):
-        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaises(rp.Refused):
-                rp.gates(self.args(), Fake())
 
     def test_authorization_must_bind_each_field(self):
         for field, value in (("commit", "b" * 40), ("tag", "v9.9.9"), ("signer_sha256", "0" * 64),

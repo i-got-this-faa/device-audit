@@ -132,9 +132,7 @@ jobs:
         run: make release-candidate-test
       - name: Check the six-gate evidence index and blocker register are current and consistent
         run: make release-evidence-test release-evidence-check
-      - name: Check the release approval record is consistent and records no approval over open blockers
-        run: make release-approval-test release-approval-check
-      - name: Check publication refuses without approval, authorization and approved notes, and verifies public downloads
+      - name: Check publication refuses without authorization and approved notes, and verifies public downloads
         run: make release-publish-test
       - name: Check shared contract conformance
         run: make contract-check

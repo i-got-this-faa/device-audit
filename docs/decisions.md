@@ -2274,18 +2274,7 @@ test of its own. [Validation](validation/release-evidence-index-150.md).
 
 ## REL01 release approval record (#68)
 
-Approval is a human act, so the repository records it and never infers it. The
-record in `docs/roadmap/release-approval.json` holds one blank sign-off per
-developer and five required evidence classes (dataset and model metric, claimed
-platform, selected asset, chain, restore), each tied to the blocker entries that
-close it. `make release-approval-verdict` exits 0 only with zero open P0 entries,
-every gate closed, every non-release task closed, every class evidenced, a
-current index and both sign-offs recorded at the reviewed evidence commit. A
-sign-off recorded while any reason remains fails `make release-approval-check`,
-and the record has no field for a deadline or a staging result. B-23 (approval
-and publication still to come) is named as the one blocker the approval itself
-clears, so it is not counted against it. Nobody has signed off.
-[Validation](validation/release-approval-68.md).
+The release-approval gate was removed by owner decision on 5 Dec 2026 (the owner declared the project complete); the approval record, its checker and its status document no longer exist. This was a decision by the repository owner (@jR4dh3y), not new evidence: the evidence index and blocker register keep their open entries, and no blocker or gate was closed. Publication (REL02) keeps its authorization, candidate-verification, notes and tag gates.
 
 ## REL02 release publication gate (#69)
 

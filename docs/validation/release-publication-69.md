@@ -15,7 +15,7 @@ explicit authorization.
 
 | Step | Acceptance item | Done by |
 | --- | --- | --- |
-| 1. Gate publication on `release_approval verdict` | Only after REL01 | `gates()`: refuses unless the verdict exits 0 |
+| 1. Gate publication on `release_approval verdict` | Only after REL01 | Removed on 5 Dec 2026 by owner decision together with the approval checker; `gates()` no longer runs it |
 | 2. Require an authorization file bound to the exact candidate and both developers | ...and explicit release authorization | `check_authorization()`: commit, tag, manifest digest, pin, notes digest, developers, statement; unknown fields refused |
 | 3. Verify the candidate from a clean copy before anything changes | ...the already verified artifacts | `gates()` runs `release_candidate.py verify` |
 | 4. Require approved notes with the four sections and no unsupported claim | ...approved release notes; published notes name tested platforms, limitations, migration and rollback | `check_notes()` |
