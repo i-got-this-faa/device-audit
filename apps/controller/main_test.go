@@ -159,8 +159,8 @@ func TestRunReportsConfiguredAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Body.Close()
-	if response.StatusCode != http.StatusFound || response.Header.Get("Location") != "/auth/login?return_to=%2Fconsole" {
-		t.Fatalf("anonymous console status=%d location=%q", response.StatusCode, response.Header.Get("Location"))
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous console status=%d", response.StatusCode)
 	}
 	response, err = client.Get(base + "/admin/role-bindings")
 	if err != nil {

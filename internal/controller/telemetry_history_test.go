@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -169,8 +171,8 @@ func TestTelemetryHistoryWindowCursorsAndDenials(t *testing.T) {
 	}
 }
 
-// TestConsoleHistoryPageSurvivesRestart reads the server-rendered history page
-// from durable rows, then again through a reopened repository.
+// TestConsoleHistoryPageSurvivesRestart reads the history JSON read model
+// that the Next.js page renders, then again through a reopened repository.
 func TestConsoleHistoryPageSurvivesRestart(t *testing.T) {
 	b := newEnrollmentTestBed(t)
 	token := b.issue(t, "device:a")
@@ -216,29 +218,55 @@ func TestConsoleHistoryPageSurvivesRestart(t *testing.T) {
 		return w.Body.String()
 	}
 	query := "?from=" + url.QueryEscape(base.Format(time.RFC3339Nano)) + "&to=" + url.QueryEscape(base.Add(time.Hour).Format(time.RFC3339Nano))
+	viewPath := "/console/api/views/devices/device:a/history"
+	history := func(repo *PostgresRepository, target string, want int) *webconsole.HistoryView {
+		t.Helper()
+		var page webconsole.Page
+		body := serve(repo, target, want)
+		if err := json.Unmarshal([]byte(body), &page); err != nil || page.History == nil {
+			t.Fatalf("history view did not decode: %v: %s", err, body)
+		}
+		return page.History
+	}
 	check := func(repo *PostgresRepository) {
 		t.Helper()
-		page := serve(repo, "/console/devices/device:a/history"+query, 200)
-		if got := strings.Count(page, `class="sensor-list"`); got != contracts.TelemetryHistoryPageDefaultV1 {
-			t.Fatalf("first page shows %d samples", got)
+		first := history(repo, viewPath+query, 200)
+		if len(first.Samples) != contracts.TelemetryHistoryPageDefaultV1 {
+			t.Fatalf("first page shows %d samples", len(first.Samples))
 		}
-		for _, want := range []string{"Collection permission was denied", "log:system: 12 bytes", "Next page", `class="sensor-unit">percent`} {
-			if !strings.Contains(page, want) {
-				t.Fatalf("first page missing %q", want)
-			}
+		sample := first.Samples[0]
+		if !slices.Contains(sample.Denied, "Temperature") {
+			t.Fatalf("first page lost the denied sensor: %+v", sample.Denied)
 		}
-		next := page[strings.LastIndex(page, `<a href="`)+len(`<a href="`):]
-		next = strings.ReplaceAll(next[:strings.Index(next, `"`)], "&amp;", "&")
-		if second := serve(repo, next, 200); strings.Count(second, `class="sensor-list"`) != 1 || strings.Contains(second, "Next page") {
-			t.Fatal("second page should hold the one remaining sample")
+		if len(sample.LogRefs) == 0 || sample.LogRefs[0].ID != "log:system" || sample.LogRefs[0].ByteSize != 12 {
+			t.Fatalf("first page lost the log reference: %+v", sample.LogRefs)
 		}
-		if empty := serve(repo, "/console/devices/device:a/history?from="+url.QueryEscape(base.Add(2*time.Hour).Format(time.RFC3339))+"&to="+url.QueryEscape(base.Add(3*time.Hour).Format(time.RFC3339)), 200); !strings.Contains(empty, "No samples") {
-			t.Fatal("empty window not labelled")
+		units := map[string]bool{}
+		for _, sensor := range sample.Sensors {
+			units[sensor.Unit] = true
+		}
+		if !units["percent"] {
+			t.Fatalf("first page lost the percent sensor unit: %+v", sample.Sensors)
+		}
+		if first.NextURL == "" {
+			t.Fatal("first page has no next page")
+		}
+		next, err := url.Parse(first.NextURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := history(repo, viewPath+"?"+next.RawQuery, 200)
+		if len(second.Samples) != 1 || second.NextURL != "" {
+			t.Fatalf("second page should hold the one remaining sample: %+v", second)
+		}
+		empty := history(repo, viewPath+"?from="+url.QueryEscape(base.Add(2*time.Hour).Format(time.RFC3339))+"&to="+url.QueryEscape(base.Add(3*time.Hour).Format(time.RFC3339)), 200)
+		if empty.State != "empty" || len(empty.Samples) != 0 {
+			t.Fatalf("empty window not labelled: %+v", empty)
 		}
 	}
 	check(b.repo)
-	serve(b.repo, "/console/devices/device:unknown/history"+query, 404)
-	serve(b.repo, "/console/devices/device:a/history?from=2020-01-01T00:00:00Z&to=2026-01-01T00:00:00Z", 400)
+	history(b.repo, "/console/api/views/devices/device:unknown/history"+query, 404)
+	history(b.repo, viewPath+"?from=2020-01-01T00:00:00Z&to=2026-01-01T00:00:00Z", 400)
 
 	db, err := database.Open(context.Background(), b.url)
 	if err != nil {

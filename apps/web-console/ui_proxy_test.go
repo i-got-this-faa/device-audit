@@ -171,6 +171,32 @@ func TestConsoleUIShellRoutes(t *testing.T) {
 	}
 }
 
+func TestConsoleUIUnknownAPIPathsStayOnTheController(t *testing.T) {
+	// The API namespace answers GET with 404 from the page shell, and an
+	// unknown mutation meets the GET-only shell pattern and is refused with
+	// 405. Neither reaches the UI process, so a removed endpoint such as the
+	// old model approval cannot be mistaken for a live route.
+	upstream, seen := consoleUIFixture(t)
+	mux := registerUITestMux(t, upstream.URL)
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/console/api/models/synthetic.1/approval", http.StatusNotFound},
+		{http.MethodPost, "/console/api/models/synthetic.1/approval", http.StatusMethodNotAllowed},
+		{http.MethodPut, "/console/api/models/synthetic.1/approval", http.StatusMethodNotAllowed},
+	} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest(c.method, "http://controller.example.test"+c.path, nil))
+		if recorder.Code != c.want {
+			t.Fatalf("%s %s = %d, want %d", c.method, c.path, recorder.Code, c.want)
+		}
+		if _, proxied := seen.Load(c.path); proxied {
+			t.Fatalf("%s %s reached the UI process", c.method, c.path)
+		}
+	}
+}
+
 func TestConsoleUIUnavailableStates(t *testing.T) {
 	// Without a configured origin the shell says so instead of guessing.
 	mux := registerUITestMux(t, "")

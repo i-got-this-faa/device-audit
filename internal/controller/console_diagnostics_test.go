@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/workflows"
@@ -71,6 +73,22 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 		return w
 	}
 	formID := regexp.MustCompile(`"NewAssignmentID":"([^"]+)"`)
+	// diagRows reads the JSON read model the UI renders; the HTML that used to
+	// carry these rows now lives in the Next.js app, so the controller contract
+	// is what this database test holds.
+	diagRows := func(cookie string) map[string]webconsole.DiagnosticRow {
+		t.Helper()
+		var decoded webconsole.Page
+		body := get(view, cookie, http.StatusOK)
+		if err := json.Unmarshal([]byte(body), &decoded); err != nil || decoded.Diagnostics == nil {
+			t.Fatalf("diagnostics view did not decode: %s", body)
+		}
+		rows := map[string]webconsole.DiagnosticRow{}
+		for _, row := range decoded.Diagnostics.Rows {
+			rows[row.ID] = row
+		}
+		return rows
+	}
 	storage := func(id string) url.Values {
 		return url.Values{"assignment_id": {id}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk:0"}}
 	}
@@ -223,9 +241,8 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	}, b.clock.Now)); err != nil {
 		t.Fatal(err)
 	}
-	body = get(page, admin, http.StatusOK)
-	if !strings.Contains(body, `data-assignment="console:failing" data-status="failed"`) || !strings.Contains(body, "A failed probe is not a device fault finding") {
-		t.Fatalf("failed probe not shown: %s", body)
+	if failed := diagRows(admin)["console:failing"]; failed.Status != "failed" || failed.ResultReason != "probe_error" {
+		t.Fatalf("failed probe not shown as a probe failure: %+v", failed)
 	}
 	// Finished work cannot be cancelled, and the page says so instead of reporting success.
 	if w := post(page+"/console:failing/cancel", url.Values{}, admin, csrf, http.StatusConflict); !strings.Contains(w.Body.String(), "already finished") {
@@ -242,19 +259,18 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	if _, _, err := b.repo.SubmitDiagnosticResult(ctx, result); err != nil {
 		t.Fatal(err)
 	}
-	body = get(page, admin, http.StatusOK)
-	if !strings.Contains(body, `data-assignment="console:offline" data-status="succeeded"`) || !strings.Contains(body, "Reported after deadline") ||
-		!strings.Contains(body, "ref:console:offline") {
-		t.Fatalf("offline completion not shown: %s", body)
+	offlineRow := diagRows(admin)["console:offline"]
+	if offlineRow.Status != "succeeded" || !offlineRow.ReportedLate || len(offlineRow.Evidence) == 0 || offlineRow.Evidence[0].ReferenceID != "ref:console:offline" {
+		t.Fatalf("offline completion not shown: %+v", offlineRow)
 	}
 
 	// Expired: never delivered before its deadline; cancel is refused and no cancel form is offered.
 	expiring := request("console:expiring", storage("console:expiring"))
 	b.clock.Advance(expiring.ExpiresAt.Sub(b.clock.Now()) + time.Second)
 	admin, csrf = b.addSession(t, "admin:console-diag", auth.RoleAdmin, 0) // sessions idle out as the clock moves
-	body = get(page, admin, http.StatusOK)
-	if !strings.Contains(body, `data-assignment="console:expiring" data-status="expired"`) || strings.Contains(body, "/console:expiring/cancel") {
-		t.Fatalf("expired assignment not shown or still cancellable: %s", body)
+	expiredRow := diagRows(admin)["console:expiring"]
+	if expiredRow.Status != "expired" || expiredRow.Cancellable || expiredRow.CancelURL != "" {
+		t.Fatalf("expired assignment not shown or still cancellable: %+v", expiredRow)
 	}
 	post(page+"/console:expiring/cancel", url.Values{}, admin, csrf, http.StatusConflict)
 

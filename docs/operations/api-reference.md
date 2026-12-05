@@ -180,7 +180,7 @@ unauthenticated browser. `listed` means nothing ran the route.
 | GET | `/auth/callback` | console | none (login cookie and `state`) | 303 to the original page | 400 `provider_error`, `missing_state_or_code` and other login rejections | executed: 400 |
 | GET | `/auth/session` | console | session | 200 JSON | 401 | executed: 200 401 · examples: `auth-session` |
 | POST | `/auth/logout` | console | session, CSRF | 303 to `/signed-out` for forms, 204 for `Accept: application/json` | 401, 403, 503 | executed: 204 303 401 |
-| GET | `/signed-out` | console | none | 200 HTML | none | executed: 200 |
+| GET | `/signed-out` | console | none | 200 Next app shell | 502 when the Next process is unavailable | listed |
 | GET | `/admin/role-bindings` | console | admin session | 200 JSON | 503 | executed: 200 401 403 · examples: `role-bindings`, `role-bindings-forbidden` |
 
 ### Console pages and exports
@@ -203,8 +203,8 @@ controller without a configured UI origin answers `503` for the shell.
 | GET | `/console/api/views/devices/{device}/predictions` | console | viewer | 200 JSON predictions | 401, 404 | executed: 200 401 |
 | GET | `/console/api/views/devices/{device}/diagnostics` | console | viewer | 200 JSON diagnostics | 401, 404 | executed: 200 401 |
 | GET | `/console/api/views/devices/{device}/lifecycle` | console | admin | 200 JSON lifecycle analysis | 401, 403, 404 | executed: 200 401 403 |
-| GET | `/console/api/views/federated` | console | viewer | 200 JSON round list | 401, 503 | executed: 200 401 503 |
-| GET | `/console/api/views/federated/{round}` | console | viewer | 200 JSON round detail | 401, 404, 503 | executed: 200 401 503 |
+| GET | `/console/api/views/federated` | console | viewer | 200 JSON round list | 401, 503 | executed: 401 503 |
+| GET | `/console/api/views/federated/{round}` | console | viewer | 200 JSON round detail | 401, 404, 503 | executed: 401 503 |
 | GET | `/console/api/views/fleet` | console | viewer | 200 JSON fleet read model | 401 | executed: 200 401 |
 | GET | `/console/api/views/workflows` | console | viewer | 200 JSON workflow read model | 401 | executed: 200 401 |
 | GET | `/console/api/views/access` | console | admin | 200 JSON role bindings | 401, 403 | executed: 200 401 403 |
@@ -225,7 +225,7 @@ All use the viewer role and require `deployment_id`.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401, 403; 503 read unavailable | executed: 200 400 401 403 503 |
+| GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401; 503 read unavailable | executed: 200 400 401 |
 | GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: 200 400 401 403 · examples: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
 | GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: 200 401 404 · examples: `console-device-detail`, `console-device-unknown` |
 | GET | `/console/api/devices/{id}/history` | console | viewer | 200 | 400; 403; 404; 503 | executed: 200 400 401 403 |

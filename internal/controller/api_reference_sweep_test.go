@@ -39,6 +39,7 @@ type apiSweepCase struct {
 	target string
 	body   string
 	ctype  string
+	accept string
 	want   int
 }
 
@@ -189,6 +190,9 @@ func (f *apiSweepFixture) do(c apiSweepCase) *httptest.ResponseRecorder {
 	if c.ctype != "" {
 		r.Header.Set("Content-Type", c.ctype)
 	}
+	if c.accept != "" {
+		r.Header.Set("Accept", c.accept)
+	}
 	switch c.as {
 	case "viewer", "stale", "admin":
 		s := f.sessions[c.as]
@@ -231,6 +235,12 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		cells := strings.Split(row, "|")
 		method, path := strings.Fields(route)[0], f.concrete(strings.Fields(route)[1])
 		listener, authCell := strings.TrimSpace(cells[3]), strings.TrimSpace(cells[4])
+		// A `listed` row is reviewed outside the sweep, so the sweep must not
+		// run it: the console shell proxies to the Next process and the test
+		// fixture has no UI origin to serve it.
+		if strings.HasPrefix(strings.TrimSpace(cells[7]), "listed") {
+			continue
+		}
 		if listener != "console" || strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/v1/enrollment") {
 			continue
 		}
@@ -337,6 +347,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		// fixture has no device, fleet or federated store, so a readable view is
 		// still 200 with an explicit not-configured state, while a missing store
 		// that the view cannot describe answers 503.
+		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview", "viewer", 200),
+		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview?extra=1", "viewer", 400),
 		get("GET /console/api/views", "/console/api/views", "viewer", 200),
 		get("GET /console/api/views/devices", "/console/api/views/devices", "viewer", 200),
 		get("GET /console/api/views/devices/{device}", "/console/api/views/devices/"+dev, "viewer", 200),
@@ -357,6 +369,9 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		get("GET /console/api/views/audit-manifests/{manifest}", "/console/api/views/audit-manifests/"+man, "admin", 200),
 		get("GET /console/exports/audit-manifests", "/console/exports/audit-manifests?limit=1", "admin", 200),
 		{route: "POST /auth/logout", as: "viewer", method: "POST", target: "/auth/logout", want: 303},
+		// The JSON logout answers 204; use the admin session because the viewer
+		// session above has just been revoked.
+		{route: "POST /auth/logout", as: "admin", method: "POST", target: "/auth/logout", accept: "application/json", want: 204},
 	}
 	for _, c := range cases {
 		run(c)
