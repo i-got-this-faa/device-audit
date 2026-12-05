@@ -183,15 +183,13 @@ func TestConsoleFreshnessFromSignedEvidence(t *testing.T) {
 	}
 	states := func() map[string]string {
 		t.Helper()
-		body := get(handler, "/console/devices", 200)
+		var page webconsole.Page
+		if err := json.Unmarshal([]byte(get(handler, "/console/api/views/devices", 200)), &page); err != nil || page.Inventory == nil {
+			t.Fatalf("device list view did not decode: %v", err)
+		}
 		found := map[string]string{}
-		for _, row := range strings.Split(body, "<li>")[1:] {
-			for _, d := range devices {
-				if strings.Contains(row, ">"+d.id+"</a>") {
-					state := strings.SplitN(strings.SplitN(row, `class="device-status" data-state="`, 2)[1], `"`, 2)[0]
-					found[d.id] = state
-				}
-			}
+		for _, row := range page.Inventory.Rows {
+			found[row.ID] = string(row.Freshness)
 		}
 		return found
 	}
@@ -215,13 +213,24 @@ func TestConsoleFreshnessFromSignedEvidence(t *testing.T) {
 	accept(devices[0], 4)
 	requireStates("current", "offline")
 
-	detail := get(handler, "/console/devices/endpoint:b", 200)
-	for _, fragment := range []string{"Offline: the endpoint has not reported recently", `class="sensor-unit">percent</span>`, "Reported by the endpoint.", "15m ago"} {
-		if !strings.Contains(detail, fragment) {
-			t.Fatalf("offline detail missing %q", fragment)
-		}
+	var detailPage webconsole.Page
+	if err := json.Unmarshal([]byte(get(handler, "/console/api/views/devices/endpoint:b", 200)), &detailPage); err != nil ||
+		detailPage.Inventory == nil || detailPage.Inventory.Detail == nil {
+		t.Fatalf("offline detail view did not decode: %v", err)
 	}
-	if strings.Contains(detail, "Fixture source") {
+	detail := detailPage.Inventory.Detail
+	if detail.Freshness != webconsole.FreshnessOffline || detail.FreshnessLabel != "Offline" ||
+		detail.Measured != "Reported by the endpoint." || detail.Age != "15m ago" {
+		t.Fatalf("offline detail = %+v", detail)
+	}
+	units := map[string]bool{}
+	for _, sensor := range detail.Sensors {
+		units[sensor.Unit] = true
+	}
+	if !units["percent"] {
+		t.Fatalf("offline detail lost the percent sensor unit: %+v", detail.Sensors)
+	}
+	if detail.FixtureSource {
 		t.Fatal("endpoint sample labelled as fixture source")
 	}
 
@@ -245,17 +254,35 @@ func TestConsoleFreshnessFromSignedEvidence(t *testing.T) {
 	}
 	failing.Close()
 	handler = newHandler(broken)
-	for _, target := range []string{"/console/devices", "/console/devices/endpoint:a"} {
+	for _, target := range []string{"/console/api/views/devices", "/console/api/views/devices/endpoint:a"} {
+		var page webconsole.Page
 		body := get(handler, target, 503)
-		if !strings.Contains(body, "Device data could not be loaded") || strings.Contains(body, "endpoint:a</") || strings.Contains(body, "sensor-value") || strings.Contains(body, "Fixture data") {
-			t.Fatalf("%s outage rendered device data", target)
+		if err := json.Unmarshal([]byte(body), &page); err != nil || page.Inventory == nil {
+			t.Fatalf("%s outage did not return an inventory view: %v", target, err)
+		}
+		if page.Inventory.State != "error" || len(page.Inventory.Rows) != 0 || page.Inventory.Detail != nil {
+			t.Fatalf("%s outage rendered device data: %+v", target, page.Inventory)
 		}
 	}
-	get(handler, "/console/devices/endpoint:missing", 503)
+	var missing webconsole.Page
+	if err := json.Unmarshal([]byte(get(handler, "/console/api/views/devices/endpoint:missing", 503)), &missing); err != nil ||
+		missing.Inventory == nil || missing.Inventory.State != "error" {
+		t.Fatalf("device read outage state = %+v", missing.Inventory)
+	}
 	handler = newHandler(b.repo)
-	get(handler, "/console/devices/endpoint:missing", 404)
-	get(handler, "/console/devices?after=bad%20id", 400)
-	if !strings.Contains(get(handler, "/console/devices?fixture=live", 200), "Fixture data") {
-		t.Fatal("explicit fixture selection lost its fixture banner")
+	missing = webconsole.Page{}
+	if err := json.Unmarshal([]byte(get(handler, "/console/api/views/devices/endpoint:missing", 404)), &missing); err != nil ||
+		missing.Inventory == nil || missing.Inventory.State != "not-found" {
+		t.Fatalf("unknown device state = %+v", missing.Inventory)
+	}
+	var invalid webconsole.Page
+	if err := json.Unmarshal([]byte(get(handler, "/console/api/views/devices?after=bad%20id", 400)), &invalid); err != nil ||
+		invalid.Inventory == nil || invalid.Inventory.State != "invalid" {
+		t.Fatalf("invalid cursor state = %+v", invalid.Inventory)
+	}
+	var fixture webconsole.Page
+	if err := json.Unmarshal([]byte(get(handler, "/console/api/views/devices?fixture=live", 200)), &fixture); err != nil ||
+		fixture.Devices == nil || len(fixture.Devices.Scenarios) == 0 {
+		t.Fatalf("explicit fixture selection lost its fixture scenarios: %+v", fixture.Devices)
 	}
 }

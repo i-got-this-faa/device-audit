@@ -230,9 +230,10 @@ func TestModelRegistryNeverActivatesAnUnapprovedCandidate(t *testing.T) {
 		t.Fatal("database stored an unapproved active model")
 	}
 
-	// No route approves a model: the old approval endpoint is gone, and only a
+	// No route approves a model: the old approval endpoint is gone and the
+	// GET-only page shell refuses the unknown mutation with 405, and only a
 	// promotion from a passing held-out evaluation can activate a candidate.
-	b.expect(t, http.MethodPost, "/console/api/models/synthetic.1/approval", map[string]string{}, b.adminHeaders(), http.StatusNotFound, "")
+	b.expect(t, http.MethodPost, "/console/api/models/synthetic.1/approval", map[string]string{}, b.adminHeaders(), http.StatusMethodNotAllowed, "")
 	report, digest := buildPassingML05Report(t, m, 0.0, 2.0)
 	b.expect(t, http.MethodPost, "/console/api/models/synthetic.1/evaluation", b.evaluation(t, m, report), b.adminHeaders(), http.StatusCreated, `"verdict":"pass"`)
 	b.expect(t, http.MethodPost, "/console/api/models/synthetic.1/promotion", promotionRequestFor(m, digest), b.adminHeaders(), http.StatusCreated, `"outcome":"promoted"`)

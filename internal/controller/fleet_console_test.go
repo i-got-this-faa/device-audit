@@ -313,17 +313,15 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 		t.Fatalf("device detail view missing inventory hierarchy:\n%s", deviceBody)
 	}
 	var page struct {
-		Devices struct {
-			Detail *struct {
-				Inventory *contracts.InventoryV2
-			}
+		Inventory struct {
+			Detail *webconsole.InventoryRow
 		}
 	}
 	if err := json.Unmarshal(wDevice.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
-	inventory := page.Devices.Detail.Inventory
-	if inventory == nil || len(inventory.Components) == 0 || strings.TrimSpace(inventory.Components[0].Model) != "" {
+	detail := page.Inventory.Detail
+	if detail == nil || len(detail.Components) == 0 || strings.TrimSpace(detail.Components[0].Model) != "" {
 		t.Fatalf("device detail view lost the missing-model component: %s", deviceBody)
 	}
 }
