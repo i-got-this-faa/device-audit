@@ -101,18 +101,21 @@ func TestEnrolledDevicesListFreshnessUnitsAndProvenance(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	if err := Render(w, status, Page{Title: "Devices", Section: "devices", Subject: "viewer", Inventory: view}); err != nil {
+	if err := WritePage(w, status, Page{Title: "Devices", Section: "devices", Subject: "viewer", Inventory: view}); err != nil {
 		t.Fatal(err)
 	}
 	body := w.Body.String()
-	for _, fragment := range []string{`data-state="current">Current`, `data-state="stale">Stale`, `data-state="offline">Offline`,
-		`data-state="no-sample">No sample`, "Fixture source", "5m0s before evaluation", "Next page"} {
+	for _, fragment := range []string{`"FreshnessLabel":"Current"`, `"FreshnessLabel":"Stale"`, `"FreshnessLabel":"Offline"`,
+		`"FreshnessLabel":"No sample"`, `"FixtureSource":true`, "5m ago", `"NextURL":"/console/devices?after=`} {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("list missing %q", fragment)
 		}
 	}
 	if strings.Contains(body, "Synthetic examples") {
 		t.Fatal("enrolled list carries the fixture catalogue banner")
+	}
+	if strings.Contains(body, "before evaluation") {
+		t.Fatal("the Last sample column repeats the evaluation wording")
 	}
 }
 
@@ -126,11 +129,11 @@ func TestEnrolledDeviceDetailShowsHistoricalWarnings(t *testing.T) {
 		t.Fatalf("detail: %d %v", status, err)
 	}
 	w := httptest.NewRecorder()
-	if err := Render(w, status, Page{Title: "Device detail", Section: "devices", Subject: "viewer", Inventory: view}); err != nil {
+	if err := WritePage(w, status, Page{Title: "Device detail", Section: "devices", Subject: "viewer", Inventory: view}); err != nil {
 		t.Fatal(err)
 	}
 	body := w.Body.String()
-	for _, fragment := range []string{"Offline: the endpoint has not reported recently", "Revoked at", `class="sensor-value">12</span>`, "Reported by the endpoint.", strings.Repeat("ab", 32)} {
+	for _, fragment := range []string{`"Freshness":"offline"`, `"RevokedAt":`, `"Value":"12"`, "Reported by the endpoint.", strings.Repeat("ab", 32)} {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("detail missing %q", fragment)
 		}
@@ -163,11 +166,11 @@ func TestEnrolledDevicesFailuresShowNoMeasurements(t *testing.T) {
 			continue
 		}
 		w := httptest.NewRecorder()
-		if err := Render(w, status, Page{Title: "Devices", Section: "devices", Subject: "viewer", Inventory: view}); err != nil {
+		if err := WritePage(w, status, Page{Title: "Devices", Section: "devices", Subject: "viewer", Inventory: view}); err != nil {
 			t.Fatal(err)
 		}
 		body := w.Body.String()
-		if !strings.Contains(body, "data-protected") || strings.Contains(body, "sensor-value") || strings.Contains(body, "Current") || strings.Contains(body, "Operations laptop") {
+		if !strings.Contains(body, `"State":"`+test.state+`"`) || strings.Contains(body, `"Sensors":`) || strings.Contains(body, "Current") || strings.Contains(body, "Operations laptop") {
 			t.Errorf("%s rendered a measurement, freshness or fixture device", test.name)
 		}
 	}

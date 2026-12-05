@@ -1,18 +1,10 @@
-// Package webconsole owns the server-rendered console and its embedded assets.
-// Callers must authorize protected pages before rendering them.
+// Package webconsole provides the controller's console read models.
 package webconsole
 
 import (
-	"bytes"
-	"embed"
-	"html/template"
+	"encoding/json"
 	"net/http"
 )
-
-//go:embed templates/*.html static/*
-var files embed.FS
-
-var pageTemplate = template.Must(template.ParseFS(files, "templates/*.html"))
 
 type Binding struct {
 	Subject string
@@ -28,48 +20,76 @@ type Page struct {
 	ExpiresAt       string
 	Message         string
 	Bindings        []Binding
-	Overview        *OverviewView
-	Devices         *DeviceView
-	Inventory       *InventoryView
-	History         *HistoryView
-	Predictions     *PredictionView
-	Diagnostics     *DiagnosticsView
-	Lifecycle       *LifecycleView
-	AuditManifests  *AuditManifestsView
-	Fleet           *FleetView
-	FederatedRounds *FederatedListView
-	FederatedRound  *FederatedRoundView
+	Overview        *OverviewView       `json:",omitempty"`
+	Devices         *DeviceView         `json:",omitempty"`
+	Inventory       *InventoryView      `json:",omitempty"`
+	History         *HistoryView        `json:",omitempty"`
+	Predictions     *PredictionView     `json:",omitempty"`
+	Diagnostics     *DiagnosticsView    `json:",omitempty"`
+	Lifecycle       *LifecycleView      `json:",omitempty"`
+	AuditManifests  *AuditManifestsView `json:",omitempty"`
+	Fleet           *FleetView          `json:",omitempty"`
+	FederatedRounds *FederatedListView  `json:",omitempty"`
+	FederatedRound  *FederatedRoundView `json:",omitempty"`
 }
 
-func RegisterAssets(mux *http.ServeMux) {
-	for _, asset := range []struct{ name, contentType string }{{"console.css", "text/css; charset=utf-8"}, {"console.js", "text/javascript; charset=utf-8"}} {
-		data, err := files.ReadFile("static/" + asset.name)
-		if err != nil {
-			panic(err)
-		}
-		mux.HandleFunc("GET /console/assets/"+asset.name, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", asset.contentType)
-			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Cache-Control", "no-cache")
-			_, _ = w.Write(data)
-		})
+type deviceLink struct {
+	Label, URL string
+	Current    bool
+}
+
+type deviceNavigation struct {
+	ID    string
+	Links []deviceLink
+}
+
+// DeviceNavigation keeps the same destinations on every per-device page while
+// leaving authorization and evidence errors to the existing handlers.
+func (p Page) DeviceNavigation() *deviceNavigation {
+	var id, base, current string
+	switch {
+	case p.Inventory != nil && p.Inventory.Detail != nil:
+		id, base = p.Inventory.Detail.ID, p.Inventory.Detail.URL
+	case p.History != nil && p.History.State != "not-found":
+		id, base, current = p.History.DeviceID, p.History.DeviceURL, "/history"
+	case p.Predictions != nil && p.Predictions.State != "not-found":
+		id, base, current = p.Predictions.DeviceID, p.Predictions.DeviceURL, "/predictions"
+	case p.Diagnostics != nil && p.Diagnostics.State != "not-found":
+		id, base, current = p.Diagnostics.DeviceID, p.Diagnostics.DeviceURL, "/diagnostics"
+	case p.Lifecycle != nil && !p.Lifecycle.AccessDenied && !p.Lifecycle.FatalError:
+		id, base, current = p.Lifecycle.DeviceID, p.Lifecycle.DeviceURL, "/lifecycle"
 	}
+	if base == "" {
+		return nil
+	}
+	links := []deviceLink{{"Overview", base, current == ""}, {"History", base + "/history", current == "/history"},
+		{"Predictions", base + "/predictions", current == "/predictions"}, {"Diagnostics", base + "/diagnostics", current == "/diagnostics"}}
+	if p.Role == "admin" {
+		links = append(links, deviceLink{"Lifecycle", base + "/lifecycle", current == "/lifecycle"})
+	}
+	if current == "" {
+		id = "" // The overview already shows the device ID beside its status.
+	}
+	return &deviceNavigation{ID: id, Links: links}
 }
 
-func Render(w http.ResponseWriter, status int, page Page) error {
-	var buffer bytes.Buffer
-	if err := pageTemplate.ExecuteTemplate(&buffer, "page.html", page); err != nil {
+func (p Page) MarshalJSON() ([]byte, error) {
+	type readModel Page
+	return json.Marshal(struct {
+		readModel
+		DeviceNavigation *deviceNavigation `json:",omitempty"`
+	}{readModel(p), p.DeviceNavigation()})
+}
+
+func WritePage(w http.ResponseWriter, status int, page Page) error {
+	data, err := json.Marshal(page)
+	if err != nil {
 		return err
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// no-referrer makes browser form navigations send Origin: null, rejecting
-	// the CSRF-protected logout. strict-origin still omits paths and queries.
-	w.Header().Set("Referrer-Policy", "strict-origin")
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.WriteHeader(status)
-	_, err := buffer.WriteTo(w)
+	_, err = w.Write(data)
 	return err
 }

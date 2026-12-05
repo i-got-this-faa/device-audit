@@ -1,0 +1,91 @@
+package webconsole
+
+import "strconv"
+
+// DashboardSnapshot is the browser projection of the fleet overview. Its
+// readings preserve explicit units and distinguish unknown values from zero.
+type DashboardSnapshot struct {
+	State          string             `json:"state"`
+	EvaluatedAt    string             `json:"evaluatedAt"`
+	Total          int                `json:"total"`
+	Partial        bool               `json:"partial"`
+	FixtureCount   int                `json:"fixtureCount"`
+	StaleSeconds   int64              `json:"staleSeconds"`
+	OfflineSeconds int64              `json:"offlineSeconds"`
+	Counts         []dashboardCount   `json:"counts"`
+	Condition      dashboardCondition `json:"condition"`
+	Rows           []dashboardRow     `json:"rows"`
+	MoreRows       int                `json:"moreRows"`
+}
+
+type dashboardCount struct {
+	State Freshness `json:"state"`
+	Label string    `json:"label"`
+	Count int       `json:"count"`
+}
+
+type dashboardCondition struct {
+	Critical    int `json:"critical"`
+	Degraded    int `json:"degraded"`
+	Healthy     int `json:"healthy"`
+	Unknown     int `json:"unknown"`
+	NotReported int `json:"notReported"`
+}
+
+type dashboardRow struct {
+	ID             string             `json:"id"`
+	URL            string             `json:"url"`
+	Freshness      Freshness          `json:"freshness"`
+	FreshnessLabel string             `json:"freshnessLabel"`
+	FixtureSource  bool               `json:"fixtureSource"`
+	HasSample      bool               `json:"hasSample"`
+	Sequence       string             `json:"sequence"`
+	AgeLabel       string             `json:"ageLabel"`
+	AgeSeconds     int64              `json:"ageSeconds"`
+	Marker         string             `json:"marker"`
+	Condition      string             `json:"condition"`
+	Readings       []dashboardReading `json:"readings"`
+}
+
+type dashboardReading struct {
+	Name  string  `json:"name"`
+	Short string  `json:"short"`
+	Value *string `json:"value"`
+	Unit  string  `json:"unit"`
+}
+
+func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
+	condition := v.Condition
+	snapshot := DashboardSnapshot{
+		State: v.State, EvaluatedAt: v.EvaluatedAt, Total: v.Total, Partial: v.Partial,
+		FixtureCount: v.FixtureCount, StaleSeconds: v.StaleSeconds, OfflineSeconds: v.OfflineSeconds,
+		Counts: make([]dashboardCount, 0, len(v.Counts)), Rows: make([]dashboardRow, 0, len(v.Rows)), MoreRows: v.MoreRows,
+		Condition: dashboardCondition{Critical: condition.Critical, Degraded: condition.Degraded,
+			Healthy: condition.Healthy, Unknown: condition.Unknown, NotReported: condition.NotReported},
+	}
+	for _, count := range v.Counts {
+		snapshot.Counts = append(snapshot.Counts, dashboardCount{State: count.State, Label: count.Label, Count: count.Count})
+	}
+	for _, row := range v.Rows {
+		status := "not-reported"
+		sequence := ""
+		if row.HasSample {
+			sequence = strconv.FormatUint(row.Sequence, 10)
+		}
+		if row.Condition.Reported {
+			status = row.Condition.Status
+		}
+		readings := make([]dashboardReading, 0, len(row.Readings))
+		for _, reading := range row.Readings {
+			var value *string
+			if reading.Known {
+				value = &reading.Value
+			}
+			readings = append(readings, dashboardReading{Name: reading.Name, Short: reading.Short, Value: value, Unit: reading.Unit})
+		}
+		snapshot.Rows = append(snapshot.Rows, dashboardRow{ID: row.ID, URL: row.URL, Freshness: row.Freshness,
+			FreshnessLabel: row.FreshnessLabel, FixtureSource: row.FixtureSource, HasSample: row.HasSample, Sequence: sequence,
+			AgeLabel: row.AgeLabel, AgeSeconds: row.AgeSeconds, Marker: row.Marker, Condition: status, Readings: readings})
+	}
+	return snapshot
+}

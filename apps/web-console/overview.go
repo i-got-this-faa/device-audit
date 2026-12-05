@@ -263,10 +263,12 @@ func overviewRow(state contracts.DeviceStateV1, now time.Time) OverviewRow {
 		{"Temperature", "Temp", false, metrics.TemperatureC},
 	} {
 		reading := OverviewReading{Name: item.name, Short: item.short, Value: "—", Percent: item.percent}
+		if item.metric != nil {
+			reading.Unit = unitSymbol(item.metric.Unit)
+		}
 		if item.metric != nil && item.metric.Value != nil {
 			v := *item.metric.Value
 			reading.Known, reading.Value = true, compactNumber(v)
-			reading.Unit = unitSymbol(item.metric.Unit)
 			if item.percent {
 				reading.Fill = percent(min(max(v, 0), 100))
 			}

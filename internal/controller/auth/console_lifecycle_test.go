@@ -613,11 +613,12 @@ func TestConsoleLifecycleAuthAndDeniedHTTP(t *testing.T) {
 	defer srv.Close()
 
 	// Viewer denied on lifecycle + manifests GET & POST.
-	req := httptest.NewRequest(http.MethodGet, "/console/devices/endpoint:browser-a/lifecycle", nil)
+	req := httptest.NewRequest(http.MethodGet, "/console/api/views/devices/endpoint:browser-a/lifecycle", nil)
 	req.AddCookie(&http.Cookie{Name: defaultSessionCookie, Value: "sess-viewer"})
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Lifecycle and audit report access denied") {
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"AccessDenied":true`) ||
+		!strings.Contains(w.Body.String(), "Lifecycle and audit report access denied") {
 		t.Fatalf("viewer lifecycle GET = %d body=%s", w.Code, w.Body.String())
 	}
 
@@ -651,7 +652,7 @@ func TestConsoleLifecycleAuthAndDeniedHTTP(t *testing.T) {
 		t.Fatalf("admin POST = %d body=%s", pw.Code, pw.Body.String())
 	}
 
-	get := httptest.NewRequest(http.MethodGet, "/console/devices/endpoint:browser-a/lifecycle?saved=1", nil)
+	get := httptest.NewRequest(http.MethodGet, "/console/api/views/devices/endpoint:browser-a/lifecycle?saved=1", nil)
 	get.AddCookie(&http.Cookie{Name: defaultSessionCookie, Value: "sess-admin"})
 	gw := httptest.NewRecorder()
 	mux.ServeHTTP(gw, get)

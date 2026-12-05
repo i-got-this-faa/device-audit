@@ -1,0 +1,50 @@
+"use client";
+
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
+import { FleetOverview } from "@/components/fleet-overview";
+import { isRecord, useConsoleData } from "@/lib/use-console-data";
+import type { Snapshot } from "@/lib/dashboard";
+
+function readSnapshot(value: unknown) {
+  if (!isRecord(value) || !("condition" in value) || typeof value.evaluatedAt !== "string" ||
+      !Array.isArray(value.counts) || !Array.isArray(value.rows) ||
+      (value.state !== "ready" && value.state !== "empty" && value.state !== "not-configured")) return;
+  return value as Snapshot;
+}
+
+export function ConsoleDashboard() {
+  const { requestRefresh } = useConsoleWorkspace();
+  const { state, pending } = useConsoleData("/console/api/dashboard/overview", readSnapshot);
+  const snapshot = state.kind === "data" ? state.value : undefined;
+
+  return <div className="flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending}>
+    <ConsoleHeader title="Dashboard" />
+    {snapshot?.state === "ready" ? <FleetOverview snapshot={snapshot} /> : state.kind === "loading" ?
+      <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" role="status" aria-label="Loading fleet status">
+        <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
+          {[0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-36 rounded-xl" />)}
+        </div>
+        <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">
+          <Skeleton className="h-[380px] rounded-xl" /><Skeleton className="h-[380px] rounded-xl" />
+        </div>
+      </div> :
+      <div className="px-4 py-4 md:py-6 lg:px-6">
+        <Card className="max-w-lg" role={state.kind === "error" ? "alert" : undefined}>
+          <CardHeader>
+            <CardTitle><h2>{state.kind === "error" ? "Fleet status could not be loaded" : snapshot?.state === "empty" ? "No devices enrolled" : "No deployment configured"}</h2></CardTitle>
+            {snapshot?.state === "not-configured" && <CardDescription>Configure a deployment to see its enrolled devices.</CardDescription>}
+          </CardHeader>
+          <CardContent>
+            {state.kind === "error" ? <Button onClick={requestRefresh}>Try again</Button> :
+              <Button asChild variant="outline"><Link href={snapshot?.state === "empty" ? "/console/devices" : "/console/devices?fixture=live"}>
+                {snapshot?.state === "empty" ? "Open devices" : "Fixture examples"}
+              </Link></Button>}
+          </CardContent>
+        </Card>
+      </div>}
+  </div>;
+}

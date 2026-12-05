@@ -39,11 +39,13 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	viewer, viewerCSRF := b.addSession(t, "viewer:console-diag", auth.RoleViewer, 0)
 	stale, staleCSRF := b.addSession(t, "admin:console-stale", auth.RoleAdmin, 5*time.Minute+time.Second)
 
+	// The form action stays on the controller origin; the view is JSON for the UI.
 	page := "/console/devices/" + dev.id + "/diagnostics"
+	view := "/console/api/views/devices/" + dev.id + "/diagnostics"
 	get := func(target, cookie string, want int) string {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, target, nil)
-		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Accept", "application/json")
 		r.AddCookie(&http.Cookie{Name: "__Host-device-audit-session", Value: cookie})
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -68,7 +70,7 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 		}
 		return w
 	}
-	formID := regexp.MustCompile(`name="assignment_id" value="([^"]+)"`)
+	formID := regexp.MustCompile(`"NewAssignmentID":"([^"]+)"`)
 	storage := func(id string) url.Values {
 		return url.Values{"assignment_id": {id}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk:0"}}
 	}
@@ -82,8 +84,8 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	}
 
 	// A viewer reads the page but is offered no form and cannot act.
-	body := get(page, viewer, http.StatusOK)
-	if strings.Contains(body, "Request diagnostic") || !strings.Contains(body, "No diagnostics") {
+	body := get(view, viewer, http.StatusOK)
+	if strings.Contains(body, `"CanRequest":true`) || !strings.Contains(body, `"State":"empty"`) {
 		t.Fatalf("viewer page offered actions or misreported state: %s", body)
 	}
 	post(page, storage("console:viewer"), viewer, viewerCSRF, http.StatusForbidden)
@@ -102,7 +104,7 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 		"foreign ID":       {"assignment_id": {"assign:not-console"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk:0"}},
 	} {
 		w := post(page, form, admin, csrf, http.StatusBadRequest)
-		if !strings.Contains(w.Body.String(), `role="alert"`) {
+		if !strings.Contains(w.Body.String(), `"NoticeKind":"error"`) {
 			t.Fatalf("%s: no error notice: %s", name, w.Body.String())
 		}
 	}
@@ -112,9 +114,9 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	}
 
 	// Request from the form's own ID; a duplicate submission queues nothing new.
-	body = get(page, admin, http.StatusOK)
+	body = get(view, admin, http.StatusOK)
 	match := formID.FindStringSubmatch(body)
-	if match == nil || !strings.Contains(body, "Request diagnostic") {
+	if match == nil || !strings.Contains(body, `"CanRequest":true`) {
 		t.Fatalf("admin page offers no request form: %s", body)
 	}
 	first := match[1]
@@ -134,8 +136,8 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 		recorded.SignedAssignment.Budget != (contracts.DiagnosticBudgetV1{WallSeconds: 30, MaxOutputBytes: 65536}) {
 		t.Fatalf("console request not signed with fixed bounds: %+v", recorded)
 	}
-	body = get(page+"?notice=requested", admin, http.StatusOK)
-	if !strings.Contains(body, "Diagnostic requested") || !strings.Contains(body, `data-status="pending"`) || !strings.Contains(body, "Cancel diagnostic") {
+	body = get(view+"?notice=requested", admin, http.StatusOK)
+	if !strings.Contains(body, "Diagnostic requested") || !strings.Contains(body, `"Status":"pending"`) || !strings.Contains(body, `"Cancellable":true`) {
 		t.Fatalf("pending assignment not shown: %s", body)
 	}
 
@@ -154,8 +156,8 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	if w := post(cancel, url.Values{}, admin, csrf, http.StatusSeeOther); w.Header().Get("Location") != page+"?notice=cancelled" {
 		t.Fatalf("repeated cancel: %s", w.Header().Get("Location"))
 	}
-	body = get(page, admin, http.StatusOK)
-	if !strings.Contains(body, `data-status="cancelled"`) {
+	body = get(view, admin, http.StatusOK)
+	if !strings.Contains(body, `"Status":"cancelled"`) {
 		t.Fatalf("cancelled status not shown: %s", body)
 	}
 
@@ -203,8 +205,8 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	if next, err := b.repo.PollDiagnosticAssignments(ctx, dev.id, time.Minute); err != nil || len(next.CancelAssignmentIDs) != 1 {
 		t.Fatalf("cancellation not delivered: %+v %v", next, err)
 	}
-	body = get(page+"?notice=cancel-requested", admin, http.StatusOK)
-	if !strings.Contains(body, `data-status="cancel_requested"`) || !strings.Contains(body, "Cancellation requested") {
+	body = get(view+"?notice=cancel-requested", admin, http.StatusOK)
+	if !strings.Contains(body, `"Status":"cancel_requested"`) || !strings.Contains(body, "Cancellation requested") {
 		t.Fatalf("cancel_requested not shown: %s", body)
 	}
 	// The device finishes anyway with a signed result; it is kept and shown.

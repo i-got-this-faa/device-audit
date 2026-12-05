@@ -67,12 +67,16 @@ type ScenarioLink struct {
 type Sensor struct {
 	Name, Value, Unit, Explanation string
 	Denied                         bool // collection permission was denied
+	// Measured marks a reported value, whose explanation is the sample-wide
+	// source note; pages state that note once instead of on every row.
+	Measured bool
 }
 
 type DeviceRow struct {
 	ID, Name, State, Status, URL, CollectedAt string
 	Inventory                                 *contracts.InventoryV2
 	Sensors                                   []Sensor
+	Measured                                  string
 }
 
 type DeviceView struct {
@@ -175,6 +179,6 @@ func deviceRow(device fixtureDevice, scenario string) DeviceRow {
 		row.Inventory = &device.Telemetry.Inventory
 		metrics = device.Telemetry.Metrics
 	}
-	row.Sensors = sensorRows(metrics, "Fixture measurement.")
+	row.Sensors, row.Measured = sensorRows(metrics, "Fixture measurement."), "Fixture measurement."
 	return row
 }

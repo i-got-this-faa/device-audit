@@ -78,15 +78,15 @@ func TestConsoleFederatedRoutesAuthorizeAndKeepArtifactsAdminOnly(t *testing.T) 
 	admin, _ := addSession(t, store, clock, "admin:private", RoleAdmin)
 
 	// Without a store the pages say so instead of showing an empty list.
-	r := request(t, client, server.URL+"/console/federated", "GET", "", nil, viewer)
-	if body := readBody(r); r.StatusCode != 503 || !strings.Contains(body, "not configured") {
+	r := request(t, client, server.URL+"/console/api/views/federated", "GET", "", nil, viewer)
+	if body := readBody(r); r.StatusCode != 503 || !strings.Contains(body, `"State":"not-configured"`) {
 		t.Fatalf("unconfigured list: %d\n%s", r.StatusCode, body)
 	}
 	s.federated = browserFederated{}
 
 	for _, path := range []string{"/console/federated", "/console/federated/round:browser:rejected"} {
-		r := request(t, client, server.URL+path, "GET", "", map[string]string{"Accept": "text/html"}, "")
-		if r.StatusCode != 302 || !strings.Contains(r.Header.Get("Location"), "return_to=") || strings.Contains(readBody(r), "round:browser") {
+		r := request(t, client, server.URL+consoleViewPath(path), "GET", "", map[string]string{"Accept": "text/html"}, "")
+		if r.StatusCode != 401 || r.Header.Get("Location") != "" || strings.Contains(readBody(r), "round:browser") {
 			t.Fatalf("anonymous %s: %d", path, r.StatusCode)
 		}
 		if !allowedReturnTo(path) {
@@ -99,31 +99,31 @@ func TestConsoleFederatedRoutesAuthorizeAndKeepArtifactsAdminOnly(t *testing.T) 
 		}
 	}
 
-	r = request(t, client, server.URL+"/console/federated", "GET", "", nil, viewer)
+	r = request(t, client, server.URL+"/console/api/views/federated", "GET", "", nil, viewer)
 	body := readBody(r)
-	if r.StatusCode != 200 || !strings.Contains(body, `href="/console/federated/round:browser:rejected"`) || !strings.Contains(body, `aria-current="page">Federated rounds`) {
+	if r.StatusCode != 200 || !strings.Contains(body, `"URL":"/console/federated/round:browser:rejected"`) || !strings.Contains(body, `"Title":"Federated rounds"`) {
 		t.Fatalf("viewer list: %d\n%s", r.StatusCode, body)
 	}
-	r = request(t, client, server.URL+"/console/federated/round:browser:rejected", "GET", "", nil, viewer)
+	r = request(t, client, server.URL+"/console/api/views/federated/round:browser:rejected", "GET", "", nil, viewer)
 	body = readBody(r)
 	if r.StatusCode != 200 || !strings.Contains(body, "Candidate rejected") || !strings.Contains(body, "Artifact access denied") || strings.Contains(body, "/artifact") {
 		t.Fatalf("viewer round: %d\n%s", r.StatusCode, body)
 	}
-	r = request(t, client, server.URL+"/console/federated/round:browser:rejected", "GET", "", nil, admin)
+	r = request(t, client, server.URL+"/console/api/views/federated/round:browser:rejected", "GET", "", nil, admin)
 	body = readBody(r)
-	if r.StatusCode != 200 || !strings.Contains(body, `href="/console/api/models/candidate:round:browser:rejected/artifact"`) {
+	if r.StatusCode != 200 || !strings.Contains(body, `"ArtifactURL":"/console/api/models/candidate:round:browser:rejected/artifact"`) {
 		t.Fatalf("admin round: %d\n%s", r.StatusCode, body)
 	}
 	for path, want := range map[string]int{"/console/federated/round:browser:denied": 502, "/console/federated/round:browser:missing": 404,
 		"/console/federated/round:browser:short?x=1": 400, "/console/federated?after=round:9": 400} {
-		r := request(t, client, server.URL+path, "GET", "", nil, viewer)
+		r := request(t, client, server.URL+consoleViewPath(path), "GET", "", nil, viewer)
 		body := readBody(r)
 		if r.StatusCode != want || strings.Contains(body, "endpoint:browser-a") {
 			t.Fatalf("%s: %d\n%s", path, r.StatusCode, body)
 		}
 	}
 	clock.Advance(15 * time.Minute)
-	if r := request(t, client, server.URL+"/console/federated", "GET", "", nil, viewer); r.StatusCode != 302 {
+	if r := request(t, client, server.URL+"/console/api/views/federated", "GET", "", nil, viewer); r.StatusCode != 401 {
 		t.Fatalf("expired session: %d", r.StatusCode)
 	}
 }

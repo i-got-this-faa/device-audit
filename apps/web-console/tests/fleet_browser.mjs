@@ -1,147 +1,109 @@
 import assert from "node:assert/strict";
 import { chromium, request as playwrightRequest } from "playwright-core";
 
-const baseURL = process.argv[2];
-const browserPath = process.env.BROWSER_PATH;
-if (!baseURL || !browserPath) {
-  throw new Error("usage: node fleet_browser.mjs <baseURL> with BROWSER_PATH");
+const origin = process.argv[2];
+const executablePath = process.env.BROWSER_PATH;
+assert.ok(origin && executablePath, "usage: bun fleet_browser.mjs <baseURL> with BROWSER_PATH");
+const fixture = await playwrightRequest.newContext({ ignoreHTTPSErrors: true });
+const browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] });
+const ready = page => page.locator("main > [aria-busy='false']").waitFor();
+const control = async role => assert.equal((await fixture.post(origin + "/__test/" + role)).status(), 204);
+
+async function login(role) {
+  await control(role);
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await page.goto(origin + "/auth/login?return_to=/console/fleet");
+  await ready(page);
+  return { context, page };
 }
-
-const controlContext = await playwrightRequest.newContext({ ignoreHTTPSErrors: true });
-const control = async (path) => {
-  const res = await controlContext.post(`${baseURL}/__test/${path}`);
-  assert.equal(res.status(), 204, `control ${path} returned ${res.status()}`);
-};
-
-const browser = await chromium.launch({
-  executablePath: browserPath,
-  args: ["--no-sandbox"],
-});
+async function open(page, path) {
+  assert.equal((await page.goto(origin + path)).status(), 200);
+  await ready(page);
+}
+async function fleetView(context, query) {
+  const result = await context.request.get(origin + "/console/api/views/fleet" + query);
+  assert.equal(result.status(), 200);
+  return (await result.json()).Fleet;
+}
+const table = page => page.getByRole("table", { name: "Hierarchy devices" });
+const tabs = page => page.getByRole("tablist", { name: "Fleet views" });
 
 try {
-  // 1. Viewer session: can inspect fleet hierarchy and diagnostics, cannot read cohorts/batch recommendations or lifecycle.
-  await control("viewer");
-  const viewerCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
-  const page = await viewerCtx.newPage();
+  const { context: viewer, page } = await login("viewer");
+  await open(page, "/console/fleet?limit=2");
+  const viewerView = await fleetView(viewer, "?limit=2");
+  assert.equal(viewerView.TotalMatching, 3);
+  assert.equal(viewerView.Devices.length, 2);
+  assert.equal(viewerView.Metadata.missing_inventory_devices, 1);
+  assert.equal(viewerView.Metadata.components_without_model_count, 1);
+  assert.equal(viewerView.DiagDedupEvidenceCount, 1);
+  assert.equal(viewerView.DiagDuplicateRemovedCount, 2);
+  assert.equal(viewerView.CohortsDenied, true);
+  assert.equal(viewerView.Cohorts?.length ?? 0, 0);
+  assert.equal(await table(page).getByRole("row").count(), 3);
+  await tabs(page).getByRole("tab", { name: "Components" }).click();
+  await page.getByText("Access denied", { exact: true }).waitFor();
 
-  // Complete OIDC login cleanly onto /console/fleet first, then apply query parameters.
-  await page.goto(`${baseURL}/console/fleet`, { waitUntil: "networkidle" });
-  await page.goto(`${baseURL}/console/fleet?limit=2`, { waitUntil: "networkidle" });
-  assert.match(await page.title(), /Fleet hierarchy/);
-  await page.waitForSelector('[data-api-devices-state="ok"]');
-  await page.waitForSelector('[data-api-diagnostics-state="ok"]');
-
-  const viewerDevicesState = await page.textContent('[data-api-devices-state]');
-  const viewerDiagState = await page.textContent('[data-api-diagnostics-state]');
-  assert.match(viewerDevicesState, /HTTP 200 \(2 shown of 3; missing inventory=1, missing model=1\)/);
-  assert.match(viewerDiagState, /HTTP 200 \(2 shown of 3; unique evidence=1, duplicates removed=2\)/);
-
-  // Viewer sees access-denied banner for cohorts & batch recommendations and never receives cohort payload.
-  const deniedBanner = await page.locator('[aria-label="Component cohorts access denied"]').textContent();
-  assert.match(deniedBanner, /Access denied/);
-
-  // Viewer API denied check (POST /console/api/fleet/component-cohorts -> 403; wrong deployment_id -> 403).
-  const viewerAPIDenials = await page.evaluate(async () => {
-    const csrf = document.querySelector('form[action="/auth/logout"] input[name="_csrf"]').value;
-    const cohortRes = await fetch("/console/api/fleet/component-cohorts", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-      body: JSON.stringify({ schema: "device-audit.component-cohorts-request.v1" }),
-    });
-    const wrongDepRes = await fetch("/console/api/fleet/devices?deployment_id=deployment:other", {
-      credentials: "same-origin",
-    });
-    return { cohortStatus: cohortRes.status, wrongDepStatus: wrongDepRes.status };
+  const session = await (await viewer.request.get(origin + "/auth/session")).json();
+  const cohort = await viewer.request.post(origin + "/console/api/fleet/component-cohorts", {
+    headers: { Origin: origin, "X-CSRF-Token": session.csrf_token },
+    data: { schema: "device-audit.component-cohorts-request.v1" },
   });
-  assert.equal(viewerAPIDenials.cohortStatus, 403);
-  assert.equal(viewerAPIDenials.wrongDepStatus, 403);
+  assert.equal(cohort.status(), 403);
+  assert.equal((await viewer.request.get(origin + "/console/api/fleet/devices?deployment_id=deployment:other")).status(), 403);
 
-  // Test bounded pagination on devices from the UI link.
-  await page.click('[data-next-devices-page]');
-  await page.waitForLoadState("networkidle");
-  await page.waitForSelector('[data-api-devices-state="ok"]');
-  assert.match(await page.textContent('[data-api-devices-state]'), /HTTP 200 \(1 shown of 3/);
-  await viewerCtx.close();
+  await tabs(page).getByRole("tab", { name: "Devices" }).click();
+  await page.locator("[data-next-devices-page]").click();
+  await page.waitForURL(/after=/);
+  await ready(page);
+  assert.equal(await table(page).getByRole("row").count(), 2);
+  await viewer.close();
 
-  // 2. Administrator session: full hierarchy scopes, cohorts, batch recommendations, dedup, empty group, and device detail links.
-  await control("admin");
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
-  const adminPage = await adminCtx.newPage();
+  const { context: admin, page: adminPage } = await login("admin");
+  await open(adminPage, "/console/fleet?limit=2");
+  const adminView = await fleetView(admin, "?limit=2");
+  assert.equal(adminView.Cohorts.length, 1);
+  assert.equal(adminView.BatchRecommendations.length, 1);
+  assert.equal(adminView.CohortDenominators.current_duplicate_reports_removed, 1);
+  assert.equal(adminView.CohortDenominators.baseline_duplicate_reports_removed, 0);
+  await adminPage.locator('a[href="/console/devices/endpoint:browser-a/diagnostics"]').first().waitFor();
+  await adminPage.locator('a[href="/console/devices/endpoint:browser-a/lifecycle"]').first().waitFor();
 
-  // Enterprise view: authenticate as admin cleanly on /console/fleet, then check pagination & all 4 APIs.
-  await adminPage.goto(`${baseURL}/console/fleet`, { waitUntil: "networkidle" });
-  await adminPage.goto(`${baseURL}/console/fleet?limit=2`, { waitUntil: "networkidle" });
-  await adminPage.waitForSelector('[data-api-devices-state="ok"]');
-  await adminPage.waitForSelector('[data-api-diagnostics-state="ok"]');
-  await adminPage.waitForSelector('[data-api-cohorts-state="ok"]');
-  await adminPage.waitForSelector('[data-api-batch-state="ok"]');
+  await tabs(adminPage).getByRole("tab", { name: "Components" }).click();
+  assert.match(await adminPage.locator("[data-cohort-duplicates-removed]").innerText(), /Current: 1/);
+  const reportsChart = adminPage.locator('[data-slot="chart"][aria-label="Failure reports, unique and duplicates removed, per window"]');
+  await reportsChart.locator(".recharts-bar-rectangle path").first().waitFor();
 
-  const cohortAPIStatus = await adminPage.textContent('[data-api-cohorts-state]');
-  const batchAPIStatus = await adminPage.textContent('[data-api-batch-state]');
-  assert.match(cohortAPIStatus, /HTTP 200 \(1 cohort\(s\); duplicates removed cur=1 base=0\)/);
-  assert.match(batchAPIStatus, /HTTP 200 \(1 recommendation\(s\)/);
+  await tabs(adminPage).getByRole("tab", { name: "Diagnostics" }).click();
+  await adminPage.locator('a[href="/console/audit-manifests/man:browser:verified"]').first().waitFor();
 
-  const dupSummary = await adminPage.textContent('[data-cohort-duplicates-removed]');
-  assert.match(dupSummary, /Current: 1/);
+  await open(adminPage, "/console/fleet?scope=group&group_id=group%3Awest");
+  assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "2");
+  await open(adminPage, "/console/fleet?scope=network_segment&network_segment_id=seg%3Arack-a");
+  assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "2");
+  await open(adminPage, "/console/fleet?scope=device&device_id=endpoint%3Abrowser-a");
+  assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "1");
+  assert.equal(await adminPage.locator("[data-missing-model]").innerText(), "1");
+  await open(adminPage, "/console/fleet?scope=group&group_id=group%3Aempty");
+  await adminPage.locator('[data-empty-group="true"]').waitFor();
 
-  // Verify direct links to diagnostics, lifecycle reports, and audit manifest verification exist.
-  assert.ok(await adminPage.locator('a[href="/console/devices/endpoint:browser-a/diagnostics"]').first().isVisible());
-  assert.ok(await adminPage.locator('a[href="/console/devices/endpoint:browser-a/lifecycle"]').first().isVisible());
-  assert.ok(await adminPage.locator('a[href="/console/audit-manifests/man:browser:verified"]').first().isVisible());
+  await open(adminPage, "/console/devices/endpoint:browser-a");
+  const detail = await adminPage.locator("#main").textContent();
+  for (const text of ["group:west", "seg:rack-a", "PM9A3", "Missing model metadata"]) assert.ok(detail.includes(text), text);
+  const drive = adminPage.locator(".component-list tbody tr").filter({ hasText: "PM9A3" });
+  assert.equal(await drive.evaluate((row) => {
+    const id = row.querySelector("td:first-child").getBoundingClientRect();
+    const model = [...row.querySelectorAll("td")].find((cell) => cell.textContent.includes("PM9A3")).getBoundingClientRect();
+    return Math.abs(id.top - model.top) < 5 && model.left > id.left;
+  }), true, "component ID and model share a row on desktop");
 
-  // Group filter scope (`group:west`).
-  await adminPage.goto(`${baseURL}/console/fleet?scope=group&group_id=group%3Awest`, { waitUntil: "networkidle" });
-  await adminPage.waitForSelector('[data-api-cohorts-state="ok"]');
-  assert.equal(await adminPage.textContent('[data-fleet-total-matching]'), "2");
-
-  // Network-segment filter scope (`seg:rack-a`).
-  await adminPage.goto(`${baseURL}/console/fleet?scope=network_segment&network_segment_id=seg%3Arack-a`, { waitUntil: "networkidle" });
-  await adminPage.waitForSelector('[data-api-cohorts-state="ok"]');
-  assert.equal(await adminPage.textContent('[data-fleet-total-matching]'), "2");
-
-  // Single-device scope (`endpoint:browser-a`).
-  await adminPage.goto(`${baseURL}/console/fleet?scope=device&device_id=endpoint%3Abrowser-a`, { waitUntil: "networkidle" });
-  await adminPage.waitForSelector('[data-api-devices-state="ok"]');
-  assert.equal(await adminPage.textContent('[data-fleet-total-matching]'), "1");
-  assert.equal(await adminPage.textContent('[data-missing-model]'), "1");
-
-  // Empty group scope renders explicit empty group banner and 0 matches.
-  await adminPage.goto(`${baseURL}/console/fleet?scope=group&group_id=group%3Aempty`, { waitUntil: "networkidle" });
-  await adminPage.waitForSelector('[data-api-devices-state="ok"]');
-  assert.ok(await adminPage.locator('[data-empty-group="true"]').isVisible());
-  assert.match(await adminPage.textContent('[data-api-devices-state]'), /\(empty group\)/);
-
-  // Device detail page displays durable component inventory and links back into fleet scopes.
-  await adminPage.goto(`${baseURL}/console/devices/endpoint:browser-a`, { waitUntil: "networkidle" });
-  const detailText = await adminPage.locator('#main').textContent();
-  assert.match(detailText, /group:west/);
-  assert.match(detailText, /seg:rack-a/);
-  assert.match(detailText, /PM9A3/);
-  assert.match(detailText, /Missing model metadata/);
-
-  // Narrow 320px layout has no horizontal overflow on /console/fleet.
   await adminPage.setViewportSize({ width: 320, height: 700 });
-  await adminPage.goto(`${baseURL}/console/fleet`, { waitUntil: "networkidle" });
-  await adminPage.waitForSelector('[data-api-cohorts-state="ok"]');
-  const overflow = await adminPage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-  assert.equal(overflow, false, "320px fleet layout must not overflow horizontally");
-
-  await adminCtx.close();
-
-  // 3. No-JavaScript navigation still renders full hierarchy, cohorts, and diagnostic links.
-  const noJSCtx = await browser.newContext({ ignoreHTTPSErrors: true, javaScriptEnabled: false });
-  const noJSPage = await noJSCtx.newPage();
-  await noJSPage.goto(`${baseURL}/console/fleet`, { waitUntil: "domcontentloaded" });
-  await noJSPage.goto(`${baseURL}/console/fleet?scope=group&group_id=group%3Awest`, { waitUntil: "domcontentloaded" });
-  const noJSText = await noJSPage.locator('#main').textContent();
-  assert.match(noJSText, /Enrolled devices in scope/);
-  assert.match(noJSText, /Component failure cohorts/);
-  assert.match(noJSText, /PM9A3/);
-  await noJSCtx.close();
-
-  console.log("PASS fleet hierarchy, component trends, batch recommendations, dedup, empty group, missing metadata and denied scopes");
+  await open(adminPage, "/console/fleet");
+  assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await admin.close();
+  console.log("PASS Next fleet scopes, paging, charts, deduplication, component rows, admin links, and viewer restrictions");
 } finally {
-  await controlContext.dispose();
   await browser.close();
+  await fixture.dispose();
 }

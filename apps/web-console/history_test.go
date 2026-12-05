@@ -16,7 +16,7 @@ import (
 func renderHistory(t *testing.T, view *HistoryView, status int) string {
 	t.Helper()
 	w := httptest.NewRecorder()
-	if err := Render(w, status, Page{Title: "Device history", Section: "devices", Subject: "viewer", History: view}); err != nil {
+	if err := WritePage(w, status, Page{Title: "Device history", Section: "devices", Subject: "viewer", History: view}); err != nil {
 		t.Fatal(err)
 	}
 	return w.Body.String()
@@ -43,8 +43,8 @@ func TestDeviceHistoryShowsUnitsProvenanceDenialAndErrorEvidence(t *testing.T) {
 		t.Fatalf("next must pin the window: %q", view.NextURL)
 	}
 	body := renderHistory(t, view, status)
-	for _, fragment := range []string{`class="sensor-value">0</span> <span class="sensor-unit">percent`, "Collection permission denied", "Collection denied",
-		"Fixture source", "log:app: 12 bytes", strings.Repeat("cd", 32), strings.Repeat("ab", 32), "No error evidence was attached", "Next page", "Last 7 days"} {
+	for _, fragment := range []string{`"Value":"0","Unit":"percent"`, "Collection permission denied", `"Denied":["Temperature"]`,
+		`"FixtureSource":true`, `"ID":"log:app"`, `"ByteSize":12`, strings.Repeat("cd", 32), strings.Repeat("ab", 32), `"NextURL":`, "Last 7 days"} {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("history missing %q", fragment)
 		}
@@ -77,7 +77,7 @@ func TestDeviceHistoryDistinguishesEmptyDeniedAndFailure(t *testing.T) {
 			continue
 		}
 		body := renderHistory(t, view, status)
-		if !strings.Contains(body, test.text) || strings.Contains(body, "sensor-value") {
+		if !strings.Contains(body, `"State":"`+test.state+`"`) || strings.Contains(body, `"Sensors":`) {
 			t.Errorf("%s: wrong rendering", test.name)
 		}
 	}

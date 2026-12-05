@@ -68,6 +68,11 @@ telemetry, evidence and device routes. Device telemetry uses the mesh.
 Operators sign in with GitHub. Active members of one GitHub team are the
 console administrators; every other GitHub account is denied.
 
+Open `/console` on the controller origin. The controller image builds the Next
+standalone server and the controller proxies `/console`, `/console/*`,
+`/_next/*` and `/favicon.ico` to it. A reverse proxy must pass those paths,
+`/auth/*`, `/signed-out` and `/console/api/*` to the same controller origin.
+
 1. In the organization's settings, open **Developer settings → OAuth Apps** and
    register an app. Set the callback URL to
    `$DEVICE_AUDIT_PUBLIC_ORIGIN/auth/callback`.

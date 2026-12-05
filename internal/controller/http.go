@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -29,6 +30,7 @@ type Config struct {
 	SchemaVersion  int
 	Auth           *auth.Service
 	AuthStatus     string
+	ConsoleUI      http.Handler
 	Enrollment     *EnrollmentService
 	Inventory      *InventoryService
 	DeviceState    *DeviceStateService
@@ -53,6 +55,7 @@ type API struct {
 	schema         int
 	auth           *auth.Service
 	authStatus     string
+	consoleUI      http.Handler
 	enrollment     *EnrollmentService
 	inventory      *InventoryService
 	deviceState    *DeviceStateService
@@ -87,6 +90,7 @@ func NewAPI(cfg Config) *API {
 		schema:         cfg.SchemaVersion,
 		auth:           cfg.Auth,
 		authStatus:     cfg.AuthStatus,
+		consoleUI:      cfg.ConsoleUI,
 		enrollment:     cfg.Enrollment,
 		inventory:      cfg.Inventory,
 		deviceState:    cfg.DeviceState,
@@ -155,6 +159,7 @@ func (a *API) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/telemetry", a.ingest)
 	mux.HandleFunc("GET /v1/devices/{id}", a.device)
+	webconsole.RegisterConsoleUI(mux, a.consoleUI)
 	if a.auth != nil {
 		a.auth.Register(mux)
 	}
@@ -200,7 +205,7 @@ func (a *API) admission(next http.Handler) http.Handler {
 		switch {
 		case r.Method == http.MethodPost && (r.URL.Path == "/v1/enrollment/challenges" || r.URL.Path == "/v1/enrollment"):
 			enrollment.ServeHTTP(w, r)
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health":
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health":
 			query.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)

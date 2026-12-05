@@ -191,8 +191,8 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 	if w := doReq("GET", "/console/api/fleet/diagnostics", "", "", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("anon fleet/diagnostics = %d, want 401", w.Code)
 	}
-	if w := doReq("GET", "/console/fleet", "", "", ""); w.Code != http.StatusFound {
-		t.Fatalf("anon /console/fleet = %d, want 302", w.Code)
+	if w := doReq("GET", "/console/api/views/fleet", "", "", ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("anon /console/api/views/fleet = %d, want 401", w.Code)
 	}
 	if w := doReq("GET", "/console/api/fleet/devices?deployment_id=deployment:wrong", viewerCookie, "", ""); w.Code != http.StatusForbidden {
 		t.Fatalf("wrong deployment fleet/devices = %d, want 403", w.Code)
@@ -200,8 +200,8 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 	if w := doReq("GET", "/console/api/fleet/diagnostics?deployment_id=deployment:wrong", viewerCookie, "", ""); w.Code != http.StatusForbidden {
 		t.Fatalf("wrong deployment fleet/diagnostics = %d, want 403", w.Code)
 	}
-	if w := doReq("GET", "/console/fleet?deployment_id=deployment:wrong", viewerCookie, "", ""); w.Code != http.StatusForbidden {
-		t.Fatalf("wrong deployment /console/fleet = %d, want 403", w.Code)
+	if w := doReq("GET", "/console/api/views/fleet?deployment_id=deployment:wrong", viewerCookie, "", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("wrong deployment /console/api/views/fleet = %d, want 403", w.Code)
 	}
 	if w := doReq("GET", "/console/api/fleet/devices?scope=device&device_id=device:missing", viewerCookie, "", ""); w.Code != http.StatusNotFound {
 		t.Fatalf("missing device fleet/devices = %d, want 404", w.Code)
@@ -291,29 +291,39 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 		t.Fatalf("expected linked manifest %s in diagnostics %+v", man.ManifestID, dResp.Diagnostics)
 	}
 
-	// 5. HTML /console/fleet as viewer vs admin & /console/devices/{id} durable inventory.
-	wHTMLViewer := doReq("GET", "/console/fleet?scope=group&group_id=group:west&limit=2", viewerCookie, "", "")
-	if wHTMLViewer.Code != http.StatusOK || !strings.Contains(wHTMLViewer.Body.String(), "Administrator access required") || !strings.Contains(wHTMLViewer.Body.String(), "data-next-diagnostics-page") {
-		t.Fatalf("viewer HTML /console/fleet missing denied banner or next diagnostics pagination:\n%s", wHTMLViewer.Body.String())
+	// 5. The fleet view JSON as viewer vs admin & /console/api/views/devices/{id}
+	// durable inventory.
+	wViewer := doReq("GET", "/console/api/views/fleet?scope=group&group_id=group:west&limit=2", viewerCookie, "", "")
+	viewerBody := wViewer.Body.String()
+	if wViewer.Code != http.StatusOK || !strings.Contains(viewerBody, `"CanAdmin":false`) ||
+		!strings.Contains(viewerBody, "Administrator authentication is required") || !strings.Contains(viewerBody, `"NextDiagnosticsURL":"`) {
+		t.Fatalf("viewer fleet view missing the denied cohorts notice or next diagnostics pagination:\n%s", viewerBody)
 	}
-	wHTMLAdmin := doReq("GET", "/console/fleet?scope=group&group_id=group:west&limit=3", adminCookie, adminCSRF, "")
-	adminHTML := wHTMLAdmin.Body.String()
-	if wHTMLAdmin.Code != http.StatusOK || !strings.Contains(adminHTML, man.ManifestID) {
-		t.Fatalf("admin HTML /console/fleet missing manifest link")
+	wAdmin := doReq("GET", "/console/api/views/fleet?scope=group&group_id=group:west&limit=3", adminCookie, adminCSRF, "")
+	adminBody := wAdmin.Body.String()
+	if wAdmin.Code != http.StatusOK || !strings.Contains(adminBody, `"CanAdmin":true`) || !strings.Contains(adminBody, man.ManifestID) {
+		t.Fatalf("admin fleet view missing manifest link:\n%s", adminBody)
 	}
-	cohortStart := strings.Index(adminHTML, "data-fleet-cohorts-section")
-	if cohortStart < 0 {
-		t.Fatalf("admin HTML /console/fleet missing cohort section")
+	if !strings.Contains(adminBody, `"Cohorts":[`) || !strings.Contains(adminBody, `"ComponentModel":"PM9A3"`) {
+		t.Fatalf("admin fleet view has no expected cohort row:\n%s", adminBody)
 	}
-	cohortSection := adminHTML[cohortStart:]
-	if end := strings.Index(cohortSection, "</section>"); end >= 0 {
-		cohortSection = cohortSection[:end]
+	wDevice := doReq("GET", "/console/api/views/devices/"+devEastNoModel, viewerCookie, "", "")
+	deviceBody := wDevice.Body.String()
+	if wDevice.Code != http.StatusOK || !strings.Contains(deviceBody, "group:east") {
+		t.Fatalf("device detail view missing inventory hierarchy:\n%s", deviceBody)
 	}
-	if !strings.Contains(cohortSection, "data-cohort-id=") || !strings.Contains(cohortSection, "PM9A3") {
-		t.Fatalf("admin cohort section has no expected cohort row:\n%s", cohortSection)
+	var page struct {
+		Devices struct {
+			Detail *struct {
+				Inventory *contracts.InventoryV2
+			}
+		}
 	}
-	wDevice := doReq("GET", "/console/devices/"+devEastNoModel, viewerCookie, "", "")
-	if wDevice.Code != http.StatusOK || !strings.Contains(wDevice.Body.String(), "group:east") || !strings.Contains(wDevice.Body.String(), "Missing model metadata") {
-		t.Fatalf("device detail HTML missing inventory hierarchy or missing-model indicator:\n%s", wDevice.Body.String())
+	if err := json.Unmarshal(wDevice.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	inventory := page.Devices.Detail.Inventory
+	if inventory == nil || len(inventory.Components) == 0 || strings.TrimSpace(inventory.Components[0].Model) != "" {
+		t.Fatalf("device detail view lost the missing-model component: %s", deviceBody)
 	}
 }

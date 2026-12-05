@@ -49,9 +49,10 @@ func TestDeviceConditionGroupsFindingsAndAveragesCPU(t *testing.T) {
 	if denied.Known || denied.Value != "Unknown" || denied.Missing != "Collection permission denied" {
 		t.Fatalf("denied row = %+v", denied)
 	}
-	html := renderPredictions(t, &PredictionView{State: "empty", DeviceURL: "/console/devices/device:cond", Condition: view}, 200)
-	for _, want := range []string{"Component condition", "condition-rules.v1", "Battery health", ">58<", "Rated endurance used", "Collection permission denied", "Last 24 hours"} {
-		if !strings.Contains(html, want) {
+	body := renderPredictions(t, &PredictionView{State: "empty", DeviceURL: "/console/devices/device:cond", Condition: view}, 200)
+	for _, want := range []string{`"State":"ready"`, `"RulesVersion":"condition-rules.v1"`, `"Status":"critical"`, `"Title":"Battery"`,
+		`"Label":"Battery health"`, `"Value":"58"`, `"Unit":"%"`, "Rated endurance used", "Collection permission denied", `"Label":"Last 24 hours"`} {
+		if !strings.Contains(body, want) {
 			t.Errorf("rendered condition lacks %q", want)
 		}
 	}
@@ -63,13 +64,13 @@ func TestDeviceConditionStates(t *testing.T) {
 	if err != nil || view.State != "not-reported" || view.Status != "unknown" {
 		t.Fatalf("plain = %+v %v", view, err)
 	}
-	html := renderPredictions(t, &PredictionView{State: "empty", Condition: view}, 200)
-	if !strings.Contains(html, "carries no battery or storage condition") {
-		t.Fatal("not-reported state must say condition is unknown")
+	body := renderPredictions(t, &PredictionView{State: "empty", Condition: view}, 200)
+	if !strings.Contains(body, `"State":"not-reported"`) || !strings.Contains(body, `"Status":"unknown"`) || !strings.Contains(body, `"FixtureSource":false`) {
+		t.Fatal("not-reported state must carry an unknown condition")
 	}
 	fixture := sampledDevice("device:plain", "fixture", evaluatedAt, contracts.MetricsV2{CPUUtilization: cmetric(10, "percent")})
 	view, _ = DeviceCondition(context.Background(), &fakeReader{state: fixture}, "device:plain", evaluatedAt)
-	if html := renderPredictions(t, &PredictionView{State: "empty", Condition: view}, 200); view.State != "not-reported" || !strings.Contains(html, "Fixture source") {
+	if body := renderPredictions(t, &PredictionView{State: "empty", Condition: view}, 200); view.State != "not-reported" || !strings.Contains(body, `"FixtureSource":true`) {
 		t.Fatal("a fixture sample without condition must keep the fixture warning")
 	}
 	view, err = DeviceCondition(context.Background(), &fakeReader{err: errors.New("down")}, "device:plain", evaluatedAt)

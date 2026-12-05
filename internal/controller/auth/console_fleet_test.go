@@ -555,15 +555,18 @@ func writeBrowserJSON(w http.ResponseWriter, status int, value any) {
 func TestConsoleFleetRoutesAuthorizationAndPagination(t *testing.T) {
 	app := consoleBrowserFixture(t)
 	client := app.Client()
-	// Anonymous request redirects / returns 401.
+	// /console/fleet is the external UI page. Anonymous callers get the shell
+	// there, and its data endpoint answers 401 JSON rather than redirecting.
 	noRedir := noRedirectClient()
 	noRedir.Transport = client.Transport
-	r, err := noRedir.Get(app.URL + "/console/fleet")
+	r, err := noRedir.Get(app.URL + "/console/api/views/fleet")
 	if err != nil {
 		t.Fatal(err)
 	}
+	body := readBody(r)
 	r.Body.Close()
-	if r.StatusCode != http.StatusFound {
-		t.Fatalf("anon /console/fleet = %d, want 302", r.StatusCode)
+	if r.StatusCode != http.StatusUnauthorized || r.Header.Get("Location") != "" ||
+		r.Header.Get("Cache-Control") != "no-store" || strings.Contains(body, "endpoint:browser") {
+		t.Fatalf("anon /console/api/views/fleet = %d location=%q body=%s", r.StatusCode, r.Header.Get("Location"), body)
 	}
 }

@@ -178,7 +178,7 @@ func TestBuildDeviceLifecycleViewInsufficientNullSafetyHorizonAndDenied(t *testi
 		t.Fatalf("viewer denial failed: view=%+v status=%d err=%v", deniedView, status, err)
 	}
 	wDenied := httptest.NewRecorder()
-	if err := Render(wDenied, status, Page{Title: "Device lifecycle", Section: "devices", Role: "viewer", Subject: "viewer:1", Lifecycle: deniedView}); err != nil {
+	if err := WritePage(wDenied, status, Page{Title: "Device lifecycle", Section: "devices", Role: "viewer", Subject: "viewer:1", Lifecycle: deniedView}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(wDenied.Body.String(), "Lifecycle and audit report access denied") {
@@ -191,7 +191,7 @@ func TestBuildDeviceLifecycleViewInsufficientNullSafetyHorizonAndDenied(t *testi
 		t.Fatalf("admin view failed: status=%d err=%v", status, err)
 	}
 	w := httptest.NewRecorder()
-	if err := Render(w, status, Page{Title: "Device lifecycle", Section: "devices", Role: "admin", Subject: "admin:1", Lifecycle: view}); err != nil {
+	if err := WritePage(w, status, Page{Title: "Device lifecycle", Section: "devices", Role: "admin", Subject: "admin:1", Lifecycle: view}); err != nil {
 		t.Fatal(err)
 	}
 	html := w.Body.String()
@@ -203,7 +203,7 @@ func TestBuildDeviceLifecycleViewInsufficientNullSafetyHorizonAndDenied(t *testi
 		"digest_mismatch",
 		"integrity_only",
 		"not_established",
-		`name="_csrf"`,
+		`"LongevityHeadline":[`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("rendered lifecycle HTML missing %q:\n%s", want, html)

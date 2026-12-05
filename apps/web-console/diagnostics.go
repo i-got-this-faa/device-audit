@@ -129,6 +129,7 @@ func DeviceDiagnostics(ctx context.Context, store DiagnosticConsole, query url.V
 	for key, values := range query {
 		if (key != "after" && key != "notice") || len(values) != 1 || values[0] == "" {
 			view.State = "invalid"
+			view.withoutActions()
 			return view, http.StatusBadRequest, nil
 		}
 	}
@@ -136,6 +137,7 @@ func DeviceDiagnostics(ctx context.Context, store DiagnosticConsole, query url.V
 		n, ok := diagnosticNotices[notice]
 		if !ok {
 			view.State = "invalid"
+			view.withoutActions()
 			return view, http.StatusBadRequest, nil
 		}
 		view.Notice, view.NoticeKind = n.text, n.kind
@@ -151,6 +153,13 @@ func newDiagnosticsView(deviceID string, admin bool, csrf string) *DiagnosticsVi
 		view.CSRFToken, view.NewAssignmentID = csrf, newConsoleAssignmentID()
 	}
 	return view
+}
+
+// withoutActions withdraws the request form: a page that cannot be read, or
+// whose query was rejected, offers no actions regardless of role.
+func (v *DiagnosticsView) withoutActions() {
+	v.CanRequest = false
+	v.CSRFToken, v.NewAssignmentID = "", ""
 }
 
 func loadDiagnostics(ctx context.Context, store DiagnosticConsole, view *DiagnosticsView, after string, status int) (*DiagnosticsView, int, error) {

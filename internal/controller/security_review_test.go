@@ -40,33 +40,38 @@ const (
 )
 
 var reviewedRoutes = map[string]string{
-	"GET /healthz":                                    classPublic,
-	"GET /readyz":                                     classOpsReadiness,
-	"GET /metrics":                                    classMetricsToken,
-	"POST /v1/telemetry":                              classFixture,
-	"GET /v1/devices/{id}":                            classFixture,
-	"GET /auth/login":                                 classLoginTransient,
-	"GET /auth/callback":                              classLoginTransient,
-	"GET /signed-out":                                 classPublic,
-	"GET /auth/session":                               classSession,
-	"POST /auth/logout":                               classSession,
-	"GET /console":                                    classViewer,
-	"GET /console/devices":                            classViewer,
-	"GET /console/devices/{device}":                   classViewer,
-	"GET /console/devices/{device}/history":           classViewer,
-	"GET /console/devices/{device}/predictions":       classViewer,
-	"GET /console/devices/{device}/diagnostics":       classViewer,
-	"GET /console/devices/{device}/lifecycle":         classViewer,
-	"GET /console/federated":                          classViewer,
-	"GET /console/federated/{round}":                  classViewer,
-	"GET /console/fleet":                              classViewer,
-	"GET /console/audit-manifests":                    classViewer,
-	"GET /console/audit-manifests/{manifest}":         classViewer,
-	"GET /console/workflows":                          classViewer,
-	"GET /console/access":                             classAdmin,
-	"GET /console/exports/devices/{device}/lifecycle": classAdmin,
-	"GET /console/exports/audit-manifests":            classAdmin,
-	"POST /console/devices/{device}/diagnostics":      classFreshAdmin,
+	"GET /healthz":                                                     classPublic,
+	"GET /readyz":                                                      classOpsReadiness,
+	"GET /metrics":                                                     classMetricsToken,
+	"POST /v1/telemetry":                                               classFixture,
+	"GET /v1/devices/{id}":                                             classFixture,
+	"GET /auth/login":                                                  classLoginTransient,
+	"GET /auth/callback":                                               classLoginTransient,
+	"GET /signed-out":                                                  classPublic,
+	"GET /auth/session":                                                classSession,
+	"POST /auth/logout":                                                classSession,
+	"GET /console":                                                     classPublic,
+	"GET /console/{path...}":                                           classPublic,
+	"GET /_next/{path...}":                                             classPublic,
+	"GET /favicon.ico":                                                 classPublic,
+	"GET /console/api/dashboard/overview":                              classViewer,
+	"GET /console/api/views":                                           classViewer,
+	"GET /console/api/views/devices":                                   classViewer,
+	"GET /console/api/views/devices/{device}":                          classViewer,
+	"GET /console/api/views/devices/{device}/history":                  classViewer,
+	"GET /console/api/views/devices/{device}/predictions":              classViewer,
+	"GET /console/api/views/devices/{device}/diagnostics":              classViewer,
+	"GET /console/api/views/devices/{device}/lifecycle":                classViewer,
+	"GET /console/api/views/federated":                                 classViewer,
+	"GET /console/api/views/federated/{round}":                         classViewer,
+	"GET /console/api/views/fleet":                                     classViewer,
+	"GET /console/api/views/audit-manifests":                           classViewer,
+	"GET /console/api/views/audit-manifests/{manifest}":                classViewer,
+	"GET /console/api/views/workflows":                                 classViewer,
+	"GET /console/api/views/access":                                    classAdmin,
+	"GET /console/exports/devices/{device}/lifecycle":                  classAdmin,
+	"GET /console/exports/audit-manifests":                             classAdmin,
+	"POST /console/devices/{device}/diagnostics":                       classFreshAdmin,
 	"POST /console/devices/{device}/diagnostics/{assignment}/cancel":   classFreshAdmin,
 	"POST /console/devices/{device}/lifecycle":                         classFreshAdmin,
 	"GET /admin/role-bindings":                                         classAdmin,
@@ -146,6 +151,11 @@ func scanRegisteredRoutes(t *testing.T) map[string]string {
 	}
 	authFiles, _ := filepath.Glob("auth/*.go")
 	files = append(files, authFiles...)
+	consoleFiles, err := filepath.Glob("../../apps/web-console/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, consoleFiles...)
 	found := map[string]string{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {

@@ -22,7 +22,28 @@ const control = async action => {
 };
 const heading = async text => {
   await page.getByRole("heading", { name: text, exact: true }).waitFor();
+  if (await page.locator('[data-console-chrome="ready"]').count()) await ready();
 };
+const deviceView = async name => {
+  await page.locator('nav[aria-label="Device views"] a[aria-current="page"]').filter({ hasText: name }).waitFor();
+  await ready();
+};
+const ready = () => page.locator("main > [aria-busy='false']").waitFor();
+const goView = url => {
+  const view = new URL(url, origin);
+  view.pathname = "/console/api/views" + view.pathname.slice("/console".length);
+  return context.request.get(view.href, { maxRedirects: 0, headers: { Accept: "application/json" } });
+};
+const openView = async url => {
+  const response = await page.goto(url);
+  assert.equal(response.status(), 200);
+  await ready();
+};
+const checkView = async (url, status) => {
+  assert.equal((await goView(url)).status(), status, url);
+  await openView(url);
+};
+const signIn = () => page.getByRole("link", { name: "Continue with GitHub", exact: true }).click();
 const noProtectedContent = async () => {
   assert.equal(await page.locator("[data-protected]").count(), 0);
   assert.doesNotMatch(await page.locator("body").innerText(), /viewer:browser|admin:browser|unknown:private|Operations laptop|Stores workstation|endpoint:browser/);
@@ -31,20 +52,22 @@ const noProtectedContent = async () => {
 
 try {
   for (const path of ["/console", "/console/devices", "/console/devices/fixture-laptop", "/console/workflows", "/console/access"]) {
-    const response = await context.request.get(origin + path, { maxRedirects: 0, headers: { Accept: "text/html" } });
-    assert.equal(response.status(), 302);
-    assert.equal(response.headers().location, `/auth/login?return_to=${encodeURIComponent(path)}`);
-    assert.equal(response.headers()["cache-control"], "no-store");
+    const response = await goView(path);
+    assert.equal(response.status(), 401);
     assert.doesNotMatch(await response.text(), /viewer:browser|admin:browser|_csrf/);
   }
-  console.log("PASS anonymous direct navigation preserves only allowlisted destinations");
+  assert.equal((await context.request.get(origin + "/auth/login?return_to=https://other.invalid")).status(), 400);
+  console.log("PASS unauthenticated view APIs and login return path guards");
 
-  const response = await page.goto(origin + "/console/devices");
-  assert.equal(response.status(), 200);
+  assert.equal((await page.goto(origin + "/console/devices")).status(), 200);
+  await heading("Sign in to Device Audit");
+  await noProtectedContent();
+  await signIn();
+  await ready();
   await heading("Devices");
   assert.equal(page.url(), origin + "/console/devices");
-  assert.match(await page.locator(".account").innerText(), /viewer:browser/);
-  assert.equal(await page.locator('nav a[aria-current="page"]').innerText(), "Devices");
+  assert.match(await page.locator(".account, [aria-label='Account menu']").filter({ visible: true }).innerText(), /viewer:browser/);
+  assert.equal(await page.locator('nav[aria-label="Main navigation"] a[aria-current="page"]').filter({ visible: true }).innerText(), "Devices");
   assert.equal(await page.getByRole("link", { name: "Console access", exact: true }).count(), 0);
   assert.equal(await page.locator("body").evaluate(el => getComputedStyle(el).fontFamily.includes("Segoe UI")), true);
   assert.equal((await context.cookies()).find(c => c.name === "__Host-device-audit-session").httpOnly, true);
@@ -52,12 +75,11 @@ try {
   await page.screenshot({ path: resolve(artifacts, "devices-desktop.png"), fullPage: true });
   console.log("PASS real TLS OIDC/PKCE callback returns to requested protected page");
 
-  assert.equal((await page.goto(origin + "/console")).status(), 200);
-  await heading("Workspace");
-  assert.equal(await page.locator(".pulse-headline").innerText(), "All 3 enrolled devices reported in the last 3m.");
-  assert.deepEqual(await page.locator(".roster-row").evaluateAll(rows => rows.map(r => r.dataset.state)), ["current", "current", "current"]);
-  assert.match(await page.locator(".fixture-card").innerText(), /1 of 3 devices send synthetic values/);
-  assert.match(await page.locator(".health-card").innerText(), /Unknown on every device/);
+  await openView(origin + "/console");
+  await heading("Dashboard");
+  assert.match(await page.getByRole("table", { name: "Devices" }).innerText(), /Current/);
+  assert.match(await page.locator('[data-slot="section-cards"]').innerText(), /Enrolled devices[\s\S]*3[\s\S]*1 reporting fixture telemetry/);
+  await page.locator('[data-slot="chart"][aria-label="Devices by component condition"]').waitFor();
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `workspace overflow at ${width}px`);
@@ -67,23 +89,36 @@ try {
   console.log("PASS workspace fleet status: counts, worst-first roster, fixture and unknown-health notices at 1280 and 320px");
 
   const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `horizontal overflow at ${page.url()}`);
-  const freshness = async () => Object.fromEntries(await page.locator(".device-list > li").evaluateAll(rows => rows.map(row => [row.querySelector("a").textContent, row.querySelector(".device-status").dataset.state])));
-  const enrolled = await page.goto(origin + "/console/devices");
-  assert.equal(enrolled.status(), 200);
+  const freshness = async () => Object.fromEntries(await page.locator(".device-list tbody tr").evaluateAll(rows => rows.map(row => [row.querySelector("a").textContent, row.querySelector(".device-status").dataset.state])));
+  await checkView(origin + "/console/devices", 200);
   assert.equal(await page.locator(".fixture-context").count(), 0, "enrolled inventory must not carry the fixture catalogue banner");
   assert.deepEqual(await freshness(), { "endpoint:browser-a": "current", "endpoint:browser-b": "current", "endpoint:browser-fixture": "current" });
-  const fixtureRow = page.locator(".device-list > li").filter({ hasText: "endpoint:browser-fixture" });
+  const fixtureRow = page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-fixture" });
   assert.equal(await fixtureRow.locator(".fixture-badge").innerText(), "Fixture source");
-  assert.equal(await page.locator(".device-list > li").filter({ hasText: "endpoint:browser-a" }).locator(".fixture-badge").count(), 0);
+  assert.equal(await page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-a" }).locator(".fixture-badge").count(), 0);
   await control("stale-b");
   await page.reload();
+  await ready();
   assert.deepEqual(await freshness(), { "endpoint:browser-a": "current", "endpoint:browser-b": "stale", "endpoint:browser-fixture": "current" });
   await control("offline-b");
   await page.reload();
+  await ready();
   assert.deepEqual(await freshness(), { "endpoint:browser-a": "current", "endpoint:browser-b": "offline", "endpoint:browser-fixture": "current" });
+  const enrolledTable = page.getByRole("table", { name: "Enrolled devices" });
+  assert.match(await enrolledTable.innerText(), /\b16 min ago\b/);
+  assert.doesNotMatch(await enrolledTable.innerText(), /before evaluation/);
+  const statusStyle = async label => enrolledTable.getByText(label, { exact: true }).first().evaluate((status) => ({
+    color: getComputedStyle(status).color,
+    marker: getComputedStyle(status, "::before").content,
+  }));
+  const currentStatus = await statusStyle("Current");
+  const offlineStatus = await statusStyle("Offline");
+  assert.equal(currentStatus.marker, "none");
+  assert.equal(offlineStatus.marker, "none");
+  assert.notEqual(currentStatus.color, offlineStatus.color);
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto(origin + "/console/devices");
+    await openView(origin + "/console/devices");
     await fits();
     await page.getByRole("link", { name: "endpoint:browser-b", exact: true }).click();
     await heading("endpoint:browser-b");
@@ -91,7 +126,7 @@ try {
     assert.match(await page.locator(".state-warning").first().innerText(), /Offline: .*historical; current device condition is unknown/);
     const sensors = page.locator(".sensor-list");
     assert.equal(await sensors.locator("div").filter({ hasText: "CPU utilization" }).locator(".sensor-value").innerText(), "0");
-    assert.equal(await sensors.locator("div").filter({ hasText: "Network latency" }).locator(".sensor-unit").innerText(), "milliseconds");
+    assert.equal((await sensors.locator("div").filter({ hasText: "Network latency" }).locator(".sensor-unit").innerText()).trim(), "ms");
     assert.match(await sensors.locator("div").filter({ hasText: "Battery charge" }).innerText(), /Unknown[\s\S]*Sensor unavailable/);
     assert.match(await sensors.locator("div").filter({ hasText: "Temperature" }).innerText(), /Unknown[\s\S]*Not reported in this sample/);
     await page.screenshot({ path: resolve(artifacts, `enrolled-offline-detail-${width}.png`), fullPage: true });
@@ -99,27 +134,26 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   await control("devices-outage");
   for (const path of ["/console/devices", "/console/devices/endpoint:browser-a"]) {
-    const failed = await page.goto(origin + path);
-    assert.equal(failed.status(), 503);
-    assert.ok(await page.getByRole("alert").getByText("Device data could not be loaded").isVisible());
+    await checkView(origin + path, 503);
+    assert.ok(await page.locator('[role="alert"]:not(#__next-route-announcer__)').getByText("Device data could not be loaded").isVisible());
     assert.equal(await page.locator(".sensor-list, .device-list, .device-status, .fixture-context").count(), 0);
   }
   await page.screenshot({ path: resolve(artifacts, "enrolled-outage-1280.png"), fullPage: true });
   await control("devices-restore");
-  assert.equal((await page.goto(origin + "/console/devices/endpoint:missing")).status(), 404);
+  await checkView(origin + "/console/devices/endpoint:missing", 404);
   console.log("PASS enrolled inventory freshness: one stopped device turns stale then offline; units, missing reasons, fixture source, outage and 320px layout");
   const fixtureNotice = async () => {
-    assert.ok(await page.locator(".fixture-context").getByText("Fixture data", { exact: true }).isVisible());
-    assert.match(await page.getByRole("note").innerText(), /synthetic.*not production telemetry/s);
-    assert.ok(await page.getByRole("note").getByText(fixtures.fixed_time, { exact: true }).isVisible());
+    const note = page.locator(".fixture-context");
+    await note.getByText("Fixture data", { exact: true }).waitFor();
+    assert.match(await note.innerText(), /Synthetic samples/);
+    await note.getByText(fixtures.fixed_time, { exact: true }).waitFor({ state: "visible" });
   };
   // Both the renderer and browser use the same named fixture catalogue.
   for (const width of [1280, 640, 320]) {
     await page.setViewportSize({ width, height: 900 });
     for (const scenario of fixtures.scenarios) {
       const path = `/console/devices?fixture=${scenario.name}`;
-      const list = await page.goto(origin + path);
-      assert.equal(list.status(), scenario.state === "error" ? 503 : 200);
+      await checkView(origin + path, scenario.state === "error" ? 503 : 200);
       await fixtureNotice();
       await fits();
       assert.equal(await page.locator(".device-list > li").count(), scenario.device_ids.length);
@@ -132,7 +166,9 @@ try {
         await heading(device.name);
         await fixtureNotice();
         await fits();
-        assert.equal(await page.locator('nav[aria-label="Main navigation"] a[aria-current="page"]').innerText(), "Devices");
+        if (width >= 768) {
+          assert.equal(await page.locator('nav[aria-label="Main navigation"] a[aria-current="page"]').innerText(), "Devices");
+        }
         const sensors = page.locator(".sensor-list");
         if (id === "fixture-laptop") {
           assert.equal(await sensors.locator("div").filter({ hasText: "CPU utilization" }).locator(".sensor-value").innerText(), "0");
@@ -154,23 +190,22 @@ try {
         }
         if (device.state === "offline") assert.match(await page.locator(".state-warning").innerText(), /historical.*current device condition is unknown/);
         await page.getByRole("link", { name: "Back to device list", exact: false }).click();
-        assert.equal(page.url(), origin + path);
+        await page.waitForURL(origin + path);
       }
       if (["loading", "error", "empty"].includes(scenario.state)) {
         assert.equal(await page.locator(".sensor-list, .device-list").count(), 0);
         await page.screenshot({ path: resolve(artifacts, `devices-${scenario.name}-${width}.png`), fullPage: true });
-        const detail = await page.goto(`${origin}/console/devices/fixture-laptop?fixture=${scenario.name}`);
-        assert.equal(detail.status(), scenario.state === "error" ? 503 : 200);
+        await checkView(`${origin}/console/devices/fixture-laptop?fixture=${scenario.name}`, scenario.state === "error" ? 503 : 200);
         await fixtureNotice();
         await fits();
         assert.equal(await page.locator(".sensor-list").count(), 0);
         await page.getByRole("link", { name: scenario.state === "empty" ? "Open populated fixture" : "Load ready fixture", exact: true }).click();
         await fixtureNotice();
-        assert.ok(await page.locator(scenario.state === "empty" ? ".device-list" : ".sensor-list").isVisible());
+        await page.locator(scenario.state === "empty" ? ".device-list" : ".sensor-list").waitFor();
       }
     }
   }
-  await page.goto(origin + "/console/devices/fixture-laptop?fixture=live");
+  await openView(origin + "/console/devices/fixture-laptop?fixture=live");
   for (const [label, deviceName] of [["Offline sample", "Stores workstation"], ["Unknown sample", "Unreported device"], ["Empty component inventory", "Replay device"]]) {
     await page.getByRole("navigation", { name: "Fixture scenarios", exact: true }).getByRole("link", { name: label, exact: true }).click();
     await heading(deviceName);
@@ -181,35 +216,44 @@ try {
   // A 640 CSS-pixel viewport covers reflow equivalent to 200% zoom on a 1280px layout.
   console.log("PASS named fixture list/detail states at 1280, 640 and 320px; provenance, missing reasons, stale evidence, zero values and recovery");
   for (const path of ["/console/devices/no-such-device?fixture=live", "/console/devices?fixture=missing", "/console/devices?fixture=live&fixture=error"]) {
-    assert.equal((await page.goto(origin + path)).status(), 404);
+    await checkView(origin + path, 404);
     await fixtureNotice();
     assert.equal(await page.locator(".sensor-list, .device-list").count(), 0);
   }
-  await page.goto(origin + "/console/devices?fixture=offline");
+  await openView(origin + "/console/devices?fixture=offline");
   await page.getByRole("link", { name: "Stores workstation", exact: true }).click();
+  await page.waitForURL(origin + "/console/devices/fixture-offline?fixture=offline");
+  await heading("Stores workstation");
   await page.goBack();
+  await page.waitForURL(origin + "/console/devices?fixture=offline");
   await heading("Devices");
   await fixtureNotice();
-  assert.equal(page.url(), origin + "/console/devices?fixture=offline");
   console.log("PASS invalid fixture/device selections and browser Back preserve explicit fixture state");
 
   // Persisted history: units, denial, error evidence, pagination and failure states.
-  await page.goto(origin + "/console/devices/endpoint:browser-a");
-  await page.getByRole("link", { name: /Browse telemetry and error history/ }).click();
-  await heading("Device history");
-  assert.match(await page.locator(".history-list").innerText(), /percent/);
+  await openView(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("navigation", { name: "Device views" }).getByRole("link", { name: "History", exact: true }).click();
+  await deviceView("History");
+  const sampleDetails = () => page.getByRole("button", { name: /^Measurements and evidence for / }).first();
+  const sampleSheet = page.getByRole("dialog");
+  await sampleDetails().click();
+  assert.match(await sampleSheet.innerText(), /\d%/);
+  await page.keyboard.press("Escape");
+  await sampleSheet.waitFor({ state: "hidden" });
   await page.getByRole("link", { name: /Next page/ }).click();
-  assert.match(await page.locator(".history-list").innerText(), /Collection permission was denied for Temperature/);
+  await sampleDetails().click();
+  assert.match(await sampleSheet.innerText(), /Collection permission was denied for Temperature/);
   assert.match(await page.locator(".log-refs").innerText(), /log:system: 512 bytes/);
-  await page.goto(origin + "/console/devices/endpoint:browser-a/history?from=2026-01-01T00:00:00Z&to=2026-06-01T00:00:00Z");
+  await page.keyboard.press("Escape");
+  await openView(origin + "/console/devices/endpoint:browser-a/history?from=2026-01-01T00:00:00Z&to=2026-06-01T00:00:00Z");
   await page.getByRole("heading", { name: "History selection is not valid" }).waitFor();
-  assert.equal((await page.goto(origin + "/console/devices/no-such-device/history")).status(), 404);
+  await checkView(origin + "/console/devices/no-such-device/history", 404);
   await control("devices-outage");
-  assert.equal((await page.goto(origin + "/console/devices/endpoint:browser-a/history")).status(), 503);
-  assert.ok(await page.getByRole("alert").isVisible());
+  await checkView(origin + "/console/devices/endpoint:browser-a/history", 503);
+  assert.ok(await page.locator('[role="alert"]:not(#__next-route-announcer__)').isVisible());
   assert.equal(await page.locator(".history-list").count(), 0);
   await control("devices-restore");
-  await page.goto(origin + "/console/devices/endpoint:browser-a/history");
+  await openView(origin + "/console/devices/endpoint:browser-a/history");
   assert.ok(await page.locator(".history-list").isVisible());
   await page.setViewportSize({ width: 320, height: 760 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -217,42 +261,56 @@ try {
   console.log("PASS device history: units, denied collection, error evidence, paging, invalid window, unknown device and outage");
 
   // Persisted predictions: model, horizon, explanation, evidence, unknown, stale, denied and expired.
-  await page.goto(origin + "/console/devices/endpoint:browser-a");
-  await page.getByRole("link", { name: /View health predictions and evidence/ }).click();
-  await heading("Device predictions");
-  const records = page.locator(".prediction-list > li");
+  await openView(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("navigation", { name: "Device views" }).getByRole("link", { name: "Predictions", exact: true }).click();
+  await deviceView("Predictions");
+  const records = page.locator(".prediction-list tbody tr");
   assert.equal(await records.count(), 2);
   const unknownRow = records.nth(0), knownRow = records.nth(1);
+  const sheet = page.getByRole("dialog");
+  const openSheet = async row => { await row.getByRole("button", { name: "Details", exact: true }).click(); await sheet.waitFor(); return sheet; };
+  const closeSheet = async () => { await page.keyboard.press("Escape"); await sheet.waitFor({ state: "hidden" }); };
   assert.equal(await unknownRow.locator(".prediction-risk").first().innerText(), "Unknown");
   assert.equal(await unknownRow.locator(".prediction-risk").first().getAttribute("data-known"), "false");
   assert.doesNotMatch(await unknownRow.innerText(), /0% failure|failure probability/);
-  assert.match(await unknownRow.innerText(), /not a healthy result/);
+  const unknownSheet = await openSheet(unknownRow);
+  assert.doesNotMatch(await unknownSheet.innerText(), /0% failure|failure probability/);
+  assert.match(await unknownSheet.innerText(), /not a healthy result/);
+  await closeSheet();
   assert.match(await knownRow.locator(".prediction-risk").first().innerText(), /^12\.5% failure probability$/);
-  assert.match(await knownRow.innerText(), /72 hours[\s\S]*model:browser[\s\S]*12 features from 60 samples[\s\S]*Sequence 9/);
+  assert.match(await knownRow.innerText(), /72 hours[\s\S]*model:browser/);
+  const knownSheet = await openSheet(knownRow);
+  assert.match(await knownSheet.innerText(), /72 hours[\s\S]*model:browser[\s\S]*12 features from 60 samples[\s\S]*Sequence 9/);
   assert.match(await page.locator(".prediction-current").innerText(), /Degraded[\s\S]*12\.5% failure probability/);
   assert.equal(await page.locator(".prediction-current").getByText("Stale prediction").count(), 0);
-  await knownRow.getByRole("link", { name: /Open the evidence sample/ }).click();
-  await heading("Device history");
-  await page.goto(origin + "/console/devices/endpoint:browser-b/predictions");
+  await knownSheet.getByRole("link", { name: /Open the evidence sample/ }).click();
+  await deviceView("History");
+  await openView(origin + "/console/devices/endpoint:browser-b/predictions");
   const current = page.locator(".prediction-current");
   assert.match(await current.innerText(), /Unknown health[\s\S]*Stale prediction/);
   assert.equal(await current.locator(".prediction-risk").first().innerText(), "Unknown");
-  assert.match(await page.locator(".prediction-list").innerText(), /Expired reference/);
-  await page.goto(origin + "/console/devices/endpoint:browser-fixture/predictions");
+  let expiredReference = false;
+  for (let index = 0, total = await page.locator(".prediction-list tbody tr").count(); index < total; index++) {
+    const details = await openSheet(page.locator(".prediction-list tbody tr").nth(index));
+    expiredReference ||= /Expired reference/.test(await details.innerText());
+    await closeSheet();
+  }
+  assert.ok(expiredReference, "an expired assessment must say its reference expired");
+  await openView(origin + "/console/devices/endpoint:browser-fixture/predictions");
   assert.match(await page.locator(".prediction-current").innerText(), /No assessment has been recorded/);
   assert.match(await page.locator(".condition").innerText(), /Component condition[\s\S]*carries no battery or storage condition/);
   assert.equal(await page.locator(".condition-card[data-kind=\"cpu\"]").count(), 1);
   await control("predictions-denied");
-  assert.equal((await page.goto(origin + "/console/devices/endpoint:browser-a/predictions")).status(), 502);
-  assert.match(await page.getByRole("alert").innerText(), /Evidence denied/);
+  await checkView(origin + "/console/devices/endpoint:browser-a/predictions", 502);
+  assert.match(await page.locator('[role="alert"]:not(#__next-route-announcer__)').innerText(), /Evidence denied/);
   assert.doesNotMatch(await page.locator("main").innerText(), /failure probability|model:browser/);
   await control("predictions-restore");
   await control("devices-outage");
-  assert.equal((await page.goto(origin + "/console/devices/endpoint:browser-a/predictions")).status(), 503);
+  await checkView(origin + "/console/devices/endpoint:browser-a/predictions", 503);
   assert.doesNotMatch(await page.locator("main").innerText(), /failure probability/);
   await control("devices-restore");
-  assert.equal((await page.goto(origin + "/console/devices/no-such-device/predictions")).status(), 404);
-  await page.goto(origin + "/console/devices/endpoint:browser-a/predictions");
+  await checkView(origin + "/console/devices/no-such-device/predictions", 404);
+  await openView(origin + "/console/devices/endpoint:browser-a/predictions");
   await page.setViewportSize({ width: 320, height: 760 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ path: resolve(artifacts, "predictions-mobile.png"), fullPage: true });
@@ -260,37 +318,37 @@ try {
   console.log("PASS device predictions: model, horizon, explanation, evidence, unknown, stale, expired, denied, outage and unknown device");
 
   // Federated rounds: participants, dropout, failed aggregation, rejected candidate, denied evidence.
-  await page.goto(origin + "/console/devices");
+  await openView(origin + "/console/devices");
   await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Federated rounds", exact: true }).click();
   await heading("Federated rounds");
-  assert.equal(await page.locator(".federated-rounds > li").count(), 3);
+  assert.equal(await page.locator(".federated-rounds tbody tr").count(), 3);
   await page.getByRole("link", { name: "round:browser:rejected", exact: true }).click();
   await heading("round:browser:rejected");
   assert.equal(await page.locator(".federated-outcome-state").getAttribute("data-state"), "rejected");
-  const states = Object.fromEntries(await page.locator(".federated-participants > li").evaluateAll(rows => rows.map(row => [row.dataset.device, row.dataset.state])));
+  const states = Object.fromEntries(await page.locator("[data-device]").evaluateAll(rows => rows.map(row => [row.dataset.device, row.dataset.state])));
   assert.deepEqual(states, { "endpoint:browser-a": "aggregated", "endpoint:browser-b": "aggregated", "endpoint:browser-c": "dropped", "endpoint:browser-d": "ineligible" });
-  assert.match(await page.locator("main").innerText(), /Aggregation success is not a promotion[\s\S]*Held-out evaluation failed[\s\S]*roc_auc[\s\S]*Candidate rejected/);
+  assert.match(await page.locator("main").innerText(), /Aggregation success is not a promotion[\s\S]*Held-out evaluation failed[\s\S]*Candidate rejected[\s\S]*roc_auc/);
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).count(), 0);
   assert.match(await page.locator(".federated-artifact").innerText(), /Artifact access denied/);
   await page.setViewportSize({ width: 320, height: 760 });
   await fits();
   await page.screenshot({ path: resolve(artifacts, "federated-round-mobile.png"), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(origin + "/console/federated/round:browser:short");
+  await openView(origin + "/console/federated/round:browser:short");
   assert.equal(await page.locator(".federated-outcome-state").getAttribute("data-state"), "failed");
   assert.match(await page.locator("main").innerText(), /minimum of 2 participants/);
   assert.equal(await page.locator(".federated-metrics").count(), 0);
-  assert.equal((await page.goto(origin + "/console/federated/round:browser:denied")).status(), 502);
-  assert.match(await page.getByRole("alert").innerText(), /Evidence denied/);
+  await checkView(origin + "/console/federated/round:browser:denied", 502);
+  assert.match(await page.locator('[role="alert"]:not(#__next-route-announcer__)').innerText(), /Evidence denied/);
   assert.doesNotMatch(await page.locator("main").innerText(), /roc_auc|endpoint:browser-a/);
-  assert.equal((await page.goto(origin + "/console/federated/round:browser:missing")).status(), 404);
-  assert.equal((await page.goto(origin + "/console/federated?after=round:9")).status(), 400);
+  await checkView(origin + "/console/federated/round:browser:missing", 404);
+  await checkView(origin + "/console/federated?after=round:9", 400);
   console.log("PASS federated rounds: participants, dropout, failed aggregation, failed evaluation, rejected promotion, denied evidence and viewer artifact denial");
 
   // Diagnostics: a viewer follows status but is offered no action and is refused one.
-  await page.goto(origin + "/console/devices/endpoint:browser-a");
-  await page.getByRole("link", { name: /Request and follow diagnostics/ }).click();
-  await heading("Device diagnostics");
+  await openView(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("navigation", { name: "Device views" }).getByRole("link", { name: "Diagnostics", exact: true }).click();
+  await deviceView("Diagnostics");
   assert.match(await page.locator("main").innerText(), /No diagnostics for this device/);
   assert.equal(await page.getByRole("button", { name: "Request diagnostic" }).count(), 0);
   assert.equal(await page.locator('main input[name="_csrf"]').count(), 0);
@@ -299,13 +357,12 @@ try {
     headers: { Origin: origin, "X-CSRF-Token": viewerSession.csrf_token, Accept: "text/html" },
     form: { assignment_id: "console:viewer", probe_id: "storage_health.v1", component_id: "disk:0" }, maxRedirects: 0 });
   assert.equal(viewerPost.status(), 403);
-  assert.equal((await page.goto(origin + "/console/devices/no-such-device/diagnostics")).status(), 404);
+  await checkView(origin + "/console/devices/no-such-device/diagnostics", 404);
   console.log("PASS viewer reads diagnostics without request or cancel actions; a viewer request is denied");
 
   // Viewer cannot inspect audit manifests or edit lifecycle inputs.
   for (const deniedPath of ["/console/devices/endpoint:browser-a/lifecycle", "/console/audit-manifests", "/console/audit-manifests/man:browser:1"]) {
-    const resp = await page.goto(origin + deniedPath);
-    assert.equal(resp.status(), 403);
+    await checkView(origin + deniedPath, 403);
     const body = await page.textContent("body");
     assert(body.includes("access denied"), `expected denied state at ${deniedPath}`);
     assert(!body.includes("Save and evaluate lifecycle"));
@@ -318,17 +375,19 @@ try {
   console.log("PASS viewer denied access to lifecycle editor and audit manifest reports");
 
   await page.setViewportSize({ width: 320, height: 760 });
-  for (const name of ["Workspace", "Devices", "Workflows"]) {
+  const hasChrome = await page.locator("[data-console-chrome=ready]").count() > 0;
+  for (const name of hasChrome ? ["Devices", "Workflows"] : ["Workspace", "Devices", "Workflows"]) {
+    if (hasChrome) await page.getByRole("button", { name: "Toggle navigation" }).click();
     const link = page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name, exact: true });
     assert.ok(await link.isVisible());
     await link.click();
     await heading(name);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `horizontal overflow on ${name}`);
-    assert.ok(await page.getByRole("button", { name: "Sign out", exact: true }).isVisible());
+    assert.ok(await page.getByRole("button", { name: hasChrome ? "Toggle navigation" : "Sign out", exact: true }).isVisible());
   }
   await page.screenshot({ path: resolve(artifacts, "workflows-narrow.png"), fullPage: true });
-  await page.goto(origin + "/console/devices");
+  await openView(origin + "/console/devices");
   await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "Skip to content");
   assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), "solid");
@@ -336,16 +395,16 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.id), "main");
   console.log("PASS 320px navigation, overflow, keyboard skip link and visible focus");
 
-  const denied = await page.goto(origin + "/console/access");
-  assert.equal(denied.status(), 403);
-  await heading("Access denied");
-  await noProtectedContent();
+  await checkView(origin + "/console/access", 403);
+  await page.locator('[role="alert"]:not(#__next-route-announcer__)').getByText("Access denied", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("table", { name: "Console role bindings" }).count(), 0);
   console.log("PASS direct viewer access to administrator page is denied without bindings");
 
   await control("expire");
   await control("unknown");
-  const expired = await page.goto(origin + "/console/devices/fixture-laptop");
-  assert.equal(expired.status(), 403);
+  await page.goto(origin + "/console/devices/fixture-laptop");
+  await heading("Sign in to Device Audit");
+  await signIn();
   await heading("Sign-in denied");
   await noProtectedContent();
   console.log("PASS server-expired session requires new OIDC authentication and denies unknown account");
@@ -354,33 +413,45 @@ try {
   await page.goto(origin + "/auth/login?return_to=/console/access");
   await heading("Console access");
   assert.match(await page.locator(".binding-list").innerText(), /viewer:browser/);
-  assert.equal(await page.locator('nav a[aria-current="page"]').innerText(), "Console access");
+  if (hasChrome) await page.getByRole("button", { name: "Toggle navigation" }).click();
+  assert.equal(await page.locator('nav[aria-label="Main navigation"] a[aria-current="page"]').first().textContent(), "Console access");
+  if (hasChrome) await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.goto(origin + "/console/federated/round:browser:rejected");
+  await openView(origin + "/console/federated/round:browser:rejected");
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.
   const diagnostics = origin + "/console/devices/endpoint:browser-a/diagnostics";
-  const statusOf = async id => page.locator(`li[data-assignment="${id}"]`).getAttribute("data-status");
+  const rowOf = id => page.locator(`tr[data-row-id="${id}"]`);
+  const statusOf = async id => rowOf(id).locator("[data-state]").first().getAttribute("data-state");
+  const sheetText = async id => {
+    await rowOf(id).getByRole("button", { name: /^Details for / }).click();
+    const dialog = page.getByRole("dialog");
+    const text = await dialog.innerText();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    return text;
+  };
   const requestDiagnostic = async probe => {
-    await page.goto(diagnostics);
-    await heading("Device diagnostics");
+    await openView(diagnostics);
+    await deviceView("Diagnostics");
     const id = await page.locator('input[name="assignment_id"]').inputValue();
     assert.match(id, /^console:[0-9a-f]{24}$/);
     await page.getByRole("radio", { name: new RegExp(probe) }).check();
     await page.getByRole("button", { name: "Request diagnostic" }).click();
-    await page.getByRole("status").waitFor();
+    await page.getByRole("status").filter({ hasText: "Diagnostic requested" }).waitFor();
     return id;
   };
   const first = await requestDiagnostic("Recent system errors");
   assert.equal(page.url(), diagnostics + "?notice=requested");
   assert.match(await page.getByRole("status").innerText(), /Diagnostic requested/);
   assert.equal(await statusOf(first), "pending");
-  assert.match(await page.locator(`li[data-assignment="${first}"]`).innerText(), /system_errors\.v1 \(Last 3600 seconds, at most 64 events\)/);
+  assert.match(await rowOf(first).innerText(), /system_errors\.v1 \(Last 3600 seconds, at most 64 events\)/);
   // Reloading after the redirect never resubmits; a replayed form queues nothing new.
   await page.reload();
-  assert.equal(await page.locator("li[data-assignment]").count(), 1);
+  await ready();
+  assert.equal(await page.locator("tr[data-row-id]").count(), 1);
   const adminSession = await (await context.request.get(origin + "/auth/session")).json();
   const replay = await context.request.post(diagnostics, { headers: { Origin: origin, Accept: "text/html" }, maxRedirects: 0,
     form: { _csrf: adminSession.csrf_token, assignment_id: first, probe_id: "system_errors.v1", lookback_seconds: "3600", max_entries: "64" } });
@@ -390,55 +461,58 @@ try {
     form: { _csrf: adminSession.csrf_token, assignment_id: "console:shell", probe_id: "powershell", command: "whoami" } });
   assert.equal(shell.status(), 400);
   await page.reload();
-  assert.equal(await page.locator("li[data-assignment]").count(), 1);
-  await page.locator(`li[data-assignment="${first}"]`).getByRole("button", { name: "Cancel diagnostic" }).click();
-  await page.getByRole("status").waitFor();
-  assert.match(await page.getByRole("status").innerText(), /cancelled before the device received it/);
+  await ready();
+  assert.equal(await page.locator("tr[data-row-id]").count(), 1);
+  await rowOf(first).getByRole("button", { name: "Cancel diagnostic" }).click();
+  await page.getByRole("status").filter({ hasText: "cancelled before the device received it" }).waitFor();
   assert.equal(await statusOf(first), "cancelled");
-  assert.equal(await page.locator(`li[data-assignment="${first}"]`).getByRole("button", { name: "Cancel diagnostic" }).count(), 0);
+  assert.equal(await rowOf(first).getByRole("button", { name: "Cancel diagnostic" }).count(), 0);
 
   const running = await requestDiagnostic("Storage health");
   await control("diagnostic-lease");
   await page.reload();
+  await ready();
   assert.equal(await statusOf(running), "leased");
-  await page.locator(`li[data-assignment="${running}"]`).getByRole("button", { name: "Cancel diagnostic" }).click();
-  await page.getByRole("status").waitFor();
+  await rowOf(running).getByRole("button", { name: "Cancel diagnostic" }).click();
+  await rowOf(running).locator('[data-state="cancel_requested"]').waitFor();
   assert.equal(await statusOf(running), "cancel_requested");
 
   const failing = await requestDiagnostic("Storage health");
   await control("diagnostic-fail");
   await page.reload();
+  await ready();
   assert.equal(await statusOf(failing), "failed");
-  assert.match(await page.locator(`li[data-assignment="${failing}"]`).innerText(), /A failed probe is not a device fault finding/);
+  assert.match(await sheetText(failing), /A failed probe is not a device fault finding/);
   const late = await requestDiagnostic("Storage health");
   await control("diagnostic-late");
   await page.reload();
+  await ready();
   assert.equal(await statusOf(late), "succeeded");
-  assert.match(await page.locator(`li[data-assignment="${late}"]`).innerText(), /Reported after deadline[\s\S]*ref:browser:late/);
+  assert.match(await rowOf(late).innerText(), /Reported after deadline/);
+  assert.match(await sheetText(late), /Reported after deadline[\s\S]*ref:browser:late/);
   const finishedCancel = await context.request.post(`${diagnostics}/${failing}/cancel`, { headers: { Origin: origin, Accept: "text/html" }, maxRedirects: 0,
     form: { _csrf: adminSession.csrf_token } });
   assert.equal(finishedCancel.status(), 409);
   assert.match(await finishedCancel.text(), /already finished/);
   await page.setViewportSize({ width: 320, height: 760 });
   await page.reload();
+  await ready();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "diagnostics overflow at 320px");
   await page.screenshot({ path: resolve(artifacts, "diagnostics-mobile.png"), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   console.log("PASS admin requests, resubmits, cancels and follows diagnostics: pending, cancelled, cancel requested, failed probe and late report");
 
   // Admin lifecycle analysis & validated inputs + audit manifest verification workflow (#125 WEB09).
-  const sparseResp = await page.goto(origin + "/console/devices/endpoint:browser-b/lifecycle");
-  assert.equal(sparseResp.status(), 200);
+  await checkView(origin + "/console/devices/endpoint:browser-b/lifecycle", 200);
   const sparseText = await page.textContent("body");
-  assert(sparseText.includes("insufficient_evidence"));
   assert(sparseText.includes("Not assessed"));
   assert(sparseText.includes("Insufficient evidence"));
   assert(!sparseText.includes("0.0%"));
   assert(!sparseText.includes("0.00 kg CO2e"));
   assert(!sparseText.includes("0.0 months"));
 
-  await page.goto(origin + "/console/devices/endpoint:browser-a");
-  await page.getByRole("link", { name: /Inspect audit reports and edit lifecycle inputs/ }).click();
+  await openView(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("navigation", { name: "Device views" }).getByRole("link", { name: "Lifecycle", exact: true }).click();
   await page.waitForURL(origin + "/console/devices/endpoint:browser-a/lifecycle");
 
   // Invalid inputs render 400 with submitted form text preserved.
@@ -449,8 +523,10 @@ try {
   await page.getByRole("button", { name: "Save and evaluate lifecycle" }).click();
   const badSaveResp = await badSavePromise;
   assert.equal(badSaveResp.status(), 400);
-  const badText = await page.textContent("body");
-  assert(badText.includes("Submitted lifecycle inputs were rejected"));
+  if (hasChrome) assert.equal(badSaveResp.request().isNavigationRequest(), false);
+  const rejectedInputs = page.getByText("Submitted lifecycle inputs were rejected", { exact: false }).first();
+  await rejectedInputs.waitFor();
+  await page.waitForFunction(message => message.getBoundingClientRect().bottom <= innerHeight, await rejectedInputs.elementHandle());
   assert.equal(await page.getByLabel("Device age (months)").inputValue(), "-5");
   assert.equal(await page.getByLabel("Repair cost (major currency units)").inputValue(), "badcost");
 
@@ -471,17 +547,22 @@ try {
   await page.getByLabel("Assessment horizon (months)").fill("24");
   await page.getByLabel("Current annual energy (kWh/year)").fill("50");
   await page.getByLabel("Replacement annual energy (kWh/year)").fill("40");
+  const lifecyclePost = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/lifecycle"));
   await Promise.all([
-    page.waitForURL(origin + "/console/devices/endpoint:browser-a/lifecycle?saved=1"),
-    page.getByRole("button", { name: "Save and evaluate lifecycle" }).click()
+    lifecyclePost,
+    page.getByRole("button", { name: "Save and evaluate lifecycle" }).click(),
   ]);
-  await page.reload({ waitUntil: "networkidle" });
+  assert.equal((await lifecyclePost).status(), 200, await page.locator("main").innerText());
+  await page.waitForURL(origin + "/console/devices/endpoint:browser-a/lifecycle?saved=1");
+  await page.reload();
+  await ready();
   assert.equal(await page.getByLabel("Currency (3 uppercase letters, e.g. USD)").inputValue(), "USD");
   assert.equal(await page.getByLabel("Device age (months)").inputValue(), "24");
   assert.equal(await page.getByLabel("Repair cost (major currency units)").inputValue(), "120");
   assert.equal(await page.getByLabel("Replacement cost (major currency units)").inputValue(), "900");
   assert.equal(await page.getByLabel("Device class").inputValue(), "laptop");
 
+  await page.getByText("Evaluated inputs and provenance", { exact: true }).click();
   const fullText = await page.textContent("body");
   assert(fullText.includes("lifecycle-policy.v1"));
   assert(fullText.includes("device-sustainability.v1"));
@@ -501,18 +582,19 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // Audit manifest index & detail pages, including live tampered digest_mismatch state.
-  await page.goto(origin + "/console/audit-manifests");
+  await openView(origin + "/console/audit-manifests");
   const manifestsText = await page.textContent("body");
   assert(manifestsText.includes("man:browser:1"));
   assert(manifestsText.includes("man:browser:tampered"));
   await page.getByRole("link", { name: "man:browser:1" }).click();
   await page.waitForURL(origin + "/console/audit-manifests/man:browser:1");
+  await page.getByRole("heading", { name: "Manifest man:browser:1" }).waitFor();
   const man1Text = await page.textContent("body");
   assert(man1Text.includes("verified"));
   assert(man1Text.includes("ev:browser:pred"));
   assert(man1Text.includes("device-audit.health-rules.v1") || man1Text.includes("health-rules.v1"));
 
-  await page.goto(origin + "/console/audit-manifests/man:browser:tampered");
+  await openView(origin + "/console/audit-manifests/man:browser:tampered");
   const tamperText = await page.textContent("body");
   assert(tamperText.includes("digest_mismatch"));
   assert(tamperText.includes("Verification failed"));
@@ -520,10 +602,10 @@ try {
   // #129: the detail page calls the real verification route and shows distinct
   // states. The browser test controller mounts no chain verifier, so the unmocked
   // call must report that honestly instead of inventing a verdict.
-  await page.goto(origin + "/console/audit-manifests/man:browser:1");
+  await openView(origin + "/console/audit-manifests/man:browser:1");
   const chainResult = page.locator("[data-chain-verify-result]");
   await chainResult.locator("[data-verdict]").first().waitFor();
-  assert.equal(await chainResult.locator(".device-status").getAttribute("data-verdict"), "http-404");
+  assert.equal(await chainResult.locator("[data-verdict]").first().getAttribute("data-verdict"), "http-404");
   assert.match(await chainResult.innerText(), /Manifest or verifier not found/);
   assert.doesNotMatch(await chainResult.innerText(), /Finalized and verified/);
   const verifyPath = url => decodeURIComponent(new URL(url).pathname) === "/console/api/audit-manifests/man:browser:1/anchor/verification";
@@ -570,23 +652,29 @@ try {
   console.log("PASS admin lifecycle analysis, validated inputs, refresh persistence, null/uncertainty preservation and audit manifest verification");
 
   const logoutRequest = page.waitForRequest(request => request.url().endsWith("/auth/logout"));
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  if (hasChrome) {
+    await page.getByRole("button", { name: "Account menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  } else {
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  }
   assert.equal(await (await logoutRequest).headerValue("origin"), origin);
   await heading("Signed out");
   assert.equal((await context.request.get(origin + "/auth/session")).status(), 401);
   await noProtectedContent();
   await control("unknown");
   await page.goBack();
-  await heading("Sign-in denied");
+  await page.goto(origin + "/console/audit-manifests");
+  await heading("Sign in to Device Audit");
   await noProtectedContent();
   console.log("PASS CSRF-protected logout revokes session; browser Back revalidates without cached content");
 
   await control("viewer");
   await page.goto(origin + "/auth/login");
-  await heading("Workspace");
+  await heading("Dashboard");
   await control("outage");
-  const unavailable = await page.goto(origin + "/console/devices/fixture-laptop");
-  assert.equal(unavailable.status(), 503);
+  await page.goto(origin + "/console/devices/fixture-laptop");
+  assert.equal((await context.request.get(origin + "/auth/session")).status(), 503);
   await heading("Sign-in service unavailable");
   await noProtectedContent();
   await control("restore");
@@ -594,7 +682,7 @@ try {
 
   await page.clock.install();
   await page.goto(origin + "/console");
-  await heading("Workspace");
+  await heading("Dashboard");
   await page.clock.fastForward(16 * 60 * 1000);
   await heading("Session expired");
   await noProtectedContent();
@@ -603,25 +691,10 @@ try {
   const noJS = await browser.newContext({ ignoreHTTPSErrors: true, javaScriptEnabled: false });
   const basicPage = await noJS.newPage();
   await basicPage.goto(origin + "/auth/login?return_to=/console/devices");
-  await basicPage.getByRole("heading", { name: "Devices", exact: true }).waitFor();
-  await basicPage.getByRole("link", { name: "endpoint:browser-b", exact: true }).click();
-  await basicPage.getByRole("heading", { name: "endpoint:browser-b", exact: true }).waitFor();
-  assert.match(await basicPage.locator(".sensor-list").innerText(), /Sensor unavailable/);
-  await basicPage.goto(origin + "/console/devices?fixture=live");
-  await basicPage.getByRole("link", { name: "Operations laptop", exact: true }).click();
-  await basicPage.getByRole("heading", { name: "Operations laptop", exact: true }).waitFor();
-  assert.match(await basicPage.locator(".sensor-list").innerText(), /Sensor unavailable/);
-  await basicPage.getByRole("link", { name: "Read error", exact: true }).click();
-  assert.ok(await basicPage.getByRole("alert").isVisible());
-  await basicPage.getByRole("link", { name: "Load ready fixture", exact: true }).click();
-  assert.ok(await basicPage.locator(".sensor-list").isVisible());
-  await basicPage.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Workflows", exact: true }).click();
-  await basicPage.getByRole("heading", { name: "Workflows", exact: true }).waitFor();
-  await basicPage.getByRole("button", { name: "Sign out", exact: true }).click();
-  await basicPage.getByRole("heading", { name: "Signed out", exact: true }).waitFor();
-  assert.equal((await noJS.request.get(origin + "/auth/session")).status(), 401);
+  assert.match(await basicPage.getByText(/The console needs JavaScript/).innerText(), /load device data/);
+  assert.doesNotMatch(await basicPage.locator("body").innerText(), /endpoint:browser|viewer:browser/);
   await noJS.close();
-  console.log("PASS login, protected navigation and form logout without JavaScript");
+  console.log("PASS the Next document contains no protected data before client authentication");
   assert.deepEqual(errors, [], "browser JavaScript errors");
   console.log(`Browser: ${browser.version()}; screenshots: ${artifacts}`);
 } finally {

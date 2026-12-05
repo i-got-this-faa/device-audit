@@ -136,6 +136,9 @@ func newAPISweepFixture(t *testing.T) *apiSweepFixture {
 	b.admin.UseDiagnostics(diagSvc.Console())
 	b.admin.UseLifecycle(b.repo.ConsoleLifecycle(auditKey.Public().(ed25519.PublicKey), factors))
 
+	// The sweep exercises controller data routes only. The console document
+	// routes (the UI shell, /signed-out, /_next) belong to the external Next
+	// process, so they stay out of this fixture and are reviewed as `listed`.
 	handler := NewAPI(Config{MaxDevices: 10, Auth: b.admin, Enrollment: enrollmentSvc, Inventory: inventorySvc, DeviceState: deviceStateSvc,
 		Revocation: revocationSvc, ModelRegistry: modelSvc, Diagnostics: diagSvc, AuditManifests: manifestSvc, AuditAnchors: anchorSvc, Ops: ops}).Handler()
 
@@ -150,7 +153,7 @@ func newAPISweepFixture(t *testing.T) *apiSweepFixture {
 	}
 	f.window = "from=" + url.QueryEscape(b.startDay.AddDate(0, 0, -1).Format(time.RFC3339)) + "&to=" + url.QueryEscape(b.clock.Now().Add(time.Minute).Format(time.RFC3339))
 	f.subs = map[string]string{"{id}": devA, "{device}": devA, "{assignment}": asgA.AssignmentID, "{round}": "round:sweep", "{manifest}": man.ManifestID,
-		"{version}": b.manifest.ModelVersion, "{slot}": "candidate", "{sha256}": strings.Repeat("ab", 32), "{name}": "console.css"}
+		"{version}": b.manifest.ModelVersion, "{slot}": "candidate", "{sha256}": strings.Repeat("ab", 32)}
 
 	f.peer = hex.EncodeToString(b.devices[devA].networkPublic[:])
 	f.mesh = newMeshTestServer(t, MeshConfig{Node: &meshTestNode{peer: f.peer}, Repository: b.repo, ModelDownloads: b.repo, Now: b.clock.Now})
@@ -329,16 +332,29 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		post("POST /admin/bootstrap-tokens", "/admin/bootstrap-tokens", "admin", `{}`, 400),
 		post("POST /v1/enrollment/challenges", "/v1/enrollment/challenges", "anon", `{}`, 403),
 		post("POST /v1/enrollment", "/v1/enrollment", "anon", `{}`, 403),
-		get("GET /signed-out", "/signed-out", "anon", 200),
 		get("GET /auth/callback", "/auth/callback", "anon", 400),
-		get("GET /console/assets/{name}", "/console/assets/console.css", "anon", 200),
-		get("GET /console/assets/{name}", "/console/assets/unknown.css", "anon", 404),
-		get("GET /console", "/console", "viewer", 200),
-		get("GET /console/devices", "/console/devices", "viewer", 200),
-		get("GET /console/fleet", "/console/fleet", "viewer", 200),
-		get("GET /console/workflows", "/console/workflows", "viewer", 200),
-		get("GET /console/access", "/console/access", "admin", 200),
-		get("GET /console/audit-manifests", "/console/audit-manifests", "admin", 200),
+		// Console views are JSON read models. Each route backs one UI page; the
+		// fixture has no device, fleet or federated store, so a readable view is
+		// still 200 with an explicit not-configured state, while a missing store
+		// that the view cannot describe answers 503.
+		get("GET /console/api/views", "/console/api/views", "viewer", 200),
+		get("GET /console/api/views/devices", "/console/api/views/devices", "viewer", 200),
+		get("GET /console/api/views/devices/{device}", "/console/api/views/devices/"+dev, "viewer", 200),
+		get("GET /console/api/views/devices/{device}/history", "/console/api/views/devices/"+dev+"/history", "viewer", 200),
+		get("GET /console/api/views/devices/{device}/predictions", "/console/api/views/devices/"+dev+"/predictions", "viewer", 200),
+		get("GET /console/api/views/devices/{device}/diagnostics", "/console/api/views/devices/"+dev+"/diagnostics", "viewer", 200),
+		get("GET /console/api/views/devices/{device}/lifecycle", "/console/api/views/devices/"+dev+"/lifecycle", "viewer", 403),
+		get("GET /console/api/views/devices/{device}/lifecycle", "/console/api/views/devices/"+dev+"/lifecycle", "admin", 200),
+		get("GET /console/api/views/federated", "/console/api/views/federated", "viewer", 503),
+		get("GET /console/api/views/federated/{round}", "/console/api/views/federated/round:sweep", "viewer", 503),
+		get("GET /console/api/views/fleet", "/console/api/views/fleet", "viewer", 200),
+		get("GET /console/api/views/workflows", "/console/api/views/workflows", "viewer", 200),
+		get("GET /console/api/views/access", "/console/api/views/access", "viewer", 403),
+		get("GET /console/api/views/access", "/console/api/views/access", "admin", 200),
+		get("GET /console/api/views/audit-manifests", "/console/api/views/audit-manifests", "viewer", 403),
+		get("GET /console/api/views/audit-manifests", "/console/api/views/audit-manifests", "admin", 200),
+		get("GET /console/api/views/audit-manifests/{manifest}", "/console/api/views/audit-manifests/"+man, "viewer", 403),
+		get("GET /console/api/views/audit-manifests/{manifest}", "/console/api/views/audit-manifests/"+man, "admin", 200),
 		get("GET /console/exports/audit-manifests", "/console/exports/audit-manifests?limit=1", "admin", 200),
 		{route: "POST /auth/logout", as: "viewer", method: "POST", target: "/auth/logout", want: 303},
 	}

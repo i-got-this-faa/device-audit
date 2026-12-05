@@ -216,7 +216,7 @@ func TestConsoleFreshnessFromSignedEvidence(t *testing.T) {
 	requireStates("current", "offline")
 
 	detail := get(handler, "/console/devices/endpoint:b", 200)
-	for _, fragment := range []string{"Offline: the endpoint has not reported recently", `class="sensor-unit">percent</span>`, "Reported by the endpoint.", "15m0s before evaluation"} {
+	for _, fragment := range []string{"Offline: the endpoint has not reported recently", `class="sensor-unit">percent</span>`, "Reported by the endpoint.", "15m ago"} {
 		if !strings.Contains(detail, fragment) {
 			t.Fatalf("offline detail missing %q", fragment)
 		}

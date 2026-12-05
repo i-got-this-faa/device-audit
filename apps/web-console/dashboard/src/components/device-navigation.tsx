@@ -1,0 +1,18 @@
+"use client";
+
+import { useParams, useSearchParams } from "next/navigation";
+import { useConsoleWorkspace } from "@/components/console-workspace";
+import { LinkTabs } from "@/components/link-tabs";
+import { deviceViews } from "@/lib/console-routes";
+
+export function DeviceNavigation({ device }: { device: string }) {
+  const { view } = useParams<{ view?: string[] }>();
+  const query = useSearchParams();
+  const { session } = useConsoleWorkspace();
+  if (query.has("fixture")) return null;
+  const base = "/console/devices/" + device;
+  const tabs = deviceViews
+    .filter(({ segment }) => segment !== "lifecycle" || session.role === "admin")
+    .map(({ segment, label }) => ({ href: segment ? `${base}/${segment}` : base, label, current: (view?.[0] ?? "") === segment }));
+  return <div className="px-4 pt-4 md:pt-6 lg:px-6"><LinkTabs label="Device views" tabs={tabs} /></div>;
+}
