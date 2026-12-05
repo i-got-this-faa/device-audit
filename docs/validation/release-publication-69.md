@@ -5,7 +5,7 @@ Tool: `tools/release-publish/release_publish.py`. Guide:
 [release publication](../operations/release-publication.md).
 
 **Result: no release was tagged or published, and none can be today.** REL01
-#68 is unsigned with 18 P0 blockers open, so `make release-publish-check` refuses
+#68 is unsigned with 16 P0 blockers open, so `make release-publish-check` refuses
 at its first gate (exit 1, checked against the committed record). This change adds the
 publication gate and the public-download verifier; the acceptance items about
 publishing real artifacts stay open until the release owner runs it after

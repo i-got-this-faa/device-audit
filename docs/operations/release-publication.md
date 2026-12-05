@@ -4,7 +4,7 @@ How the release owner publishes an already verified candidate and checks the
 public download (REL02 [#69](https://github.com/i-got-this-faa/device-audit/issues/69)).
 **Nothing in this repository has been tagged or published, and no release is
 approved.** [REL01 #68](https://github.com/i-got-this-faa/device-audit/issues/68)
-is unsigned and 18 P0 blockers are open, so every command below refuses today.
+is unsigned and 16 P0 blockers are open, so every command below refuses today.
 Read [release candidate](release-candidate.md) first; this guide starts where it ends.
 
 ## Gates
