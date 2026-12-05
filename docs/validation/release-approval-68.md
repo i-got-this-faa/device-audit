@@ -7,7 +7,7 @@ Inputs: `docs/roadmap/release-approval.json` and the
 `tools/release-approval/release_approval.py`.
 
 **Result: approval is not granted and cannot be.** Neither developer has signed
-off, and the evidence blocks approval: 18 P0 blockers are open, no gate is closed
+off, and the evidence blocks approval: 16 P0 blockers are open, no gate is closed
 and every required evidence class is missing. This change adds the record and a
 checker that refuses approval on that evidence. It does not review, close or
 approve anything; the sign-off fields are blank for @CierCier and @jR4dh3y.
@@ -29,6 +29,30 @@ approve anything; the sign-off fields are blank for @CierCier and @jR4dh3y.
 - `make release-approval-check` on the committed inputs: passes, approval blocked by 43 reasons.
 - `make release-approval-verdict`: exits 1, listing every reason and both missing sign-offs.
 - `make release-evidence-check` and `make release-evidence-test`: still pass.
+
+## Joint review preparation, 5 December 2026
+
+The evidence index is refreshed at `06f8a5adb8d6`, the merge of #342, which
+restored the green `database` job. `make release-approval-verdict` still exits 1
+with 34 reasons: 16 open P0 blockers, no closed gate and no sign-off.
+
+The register changed only where a recorded fact changed:
+
+- B-09: telemetry v2 now carries the optional `condition.v1` battery and
+  per-drive SMART/NVMe block (#340), and the controller builds the
+  `hdd-smart-7d.v1` window from it. The remaining gap is a real device reaching
+  a model-backed health.
+- B-03: #99 is traced to merged PR #194, #23 to #195 and #37 to #245. The
+  closures of #23 and #37 are re-confirmed in the review.
+- B-17: the 2 December LocalSystem decision supersedes the LocalService
+  evidence, so no earlier run qualifies the installed candidate.
+
+To record approval, both developers must review the six gates, the source
+decisions, every nonpublication task closure and the five evidence classes,
+then replace their blank sign-off in `release-approval.json` at this commit.
+Any open entry keeps approval refused; calendar dates and staging results are
+not inputs. The current reasons and per-class records are in the generated
+[status](../roadmap/release-approval.md).
 
 ## Limits
 

@@ -43,7 +43,7 @@
     "severity": "P1",
     "kind": "missing_evidence",
     "title": "Three closed tasks name no merged pull request.",
-    "detail": "#23, #37 and #99 are closed but no merged PR references them; their records exist but the closing change is untraced.",
+    "detail": "#99 was merged in PR #194; #23's endpoint keys are in merged PR #195, which named the task and asked to keep it open; #37's persistence and dispatch is carried by merged PR #245 (#109). The #23 and #37 closures are re-confirmed in the REL01 review before this entry closes.",
     "evidence": [
       "docs/roadmap/gates.json"
     ],
@@ -160,13 +160,14 @@
     "severity": "P0",
     "kind": "missing_evidence",
     "title": "Real telemetry yields no controller health.",
-    "detail": "Telemetry v2 carries no SMART counter, so every controller vector is incomplete and health is unknown for real devices.",
+    "detail": "Telemetry v2 now carries the optional condition.v1 battery and per-drive SMART/NVMe block (#340), and the controller reads each UTC day's latest hard-disk sample for the hdd-smart-7d.v1 window, so a vector is no longer incomplete by construction. No real device has reached a model-backed health: no candidate has passed ML05 and no physical run recorded one, so health is still unknown for real devices.",
     "evidence": [
       "docs/validation/prediction-diagnostic-gate-41.md",
-      "docs/validation/endpoint-release-requalification-147.md#blocker-disposition"
+      "docs/validation/endpoint-release-requalification-147.md#blocker-disposition",
+      "packages/contracts/condition-v1.md"
     ],
     "owner": "Both developers (REL01 #68 joint review)",
-    "closes_when": "Scheduled SMART inputs exist in telemetry and a real device reaches a model-backed health, or health is excluded from the release.",
+    "closes_when": "A real device reaches a model-backed health on recorded SMART inputs, or health is excluded from the release.",
     "rqs": [
       "RQ-01",
       "RQ-04"
@@ -315,7 +316,7 @@
     "severity": "P0",
     "kind": "missing_evidence",
     "title": "Installed endpoint qualification untested.",
-    "detail": "TST06 telemetry, inference and diagnostics on the installed signed candidate are untested on the target.",
+    "detail": "TST06 telemetry, inference and diagnostics on the installed signed candidate are untested on the target. The 2 Dec LocalSystem decision supersedes the earlier LocalService evidence, so the installed candidate is the LocalSystem service and no hosted or physical run qualifies it yet.",
     "evidence": [
       "docs/validation/target-qualification-61.md"
     ],

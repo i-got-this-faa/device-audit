@@ -1,5 +1,5 @@
 {
-  "candidate_commit": "95c3168ea9041df64ca4d2c82d8c04a8dc50abe7",
+  "candidate_commit": "06f8a5adb8d66cf088b3d25f4a36accb17eacf04",
   "evidence_overrides": {
     "13": [
       "docs/source/patent-map.md"
@@ -116,12 +116,14 @@
   "pull_request_overrides": {
     "93": [
       209
+    ],
+    "99": [
+      194
     ]
   },
   "closed_without_pull_request": {
-    "23": "No merged pull request names #23; its record is docs/validation/endpoint-keys-23.md.",
-    "37": "No merged pull request names #37; the diagnostic job work is in later merged PRs that reference #38 and #70.",
-    "99": "No merged pull request names #99; its record is docs/validation/console-fixtures-99.md."
+    "23": "Merged PR #195 implements the endpoint keys and names #23 but asked to keep it open; the REL01 review re-confirms the closure.",
+    "37": "Merged PR #245 (#109) carries the diagnostic job persistence and dispatch; the REL01 review re-confirms the closure."
   },
   "gates": [
     {
