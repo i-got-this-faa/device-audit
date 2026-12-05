@@ -1,4 +1,5 @@
 name: Release binaries
+# This workflow publishes unsigned binaries and Windows packages.
 on:
   release:
     types: [published]
