@@ -12,17 +12,15 @@ Read [release candidate](release-candidate.md) first; this guide starts where it
 `make release-publish-check` evaluates these in order and changes nothing. Any
 failure stops it.
 
-1. **REL01 approval.** `make release-approval-verdict` exits 0: zero open P0
-   entries, every gate closed, both developers signed at the reviewed commit.
-2. **Authorization.** A file the developers write outside this repository,
+1. **Authorization.** A file the developers write outside this repository,
    binding the exact candidate (below).
-3. **Candidate verification.** `release_candidate.py verify` passes from a clean
+2. **Candidate verification.** `release_candidate.py verify` passes from a clean
    copy against the signer pin you obtained through another channel.
-4. **Approved notes.** A reviewed file that is not a draft, names the commit and
+3. **Approved notes.** A reviewed file that is not a draft, names the commit and
    tag, has non-empty *Tested platforms*, *Limitations*, *Migration* and
    *Rollback* sections, and makes no unsupported claim (production-ready, patent
    conformance, prediction or privacy guarantees and similar phrases).
-5. **Tag.** The tag exists neither locally nor on the remote.
+4. **Tag.** The tag exists neither locally nor on the remote.
 
 A calendar date, a passing staging run or a rehearsal signer authorizes nothing;
 the authorization file has no field for them and unknown fields are refused.

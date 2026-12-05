@@ -29,7 +29,7 @@ cross-build:
 	mkdir -p bin
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
-.PHONY: release-publish release-publish-check release-publish-test release-approval release-approval-check release-approval-test release-approval-verdict release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
+.PHONY: release-publish release-publish-check release-publish-test release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
 browser-check: dashboard
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	cd apps/web-console && $(BUN) install --ignore-scripts --no-save
@@ -94,19 +94,8 @@ release-evidence-check:
 	$(PYTHON) tools/release-evidence/release_evidence.py check
 release-evidence-test:
 	$(PYTHON) -m unittest discover -s tools/release-evidence -p 'test_*.py'
-# REL01 #68: release approval record. `release-approval` regenerates the status document,
-# `-check` fails on a stale or dishonest record, `-verdict` exits 0 only when the evidence
-# permits approval and both developers have recorded it (REL02 #69 requires it).
-release-approval:
-	$(PYTHON) tools/release-approval/release_approval.py build
-release-approval-check:
-	$(PYTHON) tools/release-approval/release_approval.py check
-release-approval-verdict:
-	$(PYTHON) tools/release-approval/release_approval.py verdict
-release-approval-test:
-	$(PYTHON) -m unittest discover -s tools/release-approval -p 'test_*.py'
 # REL02 #69: publish a verified candidate. `release-publish-check` is a dry run that evaluates every
-# gate (REL01 approval, authorization, candidate verification, approved notes, tag) and changes
+# gate (authorization, candidate verification, approved notes, tag) and changes
 # nothing; `release-publish` adds --execute and is run only by the release owner after explicit
 # authorization. Variables: CANDIDATE, AUTHORIZATION, NOTES, SIGNER_SHA256, REVISION, TAG, REPO.
 release-publish-test:

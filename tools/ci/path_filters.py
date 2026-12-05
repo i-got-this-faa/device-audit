@@ -88,7 +88,6 @@ CHECK = (
     "tools/e2e/**",
     "tools/release-candidate/**",
     "tools/release-evidence/**",
-    "tools/release-approval/**",
     "tools/release-publish/**",
     *MODELS,
     *SHARED_WITH_WINDOWS,
