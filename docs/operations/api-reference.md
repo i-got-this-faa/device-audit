@@ -16,16 +16,16 @@ wire contracts behind each body are in [`packages/contracts`](../../packages/con
   fails if a registered route is undocumented, a documented route is not
   registered, or an example below differs from what the handler returns
   ([how it is checked](#how-this-reference-is-checked)).
-- Every route except `GET /auth/login` was run in-process against its real
-  handler (and PostgreSQL where it needs one). The last column lists the exact
+- Routes marked `executed` were run in-process against their real handlers
+  (with PostgreSQL where needed). The last column lists the exact
   statuses each route answered. That is weaker than it sounds for most rows:
   the sweep proves who is refused (`401`, `403`), which documented error
   statuses occur, and for most `GET` routes that a seeded request answers
   `200`. Only the named examples below also compare the full response body
   and message text; every other body is defined by the linked contract
   documents and was not compared field by field.
-- `listed` means the route was not run. Only `GET /auth/login` is listed: it
-  needs a reachable identity provider.
+- `listed` means the route was outside the API sweep. The dashboard has its
+  own browser check, and `GET /auth/login` needs a reachable identity provider.
 - Telemetry accepted by `POST /v1/telemetry` is a **fixture** held in memory. It
   is not a device measurement. Real evidence arrives only over the mesh
   listener as a signed envelope.
@@ -52,7 +52,7 @@ signer, metrics token) are absent otherwise and answer `404` from the mux.
 
 | Name | Used by | How it is presented | Rules |
 | --- | --- | --- | --- |
-| None | `/healthz`, `/readyz`, fixture API, `/auth/login`, `/auth/callback`, `/signed-out`, console assets | — | Loopback only for the fixture API. |
+| None | `/healthz`, `/readyz`, fixture API, `/auth/login`, `/auth/callback`, `/signed-out`, dashboard shell and console assets | — | Loopback only for the fixture API. |
 | Session | `/auth/session`, `/console/*`, `/console/api/*`, `/admin/role-bindings` | Cookie `__Host-device-audit-session` set by GitHub sign-in | Idle and absolute expiry. The stored role must still match; a revoked or changed role ends the session. Roles are `viewer` and `admin`; `admin` also satisfies `viewer`. GitHub sign-in grants `admin` to active members of the configured team and denies everyone else. |
 | CSRF and Origin | Every `POST`, `PUT` | Header `Origin` equal to the configured public origin, and `X-CSRF-Token` equal to the `csrf_token` from `GET /auth/session` (form posts may send `_csrf`) | A mismatch is `403 forbidden`. |
 | Fresh administrator | Every state-changing console route and the evidence and assessment reads that create records | Session role `admin` authenticated within the last 5 minutes | An older session is `403 forbidden`; sign in again. |
@@ -179,37 +179,42 @@ unauthenticated browser. `listed` means nothing ran the route.
 | GET | `/auth/login` | console | none | 302 to the identity provider | 400 `invalid login return path`; 500 | listed |
 | GET | `/auth/callback` | console | none (login cookie and `state`) | 303 to the original page | 400 `provider_error`, `missing_state_or_code` and other login rejections | executed: 400 |
 | GET | `/auth/session` | console | session | 200 JSON | 401 | executed: 200 401 · examples: `auth-session` |
-| POST | `/auth/logout` | console | session, CSRF | 303 to `/signed-out` | 401, 403, 503 | executed: 303 401 |
+| POST | `/auth/logout` | console | session, CSRF | 303 to `/signed-out` for forms, 204 for `Accept: application/json` | 401, 403, 503 | executed: 204 303 401 |
 | GET | `/signed-out` | console | none | 200 HTML | none | executed: 200 |
 | GET | `/admin/role-bindings` | console | admin session | 200 JSON | 503 | executed: 200 401 403 · examples: `role-bindings`, `role-bindings-forbidden` |
 
 ### Console pages and exports
 
-HTML pages render for a browser session and redirect an unauthenticated
-navigation to `/auth/login`. They are not an API contract.
+The Next.js app shell is public: it contains no protected data and checks the
+session before rendering a view. Its data comes from the `/console/api/views/*`
+JSON read models, which require a session, and the existing form posts. A
+controller without a configured UI origin answers `503` for the shell.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/console` | console | viewer | 200 HTML | 401 | executed: 200 302 |
-| GET | `/console/devices` | console | viewer | 200 HTML | 401 | executed: 200 302 |
-| GET | `/console/devices/{device}` | console | viewer | 200 HTML | 401, 404 | executed: 302 |
-| GET | `/console/devices/{device}/history` | console | viewer | 200 HTML | 401 | executed: 302 |
-| GET | `/console/devices/{device}/predictions` | console | viewer | 200 HTML | 401 | executed: 302 |
-| GET | `/console/devices/{device}/diagnostics` | console | viewer | 200 HTML | 401 | executed: 302 |
-| GET | `/console/devices/{device}/lifecycle` | console | viewer | 200 HTML | 401 | executed: 302 |
+| GET | `/console` | console | none (shell); session for its data | 200 Next app shell | 502 when the Next process is unavailable | listed |
+| GET | `/console/{path...}` | console | none (shell); session for its data | 200 Next app shell | 502 when the Next process is unavailable | listed |
+| GET | `/_next/{path...}` | console | none | 200 compiled Next asset | 404 | listed |
+| GET | `/favicon.ico` | console | none | 200 icon | 404 | listed |
+| GET | `/console/api/views` | console | viewer | 200 JSON dashboard read model | 401 | executed: 200 401 |
+| GET | `/console/api/views/devices` | console | viewer | 200 JSON enrolled-device list | 401 | executed: 200 401 |
+| GET | `/console/api/views/devices/{device}` | console | viewer | 200 JSON device detail | 401, 404 | executed: 200 401 |
+| GET | `/console/api/views/devices/{device}/history` | console | viewer | 200 JSON history | 401, 404 | executed: 200 401 |
+| GET | `/console/api/views/devices/{device}/predictions` | console | viewer | 200 JSON predictions | 401, 404 | executed: 200 401 |
+| GET | `/console/api/views/devices/{device}/diagnostics` | console | viewer | 200 JSON diagnostics | 401, 404 | executed: 200 401 |
+| GET | `/console/api/views/devices/{device}/lifecycle` | console | admin | 200 JSON lifecycle analysis | 401, 403, 404 | executed: 200 401 403 |
+| GET | `/console/api/views/federated` | console | viewer | 200 JSON round list | 401, 503 | executed: 200 401 503 |
+| GET | `/console/api/views/federated/{round}` | console | viewer | 200 JSON round detail | 401, 404, 503 | executed: 200 401 503 |
+| GET | `/console/api/views/fleet` | console | viewer | 200 JSON fleet read model | 401 | executed: 200 401 |
+| GET | `/console/api/views/workflows` | console | viewer | 200 JSON workflow read model | 401 | executed: 200 401 |
+| GET | `/console/api/views/access` | console | admin | 200 JSON role bindings | 401, 403 | executed: 200 401 403 |
+| GET | `/console/api/views/audit-manifests` | console | admin | 200 JSON manifest list | 401, 403, 503 | executed: 200 401 403 |
+| GET | `/console/api/views/audit-manifests/{manifest}` | console | admin | 200 JSON manifest detail | 401, 403, 404 | executed: 200 401 403 |
 | POST | `/console/devices/{device}/diagnostics` | console | fresh admin, form | 303 back to the page | 400 `invalid diagnostic request` | executed: 401 403 |
 | POST | `/console/devices/{device}/diagnostics/{assignment}/cancel` | console | fresh admin, form | 303 | 400 | executed: 401 403 |
 | POST | `/console/devices/{device}/lifecycle` | console | fresh admin, form | 303 | 400 `invalid lifecycle form` | executed: 401 403 |
-| GET | `/console/federated` | console | viewer | 200 HTML | 401 | executed: 302 |
-| GET | `/console/federated/{round}` | console | viewer | 200 HTML | 401, 404 | executed: 302 |
-| GET | `/console/fleet` | console | viewer | 200 HTML | 401 | executed: 200 302 |
-| GET | `/console/audit-manifests` | console | viewer | 200 HTML | 401 | executed: 200 302 |
-| GET | `/console/audit-manifests/{manifest}` | console | viewer | 200 HTML | 401, 404 | executed: 302 |
-| GET | `/console/workflows` | console | viewer | 200 HTML | 401 | executed: 200 302 |
-| GET | `/console/access` | console | admin | 200 HTML | 403 | executed: 200 302 403 |
 | GET | `/console/exports/devices/{device}/lifecycle` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | executed: 401 403 |
 | GET | `/console/exports/audit-manifests` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | executed: 200 401 403 |
-| GET | `/console/assets/{name}` | console | none | 200 static asset | 404 | executed: 200 404 |
 
 Exports are bounded and mark expired evidence; the limits and the browser-free
 tests are in [console exports](../validation/console-exports-131.md).
@@ -220,6 +225,7 @@ All use the viewer role and require `deployment_id`.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
+| GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401, 403; 503 read unavailable | executed: 200 400 401 403 503 |
 | GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: 200 400 401 403 · examples: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
 | GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: 200 401 404 · examples: `console-device-detail`, `console-device-unknown` |
 | GET | `/console/api/devices/{id}/history` | console | viewer | 200 | 400; 403; 404; 503 | executed: 200 400 401 403 |

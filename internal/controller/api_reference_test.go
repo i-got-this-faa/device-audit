@@ -163,9 +163,6 @@ func sourceRoutes(t *testing.T) map[string]bool {
 	// Registered from contract constants, so the literal scan cannot see them.
 	routes["GET "+contracts.ModelDownloadMetadataPathV1] = true
 	routes["GET "+contracts.ModelDownloadArtifactPrefixV1+"{sha256}"] = true
-	// The asset route is registered with a concatenated file name.
-	delete(routes, "GET /console/assets/")
-	routes["GET /console/assets/{name}"] = true
 	return routes
 }
 

@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
@@ -41,6 +42,7 @@ type environment struct {
 	GitHubAPIURL       string
 	GitHubRequire2FA   bool
 	PublicOrigin       string
+	ConsoleUIOrigin    string
 	DeploymentID       string
 	TLSCertFile        string
 	TLSKeyFile         string
@@ -72,6 +74,7 @@ func environmentFromOS() environment {
 		GitHubAPIURL:           os.Getenv("DEVICE_AUDIT_GITHUB_API_URL"),
 		GitHubRequire2FA:       os.Getenv("DEVICE_AUDIT_GITHUB_REQUIRE_2FA") != "false",
 		PublicOrigin:           os.Getenv("DEVICE_AUDIT_PUBLIC_ORIGIN"),
+		ConsoleUIOrigin:        os.Getenv("DEVICE_AUDIT_CONSOLE_UI_ORIGIN"),
 		DeploymentID:           os.Getenv("DEVICE_AUDIT_DEPLOYMENT_ID"),
 		TLSCertFile:            os.Getenv("DEVICE_AUDIT_TLS_CERT_FILE"),
 		TLSKeyFile:             os.Getenv("DEVICE_AUDIT_TLS_KEY_FILE"),
@@ -84,6 +87,10 @@ func environmentFromOS() environment {
 }
 
 func run(ctx context.Context, args []string, defaults environment) error {
+	consoleUI, err := webconsole.NewConsoleUI(defaults.ConsoleUIOrigin)
+	if err != nil {
+		return err
+	}
 	flags := flag.NewFlagSet("controller", flag.ContinueOnError)
 	address := flags.String("listen", "127.0.0.1:8080", "loopback development listener")
 	transport := flags.String("transport", "loopback", "loopback or mesh")
@@ -452,6 +459,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		SchemaVersion:       schemaVersion,
 		Auth:                consoleAuth,
 		AuthStatus:          authStatus,
+		ConsoleUI:           consoleUI,
 		Enrollment:          enrollment,
 		Inventory:           inventory,
 		DeviceState:         deviceState,

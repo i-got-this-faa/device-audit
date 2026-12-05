@@ -1,14 +1,65 @@
 # Console implementation
 
-SRC04 [#74](https://github.com/i-got-this-faa/device-audit/issues/74) selects
-Go `html/template`, embedded CSS and JavaScript ES modules, with progressive
-enhancement. WEB01 [#29](https://github.com/i-got-this-faa/device-audit/issues/29) adds the
-responsive console shell to SEC06 [#82](https://github.com/i-got-this-faa/device-audit/issues/82)
-authentication. Templates and assets are embedded in the Go binary. Node is
-required only for browser tests. WEB06 [#99](https://github.com/i-got-this-faa/device-audit/issues/99) adds fixture device lists and detail views.
-WEB02 [#30](https://github.com/i-got-this-faa/device-audit/issues/30) shows enrolled
-devices' latest durable telemetry and freshness. Workflow execution and exports
-remain separate tasks.
+## Next.js console
+
+The operator console is a Next.js 16 App Router application in `dashboard/`.
+Bun installs and builds it; the controller proxies `/console`, `/console/*`,
+`/_next/*` and `/favicon.ico` to the private Next process. Go does not render
+HTML pages. It serves the session, authorization, bounded read models and form
+handlers the app calls.
+
+The browser checks the session with `GET /auth/session` before rendering a
+protected view. The shell contains no protected data. Sidebar links use the Next
+router, so moving between views does not reload the document. Device tabs stay
+mounted while the next view loads. A direct link still works because each view
+reads its own Go endpoint.
+
+Go read models are JSON under `/console/api/views/*`:
+
+- `/console/api/views` is the dashboard overview.
+- `/console/api/views/devices` and `/console/api/views/devices/{device}` list
+  enrolled devices and show one device.
+- The device `history`, `predictions`, `diagnostics` and `lifecycle` views are
+  read from the matching subpath.
+- `/console/api/views/fleet`, `federated`, `federated/{round}`, `audit-manifests`
+  and `workflows` back the remaining pages.
+
+Every page is assembled from the official shadcn/ui `dashboard-01` block
+(`bunx shadcn add dashboard-01`, `radix-nova` style, stock neutral theme): its
+sidebar, site header, section cards, charts and data table. There is no custom
+stylesheet; [the console UI spec](dashboard/DESIGN.md)
+lists which block part each kind of content uses. The freshness and
+component-condition charts show the fleet snapshot.
+Device search and sorting apply to the rows the overview returned. Page actions
+such as enrollment, fixture selection, fleet filters and report export live in
+the shared workspace header.
+
+From the repo root, build the app and controller with Bun and the Go toolchain
+in `go.mod`:
+
+```sh
+make controller-dashboard
+./bin/controller
+```
+
+The controller needs `DEVICE_AUDIT_CONSOLE_UI_ORIGIN` set to the Next server
+origin. `make controller-dashboard` builds `bin/controller`; the deployment
+image also builds the Next standalone server. For sign-in and enrolled device
+data, configure GitHub OAuth, PostgreSQL, the deployment ID and HTTPS as
+described in the [deployment guide](../../docs/operations/deployment.md).
+
+Run `make browser-check BROWSER_PATH=/path/to/chromium` to exercise the app,
+including sign-in and logout, against the test-only Go fixture.
+
+## Authentication and routes
+
+SRC04 [#74](https://github.com/i-got-this-faa/device-audit/issues/74) and the
+Next console migration supersede the earlier Go template decision. SEC06
+[#82](https://github.com/i-got-this-faa/device-audit/issues/82) supplies the
+session and role policy. WEB01 [#29](https://github.com/i-got-this-faa/device-audit/issues/29),
+WEB06 [#99](https://github.com/i-got-this-faa/device-audit/issues/99) and WEB02
+[#30](https://github.com/i-got-this-faa/device-audit/issues/30) add the
+responsive shell, fixture views and durable freshness reads.
 
 Implemented routes:
 
@@ -22,29 +73,17 @@ Implemented routes:
 - `GET /auth/session` returns the signed-in subject, current role and CSRF
   token. `POST /auth/logout` requires CSRF and Origin checks, revokes the
   session and clears the cookie.
-- `GET /console` is the protected workspace. It reads up to
-  `OverviewPageLimit` inventory pages and shows fleet freshness counts, a
-  worst-first roster of each device's latest signed sample on an age ruler,
-  fixture-source and unknown-health notices. A read failure returns 503 with no
-  counts. `console.js` moves the age markers as time passes; the freshness
-  labels stay the server's classification until the page is refreshed.
-  The workspace also counts devices by their latest component condition.
-  `GET /console/devices/{device}/predictions` adds a component condition
-  section: battery health (full-charge over design capacity), drive SMART and
-  NVMe counters from the latest sample's condition.v1 block, and CPU
-  utilization averages over the last hour and 24 hours of retained samples,
-  graded by `condition-rules.v1` in `packages/health`. They are fixed
-  threshold checks, not a trained forecast, and they never change the
-  model-based health verdict. A sample without a condition block shows
-  condition as unknown.
-  `GET /console/devices` and
-  `GET /console/devices/{device}` show enrolled devices to viewers and admins.
-  Adding `?fixture=<scenario>` shows the named fixture catalogue instead.
-  `GET /console/workflows` retains its explicit unavailable state.
+- `GET /console`, `/console/devices`, `/console/devices/{device}` and the device
+  subviews are Next routes. Their data comes from the authenticated
+  `/console/api/views/*` read models. A missing deployment or read failure is an
+  explicit state in the JSON, not fixture data.
+- The device `predictions` view adds battery health, drive SMART and NVMe
+  counters from the latest sample's `condition.v1` block, and CPU utilization
+  averages over the last hour and 24 hours. These are fixed threshold checks
+  graded by `condition-rules.v1` in `packages/health`, not a trained forecast,
+  and they never change a model-based health verdict.
 - `GET /console/access` lists role bindings for administrators. Viewers receive
-  a public 403 page with no bindings or account details.
-- `GET /console/assets/console.css|console.js` serves public embedded assets.
-  These files contain no session or device data.
+  an access-denied state with no bindings or account details.
 - `GET /admin/role-bindings` lists the bindings sign-in has recorded.
   Admin-only. Roles are changed in GitHub team membership, not here.
 - `GET /signed-out` is the public post-logout page.

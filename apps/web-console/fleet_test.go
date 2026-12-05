@@ -226,7 +226,7 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 		t.Fatalf("viewer fleet = (%+v, %d, %v), cohortCalls=%d", view, status, err, store.cohortCalls)
 	}
 	rec := httptest.NewRecorder()
-	Render(rec, status, Page{
+	WritePage(rec, status, Page{
 		Title:     "Fleet",
 		Section:   "fleet",
 		Subject:   "viewer@test",
@@ -236,7 +236,7 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 		Fleet:     view,
 	})
 	body := rec.Body.String()
-	if !strings.Contains(body, "Access denied") || !strings.Contains(body, "/console/devices/device:a/diagnostics") || strings.Contains(body, "component:storage:PM9A3") {
+	if !strings.Contains(body, `"CohortsDenied":true`) || !strings.Contains(body, "/console/devices/device:a/diagnostics") || strings.Contains(body, "component:storage:PM9A3") {
 		t.Fatalf("viewer HTML leaked cohorts or omitted diagnostic link:\n%s", body)
 	}
 
@@ -246,7 +246,7 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 		t.Fatalf("admin fleet = (%+v, %d, %v)", view, status, err)
 	}
 	rec = httptest.NewRecorder()
-	Render(rec, status, Page{
+	WritePage(rec, status, Page{
 		Title:     "Fleet",
 		Section:   "fleet",
 		Subject:   "admin@test",
@@ -258,7 +258,7 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 	body = rec.Body.String()
 	for _, want := range []string{
 		"component:storage:PM9A3",
-		"merged 2 duplicate(s)",
+		`"DuplicateReportCount":2`,
 		"/console/audit-manifests/man:a1",
 		"/console/devices/device:a/lifecycle",
 		"batch:1",
@@ -324,9 +324,9 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 		t.Fatalf("device detail inventory = (%+v, %d, %v)", view.Detail, status, err)
 	}
 	rec := httptest.NewRecorder()
-	Render(rec, status, Page{Title: "device:inv-1", Section: "devices", Subject: "viewer@test", Role: "viewer", Inventory: view})
+	WritePage(rec, status, Page{Title: "device:inv-1", Section: "devices", Subject: "viewer@test", Role: "viewer", Inventory: view})
 	body := rec.Body.String()
-	for _, want := range []string{"group:west", "seg:rack-1", "Missing model metadata", "/console/fleet?scope=device&amp;device_id=device%3Ainv-1"} {
+	for _, want := range []string{"group:west", "seg:rack-1", `"missing_model":true`, `/console/fleet?scope=device\u0026device_id=device%3Ainv-1`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("device detail HTML missing %q", want)
 		}

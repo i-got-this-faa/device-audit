@@ -22,7 +22,7 @@ discussion can drift and does not automatically become product scope.
 | Independent network observation | SRC05 finds no defined observer/source/trust boundary in [0051], p.10, [0074], p.18, [0078], p.19 or FIG.2, p.31; #14 records an explicit block | Blocked because the source, permissions, trust boundary, retention and acceptance evidence are unselected. Endpoint telemetry, network identity and chain verification imply no independent observer. #138 owns resolution and any approved rebaseline. See [release scope](roadmap/release-scope.md#conditional-scope-decisions). |
 | ML01 dataset/labels/partitions (#22) | Pinned Backblaze 2013 source, custom publisher terms and reproducible manifest | Select a historical HDD recorded-event study with a seven-day horizon, disjoint device cohorts and purged chronological evidence intervals. CPU/GPU/other component labels and matching endpoint SMART telemetry are absent; endpoint failure-prediction claims remain blocked. See the [decision and reproduction commands](../models/datasets/backblaze-2013/README.md). |
 | ML05 evaluation and resource thresholds (#86) | Declared 17 November 2026 before any fit; pins the ML01 policy and manifest | Numerical baseline, false-positive, calibration and horizon gates, a once-only device-clustered held-out procedure, and endpoint inference/training budgets tied to the measured laptop. Missing labels or measurements block rather than relax a threshold. See [ML05 thresholds](../models/evaluation/README.md). |
-| Frontend | Provisional SRC04 #74 decision below | Go HTML templates, embedded static assets and progressive enhancement; a minimal console/auth surface is implemented, dashboard pages are not |
+| Frontend | SRC04 #74 and the Next console migration below | One Next.js App Router console built with Bun and shadcn/ui; Go serves sessions, authorization, JSON read models and form handlers. |
 | LLM explanations | Optional in handoff | Future optional component; prediction and aggregation do not depend on it |
 
 Scaffold choices made here: private repository by default, stdlib-only local
@@ -293,6 +293,9 @@ dependency-linked rebaseline work. No existing release task is removed here.
 
 ## Console and administrator identity, SRC04 #74
 
+**Superseded for rendering on 2026-12-05 by the Next console migration below.**
+The session, role and CSRF decisions remain in force.
+
 Select server-rendered Go `html/template` pages, plain CSS and small JavaScript
 ES modules for progressive enhancement. Embed templates and static files with
 `go:embed` in the controller binary. Fleet tables, filters, evidence detail and
@@ -311,6 +314,19 @@ versions when tested. Safari, mobile browsers and Internet Explorer are outside
 this initial console test target; this does not select endpoint OS support.
 Keyboard operation, visible focus, 200% zoom and a 1280-pixel viewport are required
 qualification cases. No browser is qualified by this documentation change.
+
+### Next console migration
+
+The console is one Next.js 16 App Router application built by Bun with
+shadcn/ui. Go no longer renders console HTML. It proxies `/console`,
+`/console/*`, `/_next/*` and `/favicon.ico` to a private Next standalone process
+and keeps authentication, authorization, CSRF, durable reads, bounded exports
+and form validation in Go. Protected views read JSON from
+`/console/api/views/*`; the app shell holds no protected data and checks the
+session before rendering. The Next router replaces the old full-document
+navigation, and charts follow the shadcn chart primitives. This keeps one UI
+runtime and removes the parallel template implementation. See
+[console build and browser checks](../apps/web-console/README.md#nextjs-console).
 
 Use one operator-configured OpenID Connect issuer and confidential client per
 organization deployment. Select Authorization Code flow with PKCE S256 and a

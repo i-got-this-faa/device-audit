@@ -154,7 +154,7 @@ func TestRunReportsConfiguredAuth(t *testing.T) {
 	if health["auth"] != "github" || health["schema_version"] != float64(22) {
 		t.Fatalf("health=%v", health)
 	}
-	response, err := client.Get(base + "/console")
+	response, err := client.Get(base + "/console/api/views")
 	if err != nil {
 		t.Fatal(err)
 	}

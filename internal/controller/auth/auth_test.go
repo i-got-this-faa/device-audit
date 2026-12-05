@@ -331,11 +331,11 @@ func TestMiddlewareRejectsUnauthenticatedExpiredAndWrongScope(t *testing.T) {
 	adminID, adminCSRF := addSession(t, store, clock, "admin-1", RoleAdmin)
 	client := noRedirectClient()
 
-	response := request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, "")
-	if response.StatusCode != http.StatusFound {
+	response := request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, "")
+	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("anonymous console status=%d", response.StatusCode)
 	}
-	if location := response.Header.Get("Location"); location != "/auth/login?return_to=%2Fconsole" {
+	if location := response.Header.Get("Location"); location != "" {
 		t.Fatalf("anonymous console location=%q", location)
 	}
 	response.Body.Close()
@@ -346,7 +346,7 @@ func TestMiddlewareRejectsUnauthenticatedExpiredAndWrongScope(t *testing.T) {
 	}
 	response.Body.Close()
 
-	response = request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, viewerID)
+	response = request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, viewerID)
 	if response.StatusCode != http.StatusOK || response.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("viewer console status=%d cache=%q", response.StatusCode, response.Header.Get("Cache-Control"))
 	}
@@ -400,14 +400,14 @@ func TestSessionExpiryAndRoleRevocation(t *testing.T) {
 
 	id, _ := addSession(t, store, clock, "idle-user", RoleViewer)
 	clock.Advance(14*time.Minute + 59*time.Second)
-	response := request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
+	response := request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("session before idle expiry status=%d", response.StatusCode)
 	}
 	response.Body.Close()
 	clock.Advance(15 * time.Minute)
-	response = request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
-	if response.StatusCode != http.StatusFound {
+	response = request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
+	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("session at idle expiry status=%d", response.StatusCode)
 	}
 	response.Body.Close()
@@ -430,7 +430,7 @@ func TestSessionExpiryAndRoleRevocation(t *testing.T) {
 
 	revokedID, _ := addSession(t, store, clock, "removed-user", RoleViewer)
 	store.removeBinding("https://id.example.test", "removed-user")
-	response = request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, revokedID)
+	response = request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, revokedID)
 	if response.StatusCode != http.StatusForbidden {
 		t.Fatalf("removed role status=%d", response.StatusCode)
 	}
@@ -450,8 +450,8 @@ func TestSessionExpiryAndRoleRevocation(t *testing.T) {
 	if err := store.UpsertBinding(context.Background(), changed); err != nil {
 		t.Fatal(err)
 	}
-	response = request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, changedID)
-	if response.StatusCode != http.StatusFound {
+	response = request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, changedID)
+	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("stale role session gained new authority: status=%d", response.StatusCode)
 	}
 	response.Body.Close()
@@ -489,7 +489,7 @@ func TestCSRFOriginAndLogoutRevocation(t *testing.T) {
 		t.Fatalf("GET logout status=%d", response.StatusCode)
 	}
 	response.Body.Close()
-	response = request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
+	response = request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("GET logout invalidated session: status=%d", response.StatusCode)
 	}
@@ -516,7 +516,7 @@ func TestStoreOutageFailsClosed(t *testing.T) {
 	client := noRedirectClient()
 	id, _ := addSession(t, store, clock, "viewer-1", RoleViewer)
 	store.setFail(true)
-	response := request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
+	response := request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
 	if response.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("store outage status=%d", response.StatusCode)
 	}
@@ -527,7 +527,7 @@ func TestStoreOutageFailsClosed(t *testing.T) {
 	}
 	response.Body.Close()
 	store.setFail(false)
-	response = request(t, client, server.URL+"/console", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
+	response = request(t, client, server.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "text/html"}, id)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("session after store recovery status=%d", response.StatusCode)
 	}
@@ -641,23 +641,40 @@ func readSession(t *testing.T, client *http.Client, app string) (int, sessionBod
 	return response.StatusCode, body
 }
 
+// consoleSignIn runs the browser sign-in flow end to end. The callback lands on
+// an admin-only JSON route because /console itself is served by the external
+// UI origin in production, not by the controller.
+func consoleSignIn(t *testing.T, client *http.Client, app string) (int, string) {
+	t.Helper()
+	response, err := client.Get(app + "/auth/login?return_to=/admin/role-bindings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	return response.StatusCode, readBody(response)
+}
+
 func TestGitHubTeamMemberWith2FASignsInAsAdmin(t *testing.T) {
 	service, fake, app, logs, _, base := newGitHubTestBed(t)
 	store := service.store.(*memoryStore)
 	recorder := &recordingTransport{base: base}
 	client := testTLSClient(recorder)
 
-	response, err := client.Get(app.URL + "/console")
-	if err != nil {
-		t.Fatal(err)
+	status, body := consoleSignIn(t, client, app.URL)
+	if status != http.StatusOK {
+		t.Fatalf("login flow status=%d body=%s logs=%s", status, body, logs.String())
 	}
-	body := readBody(response)
-	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("login flow status=%d body=%s logs=%s", response.StatusCode, body, logs.String())
+	if !strings.Contains(body, `"subject":"1001"`) || !strings.Contains(body, `"role":"admin"`) {
+		t.Fatalf("role bindings body=%s", body)
 	}
-	if !strings.Contains(body, "1001") || !strings.Contains(body, "admin") || response.Header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("console body=%s cache=%q", body, response.Header.Get("Cache-Control"))
+	// The console view is the browser's data contract: JSON with the signed-in
+	// subject, never a server-rendered page.
+	view := request(t, client, app.URL+"/console/api/views", http.MethodGet, "", map[string]string{"Accept": "application/json"}, "")
+	viewBody := readBody(view)
+	view.Body.Close()
+	if view.StatusCode != http.StatusOK || view.Header.Get("Cache-Control") != "no-store" ||
+		!strings.Contains(viewBody, `"Subject":"1001"`) || !strings.Contains(viewBody, `"Role":"admin"`) {
+		t.Fatalf("console view status=%d cache=%q body=%s", view.StatusCode, view.Header.Get("Cache-Control"), viewBody)
 	}
 	joinedCookies := strings.Join(recorder.setCookies(), "\n")
 	if !strings.Contains(joinedCookies, defaultSessionCookie+"=") || !strings.Contains(joinedCookies, "Secure") ||
@@ -672,7 +689,7 @@ func TestGitHubTeamMemberWith2FASignsInAsAdmin(t *testing.T) {
 	if binding, err := store.Binding(context.Background(), GitHubIssuer, "1001"); err != nil || binding.Role != RoleAdmin {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
-	response = request(t, client, app.URL+"/admin/role-bindings", http.MethodGet, "", map[string]string{"Accept": "application/json"}, "")
+	response := request(t, client, app.URL+"/admin/role-bindings", http.MethodGet, "", map[string]string{"Accept": "application/json"}, "")
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("admin read status=%d", response.StatusCode)
 	}
@@ -706,13 +723,9 @@ func TestGitHubSignInSucceedsWhenTheClockMovesDuringExchange(t *testing.T) {
 	_, fake, app, logs, clock, base := newGitHubTestBed(t)
 	fake.onToken = func() { clock.Advance(time.Second) }
 	client := testTLSClient(base)
-	response, err := client.Get(app.URL + "/console")
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("sign-in status=%d logs=%s", response.StatusCode, logs.String())
+	status, body := consoleSignIn(t, client, app.URL)
+	if status != http.StatusOK {
+		t.Fatalf("sign-in status=%d body=%s logs=%s", status, body, logs.String())
 	}
 }
 
@@ -734,14 +747,9 @@ func TestGitHubNonMemberIsDeniedAndLosesExistingSessions(t *testing.T) {
 	}
 	fake.SetUser(fakeGitHubUser{ID: 2002, Login: "former-member", TwoFactor: true, Member: false})
 	client := testTLSClient(base)
-	response, err := client.Get(app.URL + "/console")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := readBody(response)
-	response.Body.Close()
-	if response.StatusCode != http.StatusForbidden {
-		t.Fatalf("non-member status=%d body=%s", response.StatusCode, body)
+	status, body := consoleSignIn(t, client, app.URL)
+	if status != http.StatusForbidden {
+		t.Fatalf("non-member status=%d body=%s", status, body)
 	}
 	if cookie := findCookie(client.Jar.Cookies(mustParse(t, app.URL)), defaultSessionCookie); cookie != nil {
 		t.Fatalf("non-member received a session cookie: %v", cookie)
@@ -749,7 +757,7 @@ func TestGitHubNonMemberIsDeniedAndLosesExistingSessions(t *testing.T) {
 	if !strings.Contains(logs.String(), "reason=no_role") {
 		t.Fatalf("denial reason not logged: %s", logs.String())
 	}
-	response = request(t, noFollowJarClient(t, base), app.URL+"/auth/session", http.MethodGet, "", nil, oldSession)
+	response := request(t, noFollowJarClient(t, base), app.URL+"/auth/session", http.MethodGet, "", nil, oldSession)
 	response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("former member's session status=%d", response.StatusCode)
@@ -760,14 +768,9 @@ func TestGitHubSignInWithout2FAIsDeniedWhenMFAIsRequired(t *testing.T) {
 	service, fake, app, logs, _, base := newGitHubTestBed(t)
 	fake.SetUser(fakeGitHubUser{ID: 3003, Login: "no-2fa", TwoFactor: false, Member: true})
 	client := testTLSClient(base)
-	response, err := client.Get(app.URL + "/console")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := readBody(response)
-	response.Body.Close()
-	if response.StatusCode != http.StatusForbidden || !strings.Contains(logs.String(), "reason=mfa_required") {
-		t.Fatalf("missing 2FA status=%d body=%s logs=%s", response.StatusCode, body, logs.String())
+	status, body := consoleSignIn(t, client, app.URL)
+	if status != http.StatusForbidden || !strings.Contains(logs.String(), "reason=mfa_required") {
+		t.Fatalf("missing 2FA status=%d body=%s logs=%s", status, body, logs.String())
 	}
 	if cookie := findCookie(client.Jar.Cookies(mustParse(t, app.URL)), defaultSessionCookie); cookie != nil {
 		t.Fatalf("missing 2FA received session cookie: %v", cookie)
@@ -844,13 +847,9 @@ func TestGitHubOutageFailsNewSignInButKeepsExistingSession(t *testing.T) {
 	if status, _ := readSession(t, client, app.URL); status != http.StatusUnauthorized {
 		t.Fatalf("anonymous session status=%d", status)
 	}
-	response, err := client.Get(app.URL + "/console")
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("sign-in status=%d logs=%s", response.StatusCode, logs.String())
+	status, body := consoleSignIn(t, client, app.URL)
+	if status != http.StatusOK {
+		t.Fatalf("sign-in status=%d body=%s logs=%s", status, body, logs.String())
 	}
 	other := noFollowJarClient(t, base)
 	callbackURL, _ := signInSteps(t, other, app.URL)
@@ -858,7 +857,7 @@ func TestGitHubOutageFailsNewSignInButKeepsExistingSession(t *testing.T) {
 	if status, _ := readSession(t, client, app.URL); status != http.StatusOK {
 		t.Fatalf("existing session during GitHub outage status=%d", status)
 	}
-	response = request(t, other, callbackURL, http.MethodGet, "", map[string]string{}, "")
+	response := request(t, other, callbackURL, http.MethodGet, "", map[string]string{}, "")
 	response.Body.Close()
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("new sign-in during GitHub outage status=%d", response.StatusCode)
@@ -892,11 +891,10 @@ func TestLoginTransactionExpiryAndStateMismatch(t *testing.T) {
 func TestStaleGitHubAdminSessionCannotChangeState(t *testing.T) {
 	_, _, app, logs, clock, base := newGitHubTestBed(t)
 	client := testTLSClient(base)
-	response, err := client.Get(app.URL + "/console")
-	if err != nil {
-		t.Fatal(err)
+	status, body := consoleSignIn(t, client, app.URL)
+	if status != http.StatusOK {
+		t.Fatalf("sign-in status=%d body=%s", status, body)
 	}
-	response.Body.Close()
 	_, session := readSession(t, client, app.URL)
 	if session.Role != "admin" {
 		t.Fatalf("session=%+v", session)
@@ -908,7 +906,7 @@ func TestStaleGitHubAdminSessionCannotChangeState(t *testing.T) {
 	noFollow := &http.Client{Jar: client.Jar, Transport: client.Transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	response = request(t, noFollow, app.URL+"/console/devices/device-1/lifecycle", http.MethodPost, "_csrf="+session.CSRFToken,
+	response := request(t, noFollow, app.URL+"/console/devices/device-1/lifecycle", http.MethodPost, "_csrf="+session.CSRFToken,
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": app.URL}, "")
 	response.Body.Close()
 	if response.StatusCode != http.StatusForbidden || !strings.Contains(logs.String(), "reason=fresh_authentication_required") {
@@ -949,18 +947,11 @@ func TestIssuerChangeRejectsPersistedSessions(t *testing.T) {
 	oldIssuer := service.issuer
 	service.issuer = "https://replacement-id.example.test"
 	server := newTestServer(t, service)
-	for _, path := range []string{"/auth/session", "/console", "/admin/role-bindings"} {
+	for _, path := range []string{"/auth/session", "/console/api/views", "/admin/role-bindings"} {
 		response := request(t, noRedirectClient(), server.URL+path, http.MethodGet, "", map[string]string{"Accept": "application/json"}, id)
 		response.Body.Close()
-		want := http.StatusUnauthorized
-		if path == "/console" {
-			want = http.StatusFound
-			if !strings.HasPrefix(response.Header.Get("Location"), "/auth/login?") {
-				t.Errorf("old issuer console did not redirect to login")
-			}
-		}
-		if response.StatusCode != want {
-			t.Errorf("old issuer session at %s: status=%d want=%d", path, response.StatusCode, want)
+		if response.StatusCode != http.StatusUnauthorized || response.Header.Get("Location") != "" {
+			t.Errorf("old issuer session at %s: status=%d location=%q", path, response.StatusCode, response.Header.Get("Location"))
 		}
 	}
 	response := request(t, noRedirectClient(), server.URL+"/console/devices/device-1/lifecycle", http.MethodPost, "_csrf="+csrf, map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://console.example.test"}, id)

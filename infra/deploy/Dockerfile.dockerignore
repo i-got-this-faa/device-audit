@@ -5,6 +5,7 @@
 bin
 artifacts
 **/node_modules
+apps/web-console/dashboard/.next
 **/__pycache__
 **/*.key
 **/*.pem

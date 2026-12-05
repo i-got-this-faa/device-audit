@@ -37,7 +37,7 @@ func (f *fakePredictions) LatestPrediction(context.Context, string) (contracts.L
 func renderPredictions(t *testing.T, view *PredictionView, status int) string {
 	t.Helper()
 	w := httptest.NewRecorder()
-	if err := Render(w, status, Page{Title: "Device predictions", Section: "devices", Subject: "viewer", Predictions: view}); err != nil {
+	if err := WritePage(w, status, Page{Title: "Device predictions", Section: "devices", Subject: "viewer", Predictions: view}); err != nil {
 		t.Fatal(err)
 	}
 	return w.Body.String()
@@ -84,8 +84,8 @@ func TestDevicePredictionsShowModelHorizonExplanationEvidence(t *testing.T) {
 	}
 	body := renderPredictions(t, view, status)
 	for _, want := range []string{"12.5% failure probability", "72 hours", "ml06.v2", strings.Repeat("aa", 32), strings.Repeat("cc", 32),
-		"smart_reallocated_sectors", "ct03.v1", "12 features from 60 samples", "2 recurrent", "storage: 12.5% failure probability within 72 hours",
-		"Sequence 9", strings.Repeat("dd", 32), "/console/devices/device:a/history?from=", "Degraded", "Next page"} {
+		"smart_reallocated_sectors", "ct03.v1", "12 features from 60 samples", "2 recurrent", `"Forecasts":[{"Category":"storage"`,
+		`"Sequence":9`, strings.Repeat("dd", 32), "/console/devices/device:a/history?from=", "Degraded", `"NextURL":`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q in:\n%s", want, body)
 		}
@@ -102,8 +102,8 @@ func TestDevicePredictionsNeverDrawNullRiskAsZero(t *testing.T) {
 		latest: contracts.LatestPredictionV1{EvaluatedAt: evaluatedAt, CurrentHealth: unknown.Health, Record: unknown}}
 	view, status, _ := DevicePredictions(context.Background(), reader, nil, "device:a", evaluatedAt)
 	body := renderPredictions(t, view, status)
-	if strings.Contains(body, "0% failure") || strings.Contains(body, ">0<") || !strings.Contains(body, `data-known="false">Unknown`) ||
-		!strings.Contains(body, "Not enough evidence") || !strings.Contains(body, "not a healthy result") || !strings.Contains(body, "No telemetry evidence existed") {
+	if strings.Contains(body, "0% failure") || strings.Contains(body, ">0<") || !strings.Contains(body, `"Risk":"Unknown"`) ||
+		!strings.Contains(body, "Not enough evidence") || !strings.Contains(body, `"RuleReason":"no_telemetry_evidence"`) {
 		t.Fatalf("unknown risk rendered unsafely:\n%s", body)
 	}
 	// A genuine zero probability stays a measurement, distinct from unknown.
@@ -111,7 +111,7 @@ func TestDevicePredictionsNeverDrawNullRiskAsZero(t *testing.T) {
 	reader = &fakePredictions{history: contracts.PredictionHistoryV1{Records: []contracts.PredictionHistoryRecordV1{zero}},
 		latest: contracts.LatestPredictionV1{EvaluatedAt: evaluatedAt.Add(-50 * time.Minute), CurrentHealth: zero.Health, Record: zero}}
 	view, status, _ = DevicePredictions(context.Background(), reader, nil, "device:a", evaluatedAt.Add(-50*time.Minute))
-	if body = renderPredictions(t, view, status); !strings.Contains(body, `data-known="true">0% failure probability`) {
+	if body = renderPredictions(t, view, status); !strings.Contains(body, `"Risk":"0% failure probability"`) {
 		t.Fatalf("measured zero lost:\n%s", body)
 	}
 }
@@ -128,7 +128,7 @@ func TestDevicePredictionsMarkStaleAndExpiredWithoutCurrentRisk(t *testing.T) {
 		t.Fatalf("staleness: %+v %+v", view.Current, view.Records)
 	}
 	body := renderPredictions(t, view, status)
-	for _, want := range []string{"Stale prediction", "Current health is unknown", "Expired reference", "Stale evidence", "too old"} {
+	for _, want := range []string{`"Expired":true`, `"RiskKnown":false`, `"StaleEvidence":true`, "too old"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -169,7 +169,7 @@ func TestDevicePredictionsFailClosed(t *testing.T) {
 		if strings.Contains(body, "failure probability") || strings.Contains(body, "ml06.v2") {
 			t.Fatalf("%s leaked risk:\n%s", test.name, body)
 		}
-		if test.state == "denied" && !strings.Contains(body, "Evidence denied") {
+		if test.state == "denied" && !strings.Contains(body, `"State":"denied"`) {
 			t.Fatalf("%s: denied state not explained", test.name)
 		}
 	}
@@ -181,7 +181,7 @@ func TestDevicePredictionsWithoutAssessmentOrConfiguration(t *testing.T) {
 	if err != nil || status != 200 || view.State != "empty" || view.Current != nil {
 		t.Fatalf("no assessment: %d %v %+v", status, err, view)
 	}
-	if body := renderPredictions(t, view, status); !strings.Contains(body, "No assessment has been recorded") || !strings.Contains(body, "Unknown health") {
+	if body := renderPredictions(t, view, status); !strings.Contains(body, `"State":"empty"`) || !strings.Contains(body, `"Current":null`) {
 		t.Fatalf("no assessment body:\n%s", body)
 	}
 	for _, reader := range []DeviceReader{nil, &fakeReader{}} {

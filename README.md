@@ -89,6 +89,9 @@ as administrators; every other account is denied and there is no public signup. 
 fixture API remains unauthenticated and must not be exposed by the public proxy.
 See the [console plan](apps/web-console/README.md), the [API reference](docs/operations/api-reference.md) and
 [GitHub sign-in decision](docs/decisions.md#console-sign-in-with-github-team-membership).
+For the Next.js console, build with `make controller-dashboard`, set
+`DEVICE_AUDIT_CONSOLE_UI_ORIGIN` to the app origin and open `/console`. The
+controller image includes the Next standalone server.
 No real IdP, browser matrix or production identity qualification is claimed.
 
 With a deployment ID, administrator authentication and TLS certificate/key files,
@@ -166,7 +169,7 @@ answered; only the named examples also compare full response bodies.
 - `infra/database`: PostgreSQL connection, versioned migrations and console auth tables.
 - `internal/controller/repository.go`, `bootstrap_repository.go`: signed identity/evidence persistence and atomic bootstrap admission. The unsigned fixture API remains in memory.
 - `contracts`: smart-contract commitment requirements and selected Base Mainnet policy; deployment remains open.
-- `apps/web-console`: Go template console/auth routes, session policy and acceptance matrix; fleet pages and browser qualification remain open.
+- `apps/web-console`: Next.js console, Go auth/session routes, JSON read models and browser acceptance.
 
 `--transport mesh` enables the [admitted Tailcat adapter](networking/mesh/README.md)
 with persisted server identity, a pinned server/relay configuration, durable

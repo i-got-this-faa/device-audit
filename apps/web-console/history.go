@@ -30,6 +30,7 @@ type HistorySample struct {
 	ObservedAt, ReceivedAt string
 	RequestSHA256          string
 	Sensors                []Sensor
+	Measured               string
 	Denied                 []string
 	LogRefs                []HistoryLogRef
 }
@@ -134,7 +135,7 @@ func historySample(sample contracts.HistorySampleV1) HistorySample {
 	if row.FixtureSource {
 		measured = "Reported by a fixture source, not endpoint collection."
 	}
-	row.Sensors = sensorRows(sample.Metrics, measured)
+	row.Sensors, row.Measured = sensorRows(sample.Metrics, measured), measured
 	for _, sensor := range row.Sensors {
 		if sensor.Denied {
 			row.Denied = append(row.Denied, sensor.Name)

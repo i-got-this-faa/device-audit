@@ -329,7 +329,7 @@ func TestRouteAccessPolicyAndIsolationMatrix(t *testing.T) {
 		{name: "cohorts unknown param", method: "POST", target: "/console/api/fleet/component-cohorts?unknown=1", cookie: freshAdmin, csrf: freshCSRF, origin: "https://console.example.test", contentType: "application/json", body: string(cohortBody), want: http.StatusBadRequest},
 		{name: "batch rec viewer", method: "POST", target: "/console/api/fleet/component-batch-recommendations", cookie: viewer, csrf: viewerCSRF, origin: "https://console.example.test", contentType: "application/json", body: string(cohortBody), want: http.StatusForbidden},
 		{name: "batch rec wrong deployment", method: "POST", target: "/console/api/fleet/component-batch-recommendations?" + wrongDep, cookie: freshAdmin, csrf: freshCSRF, origin: "https://console.example.test", contentType: "application/json", body: string(cohortBody), want: http.StatusForbidden},
-		{name: "console lifecycle viewer", method: "GET", target: "/console/devices/" + devA + "/lifecycle", cookie: viewer, want: http.StatusForbidden, forbidLeak: []string{"ev:matrix:a-tel", "man:matrix:a1"}},
+		{name: "console lifecycle viewer", method: "GET", target: "/console/api/views/devices/" + devA + "/lifecycle", cookie: viewer, want: http.StatusForbidden, forbidLeak: []string{"ev:matrix:a-tel", "man:matrix:a1"}},
 		{name: "console lifecycle stale admin", method: "POST", target: "/console/devices/" + devA + "/lifecycle", cookie: staleAdmin, csrf: staleCSRF, origin: "https://console.example.test", contentType: "application/x-www-form-urlencoded", body: formBody, want: http.StatusForbidden},
 		{name: "console lifecycle cross device indirect ref", method: "POST", target: "/console/devices/" + devA + "/lifecycle", cookie: freshAdmin, csrf: freshCSRF, origin: "https://console.example.test", contentType: "application/x-www-form-urlencoded", body: formBody, want: http.StatusBadRequest, forbidLeak: []string{devB, "belongs to", "(telemetry)"}},
 
@@ -362,7 +362,7 @@ func TestRouteAccessPolicyAndIsolationMatrix(t *testing.T) {
 		{name: "anchor get viewer", method: "GET", target: "/console/api/audit-manifests/" + manA.ManifestID + "/anchor", cookie: viewer, want: http.StatusForbidden},
 		{name: "anchor get wrong deployment", method: "GET", target: "/console/api/audit-manifests/" + manA.ManifestID + "/anchor?" + wrongDep, cookie: freshAdmin, want: http.StatusForbidden},
 		{name: "anchor verify wrong deployment", method: "GET", target: "/console/api/audit-manifests/" + manA.ManifestID + "/anchor/verification?" + wrongDep, cookie: freshAdmin, want: http.StatusForbidden},
-		{name: "console manifests viewer", method: "GET", target: "/console/audit-manifests", cookie: viewer, want: http.StatusForbidden, forbidLeak: []string{manA.ManifestID}},
+		{name: "console manifests viewer", method: "GET", target: "/console/api/views/audit-manifests", cookie: viewer, want: http.StatusForbidden, forbidLeak: []string{manA.ManifestID}},
 	}
 
 	for _, tc := range cases {

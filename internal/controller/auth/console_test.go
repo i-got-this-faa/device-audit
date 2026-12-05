@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,10 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
+func consoleViewPath(path string) string {
+	return "/console/api/views" + strings.TrimPrefix(path, "/console")
+}
+
 func TestConsoleNavigationAuthorization(t *testing.T) {
 	s, store, clock, _ := newMiddlewareService(t)
 	server := newTestServer(t, s)
@@ -25,15 +30,15 @@ func TestConsoleNavigationAuthorization(t *testing.T) {
 	admin, _ := addSession(t, store, clock, "admin:private", RoleAdmin)
 	client := noRedirectClient()
 	for _, path := range []string{"/console", "/console/devices", "/console/devices/fixture-laptop", "/console/workflows", "/console/access"} {
-		r := request(t, client, server.URL+path, "GET", "", map[string]string{"Accept": "text/html"}, "")
-		if r.StatusCode != 302 || !strings.Contains(r.Header.Get("Location"), "return_to=") {
+		r := request(t, client, server.URL+consoleViewPath(path), "GET", "", map[string]string{"Accept": "text/html"}, "")
+		if r.StatusCode != http.StatusUnauthorized || r.Header.Get("Location") != "" {
 			t.Fatalf("anonymous %s: %d", path, r.StatusCode)
 		}
 		if strings.Contains(readBody(r), "private") {
 			t.Fatal("anonymous navigation leaked subject")
 		}
 		r.Body.Close()
-		r = request(t, client, server.URL+path, "GET", "", map[string]string{}, viewer)
+		r = request(t, client, server.URL+consoleViewPath(path), "GET", "", map[string]string{}, viewer)
 		want := 200
 		if path == "/console/access" {
 			want = 403
@@ -46,10 +51,10 @@ func TestConsoleNavigationAuthorization(t *testing.T) {
 		if path == "/console/access" && strings.Contains(body, "admin:private") {
 			t.Fatal("denied page leaked bindings")
 		}
-		if r.Header.Get("Cache-Control") != "no-store" || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+		if r.Header.Get("Cache-Control") != "no-store" || r.Header.Get("X-Content-Type-Options") != "nosniff" && want == http.StatusOK {
 			t.Fatal("unprotected response policy")
 		}
-		r = request(t, client, server.URL+path, "GET", "", map[string]string{}, admin)
+		r = request(t, client, server.URL+consoleViewPath(path), "GET", "", map[string]string{}, admin)
 		if r.StatusCode != 200 {
 			t.Fatalf("admin %s: %d", path, r.StatusCode)
 		}
@@ -57,10 +62,10 @@ func TestConsoleNavigationAuthorization(t *testing.T) {
 	}
 	clock.Advance(15 * time.Minute)
 	for _, path := range []string{"/console/devices", "/console/devices/fixture-laptop", "/console/workflows", "/console/access"} {
-		r := request(t, client, server.URL+path, "GET", "", map[string]string{}, admin)
+		r := request(t, client, server.URL+consoleViewPath(path), "GET", "", map[string]string{}, admin)
 		body := readBody(r)
 		r.Body.Close()
-		if r.StatusCode != 302 || strings.Contains(body, "private") {
+		if r.StatusCode != http.StatusUnauthorized || strings.Contains(body, "private") {
 			t.Fatalf("expired %s: %d", path, r.StatusCode)
 		}
 	}
@@ -74,18 +79,31 @@ func TestConsoleNavigationAuthorization(t *testing.T) {
 func TestConsoleEscapesSubjectsAndFailsClosed(t *testing.T) {
 	s, store, clock, _ := newMiddlewareService(t)
 	server := newTestServer(t, s)
-	id, _ := addSession(t, store, clock, `<script>alert("subject")</script>`, RoleViewer)
-	r := request(t, noRedirectClient(), server.URL+"/console", "GET", "", nil, id)
+	subject := `<script>alert("subject")</script>`
+	id, _ := addSession(t, store, clock, subject, RoleViewer)
+	r := request(t, noRedirectClient(), server.URL+"/console/api/views", "GET", "", nil, id)
 	body := readBody(r)
 	r.Body.Close()
-	if strings.Contains(body, `<script>alert`) || !strings.Contains(body, "&lt;script&gt;") {
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "application/json" {
+		t.Fatalf("console view status=%d content-type=%q", r.StatusCode, r.Header.Get("Content-Type"))
+	}
+	var page webconsole.Page
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("console view is not JSON: %v", err)
+	}
+	if page.Subject != subject {
+		t.Fatalf("subject did not round-trip: %q", page.Subject)
+	}
+	// encoding/json escapes angle brackets, so the subject can never leave the
+	// response as executable markup.
+	if strings.Contains(body, "<script") {
 		t.Fatal("unescaped subject")
 	}
 	store.setFail(true)
-	r = request(t, noRedirectClient(), server.URL+"/console/devices/fixture-laptop", "GET", "", nil, id)
+	r = request(t, noRedirectClient(), server.URL+"/console/api/views/devices/fixture-laptop", "GET", "", nil, id)
 	body = readBody(r)
 	r.Body.Close()
-	if r.StatusCode != 503 || strings.Contains(body, "subject") || strings.Contains(body, "data-protected") {
+	if r.StatusCode != 503 || strings.Contains(body, "subject") || strings.Contains(body, `"Subject":`) {
 		t.Fatal("unavailable store leaked protected shell")
 	}
 }
@@ -295,6 +313,11 @@ func (p *fixtureProvider) Exchange(_ context.Context, _, _, nonce string) (Ident
 func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
+	consoleUI, err := webconsole.NewConsoleUI(os.Getenv("DEVICE_AUDIT_CONSOLE_UI_ORIGIN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webconsole.RegisterConsoleUI(mux, consoleUI)
 	app := httptest.NewTLSServer(mux)
 	t.Cleanup(app.Close)
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
@@ -356,18 +379,22 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 
 func TestConsoleBrowser(t *testing.T) {
 	if os.Getenv("CONSOLE_BROWSER_TEST") != "1" {
-		t.Skip("run make browser-check with Node and a Chromium executable")
+		t.Skip("run make browser-check with Bun and a Chromium executable")
 	}
 	app := consoleBrowserFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "../../../apps/web-console/tests/browser.mjs", app.URL)
+	bun := os.Getenv("DASHBOARD_BUN")
+	if bun == "" {
+		bun = "bun"
+	}
+	cmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/browser.mjs", app.URL)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("browser acceptance: %v\n%s", err, output)
 	}
 	t.Log(string(output))
-	fleetCmd := exec.CommandContext(ctx, "node", "../../../apps/web-console/tests/fleet_browser.mjs", app.URL)
+	fleetCmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/fleet_browser.mjs", app.URL)
 	fleetOut, err := fleetCmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("fleet browser acceptance: %v\n%s", err, fleetOut)

@@ -1,5 +1,6 @@
 GO ?= go
 PYTHON ?= python3
+BUN ?= bun
 
 .PHONY: e2e-check security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
 build:
@@ -7,6 +8,15 @@ build:
 	$(GO) build -o bin/controller ./apps/controller
 	$(GO) build -o bin/endpoint-agent ./apps/endpoint-agent
 	$(GO) build -o bin/relay ./apps/relay
+.PHONY: dashboard controller-dashboard dashboard-browser-check console-dev
+dashboard:
+	cd apps/web-console/dashboard && $(BUN) install --frozen-lockfile && $(BUN) run build
+controller-dashboard: dashboard
+	mkdir -p bin
+	$(GO) build -o bin/controller ./apps/controller
+console-dev:
+	cd apps/web-console/dashboard && $(BUN) install --frozen-lockfile && $(BUN) run dev --hostname 127.0.0.1 --port 3001
+dashboard-browser-check: browser-check
 test:
 	$(GO) test -race ./...
 lint:
@@ -20,9 +30,10 @@ cross-build:
 	GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
 .PHONY: release-publish release-publish-check release-publish-test release-approval release-approval-check release-approval-test release-approval-verdict release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
-browser-check:
+browser-check: dashboard
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
-	CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$(BROWSER_PATH)" $(GO) test -race -count=1 -v -run '^TestConsoleBrowser$$' ./internal/controller/auth
+	cd apps/web-console && $(BUN) install --ignore-scripts --no-save
+	CONSOLE_BROWSER_TEST=1 DASHBOARD_BROWSER_TEST=1 DASHBOARD_BUN="$(BUN)" BROWSER_PATH="$(BROWSER_PATH)" bash apps/web-console/with-console-ui.sh $(GO) test -race -count=1 -v -run '^Test(Dashboard|Console)Browser$$' ./internal/controller/auth
 model-check:
 	PYTHONPATH=models/src $(PYTHON) -m unittest discover -s models/tests
 telemetry-check:

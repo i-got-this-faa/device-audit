@@ -26,6 +26,12 @@ type InventoryComponentRow struct {
 	MissingModel bool   `json:"missing_model"`
 }
 
+// TypeShown reports whether the component type adds information beyond an ID
+// that already names it, as in storage:disk-0.
+func (c InventoryComponentRow) TypeShown() bool {
+	return c.Type != "" && !strings.Contains(strings.ToLower(c.ID), strings.ToLower(c.Type))
+}
+
 var (
 	ErrDeviceNotFound     = errors.New("enrolled device not found")
 	ErrDeviceQueryInvalid = errors.New("invalid enrolled device query")
@@ -94,6 +100,7 @@ type InventoryRow struct {
 	Sequence, LastSequence      uint64
 	HasSample                   bool
 	Sensors                     []Sensor
+	Measured                    string
 	InventoryAware              bool
 	InventoryError              bool
 	HasInventory                bool
@@ -126,7 +133,7 @@ type InventoryView struct {
 // failure returns the error for logging and a view with no measurements.
 func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values, deviceID string, now time.Time) (*InventoryView, int, error) {
 	view := &InventoryView{EvaluatedAt: utc(now), IsDetail: deviceID != "",
-		StaleAfter: StaleAfter.String(), OfflineAfter: OfflineAfter.String()}
+		StaleAfter: humanAge(StaleAfter), OfflineAfter: humanAge(OfflineAfter)}
 	allowed := map[string]bool{"after": !view.IsDetail}
 	for key, values := range query {
 		if !allowed[key] || len(values) != 1 || values[0] == "" {
@@ -231,15 +238,15 @@ func inventoryRow(state contracts.DeviceStateV1, now time.Time) InventoryRow {
 	row.ObservedAt, row.ReceivedAt = utc(latest.CollectedAt), utc(latest.ReceivedAt)
 	row.RequestSHA256 = latest.RequestSHA256
 	if age := now.Sub(latest.CollectedAt); age < 0 {
-		row.Age = "observed time is ahead of the controller clock"
+		row.Age = "ahead of controller clock"
 	} else {
-		row.Age = age.Truncate(time.Second).String() + " before evaluation"
+		row.Age = humanAge(age) + " ago"
 	}
 	measured := "Reported by the endpoint."
 	if row.FixtureSource {
 		measured = "Reported by a fixture source, not endpoint collection."
 	}
-	row.Sensors = sensorRows(latest.Metrics, measured)
+	row.Sensors, row.Measured = sensorRows(latest.Metrics, measured), measured
 	return row
 }
 
@@ -271,7 +278,7 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 		case item.metric == nil:
 		case item.metric.Value != nil:
 			sensor.Value, sensor.Unit = strconv.FormatFloat(*item.metric.Value, 'f', -1, 64), item.metric.Unit
-			sensor.Explanation = measured
+			sensor.Explanation, sensor.Measured = measured, true
 		default:
 			sensor.Unit = item.metric.Unit
 			sensor.Denied = item.metric.MissingReason == "permission_denied"

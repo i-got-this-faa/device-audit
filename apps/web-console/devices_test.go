@@ -56,16 +56,21 @@ func TestDeviceMeasurementsAndEscaping(t *testing.T) {
 	inventory.Components[0].Model = `<img src=x onerror=alert(1)>`
 	view.Detail.Inventory = &inventory
 	w := httptest.NewRecorder()
-	if err := Render(w, 200, Page{Title: "Device detail", Section: "devices", Subject: "viewer", Devices: view}); err != nil {
+	if err := WritePage(w, 200, Page{Title: "Device detail", Section: "devices", Subject: "viewer", Devices: view}); err != nil {
 		t.Fatal(err)
 	}
 	body := w.Body.String()
-	for _, want := range []string{`class="sensor-value">0</span>`, "Sensor unavailable", "Sensor does not apply", "Collection permission denied", "Collection failed", "Model unknown", "&lt;img"} {
+	for _, want := range []string{`"Value":"0"`, "Sensor unavailable", "Sensor does not apply", "Collection permission denied", "Collection failed"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing rendered %q", want)
 		}
 	}
-	if strings.Contains(body, `<img src=x`) {
+	// encoding/json escapes angle brackets, so a hostile component model can
+	// never leave the response as HTML markup.
+	if !strings.Contains(body, `"model":"\u003cimg src=x onerror=alert(1)\u003e"`) {
+		t.Errorf("component model did not round-trip: %s", body)
+	}
+	if strings.Contains(body, "<img") {
 		t.Fatal("unescaped component model")
 	}
 	unknown, _ := FixtureDevices(url.Values{"fixture": {"unknown"}}, "fixture-unknown")

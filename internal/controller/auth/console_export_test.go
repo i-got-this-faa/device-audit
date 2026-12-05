@@ -108,7 +108,7 @@ func TestConsoleExportContentMatchesViewAndExcludesSecrets(t *testing.T) {
 		t.Fatalf("statuses=%v scope=%+v", statuses, doc.Scope)
 	}
 	// Same verification status as the browser view.
-	page := exportGet(mux, "/console/audit-manifests", "sess-admin").Body.String()
+	page := exportGet(mux, "/console/api/views/audit-manifests", "sess-admin").Body.String()
 	if !strings.Contains(page, "man:browser:1") {
 		t.Fatalf("browser view missing manifest")
 	}

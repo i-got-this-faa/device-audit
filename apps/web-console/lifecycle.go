@@ -2,6 +2,7 @@ package webconsole
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -267,6 +268,31 @@ type AuditManifestDetailView struct {
 	CheckedAt       string
 	SignatureValid  bool
 	References      []AuditManifestReferenceRow
+}
+
+// The report keeps months, hours, and the supported horizon in that order.
+// Display hours up front so a short estimate is not rounded to zero months.
+const longevityTrendStart = 3
+
+func (v LifecycleView) MarshalJSON() ([]byte, error) {
+	type readModel LifecycleView
+	return json.Marshal(struct {
+		readModel
+		LongevityHeadline   []LifecycleMetricRow
+		LongevityProvenance []LifecycleMetricRow
+	}{readModel(v), v.LongevityHeadline(), v.LongevityProvenance()})
+}
+
+func (v *LifecycleView) LongevityHeadline() []LifecycleMetricRow {
+	n := len(v.LongevityItems)
+	return v.LongevityItems[min(n, 1):min(n, longevityTrendStart)]
+}
+
+func (v *LifecycleView) LongevityProvenance() []LifecycleMetricRow {
+	if len(v.LongevityItems) == 0 {
+		return nil
+	}
+	return append([]LifecycleMetricRow{v.LongevityItems[0]}, v.LongevityItems[min(len(v.LongevityItems), longevityTrendStart):]...)
 }
 
 // IsDeviceLifecyclePath reports whether path is /console/devices/{device}/lifecycle.

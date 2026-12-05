@@ -221,9 +221,9 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 
 	// 1. Viewer access is denied with actionable states and zero leaked manifests/controls.
 	for _, target := range []string{
-		"/console/devices/device:life-full/lifecycle",
-		"/console/audit-manifests",
-		"/console/audit-manifests/man:life:1",
+		"/console/api/views/devices/device:life-full/lifecycle",
+		"/console/api/views/audit-manifests",
+		"/console/api/views/audit-manifests/man:life:1",
 	} {
 		w := reqPage(handler, http.MethodGet, target, nil, viewer, "")
 		if w.Code != http.StatusForbidden {
@@ -247,17 +247,17 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 	}
 
 	// 2. Sparse device renders explicit insufficient/Not assessed without zeroing null outputs.
-	wSparse := reqPage(handler, http.MethodGet, "/console/devices/device:life-sparse/lifecycle", nil, admin, "")
+	wSparse := reqPage(handler, http.MethodGet, "/console/api/views/devices/device:life-sparse/lifecycle", nil, admin, "")
 	if wSparse.Code != http.StatusOK {
 		t.Fatalf("GET sparse lifecycle = %d", wSparse.Code)
 	}
-	sparseHTML := wSparse.Body.String()
-	if !strings.Contains(sparseHTML, "insufficient_evidence") || !strings.Contains(sparseHTML, "Not assessed") || !strings.Contains(sparseHTML, "Insufficient evidence") {
-		t.Fatalf("sparse HTML missing explicit insufficient states")
+	sparseBody := wSparse.Body.String()
+	if !strings.Contains(sparseBody, "insufficient_evidence") || !strings.Contains(sparseBody, "Not assessed") || !strings.Contains(sparseBody, "Insufficient evidence") {
+		t.Fatalf("sparse view missing explicit insufficient states")
 	}
 	for _, zeroStr := range []string{"0.0%", "0.00 kg CO2e", "0.0 months"} {
-		if strings.Contains(sparseHTML, zeroStr) {
-			t.Fatalf("sparse HTML coerced null metric to %q", zeroStr)
+		if strings.Contains(sparseBody, zeroStr) {
+			t.Fatalf("sparse view coerced null metric to %q", zeroStr)
 		}
 	}
 
@@ -298,17 +298,17 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 	}
 	handler2 := makeConsoleHandler(repo2)
 
-	wGet := reqPage(handler2, http.MethodGet, "/console/devices/device:life-full/lifecycle?saved=1", nil, admin, "")
+	wGet := reqPage(handler2, http.MethodGet, "/console/api/views/devices/device:life-full/lifecycle?saved=1", nil, admin, "")
 	if wGet.Code != http.StatusOK {
 		t.Fatalf("GET after save/restart = %d", wGet.Code)
 	}
-	fullHTML := wGet.Body.String()
+	fullBody := wGet.Body.String()
 	for _, want := range []string{
-		`value="USD"`,
-		`value="24"`,
-		`value="120"`,
-		`value="160"`,
-		`value="900"`,
+		`"Currency":"USD"`,
+		`"AgeMonths":"24"`,
+		`"RepairCost":"120"`,
+		`"UpgradeCost":"160"`,
+		`"ReplacementCost":"900"`,
 		contracts.LifecyclePolicyV1,
 		contracts.SustainabilityMethodologyV1,
 		contracts.LongevityMethodologyV1,
@@ -320,8 +320,8 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 		"not_established",
 		"ev:life:tel",
 	} {
-		if !strings.Contains(fullHTML, want) {
-			t.Fatalf("restarted lifecycle HTML missing %q\n---\n%s", want, fullHTML)
+		if !strings.Contains(fullBody, want) {
+			t.Fatalf("restarted lifecycle view missing %q\n---\n%s", want, fullBody)
 		}
 	}
 
@@ -363,24 +363,24 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 	if wBad.Code != http.StatusBadRequest {
 		t.Fatalf("invalid POST = %d, want 400", wBad.Code)
 	}
-	if !strings.Contains(wBad.Body.String(), `value="-12"`) || !strings.Contains(wBad.Body.String(), `value="nope"`) || !strings.Contains(wBad.Body.String(), "Submitted lifecycle inputs were rejected") {
+	if !strings.Contains(wBad.Body.String(), `"AgeMonths":"-12"`) || !strings.Contains(wBad.Body.String(), `"RepairCost":"nope"`) || !strings.Contains(wBad.Body.String(), "Submitted lifecycle inputs were rejected") {
 		t.Fatalf("400 response lost preserved invalid fields or actionable banner")
 	}
 	// Reloading after rejected POST still shows previously saved DB values!
-	wReload := reqPage(handler2, http.MethodGet, "/console/devices/device:life-full/lifecycle", nil, admin, "")
-	if !strings.Contains(wReload.Body.String(), `value="120"`) || !strings.Contains(wReload.Body.String(), `value="USD"`) {
+	wReload := reqPage(handler2, http.MethodGet, "/console/api/views/devices/device:life-full/lifecycle", nil, admin, "")
+	if !strings.Contains(wReload.Body.String(), `"RepairCost":"120"`) || !strings.Contains(wReload.Body.String(), `"Currency":"USD"`) {
 		t.Fatalf("rejected POST mutated previously saved DB values")
 	}
 
 	// 5. Inspect audit manifest detail page, then tamper evidence digest -> live verification surfaces digest_mismatch.
-	wMan := reqPage(handler2, http.MethodGet, "/console/audit-manifests/man:life:1", nil, admin, "")
+	wMan := reqPage(handler2, http.MethodGet, "/console/api/views/audit-manifests/man:life:1", nil, admin, "")
 	if wMan.Code != http.StatusOK || !strings.Contains(wMan.Body.String(), "verified") || !strings.Contains(wMan.Body.String(), "ev:life:pred") {
 		t.Fatalf("manifest detail = %d body=%s", wMan.Code, wMan.Body.String())
 	}
 	if _, err := b.db.Exec(`ALTER TABLE audit_evidence DISABLE TRIGGER audit_evidence_immutable; ALTER TABLE audit_evidence DROP CONSTRAINT audit_evidence_check; UPDATE audit_evidence SET content = '\x00' WHERE evidence_id = 'ev:life:diag'`); err != nil {
 		t.Fatal(err)
 	}
-	wTampered := reqPage(handler2, http.MethodGet, "/console/audit-manifests/man:life:1", nil, admin, "")
+	wTampered := reqPage(handler2, http.MethodGet, "/console/api/views/audit-manifests/man:life:1", nil, admin, "")
 	if wTampered.Code != http.StatusOK || !strings.Contains(wTampered.Body.String(), "digest_mismatch") {
 		t.Fatalf("tampered manifest detail = %d, expected digest_mismatch", wTampered.Code)
 	}

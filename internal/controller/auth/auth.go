@@ -222,31 +222,30 @@ func isLoopbackHost(host string) bool {
 }
 
 func (s *Service) Register(mux *http.ServeMux) {
-	webconsole.RegisterAssets(mux)
 	mux.HandleFunc("GET /auth/login", s.login)
 	mux.HandleFunc("GET /auth/callback", s.callback)
 	mux.Handle("GET /auth/session", s.RequireSession(http.HandlerFunc(s.sessionInfo)))
 	mux.Handle("POST /auth/logout", s.RequireSession(http.HandlerFunc(s.logout)))
-	mux.HandleFunc("GET /signed-out", s.signedOut)
-	mux.Handle("GET /console", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/devices", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/devices/{device}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/devices/{device}/history", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/devices/{device}/predictions", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/devices/{device}/diagnostics", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/devices/{device}/lifecycle", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/federated", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/federated/{round}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/dashboard/overview", s.RequireRole(RoleViewer, http.HandlerFunc(s.dashboardOverview)))
+	mux.Handle("GET /console/api/views/devices", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/devices/{device}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/devices/{device}/history", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/devices/{device}/predictions", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/devices/{device}/diagnostics", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/devices/{device}/lifecycle", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/federated", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/federated/{round}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("POST /console/devices/{device}/diagnostics", s.RequireFreshAdmin(http.HandlerFunc(s.requestDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/diagnostics/{assignment}/cancel", s.RequireFreshAdmin(http.HandlerFunc(s.cancelDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/lifecycle", s.RequireFreshAdmin(http.HandlerFunc(s.saveDeviceLifecycle)))
-	mux.Handle("GET /console/audit-manifests", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/audit-manifests/{manifest}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/audit-manifests", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/audit-manifests/{manifest}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/exports/devices/{device}/lifecycle", s.RequireRole(RoleAdmin, http.HandlerFunc(s.exportDeviceLifecycle)))
 	mux.Handle("GET /console/exports/audit-manifests", s.RequireRole(RoleAdmin, http.HandlerFunc(s.exportAuditManifests)))
-	mux.Handle("GET /console/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
-	mux.Handle("GET /console/access", s.RequireRole(RoleAdmin, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/workflows", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/access", s.RequireRole(RoleAdmin, http.HandlerFunc(s.console)))
 	mux.Handle("GET /admin/role-bindings", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listBindings)))
 }
 
@@ -303,35 +302,35 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	s.clearCookie(w, s.loginCookie)
 	if errorCode := r.URL.Query().Get("error"); errorCode != "" {
-		s.rejectLogin(w, "provider_error", http.StatusBadRequest, nil)
+		s.rejectLogin(w, r, "provider_error", http.StatusBadRequest, nil)
 		return
 	}
 	state := r.URL.Query().Get("state")
 	code := r.URL.Query().Get("code")
 	if state == "" || code == "" {
-		s.rejectLogin(w, "missing_state_or_code", http.StatusBadRequest, nil)
+		s.rejectLogin(w, r, "missing_state_or_code", http.StatusBadRequest, nil)
 		return
 	}
 	cookie, err := r.Cookie(s.loginCookie)
 	if err != nil {
-		s.rejectLogin(w, "missing_login_cookie", http.StatusBadRequest, nil)
+		s.rejectLogin(w, r, "missing_login_cookie", http.StatusBadRequest, nil)
 		return
 	}
 	cookieDigest, err := base64.RawURLEncoding.DecodeString(cookie.Value)
 	if err != nil || len(cookieDigest) != sha256.Size {
-		s.rejectLogin(w, "invalid_login_cookie", http.StatusBadRequest, nil)
+		s.rejectLogin(w, r, "invalid_login_cookie", http.StatusBadRequest, nil)
 		return
 	}
 	stateDigest := digest(state)
 	if subtle.ConstantTimeCompare(cookieDigest, stateDigest) != 1 {
-		s.rejectLogin(w, "state_mismatch", http.StatusBadRequest, nil)
+		s.rejectLogin(w, r, "state_mismatch", http.StatusBadRequest, nil)
 		return
 	}
 	now := s.now().UTC()
 	transaction, err := s.store.ConsumeLogin(r.Context(), stateDigest, now)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			s.rejectLogin(w, "transaction_invalid", http.StatusBadRequest, nil)
+			s.rejectLogin(w, r, "transaction_invalid", http.StatusBadRequest, nil)
 			return
 		}
 		s.logger.Error("console login transaction read failed", "error", err)
@@ -340,18 +339,18 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	identity, err := s.provider.Exchange(r.Context(), code, transaction.CodeVerifier, transaction.Nonce)
 	if err != nil {
-		s.rejectLogin(w, "identity_rejected", http.StatusBadRequest, err)
+		s.rejectLogin(w, r, "identity_rejected", http.StatusBadRequest, err)
 		return
 	}
 	// The exchange takes real time and the provider stamps AuthenticatedAt
 	// when it finishes, so judge freshness against the clock after it.
 	now = s.now().UTC()
 	if identity.Issuer != s.issuer || subtle.ConstantTimeCompare([]byte(identity.Nonce), []byte(transaction.Nonce)) != 1 {
-		s.rejectLogin(w, "identity_mismatch", http.StatusForbidden, nil)
+		s.rejectLogin(w, r, "identity_mismatch", http.StatusForbidden, nil)
 		return
 	}
 	if identity.AuthenticatedAt.IsZero() || identity.AuthenticatedAt.After(now) || now.Sub(identity.AuthenticatedAt) > 5*time.Minute || identity.AuthenticatedAt.Before(transaction.CreatedAt.Truncate(time.Second)) {
-		s.rejectLogin(w, "fresh_authentication_required", http.StatusForbidden, nil)
+		s.rejectLogin(w, r, "fresh_authentication_required", http.StatusForbidden, nil)
 		return
 	}
 	if !identity.Role.Valid() {
@@ -362,11 +361,11 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		s.rejectLogin(w, "no_role", http.StatusForbidden, nil)
+		s.rejectLogin(w, r, "no_role", http.StatusForbidden, nil)
 		return
 	}
 	if s.requiredAMR != "" && !contains(identity.AMR, s.requiredAMR) {
-		s.rejectLogin(w, "mfa_required", http.StatusForbidden, nil)
+		s.rejectLogin(w, r, "mfa_required", http.StatusForbidden, nil)
 		return
 	}
 	if err := s.grantRole(r.Context(), identity, now); err != nil {
@@ -436,7 +435,7 @@ type roleActorKey struct{}
 // roleActor is who changed a role binding, for the revocation journal.
 type roleActor struct{ Issuer, Subject string }
 
-func (s *Service) rejectLogin(w http.ResponseWriter, reason string, status int, err error) {
+func (s *Service) rejectLogin(w http.ResponseWriter, r *http.Request, reason string, status int, err error) {
 	if err != nil {
 		// Provider errors can include unbounded response bodies. Log only the
 		// error type so a code, token or provider payload cannot reach the log.
@@ -444,7 +443,11 @@ func (s *Service) rejectLogin(w http.ResponseWriter, reason string, status int, 
 	} else {
 		s.logger.Warn("console login rejected", "reason", reason)
 	}
-	s.renderPage(w, status, webconsole.Page{Title: "Sign-in denied", Message: "Your organization sign-in could not be completed. Try signing in again or contact your administrator."})
+	if wantsAuthPage(r) {
+		http.Redirect(w, r, "/console/sign-in?state=denied", http.StatusSeeOther)
+		return
+	}
+	s.writePage(w, status, webconsole.Page{Title: "Sign-in denied", Message: "Your organization sign-in could not be completed. Try signing in again or contact your administrator."})
 }
 
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
@@ -461,16 +464,11 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	s.clearCookie(w, s.sessionCookie)
 	s.clearCookie(w, s.loginCookie)
 	s.logger.Info("console logout", "issuer", current.Session.Issuer, "subject", current.Session.Subject, "role", current.Role)
-	http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
-}
-
-func (s *Service) signedOut(w http.ResponseWriter, r *http.Request) {
-	page := webconsole.Page{Title: "Signed out", Section: "signed-out", Message: "Your local session has ended. Sign in with your organization account to continue."}
-	if r.URL.Query().Get("reason") == "expired" {
-		page.Title = "Session expired"
-		page.Message = "Sign in again to continue. Your session may have ended after inactivity or reached its time limit."
+	if r.Header.Get("Accept") == "application/json" {
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
-	s.renderPage(w, http.StatusOK, page)
+	http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
 }
 
 func (s *Service) sessionInfo(w http.ResponseWriter, r *http.Request) {
@@ -481,6 +479,7 @@ func (s *Service) sessionInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	noStore(w)
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Session-Expires-At", minTime(current.Session.IdleExpiresAt, current.Session.AbsoluteExpiresAt).Format(time.RFC3339Nano))
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"issuer":     current.Session.Issuer,
 		"subject":    current.Session.Subject,
@@ -499,7 +498,8 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 		Role: string(current.Role), CSRFToken: current.Session.CSRFToken,
 		ExpiresAt: minTime(current.Session.IdleExpiresAt, current.Session.AbsoluteExpiresAt).Format(time.RFC3339Nano)}
 	status := http.StatusOK
-	switch r.URL.Path {
+	path := "/console" + strings.TrimPrefix(r.URL.Path, "/console/api/views")
+	switch path {
 	case "/console":
 		view, err := webconsole.Overview(r.Context(), s.devices, current.Role == RoleAdmin, s.now())
 		if err != nil {
@@ -566,20 +566,20 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			}
 			page.FederatedRound, status = view, rstatus
 		} else if deviceID := r.PathValue("device"); deviceID != "" {
-			if webconsole.IsDeviceLifecyclePath(r.URL.Path) {
+			if webconsole.IsDeviceLifecyclePath(path) {
 				page.Title, page.Section = "Device lifecycle", "devices"
 				view, lstatus, err := webconsole.BuildDeviceLifecycleView(r.Context(), s.lifecycle, deviceID, r.URL.Query(), current.Role == RoleAdmin, page.CSRFToken, s.now())
 				if err != nil {
 					s.logger.Error("console lifecycle read failed", "device_id", deviceID, "error", err)
 				}
 				page.Lifecycle, status = view, lstatus
-			} else if webconsole.IsDeviceDiagnosticsPath(r.URL.Path) {
+			} else if webconsole.IsDeviceDiagnosticsPath(path) {
 				page.Title, page.Section = "Device diagnostics", "devices"
 				status = s.diagnosticsPage(r, &page, deviceID, current.Role)
-			} else if webconsole.IsDevicePredictionsPath(r.URL.Path) {
+			} else if webconsole.IsDevicePredictionsPath(path) {
 				page.Title, page.Section = "Device predictions", "devices"
 				status = s.predictionsPage(r, &page, deviceID)
-			} else if webconsole.IsDeviceHistoryPath(r.URL.Path) {
+			} else if webconsole.IsDeviceHistoryPath(path) {
 				page.Title, page.Section = "Device history", "devices"
 				status = s.historyPage(r, &page, deviceID)
 			} else {
@@ -588,7 +588,7 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.renderPage(w, status, page)
+	s.writePage(w, status, page)
 }
 
 // devicePage shows named fixtures only when ?fixture= selects them; otherwise
@@ -756,13 +756,13 @@ func (s *Service) saveDeviceLifecycle(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("console lifecycle validation fallback failed", "device_id", deviceID, "error", loadErr)
 		}
 		page.Lifecycle = view
-		s.renderPage(w, status, page)
+		s.writePage(w, status, page)
 		return
 	}
 	if s.lifecycle == nil {
 		view, status, _ := webconsole.BuildDeviceLifecycleView(r.Context(), nil, deviceID, r.URL.Query(), true, page.CSRFToken, s.now())
 		page.Lifecycle = view
-		s.renderPage(w, status, page)
+		s.writePage(w, status, page)
 		return
 	}
 	actor := webconsoleActor{Issuer: current.Session.Issuer, Subject: current.Session.Subject}
@@ -773,10 +773,10 @@ func (s *Service) saveDeviceLifecycle(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("console lifecycle error reload failed", "device_id", deviceID, "error", loadErr)
 		}
 		page.Lifecycle = view
-		s.renderPage(w, status, page)
+		s.writePage(w, status, page)
 		return
 	}
-	http.Redirect(w, r, "/console/devices/"+url.PathEscape(deviceID)+"/lifecycle?saved=1", http.StatusSeeOther)
+	consoleActionSuccess(w, r, "/console/devices/"+url.PathEscape(deviceID)+"/lifecycle?saved=1")
 }
 
 // requestDiagnostic accepts the console form, which the route middleware has
@@ -833,7 +833,7 @@ func (s *Service) diagnosticAction(w http.ResponseWriter, r *http.Request, devic
 		ExpiresAt: minTime(current.Session.IdleExpiresAt, current.Session.AbsoluteExpiresAt).Format(time.RFC3339Nano)}
 	if s.diagnostics == nil {
 		page.Diagnostics, _, _ = webconsole.DeviceDiagnostics(r.Context(), nil, nil, deviceID, false, "")
-		s.renderPage(w, http.StatusServiceUnavailable, page)
+		s.writePage(w, http.StatusServiceUnavailable, page)
 		return
 	}
 	notice, err := action(webconsoleActor{Issuer: current.Session.Issuer, Subject: current.Session.Subject})
@@ -844,16 +844,27 @@ func (s *Service) diagnosticAction(w http.ResponseWriter, r *http.Request, devic
 		}
 		s.logger.Info("console diagnostic action refused", "resource", r.URL.Path, "subject", current.Session.Subject, "error", err)
 		page.Diagnostics = view
-		s.renderPage(w, status, page)
+		s.writePage(w, status, page)
 		return
 	}
 	s.logger.Info("console diagnostic action", "resource", r.URL.Path, "subject", current.Session.Subject, "notice", notice)
-	http.Redirect(w, r, "/console/devices/"+url.PathEscape(deviceID)+"/diagnostics?notice="+notice, http.StatusSeeOther)
+	consoleActionSuccess(w, r, "/console/devices/"+url.PathEscape(deviceID)+"/diagnostics?notice="+notice)
 }
 
-func (s *Service) renderPage(w http.ResponseWriter, status int, page webconsole.Page) {
-	if err := webconsole.Render(w, status, page); err != nil {
-		s.logger.Error("console render failed", "error", err)
+func consoleActionSuccess(w http.ResponseWriter, r *http.Request, location string) {
+	if r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			Location string `json:"location"`
+		}{Location: location})
+		return
+	}
+	http.Redirect(w, r, location, http.StatusSeeOther)
+}
+
+func (s *Service) writePage(w http.ResponseWriter, status int, page webconsole.Page) {
+	if err := webconsole.WritePage(w, status, page); err != nil {
+		s.logger.Error("console JSON response failed", "error", err)
 	}
 }
 
@@ -1005,27 +1016,19 @@ func (s *Service) deny(w http.ResponseWriter, r *http.Request, required Role, re
 	s.logger.Info("console request denied", "method", r.Method, "resource", r.URL.Path, "reason", reason, "required_role", required, "subject", subject)
 	switch reason {
 	case "fresh_authentication_required", "wrong_role", "role_revoked", "role_changed", "csrf_or_origin_rejected":
-		if wantsHTML(r) {
-			s.renderPage(w, http.StatusForbidden, webconsole.Page{Title: "Access denied", Message: "Your account cannot open this page or perform this action. Contact your administrator if you need access."})
-		} else {
-			http.Error(w, "forbidden", http.StatusForbidden)
-		}
-		return
+		http.Error(w, "forbidden", http.StatusForbidden)
+	default:
+		http.Error(w, "authentication required", http.StatusUnauthorized)
 	}
-	if wantsHTML(r) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		http.Redirect(w, r, "/auth/login?return_to="+url.QueryEscape(allowedReturnToRequest(r)), http.StatusFound)
-		return
-	}
-	http.Error(w, "authentication required", http.StatusUnauthorized)
 }
 
 func (s *Service) unavailable(w http.ResponseWriter, r *http.Request) {
 	s.logger.Error("console auth store unavailable", "method", r.Method, "resource", r.URL.Path)
-	if wantsHTML(r) {
-		s.renderPage(w, http.StatusServiceUnavailable, webconsole.Page{Title: "Sign-in service unavailable", Message: "Your access could not be checked. Try opening the workspace again in a moment."})
-	} else {
-		http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
+	if wantsAuthPage(r) {
+		http.Redirect(w, r, "/console/sign-in?state=unavailable", http.StatusSeeOther)
+		return
 	}
+	http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 }
 
 func (s *Service) validCSRF(r *http.Request, expected string) bool {
@@ -1075,21 +1078,15 @@ func allowedReturnTo(target string) bool {
 
 func isConsolePage(target string) bool {
 	switch target {
-	case "/console", "/console/devices", "/console/workflows", "/console/access", "/console/fleet":
+	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/workflows", "/console/access", "/console/fleet":
 		return true
 	}
 	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target) || webconsole.IsFleetPath(target)
 }
 
-func allowedReturnToRequest(r *http.Request) string {
-	if allowedReturnTo(r.URL.Path) {
-		return r.URL.Path
-	}
-	return "/console"
-}
-
-func wantsHTML(r *http.Request) bool {
-	return strings.Contains(r.Header.Get("Accept"), "text/html") || isConsolePage(r.URL.Path)
+func wantsAuthPage(r *http.Request) bool {
+	return (r.URL.Path == "/auth/login" || r.URL.Path == "/auth/callback") &&
+		strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 func isUnsafeMethod(method string) bool {

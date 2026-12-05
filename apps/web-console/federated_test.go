@@ -35,7 +35,7 @@ func renderFederated(t *testing.T, page Page, status int) string {
 	t.Helper()
 	page.Title, page.Section, page.Subject = "Federated rounds", "federated", "viewer"
 	w := httptest.NewRecorder()
-	if err := Render(w, status, page); err != nil {
+	if err := WritePage(w, status, page); err != nil {
 		t.Fatal(err)
 	}
 	return w.Body.String()
@@ -74,7 +74,7 @@ func TestFederatedRoundListPagesAndFailsClosed(t *testing.T) {
 		t.Fatalf("list: %d %v %+v", status, err, view)
 	}
 	body := renderFederated(t, Page{FederatedRounds: view}, status)
-	for _, want := range []string{`href="/console/federated/round:2"`, "1 admitted of 3 listed", "Older rounds", "2026-11-01T13:00:00Z"} {
+	for _, want := range []string{"/console/federated/round:2", "1 admitted of 3 listed", `"NextURL":`, "2026-11-01T13:00:00Z"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("list body lacks %q:\n%s", want, body)
 		}
@@ -125,8 +125,8 @@ func TestFederatedRoundKeepsStagesSeparate(t *testing.T) {
 		t.Fatalf("aggregated stages: %+v", view)
 	}
 	body := renderFederated(t, Page{FederatedRound: view}, status)
-	for _, want := range []string{"Aggregation success is not a promotion", "Not promoted", "Artifact access denied", "1 participant(s) dropped",
-		"Controller (deadline)", "admin:test", "Sequence 2, 30 samples", "not_authorized"} {
+	for _, want := range []string{"Aggregation success is not a promotion", "Not promoted", "Artifact access denied", `"Dropped":1`,
+		"Controller (deadline)", "admin:test", `"Sequence":2,"SampleCount":30`, "not_authorized"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("aggregated body lacks %q:\n%s", want, body)
 		}
@@ -152,7 +152,7 @@ func TestFederatedRoundKeepsStagesSeparate(t *testing.T) {
 		t.Fatalf("rejected stages: %+v", view)
 	}
 	body = renderFederated(t, Page{FederatedRound: view}, 200)
-	for _, want := range []string{"Held-out evaluation failed", "Candidate rejected", "roc_auc", "evaluation_failed", "No active model"} {
+	for _, want := range []string{"Held-out evaluation failed", "Candidate rejected", "roc_auc", "evaluation_failed", `"Baseline":""`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rejected body lacks %q:\n%s", want, body)
 		}
@@ -227,7 +227,7 @@ func TestFederatedRoundFailsClosed(t *testing.T) {
 		if strings.Contains(body, "candidate:round:1") || strings.Contains(body, "device:a") {
 			t.Fatalf("%s leaked round evidence:\n%s", test.name, body)
 		}
-		if test.state == "denied" && !strings.Contains(body, "Evidence denied") {
+		if test.state == "denied" && !strings.Contains(body, `"State":"denied"`) {
 			t.Fatalf("%s: denied state not explained", test.name)
 		}
 	}

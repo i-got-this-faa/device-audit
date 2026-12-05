@@ -3,20 +3,39 @@
 # Go modules are verified by go.sum. GOTOOLCHAIN=local forbids a toolchain
 # download during the build. Build from the repository root:
 #   docker build -f infra/deploy/Dockerfile --target controller -t device-audit/controller:local .
-FROM golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS build
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS dashboard
+WORKDIR /dashboard
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY apps/web-console/dashboard/package.json apps/web-console/dashboard/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY apps/web-console/dashboard/ ./
+RUN bun run build
+
+FROM golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS source
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN go build -ldflags="-s -w" -o /out/controller ./apps/controller \
- && go build -ldflags="-s -w" -o /out/relay ./apps/relay \
+
+FROM source AS controller-build
+RUN go build -ldflags="-s -w" -o /out/controller ./apps/controller
+
+FROM source AS build
+RUN go build -ldflags="-s -w" -o /out/relay ./apps/relay \
  && go build -ldflags="-s -w" -o /out/device-audit-backup ./infra/backup/cmd/device-audit-backup
 
 FROM gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS controller
-COPY --from=build /out/controller /controller
+COPY --from=controller-build /out/controller /controller
 USER 65532:65532
 ENTRYPOINT ["/controller"]
+
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS console
+WORKDIR /app
+COPY --from=dashboard /dashboard/.next/standalone/ ./
+ENV HOSTNAME=0.0.0.0 PORT=3000 NEXT_TELEMETRY_DISABLED=1
+USER 65532:65532
+ENTRYPOINT ["bun", "server.js"]
 
 FROM gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS relay
 COPY --from=build /out/relay /relay

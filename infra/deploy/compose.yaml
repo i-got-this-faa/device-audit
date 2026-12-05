@@ -31,6 +31,7 @@ services:
     user: *run-as
     depends_on:
       postgres: {condition: service_healthy}
+      console: {condition: service_started}
     command:
       - --listen=0.0.0.0:8443
       - --transport=mesh
@@ -48,6 +49,7 @@ services:
       DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
       DEVICE_AUDIT_DEPLOYMENT_ID: ${DEVICE_AUDIT_DEPLOYMENT_ID:?name this deployment}
       DEVICE_AUDIT_PUBLIC_ORIGIN: ${DEVICE_AUDIT_PUBLIC_ORIGIN:?set the public HTTPS origin}
+      DEVICE_AUDIT_CONSOLE_UI_ORIGIN: http://console:3000
       DEVICE_AUDIT_GITHUB_CLIENT_ID: ${DEVICE_AUDIT_GITHUB_CLIENT_ID:?set the GitHub OAuth app client ID}
       DEVICE_AUDIT_GITHUB_CLIENT_SECRET: ${DEVICE_AUDIT_GITHUB_CLIENT_SECRET:?set the GitHub OAuth app client secret}
       DEVICE_AUDIT_GITHUB_ORG: ${DEVICE_AUDIT_GITHUB_ORG:?set the GitHub organization}
@@ -72,7 +74,14 @@ services:
       - ${DEVICE_AUDIT_JOURNAL_DIR:?set the revocation journal directory}:/journal
     ports:
       - "${DEVICE_AUDIT_CONTROLLER_PORT:-443}:8443"
-    networks: [backend, edge]
+    networks: [backend, edge, console-ui]
+
+  console:
+    image: device-audit/console:local
+    build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: console}
+    restart: unless-stopped
+    user: *run-as
+    networks: [console-ui]
 
   relay:
     image: device-audit/relay:local
@@ -142,4 +151,5 @@ volumes:
 networks:
   # The database has no route out and no published port. The relay never joins it.
   backend: {internal: true}
+  console-ui: {internal: true}
   edge:

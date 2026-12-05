@@ -1,0 +1,551 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, type ReactNode } from "react";
+import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
+import { columnsFor, DataTable } from "@/components/data-table";
+import { SectionCards } from "@/components/section-cards";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CardAction } from "@/components/ui/card";
+import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { StatusText } from "@/components/status-text";
+import { formatCount } from "@/lib/format";
+import { parsePercent } from "@/components/views/view-kit";
+import {
+  DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, WindowPicker, Warning,
+  measuredValue, unitSymbol, utc, type Sensor, type TimeWindow,
+} from "./device-ui";
+import { DeviceTimeChart, type TimeSeries } from "./device-time-chart";
+
+type HistorySample = {
+  Sequence: number | string;
+  Source: string;
+  FixtureSource: boolean;
+  ObservedAt: string;
+  ReceivedAt: string;
+  RequestSHA256: string;
+  Sensors: Sensor[] | null;
+  Measured: string;
+  Denied: string[] | null;
+  LogRefs: { ID: string; SHA256: string; WindowStart: string; WindowEnd: string; ByteSize: number | string }[] | null;
+};
+
+type HistoryState = "ready" | "empty" | "not-configured" | "not-found" | "invalid" | "error";
+
+export type DeviceHistory = TimeWindow & {
+  State: HistoryState;
+  DeviceID: string;
+  DeviceURL: string;
+  Samples: HistorySample[] | null;
+  NextURL: string;
+  Paged: boolean;
+  MaxWindow: string;
+};
+
+type MeasurementSeries = { id: string; label: string; unit: string; fixture: boolean; values: Map<number, number> };
+
+function telemetrySeries(samples: HistorySample[]): TimeSeries[] {
+  const series = new Map<string, MeasurementSeries>();
+  const times = new Map<boolean, Set<number>>();
+  for (const sample of samples) {
+    const at = Date.parse(sample.ObservedAt);
+    if (!Number.isFinite(at)) continue;
+    const fixture = sample.FixtureSource;
+    const observedTimes = times.get(fixture) ?? new Set<number>();
+    observedTimes.add(at);
+    times.set(fixture, observedTimes);
+    for (const reading of sample.Sensors ?? []) {
+      const value = Number(reading.Value);
+      if (!reading.Measured || !reading.Value.trim() || !Number.isFinite(value)) continue;
+      const id = JSON.stringify([reading.Name, reading.Unit, fixture]);
+      const item = series.get(id) ?? {
+        id, label: `${reading.Name}${fixture ? " · Fixture" : ""}`, unit: reading.Unit, fixture, values: new Map<number, number>(),
+      };
+      if (!item.values.has(at)) item.values.set(at, value);
+      series.set(id, item);
+    }
+  }
+
+  const charts: TimeSeries[] = [];
+  for (const item of series.values()) {
+    if (item.values.size < 2) continue;
+    const points = Array.from(times.get(item.fixture) ?? [], (at) => ({ at, value: item.values.get(at) ?? null }));
+    charts.push({ id: item.id, label: item.label, unit: item.unit, points: points.sort((a, b) => a.at - b.at) });
+  }
+  return charts;
+}
+
+function Heading({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+  return <div className="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 className="text-base font-medium">{children}</h2>
+    {aside}
+  </div>;
+}
+
+// ---- telemetry history ---------------------------------------------------
+
+function SampleSheet({ sample }: { sample: HistorySample }) {
+  const denied = sample.Denied ?? [];
+  const evidence = sample.LogRefs ?? [];
+  return <Sheet>
+    <SheetTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label={`Measurements and evidence for ${sample.ObservedAt}`}>Details</Button></SheetTrigger>
+    <SheetContent side="right" className="overflow-y-auto sm:max-w-xl">
+      <SheetHeader>
+        <SheetTitle>Sample <time>{sample.ObservedAt}</time></SheetTitle>
+        <SheetDescription>{sample.Measured || "Measurements and evidence from one signed sample."}</SheetDescription>
+      </SheetHeader>
+      <div className="grid gap-5 px-4 pb-6">
+        <FactGrid className="@xl/main:grid-cols-2">
+          <Fact label="Received"><time>{sample.ReceivedAt}</time></Fact>
+          <Fact label="Source">{sample.Source}{sample.FixtureSource && <> <span className="fixture-badge text-xs font-normal text-muted-foreground">Fixture source</span></>}</Fact>
+          <Fact label="Sequence">{sample.Sequence}</Fact>
+          <Fact label="Request SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{sample.RequestSHA256}</Fact>
+        </FactGrid>
+        {denied.length > 0 && <Warning>Collection permission was denied for {denied.join(", ")}. Those values are unknown, not zero.</Warning>}
+        <SensorList sensors={sample.Sensors} className="@xl/main:grid-cols-2" />
+        <div className="grid gap-2">
+          <h3 className="text-sm font-medium">Error evidence</h3>
+          {evidence.length ? <ul className="log-refs grid gap-2 text-xs">
+            {evidence.map((item) => <li key={item.ID} className="break-all">{item.ID}: {item.ByteSize} bytes from <time>{item.WindowStart}</time> to <time>{item.WindowEnd}</time>; SHA-256 <span className="font-mono">{item.SHA256}</span></li>)}
+          </ul> : <p className="text-sm text-muted-foreground">No error evidence was attached to this sample.</p>}
+        </div>
+      </div>
+    </SheetContent>
+  </Sheet>;
+}
+
+type SampleRow = HistorySample & { at: number };
+const sampleColumn = columnsFor<SampleRow>();
+
+function SamplesTable({ samples }: { samples: HistorySample[] }) {
+  const data = useMemo<SampleRow[]>(() => samples.map((sample) => ({ ...sample, at: Date.parse(sample.ObservedAt) })), [samples]);
+  const sensorNames = useMemo(() => {
+    const names: string[] = [];
+    for (const sample of samples) for (const sensor of sample.Sensors ?? []) {
+      if (measuredValue(sensor) !== undefined && !names.includes(sensor.Name)) names.push(sensor.Name);
+    }
+    return names;
+  }, [samples]);
+  const columns = useMemo(() => [
+    sampleColumn.accessor((row) => row.at, {
+      id: "observed", header: "Observed (UTC)", sortFn: "basic", sortDescFirst: true, enableHiding: false,
+      cell: ({ row }) => <time className="font-mono text-[13px] whitespace-nowrap" dateTime={row.original.ObservedAt}>{utc(row.original.ObservedAt)}</time>,
+    }),
+    sampleColumn.accessor((row) => row.Source, {
+      id: "source", header: "Source", sortFn: "alphanumeric", sortDescFirst: false,
+      cell: ({ row }) => <span className="whitespace-nowrap">{row.original.Source}{row.original.FixtureSource && <span className="fixture-badge ml-2 text-xs text-muted-foreground">Fixture source</span>}</span>,
+    }),
+    sampleColumn.display({ id: "sequence", header: "Sequence", cell: ({ row }) => row.original.Sequence }),
+    ...sensorNames.map((name, index) => sampleColumn.display({
+      id: `sensor${index}`, header: name.replace(/ (utilization|space used|charge)$/i, "").replace(/^Network /, ""),
+      cell: ({ row }) => {
+        const sensor = row.original.Sensors?.find((item) => item.Name === name);
+        return measuredValue(sensor) === undefined ? <span className="text-muted-foreground" aria-label="Not reported">—</span> : `${sensor?.Value}${unitSymbol(sensor?.Unit ?? "")}`;
+      },
+    })),
+    sampleColumn.display({
+      id: "collection", header: "Collection", enableHiding: false,
+      cell: ({ row }) => (row.original.Denied ?? []).length > 0 ? <StatusText tone="warn" className="whitespace-nowrap">Collection denied</StatusText> : <span className="text-muted-foreground">—</span>,
+    }),
+    sampleColumn.display({ id: "details", header: () => <span className="sr-only">Details</span>, enableHiding: false, cell: ({ row }) => <SampleSheet sample={row.original} /> }),
+  ], [sensorNames]);
+  const align = { sequence: "right" as const, ...Object.fromEntries(sensorNames.map((_, index) => [`sensor${index}`, "right" as const])) };
+  const labels = { source: "Source", sequence: "Sequence", ...Object.fromEntries(sensorNames.map((name, index) => [`sensor${index}`, name])) };
+  return <DataTable label="Samples" className="history-list" data={data} columns={columns} getRowId={(row) => row.RequestSHA256 || String(row.Sequence)}
+    align={align} columnLabels={labels} empty="No samples." />;
+}
+
+export function HistoryView({ history }: { history: DeviceHistory }) {
+  const action = `${history.DeviceURL}/history`;
+  switch (history.State) {
+    case "error": return <Page><DeviceEmpty title="History could not be loaded" role="alert" href={action} link="Try again">The durable history could not be read. Samples may exist but are unavailable.</DeviceEmpty></Page>;
+    case "not-configured": return <Page><DeviceEmpty title="Device history is not configured">This controller has no deployment configured, so no history can be read.</DeviceEmpty></Page>;
+    case "not-found": return <Page><DeviceNotFound /></Page>;
+    case "invalid": return <Page><DeviceEmpty title="History selection is not valid" href={action} link="Open the last 24 hours">Use RFC 3339 timestamps with a start before the end and at most {history.MaxWindow} apart. Use the page links for pagination.</DeviceEmpty></Page>;
+  }
+  const samples = history.Samples ?? [];
+  return <Page>
+    <WindowPicker window={history} label="History window" action={action} />
+    {history.State === "empty" ? <DeviceEmpty title={`No samples ${history.Paged ? "after this point" : "in this window"}`}>
+      No signed sample was observed in this window. Try a wider window.
+    </DeviceEmpty> : <>
+      <DeviceTimeChart title="Measurements over time" selector="Measurement unit" series={telemetrySeries(samples)} />
+      <SamplesTable samples={samples} />
+      <NextPage href={history.NextURL} />
+    </>}
+  </Page>;
+}
+
+// ---- predictions ---------------------------------------------------------
+
+type PredictionModel = { version: string; sha256: string; policy_version: string; evaluation_sha256: string };
+type PredictionEvidence = {
+  Sequence: number | string;
+  CollectedAt: string;
+  ReceivedAt: string;
+  PayloadSHA256: string;
+  RequestSHA256: string;
+  Source: string;
+  TelemetrySchema: string;
+  FixtureSource: boolean;
+  HistoryURL: string;
+};
+type PredictionRecord = {
+  ID: number | string;
+  AsOf: string;
+  RecordedAt: string;
+  ExpiresAt: string;
+  Status: string;
+  StatusLabel: string;
+  RiskKnown: boolean;
+  Risk: string;
+  Horizon: string;
+  UnknownExplanation: string;
+  Expired: boolean;
+  StaleEvidence: boolean;
+  RuleReason: string;
+  RulesVersion: string;
+  ModelStatus: string;
+  ModelError: string;
+  Model: PredictionModel | null;
+  Evidence: PredictionEvidence | null;
+  FeatureExplanation: string;
+  FaultExplanation: string;
+  Forecasts: { Category: string; Risk: string; Horizon: string }[] | null;
+};
+type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownExplanation" | "Expired"> & {
+  EvaluatedAt: string;
+  Record: PredictionRecord;
+};
+type ConditionCounter = { Label: string; Value: string; Unit: string; Known: boolean; Status: string; StatusLabel: string; Rule: string; Missing: string };
+type ConditionGroup = { Kind: string; Title: string; Subtitle: string; Status: string; StatusLabel: string; Rows: ConditionCounter[] | null };
+type CPUWindow = { Label: string; Average: string; Peak: string; Known: boolean; Partial: boolean; Samples: number };
+type Condition = {
+  State: "ready" | "not-reported" | "no-sample" | "error";
+  RulesVersion: string;
+  Status: string;
+  StatusLabel: string;
+  SampleAt: string;
+  FixtureSource: boolean;
+  Groups: ConditionGroup[] | null;
+  CPUShort: CPUWindow;
+  CPULong: CPUWindow;
+};
+
+export type DevicePredictions = TimeWindow & {
+  State: HistoryState | "denied";
+  DeviceID: string;
+  DeviceURL: string;
+  MaxWindow: string;
+  Current: PredictionCurrent | null;
+  Condition: Condition | null;
+  Records: PredictionRecord[] | null;
+  NextURL: string;
+  Paged: boolean;
+};
+
+const riskPattern = /^(\d+(?:\.\d+)?)% failure probability$/;
+
+function predictionSeries(records: PredictionRecord[]): TimeSeries[] {
+  const series = new Map<string, { label: string; values: Map<number, number> }>();
+  for (const record of records) {
+    if (!record.RiskKnown || record.StaleEvidence || !record.Model?.sha256 || !record.Evidence) continue;
+    const risk = riskPattern.exec(record.Risk);
+    const at = Date.parse(record.AsOf);
+    if (!risk || !Number.isFinite(at)) continue;
+    const value = Number(risk[1]);
+    if (value > 100 || !Number.isFinite(value)) continue;
+    const fixture = record.Evidence.FixtureSource;
+    const id = JSON.stringify([record.Horizon, record.Model.sha256, fixture]);
+    const item = series.get(id) ?? {
+      label: `${record.Horizon} · ${record.Model.version}${fixture ? " · Fixture" : ""}`, values: new Map<number, number>(),
+    };
+    if (!item.values.has(at)) item.values.set(at, value);
+    series.set(id, item);
+  }
+  return Array.from(series).filter(([, item]) => item.values.size > 1).map(([id, item]) => ({
+    id, label: item.label, unit: "%", points: Array.from(item.values, ([at, value]) => ({ at, value })).sort((a, b) => a.at - b.at),
+  }));
+}
+
+function Risk({ known, children, className }: { known: boolean; children: ReactNode; className?: string }) {
+  return <span className={`prediction-risk ${className ?? ""}`} data-known={known}>{children}</span>;
+}
+
+function PredictionFacts({ record }: { record: PredictionRecord }) {
+  const evidence = record.Evidence;
+  const model = record.Model;
+  return <div className="grid gap-5">
+    <FactGrid className="@xl/main:grid-cols-2">
+      <Fact label="Failure risk"><Risk known={record.RiskKnown}>{record.Risk}</Risk></Fact>
+      <Fact label="Horizon">{record.Horizon}</Fact>
+      <Fact label="Assessed at"><time>{record.AsOf}</time></Fact>
+      <Fact label="Recorded at"><time>{record.RecordedAt}</time></Fact>
+      <Fact label="Expires at">{record.ExpiresAt ? <time>{record.ExpiresAt}</time> : "No expiry: no evidence"}</Fact>
+      <Fact label="Rule">{record.RuleReason} ({record.RulesVersion})</Fact>
+    </FactGrid>
+    {record.UnknownExplanation && <Warning>{record.UnknownExplanation}</Warning>}
+    {record.Expired && <Warning>Expired reference: this assessment passed its expiry and does not describe current health.</Warning>}
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">Model</h3>
+      {model ? <FactGrid className="@xl/main:grid-cols-2">
+        <Fact label="Model">{model.version}</Fact>
+        <Fact label="Model status">{record.ModelStatus}</Fact>
+        <Fact label="Promotion policy">{model.policy_version}</Fact>
+        <Fact label="Model SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{model.sha256}</Fact>
+        <Fact label="Evaluation report SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{model.evaluation_sha256}</Fact>
+      </FactGrid> : <p className="text-sm text-muted-foreground">No approved model: status {record.ModelStatus}{record.ModelError && ` (${record.ModelError})`}.</p>}
+    </div>
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">Explanation</h3>
+      <p className="prediction-features text-sm text-muted-foreground">{record.FeatureExplanation}</p>
+      <p className="prediction-faults text-sm text-muted-foreground">{record.FaultExplanation}</p>
+      {!!record.Forecasts?.length && <ul className="prediction-forecasts grid gap-1 text-sm">
+        {record.Forecasts.map((forecast) => <li key={`${forecast.Category}/${forecast.Horizon}`}>{forecast.Category}: {forecast.Risk} within {forecast.Horizon}</li>)}
+      </ul>}
+    </div>
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">Evidence</h3>
+      {evidence ? <>
+        <FactGrid className="prediction-evidence @xl/main:grid-cols-2">
+          <Fact label="Sample" className="col-span-2">Sequence {evidence.Sequence}, observed <time>{evidence.CollectedAt}</time>, received <time>{evidence.ReceivedAt}</time></Fact>
+          <Fact label="Source">{evidence.Source}{evidence.FixtureSource && <> <span className="fixture-badge text-xs font-normal text-muted-foreground">Fixture source</span></>}</Fact>
+          <Fact label="Schema">{evidence.TelemetrySchema}</Fact>
+          <Fact label="Payload SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{evidence.PayloadSHA256}</Fact>
+          <Fact label="Request SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{evidence.RequestSHA256}</Fact>
+        </FactGrid>
+        <Link className="text-sm font-medium hover:underline" href={evidence.HistoryURL}>Open the evidence sample in telemetry history →</Link>
+      </> : <p className="text-sm text-muted-foreground">No telemetry evidence existed at or before this assessment.</p>}
+    </div>
+  </div>;
+}
+
+function PredictionSheet({ record, label = "Details" }: { record: PredictionRecord; label?: string }) {
+  return <Sheet>
+    <SheetTrigger asChild><Button type="button" variant={label === "Details" ? "ghost" : "link"} size="sm" className={label === "Details" ? undefined : "h-auto p-0"}>{label}</Button></SheetTrigger>
+    <SheetContent side="right" className="overflow-y-auto sm:max-w-xl">
+      <SheetHeader>
+        <SheetTitle>Assessment <time>{record.AsOf}</time></SheetTitle>
+        <SheetDescription><DeviceStatus state={record.Status}>{record.StatusLabel}</DeviceStatus></SheetDescription>
+      </SheetHeader>
+      <div className="px-4 pb-6"><PredictionFacts record={record} /></div>
+    </SheetContent>
+  </Sheet>;
+}
+
+const recordColumn = columnsFor<PredictionRecord>();
+const recordColumns = [
+  recordColumn.accessor((row) => Date.parse(row.AsOf), {
+    id: "asOf", header: "Assessed (UTC)", sortFn: "basic", sortDescFirst: true, enableHiding: false,
+    cell: ({ row }) => <time className="font-mono text-[13px] whitespace-nowrap" dateTime={row.original.AsOf}>{utc(row.original.AsOf)}</time>,
+  }),
+  recordColumn.display({
+    id: "status", header: "Health", enableHiding: false,
+    cell: ({ row }) => <span className="flex items-baseline gap-2 whitespace-nowrap">
+      <DeviceStatus state={row.original.Status}>{row.original.StatusLabel}</DeviceStatus>
+      {row.original.Expired && <StatusText tone="warn" className="text-xs">Expired</StatusText>}
+      {row.original.StaleEvidence && <StatusText tone="warn" className="text-xs">Stale evidence</StatusText>}
+    </span>,
+  }),
+  recordColumn.display({
+    id: "risk", header: "Failure risk",
+    cell: ({ row }) => <Risk known={row.original.RiskKnown} className={row.original.RiskKnown ? "whitespace-nowrap" : "text-muted-foreground"}>{row.original.Risk}</Risk>,
+  }),
+  recordColumn.accessor((row) => row.Horizon, { id: "horizon", header: "Horizon", sortFn: "alphanumeric", sortDescFirst: false, cell: ({ row }) => <span className="whitespace-nowrap">{row.original.Horizon}</span> }),
+  recordColumn.display({
+    id: "model", header: "Model",
+    cell: ({ row }) => row.original.Model ? <span className="font-mono text-[13px] whitespace-nowrap">{row.original.Model.version}</span> : <span className="text-muted-foreground">None</span>,
+  }),
+  recordColumn.display({ id: "details", header: () => <span className="sr-only">Details</span>, enableHiding: false, cell: ({ row }) => <PredictionSheet record={row.original} /> }),
+];
+
+const forecastConfig = { value: { label: "Failure probability", color: "var(--chart-1)" } } satisfies ChartConfig;
+
+function ForecastChart({ record }: { record: PredictionRecord }) {
+  const data = (record.Forecasts ?? []).flatMap((forecast) => {
+    const risk = riskPattern.exec(forecast.Risk);
+    return risk ? [{ label: `${forecast.Category} · ${forecast.Horizon}`, value: Number(risk[1]) }] : [];
+  });
+  if (!data.length) return null;
+  return <Card className="@container/card flex min-w-0 flex-col">
+    <CardHeader>
+      <CardTitle><h2>Failure probability by category</h2></CardTitle>
+      <CardDescription>Newest assessment, <time>{utc(record.AsOf)}</time> UTC</CardDescription>
+    </CardHeader>
+    <CardContent className="flex-1">
+      <ChartContainer config={forecastConfig} className="aspect-auto w-full" style={{ height: 64 + data.length * 44 }} aria-label="Failure probability by category">
+        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 40 }}>
+          <CartesianGrid horizontal={false} />
+          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={132} tickMargin={8} />
+          <XAxis type="number" domain={[0, 100]} hide />
+          <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel formatter={(value) => <span className="font-mono tabular-nums">{value}%</span>} />} />
+          <Bar dataKey="value" fill="var(--color-value)" radius={5} isAnimationActive={false}>
+            <LabelList dataKey="value" position="right" offset={8} className="fill-foreground" fontSize={12} formatter={(value: unknown) => `${value}%`} />
+          </Bar>
+        </BarChart>
+      </ChartContainer>
+    </CardContent>
+    <CardFooter className="text-sm text-muted-foreground">Share of 100 that the component fails within the horizon.</CardFooter>
+  </Card>;
+}
+
+const cpuConfig = {
+  average: { label: "Average", color: "var(--chart-1)" },
+  peak: { label: "Peak", color: "var(--chart-3)" },
+} satisfies ChartConfig;
+
+function CpuChart({ group, condition }: { group: ConditionGroup; condition: Condition }) {
+  const windows = [condition.CPUShort, condition.CPULong];
+  const data = windows.flatMap((window) => {
+    const average = window.Known ? parsePercent(window.Average) : undefined;
+    const peak = window.Known ? parsePercent(window.Peak) : undefined;
+    return average === undefined && peak === undefined ? [] : [{ window: window.Label, average, peak }];
+  });
+  const rules = (group.Rows ?? []).map((row) => row.Rule).filter(Boolean);
+  if (!data.length) return null;
+  return <Card className="condition-card @container/card min-w-0" data-kind={group.Kind} data-state={group.Status}>
+    <CardHeader>
+      <CardTitle><h3>{group.Title}</h3></CardTitle>
+      <CardDescription>{group.Subtitle} · {windows.map((window) => `${window.Label.toLowerCase()}: ${window.Known ? `${formatCount(window.Samples)} samples${window.Partial ? ", partial" : ""}` : "no known samples"}`).join(" · ")}</CardDescription>
+      <CardAction><DeviceStatus state={group.Status}>{group.StatusLabel}</DeviceStatus></CardAction>
+    </CardHeader>
+    <CardContent>
+      <ChartContainer config={cpuConfig} className="aspect-auto h-[200px] w-full" aria-label="Processor load, average and peak">
+        <BarChart accessibilityLayer data={data} margin={{ left: 0, right: 8 }}>
+          <CartesianGrid vertical={false} />
+          <XAxis dataKey="window" tickLine={false} axisLine={false} tickMargin={8} />
+          <YAxis domain={[0, 100]} width={36} tickLine={false} axisLine={false} tickFormatter={(value: number) => `${value}%`} />
+          <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="dashed" formatter={(value, name) => <span className="flex w-full items-center justify-between gap-4">
+            <span className="text-muted-foreground">{cpuConfig[name as keyof typeof cpuConfig]?.label ?? name}</span><span className="font-mono tabular-nums">{value}%</span></span>} />} />
+          <ChartLegend content={<ChartLegendContent />} />
+          <Bar dataKey="average" fill="var(--color-average)" radius={4} isAnimationActive={false} />
+          <Bar dataKey="peak" fill="var(--color-peak)" radius={4} isAnimationActive={false} />
+        </BarChart>
+      </ChartContainer>
+    </CardContent>
+    {rules.length > 0 && <CardFooter className="text-sm text-muted-foreground">{rules[0]}</CardFooter>}
+  </Card>;
+}
+
+type CounterRow = ConditionCounter & { group: string; key: string };
+const counterColumn = columnsFor<CounterRow>();
+const counterColumns = [
+  counterColumn.accessor((row) => row.group, {
+    id: "group", header: "Component", filterFn: "includesString", sortFn: "alphanumeric", sortDescFirst: false, enableHiding: false,
+    cell: ({ row }) => <span className="whitespace-nowrap font-medium">{row.original.group}</span>,
+  }),
+  counterColumn.accessor((row) => row.Label, { id: "counter", header: "Counter", sortFn: "alphanumeric", sortDescFirst: false, cell: ({ row }) => <span className="whitespace-nowrap">{row.original.Label}</span> }),
+  counterColumn.display({
+    id: "value", header: "Value",
+    cell: ({ row }) => row.original.Known ? <span className="whitespace-nowrap">{row.original.Value}{row.original.Unit}</span> : <span className="text-muted-foreground">Unknown</span>,
+  }),
+  counterColumn.display({
+    id: "status", header: "Status", enableHiding: false,
+    cell: ({ row }) => <DeviceStatus state={row.original.Status}>{row.original.StatusLabel}</DeviceStatus>,
+  }),
+  counterColumn.display({
+    id: "rule", header: "Rule",
+    cell: ({ row }) => <span className="block max-w-md truncate text-muted-foreground" title={`${row.original.Missing ? `${row.original.Missing}. ` : ""}${row.original.Rule}`}>
+      {row.original.Missing && `${row.original.Missing}. `}{row.original.Rule}</span>,
+  }),
+];
+
+function ConditionDetails({ condition }: { condition: Condition }) {
+  const groups = condition.Groups ?? [];
+  const cpu = groups.find((group) => group.Kind === "cpu");
+  const counters = groups.filter((group) => group.Kind !== "cpu").flatMap((group) => (group.Rows ?? []).map((row): CounterRow => ({
+    ...row, group: `${group.Title}${group.Subtitle ? ` · ${group.Subtitle}` : ""}`, key: `${group.Kind}/${group.Title}/${group.Subtitle}/${row.Label}`,
+  })));
+  return <section className="condition flex flex-col gap-3" aria-labelledby="condition-heading">
+    <Heading aside={condition.State === "ready" && <DeviceStatus state={condition.Status}>{condition.StatusLabel}</DeviceStatus>}>
+      <span id="condition-heading" title={`Checked against ${condition.RulesVersion} thresholds. These checks do not change the health verdict.`}>Component condition</span>
+    </Heading>
+    {condition.State === "error" ? <Warning>Component condition could not be read. Condition is unknown.</Warning>
+      : condition.State === "no-sample" ? <Warning>No sample is retained for this device, so component condition is unknown.</Warning>
+        : <>
+          {condition.State === "not-reported" ? <Warning>
+            The latest sample, observed <time>{condition.SampleAt}</time>, carries no battery or storage condition. Their condition is unknown, not healthy.
+            {condition.FixtureSource && <> <span className="fixture-badge">Fixture source</span> The processor figures below are synthetic.</>}
+          </Warning> : <p className="text-sm text-muted-foreground">Counters observed <time>{condition.SampleAt}</time>.
+            {condition.FixtureSource && <> <span className="fixture-badge">Fixture source</span> These counters are synthetic.</>}
+          </p>}
+          {cpu && <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2"><CpuChart group={cpu} condition={condition} /></div>}
+          {counters.length > 0 && <DataTable label="Component counters" data={counters} columns={counterColumns} getRowId={(row) => row.key}
+            columnLabels={{ counter: "Counter", value: "Value", rule: "Rule" }} empty="No counters." />}
+        </>}
+  </section>;
+}
+
+function CurrentHealth({ current, condition, assessments }: { current: PredictionCurrent | null; condition?: Condition | null; assessments: number }) {
+  const status = current?.Status ?? "unknown";
+  return <div className="prediction-current flex flex-col gap-4 px-0! lg:px-0!">
+    <SectionCards items={[
+      {
+        label: "Current health", value: <DeviceStatus state={status}>{current?.StatusLabel ?? "Unknown health"}</DeviceStatus>,
+        summary: current?.Expired ? <StatusText tone="warn">Stale prediction</StatusText> : current ? undefined : "No assessment recorded",
+        detail: current ? <>Evaluated <time>{utc(current.EvaluatedAt)}</time> UTC</> : "Health is unknown, not healthy",
+      },
+      {
+        label: "Failure risk now", value: <Risk known={current?.RiskKnown ?? false} className="text-xl @[250px]/card:text-2xl">{current?.Risk ?? "Unknown"}</Risk>,
+        summary: current ? `Horizon ${current.Horizon}` : undefined,
+        detail: current ? <PredictionSheet record={current.Record} label="View newest assessment" /> : "Needs a verified model assessment",
+      },
+      {
+        label: "Component condition",
+        value: condition?.State === "ready" ? <DeviceStatus state={condition.Status}>{condition.StatusLabel}</DeviceStatus> : "Unknown",
+        summary: condition?.State === "ready" ? `Rules ${condition.RulesVersion}` : condition?.State === "not-reported" ? "Battery and storage not reported" : "No retained sample",
+        detail: "Does not change the health verdict",
+      },
+      {
+        label: "Assessments in window", value: formatCount(assessments),
+        summary: assessments ? "Newest first in the table below" : "None recorded",
+        detail: "Empty windows are not evidence of health",
+      },
+    ]} />
+    <div className="flex flex-col gap-4 px-4 empty:hidden lg:px-6">
+      {current ? <>
+        {current.Expired ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Current health is unknown; the values below are historical.</Warning>
+          : current.UnknownExplanation && <Warning>{current.UnknownExplanation}</Warning>}
+      </> : <Warning>No assessment has been recorded for this device. Health is unknown, not healthy.</Warning>}
+    </div>
+  </div>;
+}
+
+export function PredictionsView({ predictions }: { predictions: DevicePredictions }) {
+  const action = `${predictions.DeviceURL}/predictions`;
+  switch (predictions.State) {
+    case "error": return <Page><DeviceEmpty title="Predictions could not be loaded" role="alert" href={action} link="Try again">The durable prediction history could not be read. No risk values are available.</DeviceEmpty></Page>;
+    case "denied": return <Page><Card role="alert" className="max-w-2xl">
+      <CardHeader>
+        <CardTitle><h2>Prediction evidence failed verification</h2></CardTitle>
+        <CardDescription>At least one assessment in this window refers to evidence or a model approval that is missing, outside this deployment, or does not match its recorded digest. No risk values from this window are shown, because they cannot be traced to verified evidence.</CardDescription>
+        <CardAction><DeviceStatus state="denied">Evidence denied</DeviceStatus></CardAction>
+      </CardHeader>
+      <CardFooter className="pb-(--card-spacing)!"><Button asChild size="sm" variant="outline"><Link href={`${predictions.DeviceURL}/history`}>Browse telemetry history instead</Link></Button></CardFooter>
+    </Card></Page>;
+    case "not-configured": return <Page><DeviceEmpty title="Predictions are not configured">This controller has no deployment configured, so no prediction history can be read. Health is unknown.</DeviceEmpty></Page>;
+    case "not-found": return <Page><DeviceNotFound /></Page>;
+    case "invalid": return <Page><DeviceEmpty title="Prediction selection is not valid" href={action} link="Open the last 7 days">Use RFC 3339 timestamps with a start before the end and at most {predictions.MaxWindow} apart. Use the page links for pagination.</DeviceEmpty></Page>;
+  }
+  const records = predictions.Records ?? [];
+  const series = predictionSeries(records);
+  const forecast = predictions.Current && !predictions.Current.Expired ? predictions.Current.Record : undefined;
+  return <Page>
+    <CurrentHealth current={predictions.Current} condition={predictions.Condition} assessments={records.length} />
+    {predictions.Condition && <ConditionDetails condition={predictions.Condition} />}
+    <Heading>Prediction history</Heading>
+    <WindowPicker window={predictions} label="Prediction window" action={action} />
+    {predictions.State === "empty" ? <DeviceEmpty title={`No assessments ${predictions.Paged ? "after this point" : "in this window"}`}>
+      An empty window is not evidence that the device was healthy. Try a wider window.
+    </DeviceEmpty> : <>
+      <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2 *:min-w-0 empty:hidden">
+        <DeviceTimeChart title="Failure risk over time" selector="Prediction unit" series={series} probability />
+        {forecast && <ForecastChart record={forecast} />}
+      </div>
+      <DataTable label="Assessments" className="prediction-list" data={records} columns={recordColumns} getRowId={(row) => String(row.ID)}
+        columnLabels={{ risk: "Failure risk", horizon: "Horizon", model: "Model" }} empty="No assessments." />
+      <NextPage href={predictions.NextURL} />
+    </>}
+  </Page>;
+}

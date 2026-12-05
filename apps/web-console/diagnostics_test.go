@@ -55,7 +55,7 @@ func withResult(r workflows.AssignmentRecord, state string, reason *string, acce
 func renderDiagnostics(t *testing.T, view *DiagnosticsView, status int) string {
 	t.Helper()
 	w := httptest.NewRecorder()
-	if err := Render(w, status, Page{Title: "Device diagnostics", Section: "devices", Subject: "viewer", Diagnostics: view}); err != nil {
+	if err := WritePage(w, status, Page{Title: "Device diagnostics", Section: "devices", Subject: "viewer", Diagnostics: view}); err != nil {
 		t.Fatal(err)
 	}
 	return w.Body.String()
@@ -87,9 +87,9 @@ func TestDiagnosticsPageShowsDurableStatusAndOnlyOffersAdminActions(t *testing.T
 		t.Fatalf("late report flag wrong: %+v", view.Rows)
 	}
 	body := renderDiagnostics(t, view, status)
-	for _, want := range []string{"Request diagnostic", `value="csrf-token"`, "Waiting for device", "Running on device", "Cancellation requested",
-		"Expired: the device did not finish", "A failed probe is not a device fault finding", "Reported after deadline", "ref:console:late",
-		"/console/devices/device:a/diagnostics/console:pending/cancel", "Next page", "Storage health", "Recent system errors"} {
+	for _, want := range []string{`"CanRequest":true`, `"CSRFToken":"csrf-token"`, "Waiting for device", "Running on device", "Cancellation requested",
+		`"Status":"expired"`, `"Status":"failed"`, `"ResultReason":"probe_error"`, `"ReportedLate":true`, "ref:console:late",
+		"/console/devices/device:a/diagnostics/console:pending/cancel", `"NextURL":`, "Storage health", "Recent system errors"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page lacks %q: %s", want, body)
 		}
@@ -97,7 +97,7 @@ func TestDiagnosticsPageShowsDurableStatusAndOnlyOffersAdminActions(t *testing.T
 	// A viewer sees the same status but no form, token or cancel action.
 	view, _, _ = DeviceDiagnostics(context.Background(), store, url.Values{}, "device:a", false, "csrf-token")
 	body = renderDiagnostics(t, view, http.StatusOK)
-	if strings.Contains(body, "Request diagnostic") || strings.Contains(body, "csrf-token") || strings.Contains(body, "Cancel diagnostic") || !strings.Contains(body, "Waiting for device") {
+	if strings.Contains(body, `"CanRequest":true`) || strings.Contains(body, "csrf-token") || strings.Contains(body, `"Cancellable":true`) || !strings.Contains(body, "Waiting for device") {
 		t.Fatalf("viewer page offers actions: %s", body)
 	}
 }
@@ -125,7 +125,7 @@ func TestDiagnosticsPageFailureStates(t *testing.T) {
 				t.Fatalf("state=%s status=%d", view.State, status)
 			}
 			body := renderDiagnostics(t, view, status)
-			if tc.state != "empty" && strings.Contains(body, "Request diagnostic") {
+			if tc.state != "empty" && strings.Contains(body, `"CanRequest":true`) {
 				t.Fatalf("%s page offers a request form", tc.state)
 			}
 		})
