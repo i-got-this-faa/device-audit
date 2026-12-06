@@ -221,7 +221,10 @@ tests are in [console exports](../validation/console-exports-131.md).
 
 ### Device and fleet reads
 
-All use the viewer role and require `deployment_id`.
+The dashboard overview uses the console's configured deployment and accepts no
+query parameters. Inventory, lifecycle history, and fleet reads accept an
+optional `deployment_id` that must match the configured deployment when supplied.
+The other device reads require `deployment_id`.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |

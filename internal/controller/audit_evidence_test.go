@@ -25,11 +25,14 @@ func TestAuditEvidenceStoresExactSignedBytesWithScopeLimitsAndRetention(t *testi
 	ctx := context.Background()
 	diagKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x45}, ed25519.SeedSize))
 
-	// A telemetry device with a recorded prediction, and a diagnostic device.
+	// Two telemetry devices at the same sequence, and a diagnostic device.
 	telemetryDevice := "device:audit-t"
 	keys := enrollTestDevice(t, b, telemetryDevice)
+	otherTelemetryDevice := "device:audit-other"
+	otherKeys := enrollTestDevice(t, b, otherTelemetryDevice)
 	diag := enrollMeshTestDevice(t, b, "device:audit-d")
 	acceptTelemetrySample(t, b, telemetryDevice, keys, 2, b.clock.Now().Add(time.Minute), nil)
+	acceptTelemetrySample(t, b, otherTelemetryDevice, otherKeys, 2, b.clock.Now().Add(time.Minute), nil)
 	recorded, err := b.repo.EvaluateAndRecordDeviceHealth(ctx, HealthConfig{PublisherKey: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, 32)).Public().(ed25519.PublicKey),
 		EvaluationReports: EvaluationReportDir(t.TempDir())}, telemetryDevice, b.clock.Now())
 	if err != nil || recorded.Prediction == nil {
@@ -100,6 +103,8 @@ func TestAuditEvidenceStoresExactSignedBytesWithScopeLimitsAndRetention(t *testi
 	retention := b.clock.Now().Add(30 * 24 * time.Hour)
 	telemetryRequest := contracts.AuditEvidenceStoreRequestV1{SchemaVersion: contracts.AuditEvidenceStoreV1Version, EvidenceID: "evidence:telemetry:1",
 		Kind: contracts.AuditEvidenceTelemetry, DeviceID: telemetryDevice, Sequence: 2, RetentionExpiresAt: retention}
+	otherTelemetryRequest := telemetryRequest
+	otherTelemetryRequest.EvidenceID, otherTelemetryRequest.DeviceID = "evidence:telemetry:2", otherTelemetryDevice
 	predictionRequest := contracts.AuditEvidenceStoreRequestV1{SchemaVersion: contracts.AuditEvidenceStoreV1Version, EvidenceID: "evidence:prediction:1",
 		Kind: contracts.AuditEvidencePrediction, DeviceID: telemetryDevice, PredictionID: recorded.ID, RetentionExpiresAt: retention}
 	diagnosticRequest := contracts.AuditEvidenceStoreRequestV1{SchemaVersion: contracts.AuditEvidenceStoreV1Version, EvidenceID: "evidence:diagnostic:1",
@@ -109,7 +114,7 @@ func TestAuditEvidenceStoresExactSignedBytesWithScopeLimitsAndRetention(t *testi
 	call(handler, http.MethodPost, "/console/api/audit-evidence", telemetryRequest, "", "", http.StatusUnauthorized)
 	call(handler, http.MethodPost, "/console/api/audit-evidence", telemetryRequest, viewer, viewerCSRF, http.StatusForbidden)
 	stored := map[string]contracts.AuditEvidenceV1{}
-	for _, request := range []contracts.AuditEvidenceStoreRequestV1{telemetryRequest, predictionRequest, diagnosticRequest} {
+	for _, request := range []contracts.AuditEvidenceStoreRequestV1{telemetryRequest, otherTelemetryRequest, predictionRequest, diagnosticRequest} {
 		w := call(handler, http.MethodPost, "/console/api/audit-evidence", request, admin, csrf, http.StatusCreated)
 		var meta contracts.AuditEvidenceV1
 		if err := json.Unmarshal(w.Body.Bytes(), &meta); err != nil || meta.SHA256 == "" || meta.SizeBytes == 0 || meta.DeviceID != request.DeviceID ||
@@ -119,6 +124,10 @@ func TestAuditEvidenceStoresExactSignedBytesWithScopeLimitsAndRetention(t *testi
 		stored[request.EvidenceID] = meta
 		// The identical request repeats without a second copy.
 		call(handler, http.MethodPost, "/console/api/audit-evidence", request, admin, csrf, http.StatusOK)
+	}
+	if first, second := stored[telemetryRequest.EvidenceID], stored[otherTelemetryRequest.EvidenceID]; first.SourceReference != "telemetry:2" ||
+		second.SourceReference != first.SourceReference || second.SHA256 == first.SHA256 {
+		t.Fatalf("same-sequence telemetry snapshots: first=%+v second=%+v", first, second)
 	}
 
 	// The bytes are the original signed objects, verifiable by the device's key.
@@ -205,6 +214,9 @@ func TestAuditEvidenceStoresExactSignedBytesWithScopeLimitsAndRetention(t *testi
 	sameIDOtherSource := telemetryRequest
 	sameIDOtherSource.Kind, sameIDOtherSource.Sequence, sameIDOtherSource.PredictionID = contracts.AuditEvidencePrediction, 0, recorded.ID
 	refused(sameIDOtherSource, http.StatusConflict, "evidence_conflict")
+	sameIDOtherDevice := otherTelemetryRequest
+	sameIDOtherDevice.EvidenceID = telemetryRequest.EvidenceID
+	refused(sameIDOtherDevice, http.StatusConflict, "evidence_conflict")
 	sameSourceOtherID := telemetryRequest
 	sameSourceOtherID.EvidenceID = "evidence:telemetry:copy"
 	refused(sameSourceOtherID, http.StatusConflict, "evidence_conflict")

@@ -65,8 +65,5 @@ and key history for a device revoked before retirement.
   references them, and that is separate work. Only audit evidence has a cleanup schedule.
 - A real identity provider, a real tunnel, a console page for these actions
   and a restore from backup. The routes are API-only.
-- Audit evidence source references are not scoped by device
-  (`telemetry:<sequence>`), so two devices cannot both store audit evidence for
-  the same sequence. This predates this change and is untouched.
 - The actions are not in `packages/contracts` with JSON schemas and
   conformance vectors; the types are local to the controller until a contract PR.

@@ -20,8 +20,8 @@ func TestPostgresStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 22 {
-		t.Fatalf("schema version=%d want 22", version)
+	if version != 23 {
+		t.Fatalf("schema version=%d want 23", version)
 	}
 	store := NewPostgresStore(db)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -38,11 +38,11 @@ func TestPostgresStoreLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding, err = store.Binding(ctx, issuer, "viewer-1")
-	if err != nil || binding.Role != RoleAdmin || !binding.CreatedAt.Equal(now) {
+	if err != nil || binding.Role != RoleAdmin || binding.CreatedAt != now || binding.UpdatedAt != now.Add(time.Hour) {
 		t.Fatalf("updated binding=%+v err=%v", binding, err)
 	}
 	bindings, err := store.Bindings(ctx, issuer)
-	if err != nil || len(bindings) != 1 || bindings[0].Subject != "viewer-1" {
+	if err != nil || len(bindings) != 1 || bindings[0] != binding {
 		t.Fatalf("bindings=%+v err=%v", bindings, err)
 	}
 	if _, err := store.Binding(ctx, issuer, "missing"); !errors.Is(err, ErrNotFound) {

@@ -23,8 +23,7 @@ trap 'rm -f "$out"' EXIT
 run() {
 	pkg=$1
 	pattern=$2
-	shift 2
-	env "$@" "$GO" test -race -count=1 -v -run "$pattern" "$pkg" >>"$out" 2>&1 || {
+	"$GO" test -race -count=1 -v -run "$pattern" "$pkg" >>"$out" 2>&1 || {
 		cat "$out" >&2
 		echo "FAIL: $pkg $pattern" >&2
 		exit 1
@@ -42,7 +41,11 @@ run ./apps/endpoint-agent '^(TestEndpointDiagnosticAssignment|TestDiagnosticOutb
 
 browser=not_run
 if [ -n "${BROWSER_PATH:-}" ]; then
-	run ./internal/controller/auth '^TestConsoleBrowser$' CONSOLE_BROWSER_TEST=1 BROWSER_PATH="$BROWSER_PATH"
+	make browser-check GO="$GO" BROWSER_PATH="$BROWSER_PATH" >>"$out" 2>&1 || {
+		cat "$out" >&2
+		echo "FAIL: make browser-check" >&2
+		exit 1
+	}
 	browser=ran
 fi
 

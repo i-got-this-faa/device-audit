@@ -48,8 +48,8 @@ run ./apps/controller -- TestAdminHTTPSExcludesDeviceApplicationPaths TestContro
 run ./internal/controller -- TestSecurityReviewStepUpWindowAndSessionClockBoundaries TestEnrollmentRejectsInvalidProofsAndExpiryWithoutAdmission TestRepositoryChallengeBindingAndExpiry TestDiagnosticAssignmentsExpiredLeasesRevocationAndDatabaseGuards TestFederatedUpdatesRejectsWrongBaseIneligibleRevokedBadSigExpiredAndNonfinite
 run ./internal/controller/auth -- TestMiddlewareRejectsUnauthenticatedExpiredAndWrongScope TestSessionExpiryAndRoleRevocation TestLoginTransactionExpiryAndStateMismatch
 
-# Replay: login, one-use enrollment challenge, evidence sequences across restart, duplicate delivery.
-run ./internal/controller/auth -- TestOIDCLoginRejectsUnknownIdentityAndReplay
+# GitHub sign-in rejection and replay, one-use enrollment, and duplicate delivery.
+run ./internal/controller/auth -- TestGitHubNonMemberIsDeniedAndLosesExistingSessions TestGitHubSignInWithout2FAIsDeniedWhenMFAIsRequired TestGitHubCallbackRejectsReplay
 run ./internal/controller -- TestRepositoryConcurrentEnrollmentConsumesChallengeOnce TestMeshConcurrentDuplicatesAcceptOnce TestMeshSequencePolicySurvivesControllerRestart TestMeshInjectedCommitFailureIsNeverAcknowledged
 
 # Independent key rotation.

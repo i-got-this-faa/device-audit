@@ -36,6 +36,7 @@ func TestDashboardOverviewAuthorizationAndData(t *testing.T) {
 	jsonHeaders := map[string]string{"Accept": "application/json"}
 	call("GET", path, "", jsonHeaders, http.StatusUnauthorized)
 	call("GET", path+"?fixture=live", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?deployment_id=deployment:dashboard", viewer, jsonHeaders, http.StatusBadRequest)
 	body := call("GET", path, viewer, jsonHeaders, http.StatusOK)
 	var data webconsole.DashboardSnapshot
 	if err := json.Unmarshal([]byte(body), &data); err != nil {
