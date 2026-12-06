@@ -92,8 +92,9 @@ func (s *PostgresRepository) StoreAuditEvidence(ctx context.Context, request con
 // exactly, and a conflict when the ID or the source is already used differently.
 func (s *PostgresRepository) sameAuditEvidence(ctx context.Context, q dbQueryer, request contracts.AuditEvidenceStoreRequestV1, source auditSource, digest []byte) (contracts.AuditEvidenceV1, bool, error) {
 	var storedID string
-	err := q.QueryRowContext(ctx, `SELECT evidence_id FROM audit_evidence WHERE deployment_id=$1 AND (evidence_id=$2 OR (kind=$3 AND source_ref=$4)) LIMIT 1`,
-		s.deploymentID, request.EvidenceID, string(request.Kind), source.reference).Scan(&storedID)
+	err := q.QueryRowContext(ctx, `SELECT evidence_id FROM audit_evidence WHERE deployment_id=$1
+		AND (evidence_id=$2 OR (device_id=$3 AND kind=$4 AND source_ref=$5)) LIMIT 1`,
+		s.deploymentID, request.EvidenceID, request.DeviceID, string(request.Kind), source.reference).Scan(&storedID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return contracts.AuditEvidenceV1{}, false, nil
 	}

@@ -20,6 +20,10 @@ and never accepts them from the caller.
 
 `device_id` is the owner and must match the source. Each object is at most 2 MiB
 (`AuditEvidenceMaxBytesV1`, below an audit manifest's 10 MiB reference limit).
+A deployment stores each `(device_id, kind, source_reference)` once.
+For telemetry, `source_reference` is `telemetry:<sequence>`, so devices can
+store their own snapshots for the same sequence. An `evidence_id` identifies
+one snapshot across the deployment.
 `retention_expires_at` must be in the future and within 10 years (a provisional
 sanity bound; the schedule is below). A manifest reference's `sha256`
 and `size_bytes` are the stored `sha256` and `size_bytes`. Diagnostic results are a supported manifest reference schema since #45.
@@ -38,7 +42,7 @@ and `size_bytes` are the stored `sha256` and `size_bytes`. Diagnostic results ar
 | 400 | `invalid_request` | Bad shape, unknown kind, retention not in range, unknown parameter |
 | 403 | `evidence_wrong_scope` | The evidence belongs to another device than asserted |
 | 404 | `evidence_not_found`, `evidence_source_not_found` | No such evidence, or no such source record for this device |
-| 409 | `evidence_conflict` | The ID or the source is already stored differently |
+| 409 | `evidence_conflict` | The ID or this device's source is already stored differently |
 | 410 | `evidence_expired` | Retention ended, or the bytes were purged and tombstoned; bytes are no longer served |
 | 413 | `evidence_too_large` | Over the limit; nothing is stored |
 | 500 | `evidence_unavailable` | The source or the stored bytes failed their integrity check; they are not served |

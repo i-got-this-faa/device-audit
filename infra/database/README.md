@@ -103,6 +103,9 @@ telemetry ingestion remains separate work.
   `audit_manifest_evidence` foreign key to `audit_evidence` is replaced by an
   insert-time existence check so manifest references outlive purged bytes, and a
   purged evidence ID cannot be stored again.
+- `023_audit_evidence_device_scope.sql` makes each audit source unique per
+  device, kind and deployment. Existing evidence IDs and source references
+  keep their values.
 - A PostgreSQL advisory lock serializes concurrent migration runs.
 - Each migration runs in one transaction. A failed migration rolls back and
   leaves the previous ledger version in place.

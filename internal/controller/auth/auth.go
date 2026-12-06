@@ -1230,6 +1230,7 @@ func (s *PostgresStore) Binding(ctx context.Context, issuer, subject string) (Bi
 	if errors.Is(err, sql.ErrNoRows) {
 		return Binding{}, ErrNotFound
 	}
+	binding.CreatedAt, binding.UpdatedAt = binding.CreatedAt.UTC(), binding.UpdatedAt.UTC()
 	return binding, err
 }
 
@@ -1289,6 +1290,7 @@ func (s *PostgresStore) Bindings(ctx context.Context, issuer string) ([]Binding,
 		if err := rows.Scan(&binding.Issuer, &binding.Subject, &binding.Role, &binding.CreatedAt, &binding.UpdatedAt); err != nil {
 			return nil, err
 		}
+		binding.CreatedAt, binding.UpdatedAt = binding.CreatedAt.UTC(), binding.UpdatedAt.UTC()
 		bindings = append(bindings, binding)
 	}
 	return bindings, rows.Err()
