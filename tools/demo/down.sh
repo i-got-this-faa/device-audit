@@ -4,6 +4,10 @@
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
+if [ -f "$demo/refresh.pid" ]; then
+	kill "$(cat "$demo/refresh.pid")" 2>/dev/null || true
+	rm -f "$demo/refresh.pid"
+fi
 # The project name up.sh recorded, never the default device-audit project.
 project=$(cat "$demo/project" 2>/dev/null || echo device-audit-demo)
 mode=${1:-}

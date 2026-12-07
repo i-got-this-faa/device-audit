@@ -86,6 +86,7 @@ DEVICE_AUDIT_DEPLOYMENT_ID=demo
 DEVICE_AUDIT_PUBLIC_ORIGIN=https://$DEMO_HOST
 DEVICE_AUDIT_RELAY_HOSTNAME=$relay_name
 DEVICE_AUDIT_RELAY_PORT=$relay_port
+DEVICE_AUDIT_CONTROLLER_PORT=${DEMO_CONTROLLER_PORT:-443}
 DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$pin
 DEVICE_AUDIT_POSTGRES_PASSWORD=$(openssl rand -hex 24)
 EOF
@@ -115,7 +116,12 @@ if [ -n "${DEMO_AUTH_ENV:-}" ]; then
 fi
 [ -f "$auth_file" ] || { echo "missing $auth_file: pass DEMO_AUTH_ENV=<file with the sign-in settings>" >&2; exit 1; }
 
-docker compose -p "$project" -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" up -d --build
+# DEMO_NO_BUILD=1 starts images already tagged device-audit/{controller,relay,console}:local.
+if [ "${DEMO_NO_BUILD:-}" = 1 ]; then
+	docker compose -p "$project" -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" up -d
+else
+	docker compose -p "$project" -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" up -d --build
+fi
 # Also join Docker's default bridge, so the controller reaches the relay at the
 # same address the endpoints use (the mesh address pins one DERP region,
 # address included). Host firewalls commonly trust docker0 but not Compose

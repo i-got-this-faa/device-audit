@@ -1,5 +1,10 @@
 # Demo deployment
 
+For a 40-node fixture fleet on the v1.0.1 images, use
+[`make demo-fleet`](../../docs/operations/demo-fleet.md) instead of the manual
+enrollment steps below. That path loads
+[`tools/demo/fleet-seed/nodes.json`](fleet-seed/nodes.json).
+
 Runs the real controller, PostgreSQL and DERP relay from
 [`infra/deploy`](../../infra/deploy) on one Linux host. A few demo endpoints run
 the real `endpoint-agent` to keep reporting. It is a demo, not a release

@@ -2,7 +2,7 @@ GO ?= go
 PYTHON ?= python3
 BUN ?= bun
 
-.PHONY: e2e-check security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
+.PHONY: e2e-check security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo demo-fleet tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
 build:
 	mkdir -p bin
 	$(GO) build -o bin/controller ./apps/controller
@@ -128,6 +128,9 @@ storage-crash-check:
 	TEST_POSTGRES_RESTART=1 $(GO) test -race -count=1 -v -run '^TestRepositoryPostgresCrashRecovery$$' ./internal/controller
 demo: build
 	$(PYTHON) tools/demo.py
+# Forty simulated endpoints against a local v1.0.1 stack. See docs/operations/demo-fleet.md.
+demo-fleet:
+	sh tools/demo/demo-fleet.sh
 # The independent lab retains its own pinned module and checks.
 tailcat-lab-check:
 	cd networking/tailcat-lab && $(GO) vet ./...
