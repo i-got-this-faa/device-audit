@@ -141,11 +141,115 @@
               "model": {
                 "type": "string",
                 "maxLength": 128
+              },
+              "manufacturer": {
+                "$ref": "#/$defs/hardwareLabel"
+              },
+              "manufacture_year": {
+                "$ref": "#/$defs/hardwareYear"
+              }
+            },
+            "if": {
+              "anyOf": [
+                {
+                  "required": [
+                    "manufacturer"
+                  ]
+                },
+                {
+                  "required": [
+                    "manufacture_year"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "properties": {
+                "model": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/hardwareLabel"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                }
               }
             }
           }
+        },
+        "manufacturer": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "model": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "manufacture_year": {
+          "$ref": "#/$defs/hardwareYear"
+        },
+        "hardware_class": {
+          "$ref": "#/$defs/hardwareClass"
+        },
+        "acquisition_year": {
+          "$ref": "#/$defs/hardwareYear"
         }
       }
+    },
+    "hardwareLabel": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z0-9]+([ -][a-z0-9]+)*$(?![\\s\\S])",
+      "allOf": [
+        {
+          "pattern": "[a-z]"
+        },
+        {
+          "not": {
+            "pattern": "[0-9]{7}"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])([a-f0-9]{8,}|(desktop|laptop|workstation|host|pc|win)-[a-z0-9]+|serial([ -]?number)?|uuid|hostname|asset([ -]?tag)?|service[ -]tag|s-n|sn)([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])[0-9]{3}[ -][0-9]{3}[ -][0-9]{4}([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])[0-9]{3}[ -][0-9]{2}[ -][0-9]{4}([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])([a-f0-9]{2}-){5}[a-f0-9]{2}([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "[a-z0-9]{16}"
+          }
+        }
+      ]
+    },
+    "hardwareYear": {
+      "type": "integer",
+      "minimum": 1950,
+      "maximum": 2100
+    },
+    "hardwareClass": {
+      "enum": [
+        "laptop",
+        "desktop",
+        "workstation",
+        "server",
+        "other",
+        "unknown"
+      ]
     }
   }
 }
