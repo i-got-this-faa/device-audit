@@ -79,13 +79,17 @@ func (w *serviceInference) observe(payload contracts.TelemetryV2, digest string,
 	if day.Before(w.latestDay) || at.After(now) {
 		return
 	}
+	windowStart := day.AddDate(0, 0, -(contracts.FeatureWindowDays - 1))
+	if day.After(w.latestDay) {
+		w.forgetDrivesBefore(windowStart)
+	}
 	w.latestDay = day
 	index := (day.Unix()/86400%contracts.FeatureWindowDays + contracts.FeatureWindowDays) % contracts.FeatureWindowDays
 	for _, o := range health.DriveReadingsFromTelemetry(payload) {
 		ring := w.drives[o.Drive]
 		if ring == nil {
 			if len(w.drives) >= contracts.MaxConditionStorageV1 {
-				w.forgetDrivesBefore(day.AddDate(0, 0, -(contracts.FeatureWindowDays - 1)))
+				w.forgetDrivesBefore(windowStart)
 			}
 			if len(w.drives) >= contracts.MaxConditionStorageV1 {
 				continue
@@ -114,7 +118,7 @@ func (w *serviceInference) observe(payload contracts.TelemetryV2, digest string,
 	var observations []health.DriveObservation
 	for drive, ring := range w.drives {
 		for _, r := range ring {
-			if !r.ObservedAt.IsZero() {
+			if !r.ObservedAt.IsZero() && !r.ObservedAt.Before(windowStart) {
 				observations = append(observations, health.DriveObservation{Drive: drive, Reading: r})
 			}
 		}

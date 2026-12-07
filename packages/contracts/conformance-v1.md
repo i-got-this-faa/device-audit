@@ -23,7 +23,7 @@ No new production dependency or Python signature library is introduced.
 ## Catalogue and evidence
 
 `conformance-v1.json` lists 15 source suites, their payload/expectation fields,
-schema files, Go golden-test names and Python reader tests. It covers 442
+schema files, Go golden-test names and Python reader tests. It covers 454
 vectors across telemetry v1/v2, prediction, lifecycle, signed envelopes,
 diagnostics, federation, audit, bootstrap, inventory, revocation, device lifecycle, CT03 features and CT10 model manifests. The
 command checks all declared schemas and all fixture expectations, then runs the

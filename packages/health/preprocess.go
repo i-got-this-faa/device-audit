@@ -28,10 +28,10 @@ type Drive struct {
 // trained feature contract, so it stays with condition-rules.v1 only.
 func (d Drive) FeatureVersion() (string, bool) {
 	switch {
-	case d.MediaType == "hdd":
-		return contracts.FeatureVersionHDDSMART7DV1, true
 	case d.BusType == "nvme":
 		return contracts.FeatureVersionNVMeHealth7DV1, true
+	case d.MediaType == "hdd":
+		return contracts.FeatureVersionHDDSMART7DV1, true
 	default:
 		return "", false
 	}
@@ -181,8 +181,15 @@ type DriveFeatures struct {
 // and holds at most contracts.MaxConditionStorageV1 drives: when a week of
 // drive swaps reports more, the first ones in that order are kept.
 func PreprocessDrives(asOf time.Time, observations []DriveObservation) ([]DriveFeatures, error) {
+	asOfUTC := asOf.UTC()
+	end := time.Date(asOfUTC.Year(), asOfUTC.Month(), asOfUTC.Day(), 0, 0, 0, 0, time.UTC)
+	start := end.AddDate(0, 0, -(contracts.FeatureWindowDays - 1))
 	byDrive := map[Drive][]DriveReading{}
 	for _, o := range observations {
+		obsAt := o.Reading.ObservedAt.UTC()
+		if o.Reading.ObservedAt.IsZero() || obsAt.Before(start) || obsAt.After(asOfUTC) {
+			continue
+		}
 		byDrive[o.Drive] = append(byDrive[o.Drive], o.Reading)
 	}
 	drives := slices.SortedFunc(maps.Keys(byDrive), compareDrives)

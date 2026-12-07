@@ -367,3 +367,35 @@ func TestPreprocessDrivesBuildsOneVectorPerDriveAndPicksTheFirstHardDiskForTheMo
 		t.Fatalf("complete HDD vector: %v", err)
 	}
 }
+
+func TestPreprocessDrivesDropsOutOfWindowDrivesAndRoutesNVMeBusFirst(t *testing.T) {
+	if fv, ok := (Drive{ID: "disk-0", MediaType: "hdd", BusType: "nvme"}).FeatureVersion(); !ok || fv != contracts.FeatureVersionNVMeHealth7DV1 {
+		t.Fatalf("hdd+nvme drive routed to (%q, %v), want nvme-health-7d.v1", fv, ok)
+	}
+	asOf := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	n := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+	var obs []DriveObservation
+	// Stale removable disk-0 only observed 10 days ago (outside 7-day window).
+	obs = append(obs, DriveReadingsFromTelemetry(contracts.TelemetryV2{
+		CollectedAt: asOf.AddDate(0, 0, -10),
+		Condition: &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Storage: []contracts.StorageConditionV1{
+			{ID: "disk-0", MediaType: "hdd", BusType: "usb", ReallocatedSectors: n(0, "count"), PowerOnHours: n(10, "hours"), PendingSectors: n(0, "count")},
+		}},
+	})...)
+	// Live internal disk-1 observed across all 7 days in window.
+	for d := -6; d <= 0; d++ {
+		obs = append(obs, DriveReadingsFromTelemetry(contracts.TelemetryV2{
+			CollectedAt: asOf.AddDate(0, 0, d),
+			Condition: &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Storage: []contracts.StorageConditionV1{
+				{ID: "disk-1", MediaType: "hdd", BusType: "sata", ReallocatedSectors: n(0, "count"), PowerOnHours: n(float64(100+24*(d+6)), "hours"), PendingSectors: n(0, "count")},
+			}},
+		})...)
+	}
+	drives, err := PreprocessDrives(asOf, obs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(drives) != 1 || drives[0].Drive.ID != "disk-1" || drives[0].Vector.Status != contracts.FeatureStatusComplete {
+		t.Fatalf("expected stale disk-0 omitted and disk-1 complete, got %+v", drives)
+	}
+}

@@ -47,7 +47,7 @@ func validTelemetryLines(t *testing.T) []string {
 // days only, so every drive vector is valid and incomplete, never an error.
 func TestFeaturesModeReportsOneIncompleteVectorPerDrive(t *testing.T) {
 	var out bytes.Buffer
-	if err := runFeatures("2026-11-17T16:00:00Z", strings.NewReader(strings.Join(validTelemetryLines(t), "\n")+"\n"), &out); err != nil {
+	if err := runFeatures("2026-10-13T16:00:00Z", strings.NewReader(strings.Join(validTelemetryLines(t), "\n")+"\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 	decoder := json.NewDecoder(&out)
@@ -61,13 +61,13 @@ func TestFeaturesModeReportsOneIncompleteVectorPerDrive(t *testing.T) {
 		if err := line.Vector.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		if line.DriveID == "" || line.Vector.Status != contracts.FeatureStatusIncomplete || line.Vector.WindowEnd != "2026-11-17" {
+		if line.DriveID == "" || line.Vector.Status != contracts.FeatureStatusIncomplete || line.Vector.WindowEnd != "2026-10-13" {
 			t.Fatalf("unexpected line: %+v", line)
 		}
 		versions[line.Vector.FeatureVersion] = true
 	}
-	if !versions[contracts.FeatureVersionNVMeHealth7DV1] {
-		t.Fatalf("no NVMe drive vector among %v", versions)
+	if !versions[contracts.FeatureVersionNVMeHealth7DV1] || !versions[contracts.FeatureVersionHDDSMART7DV1] {
+		t.Fatalf("expected both NVMe and HDD drive vectors among %v", versions)
 	}
 }
 
