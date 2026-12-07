@@ -2524,3 +2524,27 @@ preprocessing from single-HDD extraction to bounded per-drive extraction:
   `DeviceFeatures.Drives` (`<= MaxConditionStorageV1`). Endpoint `serviceInference`
   maintains one 7-day ring per drive (`<= MaxConditionStorageV1`), evicting drives
   unseen for a full 7-day window.
+
+## Calibrated logistic architecture (`logistic-calibrated.v1`) and B-07 root cause, #350
+
+On 7 December 2026 `models/src/device_audit_models/baseline.py`,
+`models/baseline/training-spec-calibrated.json`, and `packages/health/logistic.go`
+added deterministic train-only device-grouped out-of-fold Platt calibration:
+
+- **B-07 root cause:** `logistic-baseline.backblaze-2013.v1` failed ML05
+  calibration gates (`brier_skill = -92.18`, `O/E = 0.00517`,
+  `calibration_slope = 0.637`) primarily because `class_weight: "balanced"`
+  upweighted positives ~571x without train-only probability calibration. It
+  beat `smart_rule` on point AP (`+0.0460`) but its 95% lower CI dipped to
+  `-0.0153` over 45 test failure events.
+- **Calibration contract:** Architecture `logistic-calibrated.v1` embeds
+  5-fold device-grouped out-of-fold Platt parameters (`calibration.slope`,
+  `calibration.intercept`, `method: "platt_oof_device_grouped"`) trained
+  exclusively on inner-train folds with per-fold standardization (zero device
+  or scaler leakage). `ParameterCount` increases by 2 (`featureCount + 3`),
+  preserving exact Go/Python scoring parity within `1e-12` and staying far
+  below ML05 artifact/latency/RSS budgets.
+- **Held-out hygiene:** `logistic-baseline.backblaze-2013.v1` keeps its
+  recorded failed ML06 report untouched. No synthetic substitute is evaluated
+  as a Backblaze held-out result; evaluating `logistic-calibrated.backblaze-2013.v1`
+  requires the pinned Backblaze 2013 archive in CI without tuning on `test`.

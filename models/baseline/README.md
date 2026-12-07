@@ -81,3 +81,54 @@ printed `PASS exact` for artifact
 That digest includes the L2 term in both the gradient and the Hessian. An earlier
 artifact, `3589078fbd4d8a1e2e797677439679c7d15f22b822d0a76852e4fb4400b15e3a`,
 added L2 only to the Hessian and was replaced.
+
+## Root-cause analysis of ML06 gate failure (B-07) and calibrated candidate (#350)
+
+`logistic-baseline.backblaze-2013.v1` passed discrimination (`roc_auc` lower
+`0.820 >= 0.70`), all three false-positive-rate gates, event recall (`0.556`),
+and median lead time (`7.0` days), but failed four ML05 gates:
+
+1. **Calibration prior shift (`brier_skill = -92.18`, `O/E = 0.00517`)**:
+   `class_weight: "balanced"` upweighted positive windows ~571x relative to
+   negatives without subsequent probability calibration, shifting raw logits by
+   `~+7.04` and inflating predicted probabilities ~193x above train prevalence
+   (`0.000875`).
+2. **Calibration slope overdispersion (`calibration_slope = 0.637 < 0.70`)**:
+   L2-regularized balanced logits are wider than natural-prevalence log-odds,
+   so intercept-only prior shifting is insufficient on its own; both slope and
+   intercept require calibration.
+3. **Average-precision lower CI (`-0.0153` vs `> 0.0`, point `+0.0460`)**:
+   With 45 test failure events across 4,047 test devices, the linear 6-feature
+   model already beat `smart_rule` on point AP (`0.1424` vs `0.0964`), while
+   balanced weighting slightly distorted tail feature weights and widened
+   bootstrap variance.
+
+`training-spec-calibrated.json` (`ml02.logistic-calibrated.v1`, architecture
+`logistic-calibrated.v1`) declares a pre-fit calibrated candidate before any
+held-out evaluation: it adds deterministic train-only 5-fold device-grouped
+out-of-fold Platt scaling (`platt_oof_device_grouped`, matching ML05
+`procedure.calibration_fit_partition`) directly into the artifact JSON, mirrored
+in `packages/health/logistic.go` within `1e-12` parity and zero additional
+inference allocation.
+
+### Evaluation hygiene and reproduction
+
+`logistic-baseline.backblaze-2013.v1` consumed its single allowed ML05 test
+evaluation (`models/evaluation/results/logistic-baseline.backblaze-2013.v1.json`)
+and remains untouched as the historical failed baseline. Training and evaluating
+the new pre-declared candidate `logistic-calibrated.backblaze-2013.v1` on the
+pinned Backblaze 2013 archive requires the real archive (`data_2013.zip`) and
+must never tune hyperparameters on `test`:
+
+```sh
+PYTHONPATH=models/src python3 -m device_audit_models.baseline train \
+  --archive artifacts/data_2013.zip \
+  --spec models/baseline/training-spec-calibrated.json \
+  --artifact models/baseline/backblaze-2013/artifact-calibrated.json \
+  --provenance models/baseline/backblaze-2013/provenance-calibrated.json
+
+PYTHONPATH=models/src python3 -m device_audit_models.held_out \
+  --archive artifacts/data_2013.zip \
+  --artifact models/baseline/backblaze-2013/artifact-calibrated.json \
+  --provenance models/baseline/backblaze-2013/provenance-calibrated.json
+```

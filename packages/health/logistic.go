@@ -12,41 +12,59 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
+const (
+	LogisticBaselineArchitecture   = "logistic-baseline.v1"
+	LogisticCalibratedArchitecture = "logistic-calibrated.v1"
+	CalibrationMethodPlattOOF      = "platt_oof_device_grouped"
+)
+
 // EndpointInferenceRuntime identifies the exact endpoint implementation of the
-// ML02 artifact. A publisher manifest must target this runtime explicitly.
+// ML02 logistic artifacts. A publisher manifest must target this runtime explicitly.
 func EndpointInferenceRuntime() contracts.ModelRuntimeV1 {
 	return contracts.ModelRuntimeV1{
 		Name: "device-audit-endpoint-go", Version: "1.0.0",
-		Architectures: []string{"logistic-baseline.v1"},
+		Architectures: []string{LogisticBaselineArchitecture, LogisticCalibratedArchitecture},
 	}
 }
 
 // ControllerInferenceRuntime identifies the exact controller implementation of
-// the ML02 artifact. A publisher manifest for controller inference must target
-// this runtime explicitly.
+// the ML02 logistic artifacts. A publisher manifest for controller inference must
+// target this runtime explicitly.
 func ControllerInferenceRuntime() contracts.ModelRuntimeV1 {
 	return contracts.ModelRuntimeV1{
 		Name: "device-audit-controller-go", Version: "1.0.0",
-		Architectures: []string{"logistic-baseline.v1"},
+		Architectures: []string{LogisticBaselineArchitecture, LogisticCalibratedArchitecture},
 	}
 }
 
+type logisticCalibration struct {
+	Method     string `json:"method"`
+	Folds      int    `json:"folds"`
+	Iterations int    `json:"iterations"`
+	L2         string `json:"l2"`
+	Slope      string `json:"slope"`
+	Intercept  string `json:"intercept"`
+}
+
 type logisticArtifact struct {
-	SchemaVersion  string   `json:"schema_version"`
-	Architecture   string   `json:"architecture"`
-	ModelVersion   string   `json:"model_version"`
-	FeatureVersion string   `json:"feature_version"`
-	Features       []string `json:"features"`
-	Intercept      string   `json:"intercept"`
-	Mean           []string `json:"mean"`
-	Scale          []string `json:"scale"`
-	Weights        []string `json:"weights"`
-	PredictorClip  string   `json:"predictor_clip"`
+	SchemaVersion  string               `json:"schema_version"`
+	Architecture   string               `json:"architecture"`
+	ModelVersion   string               `json:"model_version"`
+	FeatureVersion string               `json:"feature_version"`
+	Features       []string             `json:"features"`
+	Intercept      string               `json:"intercept"`
+	Mean           []string             `json:"mean"`
+	Scale          []string             `json:"scale"`
+	Weights        []string             `json:"weights"`
+	PredictorClip  string               `json:"predictor_clip"`
+	Calibration    *logisticCalibration `json:"calibration,omitempty"`
 }
 
 type logisticParameters struct {
 	weights, mean, scale []float64
 	clip                 float64
+	calibrated           bool
+	calSlope, calOffset  float64
 }
 
 func (m logisticParameters) score(values []float64) (float64, error) {
@@ -60,7 +78,15 @@ func (m logisticParameters) score(values []float64) (float64, error) {
 	if math.IsNaN(score) || math.IsInf(score, 0) {
 		return 0, errors.New("logistic score is not finite")
 	}
-	return min(m.clip, max(-m.clip, score)), nil
+	score = min(m.clip, max(-m.clip, score))
+	if m.calibrated {
+		score = m.calSlope*score + m.calOffset
+		if math.IsNaN(score) || math.IsInf(score, 0) {
+			return 0, errors.New("calibrated logistic score is not finite")
+		}
+		score = min(m.clip, max(-m.clip, score))
+	}
+	return score, nil
 }
 
 // LogisticLogit scores one complete CT03 vector with an artifact that the
@@ -100,9 +126,26 @@ func readLogisticParameters(manifest contracts.ModelManifestV1, artifact []byte)
 		model.SchemaVersion != "device-audit.logistic-baseline.v1" ||
 		model.Architecture != manifest.Architecture || model.ModelVersion != manifest.ModelVersion ||
 		model.FeatureVersion != manifest.FeatureVersion || !slices.Equal(model.Features, manifest.Features) ||
-		manifest.ParameterCount != uint32(featureCount+1) ||
 		len(model.Mean) != featureCount || len(model.Scale) != featureCount || len(model.Weights) != featureCount {
 		return params, errors.New("logistic artifact layout mismatch")
+	}
+
+	expectedParams := uint32(featureCount + 1)
+	switch model.Architecture {
+	case LogisticBaselineArchitecture:
+		if model.Calibration != nil {
+			return params, errors.New("logistic-baseline.v1 must not include calibration")
+		}
+	case LogisticCalibratedArchitecture:
+		if model.Calibration == nil {
+			return params, errors.New("logistic-calibrated.v1 requires calibration")
+		}
+		expectedParams = uint32(featureCount + 3)
+	default:
+		return params, errors.New("unsupported logistic architecture")
+	}
+	if manifest.ParameterCount != expectedParams {
+		return params, errors.New("logistic parameter count mismatch")
 	}
 
 	intercept, interceptOK := modelNumber(model.Intercept)
@@ -123,6 +166,20 @@ func readLogisticParameters(manifest contracts.ModelManifestV1, artifact []byte)
 			return logisticParameters{}, errors.New("invalid logistic feature parameter")
 		}
 		params.mean[i], params.scale[i], params.weights[i+1] = mean, scale, weight
+	}
+	if model.Calibration != nil {
+		cal := model.Calibration
+		slope, slopeOK := modelNumber(cal.Slope)
+		offset, offsetOK := modelNumber(cal.Intercept)
+		l2, l2OK := modelNumber(cal.L2)
+		if cal.Method != CalibrationMethodPlattOOF || cal.Folds < 2 || cal.Folds > 20 ||
+			cal.Iterations < 1 || cal.Iterations > 100 ||
+			!slopeOK || !offsetOK || !l2OK || slope <= 0 || l2 < 0 {
+			return logisticParameters{}, errors.New("invalid logistic calibration parameters")
+		}
+		params.calibrated = true
+		params.calSlope = slope
+		params.calOffset = offset
 	}
 	return params, nil
 }
