@@ -13,7 +13,8 @@ the Go types are the source of truth.
   nullable values, and `sensors`.
 - `latest` is `null` when the device has not sent a sample, or when the body
   for its newest sequence is no longer retained. `last_sequence` is unaffected.
-- `sensors` lists all seven metrics in a fixed order. `available` has a value.
+- `sensors` lists all eight metrics in a fixed order (including dedicated
+  `gpu_temperature_c`). `available` has a value.
   `missing` is reported null with a `missing_reason`. `not_reported` was absent
   from the sample. Absence never means a zero reading.
 - `latest.condition` repeats the sample's optional

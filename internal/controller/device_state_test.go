@@ -89,11 +89,12 @@ func TestDeviceStateHTTPPaginationProvenanceAndRestart(t *testing.T) {
 		t.Fatalf("latest provenance: %+v", latest)
 	}
 	wantSensors := map[string]contracts.SensorStateV1{
-		"cpu_utilization": {Metric: "cpu_utilization", Availability: contracts.SensorAvailable},
-		"gpu_utilization": {Metric: "gpu_utilization", Availability: contracts.SensorMissing, MissingReason: "sensor_unavailable"},
-		"temperature_c":   {Metric: "temperature_c", Availability: contracts.SensorNotReported},
+		"cpu_utilization":   {Metric: "cpu_utilization", Availability: contracts.SensorAvailable},
+		"gpu_utilization":   {Metric: "gpu_utilization", Availability: contracts.SensorMissing, MissingReason: "sensor_unavailable"},
+		"temperature_c":     {Metric: "temperature_c", Availability: contracts.SensorNotReported},
+		"gpu_temperature_c": {Metric: "gpu_temperature_c", Availability: contracts.SensorNotReported},
 	}
-	if len(latest.Sensors) != 7 {
+	if len(latest.Sensors) != 8 {
 		t.Fatalf("sensors: %+v", latest.Sensors)
 	}
 	for _, sensor := range latest.Sensors {

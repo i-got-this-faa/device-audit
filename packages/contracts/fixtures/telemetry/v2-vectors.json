@@ -1899,6 +1899,655 @@
         "log_references": [],
         "condition": null
       }
+    },
+    {
+      "name": "nvme full health log gpu temperature and error summaries",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:nvme-laptop-01",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 24.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 61.2,
+            "unit": "celsius"
+          },
+          "gpu_temperature_c": {
+            "value": 54.0,
+            "unit": "celsius"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "critical_warning_flags": {
+                "value": 2,
+                "unit": "bitmask"
+              },
+              "power_on_hours": {
+                "value": 4200,
+                "unit": "hours"
+              },
+              "percentage_used": {
+                "value": 18,
+                "unit": "percent"
+              },
+              "available_spare_percent": {
+                "value": 100,
+                "unit": "percent"
+              },
+              "available_spare_threshold_percent": {
+                "value": 10,
+                "unit": "percent"
+              },
+              "media_errors": {
+                "value": 0,
+                "unit": "count"
+              },
+              "error_log_entries": {
+                "value": 12,
+                "unit": "count"
+              },
+              "unsafe_shutdowns": {
+                "value": 9,
+                "unit": "count"
+              },
+              "temperature_c": {
+                "value": 47.0,
+                "unit": "celsius"
+              },
+              "warning_temperature_minutes": {
+                "value": 5,
+                "unit": "minutes"
+              },
+              "critical_temperature_minutes": {
+                "value": 0,
+                "unit": "minutes"
+              }
+            }
+          ]
+        },
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider": "Microsoft-Windows-WHEA-Logger",
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "event_id": 19,
+            "level": 2,
+            "record_count": 3,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:55:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "message_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          {
+            "log": "Application",
+            "provider_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "event_id": 1000,
+            "level": 1,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:30:00Z",
+            "window_end": "2026-12-07T05:30:00Z",
+            "digest_sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+          }
+        ]
+      }
+    },
+    {
+      "name": "gpu temperature as sole known metric and empty error summaries",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:gpu-only-01",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "temperature_c": {
+            "value": null,
+            "unit": "celsius",
+            "missing_reason": "sensor_unavailable"
+          },
+          "gpu_temperature_c": {
+            "value": 63.5,
+            "unit": "celsius"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": []
+      }
+    },
+    {
+      "name": "nvme extended counters null with missing reason",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:nvme-null-01",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 45,
+            "unit": "percent"
+          },
+          "gpu_temperature_c": {
+            "value": null,
+            "unit": "celsius",
+            "missing_reason": "not_applicable"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "critical_warning_flags": {
+                "value": null,
+                "unit": "bitmask",
+                "missing_reason": "permission_denied"
+              },
+              "error_log_entries": {
+                "value": null,
+                "unit": "count",
+                "missing_reason": "permission_denied"
+              },
+              "warning_temperature_minutes": {
+                "value": null,
+                "unit": "minutes",
+                "missing_reason": "permission_denied"
+              },
+              "critical_temperature_minutes": {
+                "value": null,
+                "unit": "minutes",
+                "missing_reason": "permission_denied"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "gpu temperature wrong unit",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "gpu_temperature_c": {
+            "value": 55,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": []
+      }
+    },
+    {
+      "name": "gpu temperature null object",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          },
+          "gpu_temperature_c": null
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": []
+      }
+    },
+    {
+      "name": "condition critical warning flags above 255",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "critical_warning_flags": {
+                "value": 256,
+                "unit": "bitmask"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition warning temperature minutes wrong unit",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "warning_temperature_minutes": {
+                "value": 5,
+                "unit": "hours"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition critical temperature minutes above uint32",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "critical_temperature_minutes": {
+                "value": 4294967296,
+                "unit": "minutes"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition error log entries non integer",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "error_log_entries": {
+                "value": 1.5,
+                "unit": "count"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "error summaries null",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": null
+      }
+    },
+    {
+      "name": "error summary forbids raw message field",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "event_id": 7,
+            "level": 2,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "message": "raw text forbidden"
+          }
+        ]
+      }
+    },
+    {
+      "name": "error summary rejects unselected Security log",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "Security",
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "event_id": 4625,
+            "level": 2,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "name": "error summary rejects invalid level",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "event_id": 7,
+            "level": 3,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "name": "error summary rejects unsafe provider characters",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider": "cmd /c whoami",
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "event_id": 7,
+            "level": 2,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "name": "error summary rejects missing event_id",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "level": 2,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "name": "error summary rejects uppercase hex digest",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "event_id": 7,
+            "level": 2,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "name": "error summary rejects zero record count",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "event_id": 7,
+            "level": 2,
+            "record_count": 0,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    },
+    {
+      "name": "error summary rejects null optional provider",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "error_summaries": [
+          {
+            "log": "System",
+            "provider": null,
+            "provider_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "event_id": 7,
+            "level": 2,
+            "record_count": 1,
+            "window_start": "2026-12-07T05:00:00Z",
+            "window_end": "2026-12-07T05:05:00Z",
+            "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
     }
   ]
 }

@@ -2413,3 +2413,38 @@ no `spool-*.json` file remains in the evidence directory. If the queue cannot
 be drained, for example because the controller is unreachable, the unsent
 evidence is lost by the purge. Proceed only once that loss is accepted, then
 install with a new bootstrap.
+
+## Telemetry v2 and condition v1 wire extensions, #349
+
+On 7 December 2026 `device-audit.telemetry.v2` and `device-audit.condition.v1`
+gained backward-compatible optional fields to carry already-collected NVMe, GPU
+thermal and structured error-summary signals without conflating buses or putting
+raw log text on the wire:
+
+- **NVMe log page `02h` fields and bus separation:** `StorageConditionV1` adds
+  optional nullable `critical_warning_flags` (`bitmask`, integer 0..255),
+  `warning_temperature_minutes` (`minutes`, integer 0..2^32-1),
+  `critical_temperature_minutes` (`minutes`, integer 0..2^32-1), and
+  `error_log_entries` (`count`, integer 0..10^15). `failure_predicted` (`flag`)
+  remains documented for `IOCTL_STORAGE_PREDICT_FAILURE` (SATA/ATA and other
+  buses) while NVMe drives report `critical_warning_flags` directly instead of
+  collapsing selected bits into `failure_predicted`.
+- **Dedicated GPU temperature:** `MetricsV2` adds optional nullable
+  `gpu_temperature_c` (`celsius`), kept separate from ACPI `temperature_c` so
+  vendor GPU sensors never substitute for missing ACPI zones. `SensorStates`
+  now reports all eight metrics in a fixed order.
+- **Network byte rates and latency scope:** Local `SensorCollector` byte rates
+  (`network_received_rate`, `network_sent_rate`) remain local collector output
+  and are intentionally omitted from `telemetry.v2` because transient interface
+  traffic volume carries weak standalone hardware-health signal. `network_latency_ms`
+  remains optional/nullable in `telemetry.v2`, with endpoint RTT collection
+  deferred until a bounded read-only mesh RTT budget is scoped.
+- **Bounded digest-only `error_summaries`:** `TelemetryV2` adds optional
+  `error_summaries` (max 32 entries) carrying `log` (`System` or `Application`),
+  optional publisher-verified `provider`, required lowercase `provider_sha256`,
+  `event_id` (0..65535), `level` (1 or 2), `record_count` (1..256), `window_start`,
+  `window_end`, `digest_sha256`, and optional `message_sha256`. Raw event text
+  is forbidden. Absence or an empty slice never proves error-free operation.
+- **Rollout order:** Deploy controller readers accepting these optional fields
+  before endpoints begin emitting them (`#351`), matching the `condition.v1`
+  rollout rule. No collector, health-rule or model behavior changes in `#349`.

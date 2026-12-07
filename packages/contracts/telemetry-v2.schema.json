@@ -52,6 +52,9 @@
         "temperature_c": {
           "$ref": "#/$defs/temperatureMetric"
         },
+        "gpu_temperature_c": {
+          "$ref": "#/$defs/temperatureMetric"
+        },
         "network_latency_ms": {
           "$ref": "#/$defs/latencyMetric"
         }
@@ -119,6 +122,16 @@
         },
         {
           "properties": {
+            "gpu_temperature_c": {
+              "$ref": "#/$defs/knownTemperature"
+            }
+          },
+          "required": [
+            "gpu_temperature_c"
+          ]
+        },
+        {
+          "properties": {
             "network_latency_ms": {
               "$ref": "#/$defs/knownLatency"
             }
@@ -141,6 +154,13 @@
     },
     "condition": {
       "$ref": "#/$defs/condition"
+    },
+    "error_summaries": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/errorSummary"
+      }
     }
   },
   "$defs": {
@@ -362,6 +382,68 @@
         }
       }
     },
+    "errorSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "log",
+        "provider_sha256",
+        "event_id",
+        "level",
+        "record_count",
+        "window_start",
+        "window_end",
+        "digest_sha256"
+      ],
+      "properties": {
+        "log": {
+          "enum": [
+            "System",
+            "Application"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}(?![\\s\\S])"
+        },
+        "provider_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "event_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "level": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "record_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "window_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "window_end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "digest_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "message_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        }
+      }
+    },
     "condition": {
       "type": "object",
       "additionalProperties": false,
@@ -505,6 +587,28 @@
                         ],
                         "minimum": 0,
                         "maximum": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              "critical_warning_flags": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "bitmask"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 255
                       }
                     }
                   }
@@ -686,6 +790,28 @@
                   }
                 ]
               },
+              "error_log_entries": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "count"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1000000000000000.0
+                      }
+                    }
+                  }
+                ]
+              },
               "unsafe_shutdowns": {
                 "allOf": [
                   {
@@ -725,6 +851,50 @@
                         ],
                         "minimum": -40,
                         "maximum": 150
+                      }
+                    }
+                  }
+                ]
+              },
+              "warning_temperature_minutes": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "minutes"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      }
+                    }
+                  }
+                ]
+              },
+              "critical_temperature_minutes": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/metricBase"
+                  },
+                  {
+                    "properties": {
+                      "unit": {
+                        "const": "minutes"
+                      },
+                      "value": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 4294967295
                       }
                     }
                   }

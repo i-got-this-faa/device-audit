@@ -50,8 +50,12 @@ type StorageConditionV1 struct {
 	ID        string `json:"id"`
 	MediaType string `json:"media_type"`
 	BusType   string `json:"bus_type"`
-	// FailurePredicted is the drive's own failure prediction: 1 predicted, 0 not.
+	// FailurePredicted is the drive's own failure prediction from
+	// IOCTL_STORAGE_PREDICT_FAILURE (SATA/ATA and other buses): 1 predicted, 0 not.
+	// NVMe drives report CriticalWarningFlags from SMART / Health log page 02h.
 	FailurePredicted *MetricV2 `json:"failure_predicted,omitempty"`
+	// CriticalWarningFlags is NVMe log page 02h byte 0 bitmask (0..255).
+	CriticalWarningFlags *MetricV2 `json:"critical_warning_flags,omitempty"`
 	// PowerOnHours is ATA SMART 9 raw or NVMe Power On Hours.
 	PowerOnHours *MetricV2 `json:"power_on_hours,omitempty"`
 	// ReallocatedSectors is ATA SMART 5 raw.
@@ -67,9 +71,15 @@ type StorageConditionV1 struct {
 	AvailableSpareThreshold *MetricV2 `json:"available_spare_threshold_percent,omitempty"`
 	// MediaErrors is NVMe Media and Data Integrity Errors.
 	MediaErrors *MetricV2 `json:"media_errors,omitempty"`
+	// ErrorLogEntries is NVMe Number of Error Information Log Entries (log page 02h bytes 176..191).
+	ErrorLogEntries *MetricV2 `json:"error_log_entries,omitempty"`
 	// UnsafeShutdowns is NVMe Unsafe Shutdowns or ATA SMART 192 raw.
 	UnsafeShutdowns *MetricV2 `json:"unsafe_shutdowns,omitempty"`
 	TemperatureC    *MetricV2 `json:"temperature_c,omitempty"`
+	// WarningTemperatureMinutes is NVMe Warning Composite Temperature Time (log page 02h bytes 192..195).
+	WarningTemperatureMinutes *MetricV2 `json:"warning_temperature_minutes,omitempty"`
+	// CriticalTemperatureMinutes is NVMe Critical Composite Temperature Time (log page 02h bytes 196..199).
+	CriticalTemperatureMinutes *MetricV2 `json:"critical_temperature_minutes,omitempty"`
 }
 
 type conditionMetric struct {
@@ -90,6 +100,7 @@ func (b BatteryConditionV1) metrics() []conditionMetric {
 func (s StorageConditionV1) metrics() []conditionMetric {
 	return []conditionMetric{
 		{"failure_predicted", "flag", s.FailurePredicted, 0, 1, true},
+		{"critical_warning_flags", "bitmask", s.CriticalWarningFlags, 0, 255, true},
 		{"power_on_hours", "hours", s.PowerOnHours, 0, 1e7, true},
 		{"reallocated_sectors", "count", s.ReallocatedSectors, 0, 1e12, true},
 		{"pending_sectors", "count", s.PendingSectors, 0, 1e12, true},
@@ -98,8 +109,11 @@ func (s StorageConditionV1) metrics() []conditionMetric {
 		{"available_spare_percent", "percent", s.AvailableSpare, 0, 100, true},
 		{"available_spare_threshold_percent", "percent", s.AvailableSpareThreshold, 0, 100, true},
 		{"media_errors", "count", s.MediaErrors, 0, 1e15, true},
+		{"error_log_entries", "count", s.ErrorLogEntries, 0, 1e15, true},
 		{"unsafe_shutdowns", "count", s.UnsafeShutdowns, 0, 1e12, true},
 		{"temperature_c", "celsius", s.TemperatureC, -40, 150, false},
+		{"warning_temperature_minutes", "minutes", s.WarningTemperatureMinutes, 0, math.MaxUint32, true},
+		{"critical_temperature_minutes", "minutes", s.CriticalTemperatureMinutes, 0, math.MaxUint32, true},
 	}
 }
 
@@ -184,9 +198,9 @@ func (b *BatteryConditionV1) UnmarshalJSON(data []byte) error {
 	return decodeStrict(data, (*alias)(b))
 }
 
-var storageConditionFieldsV1 = []string{"failure_predicted", "power_on_hours", "reallocated_sectors", "pending_sectors",
+var storageConditionFieldsV1 = []string{"failure_predicted", "critical_warning_flags", "power_on_hours", "reallocated_sectors", "pending_sectors",
 	"uncorrectable_sectors", "percentage_used", "available_spare_percent", "available_spare_threshold_percent",
-	"media_errors", "unsafe_shutdowns", "temperature_c"}
+	"media_errors", "error_log_entries", "unsafe_shutdowns", "temperature_c", "warning_temperature_minutes", "critical_temperature_minutes"}
 
 func (s *StorageConditionV1) UnmarshalJSON(data []byte) error {
 	if err := requireJSONFieldNames(data, append([]string{"id", "media_type", "bus_type"}, storageConditionFieldsV1...)...); err != nil {

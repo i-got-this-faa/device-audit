@@ -68,7 +68,14 @@ and no device identifier or raw log belongs on-chain.
 
 A sample may also carry the optional [component condition v1](condition-v1.md)
 block: battery capacities and cycle count, and per-drive SMART and NVMe health
-counters. Absence means not reported, never healthy.
+counters (including NVMe `critical_warning_flags`, thermal-abuse timers and
+`error_log_entries`), dedicated nullable `gpu_temperature_c` (`celsius`, kept
+separate from ACPI `temperature_c`), and optional bounded `error_summaries` (at
+most 32 digest-only Windows `System`/`Application` Critical/Error groups carrying
+`log`, publisher-checked `provider`, `provider_sha256`, `event_id`, `level`,
+`record_count`, time window, `digest_sha256` and optional `message_sha256` — no
+raw log text). Absence of `condition` or `error_summaries` means not reported,
+never healthy or error-free.
 
 ## Federated rounds, updates and promotion v1, #77
 

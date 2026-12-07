@@ -13,10 +13,16 @@ import (
 const (
 	TelemetryV2Version = "device-audit.telemetry.v2"
 	OpaqueIDPattern    = `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`
+	// MaxErrorSummariesV1 bounds structured digest-only error summaries per sample.
+	MaxErrorSummariesV1 = 32
+	// MaxErrorSummaryRecordsV1 matches the per-log event collector cap.
+	MaxErrorSummaryRecordsV1 = 256
 )
 
 var opaqueIDPattern = regexp.MustCompile(OpaqueIDPattern)
 var sha256Pattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
+var lowerSHA256Pattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var errorProviderPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$`)
 
 // MetricV2 keeps units on the wire so consumers cannot infer them from names.
 type MetricV2 struct {
@@ -67,14 +73,14 @@ func (m *MetricV2) UnmarshalJSON(data []byte) error {
 }
 
 func (m *MetricsV2) UnmarshalJSON(data []byte) error {
-	if err := requireJSONFieldNames(data, "cpu_utilization", "gpu_utilization", "memory_percent", "disk_used_percent", "battery_percent", "temperature_c", "network_latency_ms"); err != nil {
+	if err := requireJSONFieldNames(data, "cpu_utilization", "gpu_utilization", "memory_percent", "disk_used_percent", "battery_percent", "temperature_c", "gpu_temperature_c", "network_latency_ms"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	for _, name := range []string{"cpu_utilization", "gpu_utilization", "memory_percent", "disk_used_percent", "battery_percent", "temperature_c", "network_latency_ms"} {
+	for _, name := range []string{"cpu_utilization", "gpu_utilization", "memory_percent", "disk_used_percent", "battery_percent", "temperature_c", "gpu_temperature_c", "network_latency_ms"} {
 		if value, ok := fields[name]; ok && string(value) == "null" {
 			return fmt.Errorf("%s must be a metric object", name)
 		}
@@ -97,6 +103,7 @@ type MetricsV2 struct {
 	DiskUsedPercent  *MetricV2 `json:"disk_used_percent,omitempty"`
 	BatteryPercent   *MetricV2 `json:"battery_percent,omitempty"`
 	TemperatureC     *MetricV2 `json:"temperature_c,omitempty"`
+	GPUTemperatureC  *MetricV2 `json:"gpu_temperature_c,omitempty"`
 	NetworkLatencyMS *MetricV2 `json:"network_latency_ms,omitempty"`
 }
 
@@ -211,6 +218,84 @@ func (r *LogReferenceV2) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ErrorSummaryV1 summarizes one bounded group of Windows System/Application
+// Critical/Error events without carrying raw log text. Provider is populated
+// only when its publisher is registered and publisher-shaped; ProviderSHA256 is
+// always present so unrecognized sources group deterministically.
+type ErrorSummaryV1 struct {
+	Log            string    `json:"log"`
+	Provider       string    `json:"provider,omitempty"`
+	ProviderSHA256 string    `json:"provider_sha256"`
+	EventID        uint16    `json:"event_id"`
+	Level          uint8     `json:"level"`
+	RecordCount    uint32    `json:"record_count"`
+	WindowStart    time.Time `json:"window_start"`
+	WindowEnd      time.Time `json:"window_end"`
+	DigestSHA256   string    `json:"digest_sha256"`
+	MessageSHA256  string    `json:"message_sha256,omitempty"`
+}
+
+func (e *ErrorSummaryV1) UnmarshalJSON(data []byte) error {
+	if err := requireJSONFieldNames(data, "log", "provider", "provider_sha256", "event_id", "level", "record_count", "window_start", "window_end", "digest_sha256", "message_sha256"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, name := range []string{"log", "provider_sha256", "event_id", "level", "record_count", "window_start", "window_end", "digest_sha256"} {
+		value, ok := fields[name]
+		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("error summary %s is required and cannot be null", name)
+		}
+	}
+	for _, name := range []string{"provider", "message_sha256"} {
+		if value, ok := fields[name]; ok {
+			var text string
+			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, &text) != nil || text == "" {
+				return fmt.Errorf("error summary %s must be a non-empty string when present", name)
+			}
+		}
+	}
+	type errorSummaryAlias ErrorSummaryV1
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var decoded errorSummaryAlias
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*e = ErrorSummaryV1(decoded)
+	return nil
+}
+
+func (e ErrorSummaryV1) Validate() error {
+	if e.Log != "System" && e.Log != "Application" {
+		return fmt.Errorf("error summary log must be System or Application")
+	}
+	if e.Provider != "" && !errorProviderPattern.MatchString(e.Provider) {
+		return fmt.Errorf("error summary provider is invalid")
+	}
+	if !lowerSHA256Pattern.MatchString(e.ProviderSHA256) {
+		return fmt.Errorf("error summary provider_sha256 must be lowercase hex SHA-256")
+	}
+	if e.Level != 1 && e.Level != 2 {
+		return fmt.Errorf("error summary level must be 1 or 2")
+	}
+	if e.RecordCount < 1 || e.RecordCount > MaxErrorSummaryRecordsV1 {
+		return fmt.Errorf("error summary record_count must be 1..%d", MaxErrorSummaryRecordsV1)
+	}
+	if e.WindowStart.IsZero() || e.WindowEnd.IsZero() || e.WindowEnd.Before(e.WindowStart) {
+		return fmt.Errorf("error summary window is invalid")
+	}
+	if !lowerSHA256Pattern.MatchString(e.DigestSHA256) {
+		return fmt.Errorf("error summary digest_sha256 must be lowercase hex SHA-256")
+	}
+	if e.MessageSHA256 != "" && !lowerSHA256Pattern.MatchString(e.MessageSHA256) {
+		return fmt.Errorf("error summary message_sha256 must be lowercase hex SHA-256")
+	}
+	return nil
+}
+
 type TelemetryV2 struct {
 	SchemaVersion string           `json:"schema_version"`
 	DeviceID      string           `json:"device_id"`
@@ -222,13 +307,17 @@ type TelemetryV2 struct {
 	// Condition is the optional condition.v1 block. Absent means not
 	// reported, never healthy.
 	Condition *ConditionV1 `json:"condition,omitempty"`
+	// ErrorSummaries is the optional bounded list of digest-only error
+	// summaries. Absent or empty means no summaries were attached and never
+	// proves error-free operation.
+	ErrorSummaries []ErrorSummaryV1 `json:"error_summaries,omitempty"`
 }
 
 func (t *TelemetryV2) UnmarshalJSON(data []byte) error {
-	if err := requireJSONFieldNames(data, "schema_version", "device_id", "collected_at", "source", "metrics", "inventory", "log_references", "condition"); err != nil {
+	if err := requireJSONFieldNames(data, "schema_version", "device_id", "collected_at", "source", "metrics", "inventory", "log_references", "condition", "error_summaries"); err != nil {
 		return err
 	}
-	if err := rejectNullFields(data, "condition"); err != nil {
+	if err := rejectNullFields(data, "condition", "error_summaries"); err != nil {
 		return err
 	}
 	type telemetryAlias TelemetryV2
@@ -260,6 +349,14 @@ func (t TelemetryV2) Validate() error {
 			return err
 		}
 	}
+	if len(t.ErrorSummaries) > MaxErrorSummariesV1 {
+		return fmt.Errorf("error_summaries are limited to %d", MaxErrorSummariesV1)
+	}
+	for _, summary := range t.ErrorSummaries {
+		if err := summary.Validate(); err != nil {
+			return err
+		}
+	}
 	known := 0
 	for _, item := range []struct {
 		name, unit string
@@ -269,7 +366,7 @@ func (t TelemetryV2) Validate() error {
 		{"cpu_utilization", "percent", t.Metrics.CPUUtilization, true}, {"gpu_utilization", "percent", t.Metrics.GPUUtilization, true},
 		{"memory_percent", "percent", t.Metrics.MemoryPercent, true}, {"disk_used_percent", "percent", t.Metrics.DiskUsedPercent, true},
 		{"battery_percent", "percent", t.Metrics.BatteryPercent, true}, {"temperature_c", "celsius", t.Metrics.TemperatureC, false},
-		{"network_latency_ms", "milliseconds", t.Metrics.NetworkLatencyMS, false},
+		{"gpu_temperature_c", "celsius", t.Metrics.GPUTemperatureC, false}, {"network_latency_ms", "milliseconds", t.Metrics.NetworkLatencyMS, false},
 	} {
 		if item.metric == nil {
 			continue
