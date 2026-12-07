@@ -40,3 +40,20 @@ is uncertain; query before retrying, never infer acceptance.
 Shared fixtures are registered in `conformance-v1.json`. JSON Schema checks
 shape; Go additionally checks duplicate identities and time ordering. Neither
 reader verifies administrator authorization or durable storage.
+
+Optional device catalog metadata comprises `manufacturer`, `model`,
+`manufacture_year`, `hardware_class`, and `acquisition_year`. Components can
+also include `manufacturer` and `manufacture_year`. Years are 1950–2100
+inclusive and acquisition cannot precede manufacture. Supported hardware
+classes are `laptop`, `desktop`, `workstation`, `server`, `other`, and
+`unknown`. Omit unavailable fields.
+
+Use `NormalizeHardwareLabel` on known catalog labels before constructing an
+assertion or signing telemetry. Canonical labels are lowercase ASCII with
+single spaces or hyphens between alphanumeric tokens. Use catalog fields
+only. Serial numbers, machine names, asset tags, SMBIOS UUIDs and personal
+data are forbidden. Lexical validation catches identifier-like values, but
+a short identifier or personal name can otherwise resemble a catalog label.
+Earlier component model strings retain their original wire format when both
+new component fields are absent. Adding either field requires a canonical
+model if a model is supplied.

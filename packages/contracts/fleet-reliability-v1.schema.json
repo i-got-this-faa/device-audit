@@ -1,0 +1,886 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fleet reliability request and report v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/report"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "device-audit.fleet-reliability-request.v1"
+        },
+        "window_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "window_end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "baseline_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/window"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "group_by": {
+          "enum": [
+            "manufacturer",
+            "manufacturer_and_model",
+            "manufacturer_model_year",
+            "component_maker_and_model"
+          ]
+        },
+        "filters": {
+          "$ref": "#/$defs/filters"
+        },
+        "min_cohort_devices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "min_observed_device_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "schema_version",
+        "window_start",
+        "window_end",
+        "baseline_window",
+        "group_by",
+        "filters",
+        "min_cohort_devices",
+        "min_observed_device_days"
+      ]
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": "device-audit.fleet-reliability.v1"
+        },
+        "request": {
+          "$ref": "#/$defs/request"
+        },
+        "fleet": {
+          "$ref": "#/$defs/summary"
+        },
+        "cohorts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cohort"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "request",
+        "fleet",
+        "cohorts"
+      ]
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "window_end": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "window_start",
+        "window_end"
+      ]
+    },
+    "filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "manufacturer": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "model": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "manufacture_year": {
+          "$ref": "#/$defs/hardwareYear"
+        },
+        "min_manufacture_year": {
+          "$ref": "#/$defs/hardwareYear"
+        },
+        "max_manufacture_year": {
+          "$ref": "#/$defs/hardwareYear"
+        },
+        "hardware_class": {
+          "$ref": "#/$defs/hardwareClass"
+        },
+        "component_type": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "component_manufacturer": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "component_model": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "group_id": {
+          "$ref": "#/$defs/opaqueID"
+        },
+        "network_segment_id": {
+          "$ref": "#/$defs/opaqueID"
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "manufacture_year",
+              "min_manufacture_year"
+            ]
+          },
+          {
+            "required": [
+              "manufacture_year",
+              "max_manufacture_year"
+            ]
+          }
+        ]
+      }
+    },
+    "hardwareLabel": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z0-9]+([ -][a-z0-9]+)*$(?![\\s\\S])",
+      "allOf": [
+        {
+          "pattern": "[a-z]"
+        },
+        {
+          "not": {
+            "pattern": "[0-9]{7}"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])([a-f0-9]{8,}|(desktop|laptop|workstation|host|pc|win)-[a-z0-9]+|serial([ -]?number)?|uuid|hostname|asset([ -]?tag)?|service[ -]tag|s-n|sn)([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])[0-9]{3}[ -][0-9]{3}[ -][0-9]{4}([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])[0-9]{3}[ -][0-9]{2}[ -][0-9]{4}([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|[ -])([a-f0-9]{2}-){5}[a-f0-9]{2}([ -]|$)"
+          }
+        },
+        {
+          "not": {
+            "pattern": "[a-z0-9]{16}"
+          }
+        }
+      ]
+    },
+    "hardwareYear": {
+      "type": "integer",
+      "minimum": 1950,
+      "maximum": 2100
+    },
+    "hardwareClass": {
+      "enum": [
+        "laptop",
+        "desktop",
+        "workstation",
+        "server",
+        "other",
+        "unknown"
+      ]
+    },
+    "opaqueID": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$(?![\\s\\S])"
+    },
+    "cohortKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "manufacturer": {
+          "$ref": "#/$defs/hardwareLabel"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hardwareLabel"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "manufacture_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hardwareYear"
+            },
+            {
+              "const": 0
+            }
+          ]
+        }
+      },
+      "required": [
+        "manufacturer",
+        "model",
+        "manufacture_year"
+      ]
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "observed_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "observed_device_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "issue_device_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "affected_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "rate_per_1000_observed_device_days": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rate_ci95": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rateInterval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "affected_device_share": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "affected_device_share_ci95": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/shareInterval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "observed_devices",
+        "observed_device_days",
+        "issue_device_days",
+        "affected_devices",
+        "rate_per_1000_observed_device_days",
+        "rate_ci95",
+        "affected_device_share",
+        "affected_device_share_ci95"
+      ],
+      "if": {
+        "properties": {
+          "observed_device_days": {
+            "const": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rate_per_1000_observed_device_days": {
+            "type": "null"
+          },
+          "rate_ci95": {
+            "type": "null"
+          },
+          "affected_device_share": {
+            "type": "null"
+          },
+          "affected_device_share_ci95": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "rate_per_1000_observed_device_days": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "rate_ci95": {
+            "$ref": "#/$defs/rateInterval"
+          },
+          "affected_device_share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "affected_device_share_ci95": {
+            "$ref": "#/$defs/shareInterval"
+          }
+        }
+      }
+    },
+    "layerMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "layer": {
+          "enum": [
+            "model_failure_forecasts",
+            "hardware_wear_degradation",
+            "classified_recurrent_faults",
+            "corroborated_diagnostic_failures",
+            "operational_thermal_load"
+          ]
+        },
+        "observed_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "observed_device_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "issue_device_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "affected_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "rate_per_1000_observed_device_days": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rate_ci95": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rateInterval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "affected_device_share": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "affected_device_share_ci95": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/shareInterval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "layer",
+        "observed_devices",
+        "observed_device_days",
+        "issue_device_days",
+        "affected_devices",
+        "rate_per_1000_observed_device_days",
+        "rate_ci95",
+        "affected_device_share",
+        "affected_device_share_ci95"
+      ],
+      "if": {
+        "properties": {
+          "observed_device_days": {
+            "const": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rate_per_1000_observed_device_days": {
+            "type": "null"
+          },
+          "rate_ci95": {
+            "type": "null"
+          },
+          "affected_device_share": {
+            "type": "null"
+          },
+          "affected_device_share_ci95": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "rate_per_1000_observed_device_days": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "rate_ci95": {
+            "$ref": "#/$defs/rateInterval"
+          },
+          "affected_device_share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "affected_device_share_ci95": {
+            "$ref": "#/$defs/shareInterval"
+          }
+        }
+      }
+    },
+    "rateInterval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lower": {
+          "type": "number",
+          "minimum": 0
+        },
+        "upper": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "lower",
+        "upper"
+      ]
+    },
+    "shareInterval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lower": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "upper": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "lower",
+        "upper"
+      ]
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "insufficient_evidence"
+          ]
+        },
+        "enrolled_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "missing_metadata_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "any_issue": {
+          "$ref": "#/$defs/metrics"
+        },
+        "layers": {
+          "type": "array",
+          "minItems": 5,
+          "items": false,
+          "prefixItems": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/layerMetrics"
+                },
+                {
+                  "properties": {
+                    "layer": {
+                      "const": "model_failure_forecasts"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/layerMetrics"
+                },
+                {
+                  "properties": {
+                    "layer": {
+                      "const": "hardware_wear_degradation"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/layerMetrics"
+                },
+                {
+                  "properties": {
+                    "layer": {
+                      "const": "classified_recurrent_faults"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/layerMetrics"
+                },
+                {
+                  "properties": {
+                    "layer": {
+                      "const": "corroborated_diagnostic_failures"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/layerMetrics"
+                },
+                {
+                  "properties": {
+                    "layer": {
+                      "const": "operational_thermal_load"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "enrolled_devices",
+        "missing_metadata_devices",
+        "any_issue",
+        "layers"
+      ]
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cohort": {
+          "$ref": "#/$defs/metrics"
+        },
+        "reference": {
+          "$ref": "#/$defs/metrics"
+        },
+        "rate_ratio": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "direction": {
+          "enum": [
+            "elevated",
+            "reduced",
+            "none",
+            "undetermined"
+          ]
+        }
+      },
+      "required": [
+        "cohort",
+        "reference",
+        "rate_ratio",
+        "direction"
+      ]
+    },
+    "failureMode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "layer": {
+          "enum": [
+            "model_failure_forecasts",
+            "hardware_wear_degradation",
+            "classified_recurrent_faults",
+            "corroborated_diagnostic_failures",
+            "operational_thermal_load"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "cpu",
+            "gpu",
+            "memory",
+            "storage",
+            "battery",
+            "thermal",
+            "network"
+          ]
+        },
+        "issue_device_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "layer",
+        "mode",
+        "issue_device_days"
+      ]
+    },
+    "trend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "window_end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "summary": {
+          "$ref": "#/$defs/summary"
+        }
+      },
+      "required": [
+        "window_start",
+        "window_end",
+        "summary"
+      ]
+    },
+    "cohort": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/cohortKey"
+        },
+        "summary": {
+          "$ref": "#/$defs/summary"
+        },
+        "lowest_issue_rank": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "highest_issue_rank": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fleet_baseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/comparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/comparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top_failure_modes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/failureMode"
+          },
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "trends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trend"
+          },
+          "minItems": 1,
+          "maxItems": 122
+        }
+      },
+      "required": [
+        "key",
+        "summary",
+        "lowest_issue_rank",
+        "highest_issue_rank",
+        "fleet_baseline",
+        "peers",
+        "top_failure_modes",
+        "trends"
+      ],
+      "if": {
+        "properties": {
+          "summary": {
+            "properties": {
+              "status": {
+                "const": "insufficient_evidence"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "lowest_issue_rank": {
+            "type": "null"
+          },
+          "highest_issue_rank": {
+            "type": "null"
+          },
+          "fleet_baseline": {
+            "type": "null"
+          },
+          "peers": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "lowest_issue_rank": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "highest_issue_rank": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      }
+    }
+  }
+}

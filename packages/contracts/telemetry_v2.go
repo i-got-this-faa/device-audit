@@ -109,13 +109,18 @@ type MetricsV2 struct {
 }
 
 type ComponentV2 struct {
-	ID    string `json:"id"`
-	Type  string `json:"type"`
-	Model string `json:"model,omitempty"`
+	ID              string `json:"id"`
+	Type            string `json:"type"`
+	Model           string `json:"model,omitempty"`
+	Manufacturer    string `json:"manufacturer,omitempty"`
+	ManufactureYear int    `json:"manufacture_year,omitempty"`
 }
 
 func (c *ComponentV2) UnmarshalJSON(data []byte) error {
-	if err := requireJSONFieldNames(data, "id", "type", "model"); err != nil {
+	if err := rejectEnvelopeDuplicateKeys(data); err != nil {
+		return err
+	}
+	if err := requireJSONFieldNames(data, "id", "type", "model", "manufacturer", "manufacture_year"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -125,6 +130,9 @@ func (c *ComponentV2) UnmarshalJSON(data []byte) error {
 	if model, ok := fields["model"]; ok && string(model) == "null" {
 		return fmt.Errorf("component model cannot be null")
 	}
+	if err := validatePresentHardwareFields(fields, []string{"manufacturer"}, []string{"manufacture_year"}); err != nil {
+		return err
+	}
 	type componentAlias ComponentV2
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -133,13 +141,26 @@ func (c *ComponentV2) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = ComponentV2(decoded)
-	return nil
+	return c.validateHardware()
+}
+
+func (c ComponentV2) validateHardware() error {
+	// Earlier wire data may carry a free-form component model.
+	if c.Manufacturer == "" && c.ManufactureYear == 0 {
+		return nil
+	}
+	return validateHardwareMetadata(c.Manufacturer, c.Model, "", c.ManufactureYear, 0)
 }
 
 type InventoryV2 struct {
 	GroupID          string        `json:"group_id,omitempty"`
 	NetworkSegmentID string        `json:"network_segment_id,omitempty"`
 	Components       []ComponentV2 `json:"components"`
+	Manufacturer     string        `json:"manufacturer,omitempty"`
+	Model            string        `json:"model,omitempty"`
+	ManufactureYear  int           `json:"manufacture_year,omitempty"`
+	HardwareClass    string        `json:"hardware_class,omitempty"`
+	AcquisitionYear  int           `json:"acquisition_year,omitempty"`
 }
 
 func (i InventoryV2) Validate() error {
@@ -155,12 +176,19 @@ func (i InventoryV2) Validate() error {
 		if !opaqueIDPattern.MatchString(c.ID) || c.Type == "" || utf8.RuneCountInString(c.Type) > 64 || utf8.RuneCountInString(c.Model) > 128 {
 			return fmt.Errorf("invalid component metadata")
 		}
+		if err := c.validateHardware(); err != nil {
+			return err
+		}
 	}
-	return nil
+	return validateHardwareMetadata(i.Manufacturer, i.Model, i.HardwareClass, i.ManufactureYear, i.AcquisitionYear)
 }
 
 func (i *InventoryV2) UnmarshalJSON(data []byte) error {
-	if err := requireJSONFieldNames(data, "group_id", "network_segment_id", "components"); err != nil {
+	if err := rejectEnvelopeDuplicateKeys(data); err != nil {
+		return err
+	}
+	if err := requireJSONFieldNames(data, "group_id", "network_segment_id", "components", "manufacturer", "model",
+		"manufacture_year", "hardware_class", "acquisition_year"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -175,6 +203,10 @@ func (i *InventoryV2) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+	if err := validatePresentHardwareFields(fields, []string{"manufacturer", "model", "hardware_class"},
+		[]string{"manufacture_year", "acquisition_year"}); err != nil {
+		return err
+	}
 	type inventoryAlias InventoryV2
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -183,7 +215,7 @@ func (i *InventoryV2) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*i = InventoryV2(decoded)
-	return nil
+	return validateHardwareMetadata(i.Manufacturer, i.Model, i.HardwareClass, i.ManufactureYear, i.AcquisitionYear)
 }
 
 type LogReferenceV2 struct {
