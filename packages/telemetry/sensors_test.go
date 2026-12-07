@@ -376,8 +376,26 @@ func TestSensorMetricsV2Validate(t *testing.T) {
 	if *m.BatteryPercent.Value != 64 || *m.TemperatureC.Value != 55.25 {
 		t.Fatalf("metrics = %+v %+v", m.BatteryPercent, m.TemperatureC)
 	}
+	if m.GPUTemperatureC == nil || m.GPUTemperatureC.Value == nil || *m.GPUTemperatureC.Value != 90 || m.GPUTemperatureC.Unit != UnitCelsius {
+		t.Fatalf("gpu temperature = %+v", m.GPUTemperatureC)
+	}
 	if m.GPUUtilization.Value != nil || m.GPUUtilization.MissingReason != ReasonPermissionDenied {
 		t.Fatalf("gpu = %+v", m.GPUUtilization)
+	}
+	// Missing ACPI thermal zone stays missing even when NVIDIA GPU temperature is known.
+	gpuOnly := (SensorSample{Sources: []SourceResult{
+		{Source: SensorThermal, Readings: []SensorReading{{Metric: MetricACPIZoneTemperature, MissingReason: ReasonSensorUnavailable}}},
+		{Source: SensorGPUVendor, Readings: []SensorReading{{Metric: MetricNvidiaTemperature, Value: f64(71.5)}}},
+	}}).MetricsV2()
+	if gpuOnly.TemperatureC.Value != nil || gpuOnly.TemperatureC.MissingReason != ReasonSensorUnavailable ||
+		gpuOnly.GPUTemperatureC == nil || *gpuOnly.GPUTemperatureC.Value != 71.5 {
+		t.Fatalf("gpu temp bled into ACPI temp: %+v %+v", gpuOnly.TemperatureC, gpuOnly.GPUTemperatureC)
+	}
+	absentGPU := (SensorSample{Sources: []SourceResult{
+		{Source: SensorGPUVendor, Readings: []SensorReading{{Metric: MetricNvidiaTemperature, MissingReason: ReasonNotApplicable}}},
+	}}).MetricsV2()
+	if absentGPU.GPUTemperatureC == nil || absentGPU.GPUTemperatureC.Value != nil || absentGPU.GPUTemperatureC.MissingReason != ReasonNotApplicable {
+		t.Fatalf("absent gpu temp = %+v", absentGPU.GPUTemperatureC)
 	}
 	telemetry := contracts.TelemetryV2{
 		SchemaVersion: contracts.TelemetryV2Version, DeviceID: "fixture-device", CollectedAt: time.Unix(1, 0).UTC(),

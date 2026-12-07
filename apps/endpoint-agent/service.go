@@ -198,6 +198,10 @@ func runServicePipeline(ctx context.Context, cfg serviceConfig, newScheduler fun
 }
 
 func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, logf func(string, ...any), runInference inferenceRunner) error {
+	return runServicePipelineWithOptions(ctx, cfg, newScheduler, telemetry.NewErrorCollector(), logf, runInference)
+}
+
+func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
 	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
 		return err
 	}
@@ -304,6 +308,7 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 	// telemetry.ConditionInterval and sign the last block with each sample.
 	condition := telemetry.NewConditionReader()
 	conditionFailed := false
+	errorPoller := newServiceErrorPoller(store, errorCollector)
 	report, err := newScheduler(sampling).Run(ctx, func(sample telemetry.SensorSample) error {
 		block, conditionErr := condition.Current(ctx)
 		if conditionErr != nil && !conditionFailed {
@@ -311,7 +316,8 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 			reason, detail := telemetry.ClassifySensorError(conditionErr)
 			logf("condition block not read (%s, %s); samples are signed without it", reason, detail)
 		}
-		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block)
+		errorSummaries, commitErrors := errorPoller.poll(ctx, logf)
+		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries)
 		if err != nil {
 			// A snapshot with no known metric is not valid telemetry v2. It is
 			// counted rather than padded; sampling continues.
@@ -339,6 +345,11 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 			return nil
 		} else if err != nil {
 			return err
+		}
+		if commitErrors != nil {
+			if commitErr := commitErrors(); commitErr != nil {
+				logf("error position state not saved; unread error records will retry")
+			}
 		}
 		if firstSample {
 			logf(firstSampleLogged)

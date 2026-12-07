@@ -95,7 +95,7 @@ func TestWindowsBudgetedTrainingWorker(t *testing.T) {
 	}
 	select {
 	case sample := <-emitted:
-		if _, err := telemetry.EndpointTelemetryV2(sample, "training-fixture", nil); err != nil {
+		if _, err := telemetry.EndpointTelemetryV2(sample, "training-fixture", nil, nil); err != nil {
 			t.Fatalf("Windows sampling yielded no usable telemetry: %v", err)
 		}
 	case err := <-samplingDone:

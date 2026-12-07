@@ -481,3 +481,164 @@ func TestServiceConfigIsStrict(t *testing.T) {
 		t.Fatal("evidence_dir inside state_dir accepted")
 	}
 }
+
+type fakeServiceEventReader struct {
+	events map[string][]telemetry.RawEvent
+}
+
+func (r *fakeServiceEventReader) Bounds(_ context.Context, log string) (telemetry.LogBounds, error) {
+	list := r.events[log]
+	if len(list) == 0 {
+		return telemetry.LogBounds{Empty: true}, nil
+	}
+	last := list[len(list)-1]
+	return telemetry.LogBounds{Oldest: list[0].RecordID, Newest: last.RecordID, NewestTime: last.TimeCreated}, nil
+}
+
+func (r *fakeServiceEventReader) RecordTime(_ context.Context, log string, id uint64) (time.Time, bool, error) {
+	for _, e := range r.events[log] {
+		if e.RecordID == id {
+			return e.TimeCreated, true, nil
+		}
+	}
+	return time.Time{}, false, nil
+}
+
+func (r *fakeServiceEventReader) ReadErrors(_ context.Context, log string, after uint64, since time.Time, limit int) ([]telemetry.RawEvent, error) {
+	var out []telemetry.RawEvent
+	for _, e := range r.events[log] {
+		if e.RecordID <= after {
+			continue
+		}
+		if !since.IsZero() && e.TimeCreated.Before(since) {
+			continue
+		}
+		out = append(out, e)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func TestServicePipelineAttachesErrorSummariesAndCommitsPositionAfterSpool(t *testing.T) {
+	store, stateDir, i, receipt := admittedStore(t)
+	store.close()
+	cfg := testServiceConfig(t, stateDir)
+	now := time.Now().UTC().Truncate(time.Second)
+	reader := &fakeServiceEventReader{events: map[string][]telemetry.RawEvent{
+		telemetry.LogSystem: {
+			{RecordID: 101, Provider: "Disk", EventID: 7, Level: 2, TimeCreated: now.Add(-2 * time.Minute), Message: "bad block", MessageStatus: telemetry.MessageComplete},
+			{RecordID: 102, Provider: "Disk", EventID: 7, Level: 2, TimeCreated: now.Add(-1 * time.Minute), Message: "bad block 2", MessageStatus: telemetry.MessageComplete},
+		},
+		telemetry.LogApplication: {},
+	}}
+	collector := telemetry.ErrorCollector{
+		Reader: reader, Logs: []string{telemetry.LogSystem, telemetry.LogApplication},
+		Limit: telemetry.MaxErrorRecordsPerLog, Lookback: telemetry.DefaultErrorLookback,
+		Now: func() time.Time { return now },
+	}
+	var log bytes.Buffer
+	logf := func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 11*time.Second)
+		defer cancel()
+		if err := runServicePipelineWithOptions(ctx, cfg, cpuSource(new(atomic.Bool), false), collector, logf, executeInferenceWorker); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	envelopes := readEnvelopes(t, i, receipt, cfg.EvidenceDir)
+	if len(envelopes) < 2 {
+		t.Fatalf("expected at least 2 envelopes, got %d", len(envelopes))
+	}
+	decodePayload := func(env contracts.EvidenceEnvelopeV1) contracts.TelemetryV2 {
+		raw, err := base64.StdEncoding.DecodeString(env.PayloadBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "bad block") {
+			t.Fatalf("raw event message leaked into signed payload: %s", raw)
+		}
+		var tel contracts.TelemetryV2
+		if err := json.Unmarshal(raw, &tel); err != nil {
+			t.Fatal(err)
+		}
+		if err := tel.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		return tel
+	}
+	first := decodePayload(envelopes[0])
+	if len(first.ErrorSummaries) != 1 || first.ErrorSummaries[0].Provider != "Disk" ||
+		first.ErrorSummaries[0].EventID != 7 || first.ErrorSummaries[0].RecordCount != 2 {
+		t.Fatalf("first envelope error summaries = %+v", first.ErrorSummaries)
+	}
+	// Second tick within serviceErrorPollInterval must not duplicate already-spooled summaries.
+	second := decodePayload(envelopes[1])
+	if len(second.ErrorSummaries) != 0 {
+		t.Fatalf("second envelope duplicated error summaries: %+v", second.ErrorSummaries)
+	}
+	reopened, err := openIdentityStore(stateDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.close()
+	positions, err := reopened.loadErrorPositions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if positions[telemetry.LogSystem].RecordID != 102 {
+		t.Fatalf("saved system error position = %+v, want record 102", positions[telemetry.LogSystem])
+	}
+}
+
+func TestServiceErrorPollerDoesNotAdvancePositionOnSpoolOverflow(t *testing.T) {
+	store, stateDir, i, receipt := admittedStore(t)
+	cfg := testServiceConfig(t, stateDir)
+	cfg.MaxEvidenceRecords = 1
+	deviceKey := i.signing.Public().(ed25519.PublicKey)
+	spool, err := openEvidenceSpool(cfg.EvidenceDir, cfg.MaxEvidenceBytes, cfg.MaxEvidenceRecords, deviceKey, receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := store.signEvidence(testPayload(receipt.DeviceID), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.append(env); err != nil {
+		t.Fatal(err)
+	}
+	spool.close()
+	store.close()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	reader := &fakeServiceEventReader{events: map[string][]telemetry.RawEvent{
+		telemetry.LogSystem: {{RecordID: 55, Provider: "Disk", EventID: 7, Level: 2, TimeCreated: now.Add(-time.Minute), Message: "err", MessageStatus: telemetry.MessageComplete}},
+	}}
+	collector := telemetry.ErrorCollector{
+		Reader: reader, Logs: []string{telemetry.LogSystem, telemetry.LogApplication},
+		Limit: telemetry.MaxErrorRecordsPerLog, Lookback: telemetry.DefaultErrorLookback,
+		Now: func() time.Time { return now },
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		if err := runServicePipelineWithOptions(ctx, cfg, cpuSource(new(atomic.Bool), false), collector, func(string, ...any) {}, executeInferenceWorker); err != nil {
+			t.Fatal(err)
+		}
+	})
+	reopened, err := openIdentityStore(stateDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.close()
+	positions, err := reopened.loadErrorPositions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(positions) != 0 {
+		t.Fatalf("error positions advanced despite spool overflow: %+v", positions)
+	}
+}

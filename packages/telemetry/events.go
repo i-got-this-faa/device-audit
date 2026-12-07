@@ -1,13 +1,21 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 // TEL07 #93: bounded structured Windows error evidence.
@@ -372,4 +380,120 @@ func DecodeUTF16(u []uint16) (s string, ok bool) {
 		}
 	}
 	return string(utf16.Decode(u)), ok
+}
+
+// errorProviderPattern admits registered Windows publisher names without shell
+// or path syntax, matching packages/workflows/catalog.go and contracts.
+var errorProviderPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$`)
+
+// SummarizeErrorBatch converts a polled ErrorBatch into bounded, digest-only
+// telemetry v2 ErrorSummaryV1 groups keyed by (log, provider_sha256, event_id,
+// level). Raw event text never leaves this function. Unregistered or unsafe
+// provider names are omitted while keeping ProviderSHA256. Groups are ordered
+// Critical-first, then highest record count, capped at MaxErrorSummariesV1.
+func SummarizeErrorBatch(batch ErrorBatch) []contracts.ErrorSummaryV1 {
+	type groupKey struct {
+		log            string
+		providerSHA256 string
+		eventID        uint16
+		level          uint8
+	}
+	type recordDigest struct {
+		recordID    uint64
+		timeCreated time.Time
+		msgSHA256   string
+	}
+	type groupState struct {
+		provider    string
+		windowStart time.Time
+		windowEnd   time.Time
+		latestMsg   string
+		records     []recordDigest
+	}
+	groups := map[groupKey]*groupState{}
+	for _, logRes := range batch.Logs {
+		if logRes.Log != LogSystem && logRes.Log != LogApplication {
+			continue
+		}
+		for _, r := range logRes.Records {
+			if r.RecordID == 0 || r.TimeCreated.IsZero() || (r.Level != 1 && r.Level != 2) {
+				continue
+			}
+			provSHA := sha256Hex(r.Provider)
+			key := groupKey{log: logRes.Log, providerSHA256: provSHA, eventID: r.EventID, level: r.Level}
+			st := groups[key]
+			ts := r.TimeCreated.UTC()
+			if st == nil {
+				st = &groupState{windowStart: ts, windowEnd: ts}
+				groups[key] = st
+			}
+			if st.provider == "" && r.MessageStatus != MessageUnavailable && errorProviderPattern.MatchString(r.Provider) {
+				st.provider = r.Provider
+			}
+			if ts.Before(st.windowStart) {
+				st.windowStart = ts
+			}
+			if ts.After(st.windowEnd) {
+				st.windowEnd = ts
+			}
+			msgSHA := ""
+			if r.MessageStatus != MessageOversized && r.MessageStatus != MessageUnavailable {
+				msgSHA = sha256Hex(r.Message)
+				st.latestMsg = msgSHA
+			}
+			st.records = append(st.records, recordDigest{recordID: r.RecordID, timeCreated: ts, msgSHA256: msgSHA})
+		}
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make([]contracts.ErrorSummaryV1, 0, len(groups))
+	for key, st := range groups {
+		slices.SortFunc(st.records, func(a, b recordDigest) int {
+			return cmp.Or(a.timeCreated.Compare(b.timeCreated), cmp.Compare(a.recordID, b.recordID), cmp.Compare(a.msgSHA256, b.msgSHA256))
+		})
+		count := len(st.records)
+		if count > contracts.MaxErrorSummaryRecordsV1 {
+			count = contracts.MaxErrorSummaryRecordsV1
+		}
+		h := sha256.New()
+		h.Write([]byte("device-audit.error-summary.v1\x00"))
+		h.Write([]byte(key.log + "\x00" + key.providerSHA256 + "\x00" + strconv.FormatUint(uint64(key.eventID), 10) + "\x00" + strconv.FormatUint(uint64(key.level), 10)))
+		for _, rec := range st.records[:count] {
+			h.Write([]byte("\x00" + strconv.FormatUint(rec.recordID, 10) + "\x00" + rec.timeCreated.Format(time.RFC3339Nano) + "\x00" + rec.msgSHA256))
+		}
+		summary := contracts.ErrorSummaryV1{
+			Log:            key.log,
+			Provider:       st.provider,
+			ProviderSHA256: key.providerSHA256,
+			EventID:        key.eventID,
+			Level:          key.level,
+			RecordCount:    uint32(count),
+			WindowStart:    st.windowStart,
+			WindowEnd:      st.windowEnd,
+			DigestSHA256:   hex.EncodeToString(h.Sum(nil)),
+			MessageSHA256:  st.latestMsg,
+		}
+		if summary.Validate() == nil {
+			out = append(out, summary)
+		}
+	}
+	slices.SortFunc(out, func(a, b contracts.ErrorSummaryV1) int {
+		return cmp.Or(
+			cmp.Compare(a.Level, b.Level),
+			cmp.Compare(b.RecordCount, a.RecordCount),
+			cmp.Compare(a.Log, b.Log),
+			cmp.Compare(a.ProviderSHA256, b.ProviderSHA256),
+			cmp.Compare(a.EventID, b.EventID),
+		)
+	})
+	if len(out) > contracts.MaxErrorSummariesV1 {
+		out = out[:contracts.MaxErrorSummariesV1]
+	}
+	return out
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

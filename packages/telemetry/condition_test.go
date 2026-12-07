@@ -345,7 +345,7 @@ func TestConditionFromProbesValidates(t *testing.T) {
 	sample := SensorSample{CollectedAt: time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC), Sources: []SourceResult{
 		{Source: SensorCPU, Readings: []SensorReading{{Metric: MetricCPUUtilization, Unit: UnitPercent, Value: f64(10)}}},
 	}}
-	payload, err := EndpointTelemetryV2(sample, "device-1", c)
+	payload, err := EndpointTelemetryV2(sample, "device-1", c, nil)
 	if err != nil || payload.Condition == nil {
 		t.Fatalf("payload condition = %v, %v", payload.Condition, err)
 	}
@@ -365,7 +365,7 @@ func TestConditionFromProbesValidates(t *testing.T) {
 
 	// An invalid block is dropped, not the sample.
 	bad := &contracts.ConditionV1{SchemaVersion: "wrong"}
-	payload, err = EndpointTelemetryV2(sample, "device-1", bad)
+	payload, err = EndpointTelemetryV2(sample, "device-1", bad, nil)
 	if err != nil || payload.Condition != nil {
 		t.Fatalf("invalid condition: %v, %v", payload.Condition, err)
 	}

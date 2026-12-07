@@ -18,5 +18,5 @@ func collectEndpointTelemetry(ctx context.Context, deviceID string) (contracts.T
 		return contracts.TelemetryV2{}, err
 	}
 	condition, _ := telemetry.NewConditionReader().Current(ctx)
-	return telemetry.EndpointTelemetryV2(sample, deviceID, condition)
+	return telemetry.EndpointTelemetryV2(sample, deviceID, condition, nil)
 }

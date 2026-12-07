@@ -374,8 +374,9 @@ func sourceOutcome(readings []SensorReading) string {
 //
 // cpu_utilization and memory_percent are the machine totals. disk_used_percent
 // is the fullest fixed volume. battery_percent is the system battery charge.
-// temperature_c is the highest ACPI thermal-zone reading; the NVIDIA GPU
-// temperature is a different sensor and never fills a missing ACPI value.
+// temperature_c is the highest ACPI thermal-zone reading; gpu_temperature_c is
+// the highest vendor GPU temperature reading (nvidia_gpu_temperature) and never
+// fills a missing ACPI temperature_c value.
 // gpu_utilization is the highest adapter or vendor utilization reading.
 // Network rates have no v2 field and stay in the collector output. Each is a
 // provisional aggregation, not a qualified health input. A field is omitted
@@ -388,6 +389,7 @@ func (s SensorSample) MetricsV2() contracts.MetricsV2 {
 	m.DiskUsedPercent = s.aggregate(UnitPercent, map[string]bool{MetricVolumeUsed: true})
 	m.BatteryPercent = s.aggregate(UnitPercent, map[string]bool{MetricBatteryCharge: true})
 	m.TemperatureC = s.aggregate(UnitCelsius, map[string]bool{MetricACPIZoneTemperature: true})
+	m.GPUTemperatureC = s.aggregate(UnitCelsius, map[string]bool{MetricNvidiaTemperature: true})
 	m.GPUUtilization = s.aggregate(UnitPercent, map[string]bool{MetricGPUAdapterUtilization: true, MetricNvidiaUtilization: true})
 	return m
 }
