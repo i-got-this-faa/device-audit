@@ -2623,3 +2623,13 @@ On 7 December 2026 `packages/workflows/forecast_policy.go`,
   (`DomainHardwareWear`), Operational & Thermal Load (`DomainOperationalPressure`),
   and Classified Fault Recurrence (per-type 7d vs 21d counts and badges) as
   distinct sections without conflating workload with hardware wear.
+
+## Fleet reliability contracts and computation (#358)
+
+Fleet comparisons use observed UTC device-days as exposure and distinct
+observed devices for the share and sample gate. Version 1 compares exact
+class-and-year peer strata and uses descriptive Poisson and Wilson intervals.
+The computation receives effective inventory and already evaluated evidence
+layers for each enrollment day. See the
+[fleet reliability contract](../packages/contracts/fleet-reliability-v1.md)
+for attribution, ranking, and comparison rules.
