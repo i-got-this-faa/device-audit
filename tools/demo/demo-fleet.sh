@@ -13,11 +13,23 @@ set -eu
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 release=${DEMO_RELEASE:-v1.0.1}
-demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
+# The manual demo (tools/demo/up.sh) keeps ~/.local/share/device-audit-demo and
+# Compose project device-audit-demo. This fleet uses its own directory and
+# project so it does not enroll into that database.
+demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo-fleet}
 export DEMO_HOST=${DEMO_HOST:-localhost}
 export DEMO_DIR=$demo
+export DEMO_PROJECT=${DEMO_PROJECT:-device-audit-demo-fleet}
 export DEMO_NO_BUILD=1
 cd "$repo"
+if [ -f "$demo/project" ]; then
+	recorded=$(cat "$demo/project")
+	if [ "$recorded" != "$DEMO_PROJECT" ]; then
+		echo "DEMO_DIR $demo belongs to Compose project $recorded, not $DEMO_PROJECT." >&2
+		echo "The 40-node fleet does not reuse another demo. Choose a different DEMO_DIR." >&2
+		exit 1
+	fi
+fi
 
 tag_release_image() { # name, dockerfile target
 	ref="ghcr.io/i-got-this-faa/device-audit-$1:$release"
@@ -187,4 +199,6 @@ PY
 
 echo "console: $origin/console"
 echo "demo session (local, not a GitHub login): $demo/session.env"
-echo "stop: sh tools/demo/down.sh    reset: sh tools/demo/down.sh --purge"
+quoted_dir=$(printf '%s' "$demo" | sed "s/'/'\\\\''/g")
+echo "stop: DEMO_DIR='$quoted_dir' sh tools/demo/down.sh"
+echo "reset: DEMO_DIR='$quoted_dir' sh tools/demo/down.sh --purge"

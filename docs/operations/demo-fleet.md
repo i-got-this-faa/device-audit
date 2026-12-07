@@ -12,7 +12,7 @@ Docker with Compose, `curl`, `openssl`, Python 3 and Go 1.27 are required. From 
 make demo-fleet
 ```
 
-That is `sh tools/demo/demo-fleet.sh`. `DEMO_HOST` defaults to `localhost`. State is kept in `~/.local/share/device-audit-demo` (`DEMO_DIR`).
+That is `sh tools/demo/demo-fleet.sh`. `DEMO_HOST` defaults to `localhost`. State is kept in `~/.local/share/device-audit-demo-fleet` (`DEMO_DIR`), and Compose uses project `device-audit-demo-fleet`. That is separate from the manual demo in `~/.local/share/device-audit-demo`. A directory that already belongs to another Compose project is refused. A second run of this same directory is reused.
 
 What it uses:
 
@@ -20,7 +20,7 @@ What it uses:
 - The published `device-audit-endpoint-agent-v1.0.1-linux-amd64` binary on amd64. Other architectures build `apps/endpoint-agent` from this checkout.
 - The catalog [`tools/demo/fleet-seed/nodes.json`](../../tools/demo/fleet-seed/nodes.json). `tools/demo/demofleet` loads it, asks the controller for a one-use enrollment credential per device, and runs the endpoint agent to enroll, sign and deliver history over the relay.
 
-A second run reuses the deployment and skips devices that already have a `demo-fleet-seeded` marker. `sh tools/demo/down.sh` stops the containers. `sh tools/demo/down.sh --purge` deletes the database volume and `DEMO_DIR`.
+A second run reuses the deployment and skips devices that already have a `demo-fleet-seeded` marker. Stop and reset with the same directory the script prints, for example `DEMO_DIR=~/.local/share/device-audit-demo-fleet sh tools/demo/down.sh`. Adding `--purge` also deletes that directory.
 
 ## What the dashboard shows
 
@@ -32,7 +32,7 @@ The dashboard roster lists the worst 12 devices. The enrolled count on that page
 
 ## Opening the console
 
-The script writes `~/.local/share/device-audit-demo/session.env` with a local admin session (`demo-operator`). That session is inserted into the console tables so the seed can issue enrollment credentials. It is not a GitHub sign-in, and `demo-operator` is not a GitHub account. The controller still requires the issuer value `https://github.com`, which is why the row uses that issuer string.
+The script writes `~/.local/share/device-audit-demo-fleet/session.env` with a local admin session (`demo-operator`). That session is inserted into the console tables so the seed can issue enrollment credentials. It is not a GitHub sign-in, and `demo-operator` is not a GitHub account. The controller still requires the issuer value `https://github.com`, which is why the row uses that issuer string.
 
 Trust `ca.pem` from the demo directory, or accept the browser warning, then open `https://localhost/console`. The session cookie is `__Host-device-audit-session`. Its value is the `cookie=` line in `session.env`. A real GitHub OAuth app still works if you pass `DEMO_AUTH_ENV` to `tools/demo/up.sh` separately; the placeholder values written for this fleet do not complete a GitHub login.
 
@@ -45,6 +45,6 @@ go build -o bin/ ./apps/endpoint-agent ./tools/demo/simfleet
 Stop the refresher before starting it, and only if that pid is still `demofleet`. The two loops both deliver samples if they run together.
 
 ```sh
-pid=$(cat ~/.local/share/device-audit-demo/refresh.pid 2>/dev/null || true)
+pid=$(cat ~/.local/share/device-audit-demo-fleet/refresh.pid 2>/dev/null || true)
 case $(ps -p "$pid" -o args= 2>/dev/null) in *bin/demofleet*) kill "$pid" ;; esac
 ```

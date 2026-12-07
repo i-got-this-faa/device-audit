@@ -62,7 +62,7 @@ func (n node) sample(at time.Time, index int) (contracts.TelemetryV2, error) {
 		Metrics: contracts.MetricsV2{
 			CPUUtilization:   metric(vary(n.CPUPercent, 2, 98), "percent"),
 			MemoryPercent:    metric(vary(n.MemoryPercent, 8, 97), "percent"),
-			DiskUsedPercent:  metric(n.DiskPercent+float64(index)*0.1, "percent"),
+			DiskUsedPercent:  metric(math.Min(100, n.DiskPercent+float64(index)*0.1), "percent"),
 			TemperatureC:     metric(vary(n.TemperatureC, 28, 90), "celsius"),
 			NetworkLatencyMS: metric(math.Max(0.5, n.LatencyMS+float64(index%3)-1), "milliseconds"),
 		},
