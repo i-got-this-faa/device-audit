@@ -39,11 +39,15 @@ of a metric object is rejected.
 | `warning_temperature_minutes` | `minutes` | NVMe Warning Composite Temperature Time | integer 0 to 2^32 - 1 |
 | `critical_temperature_minutes` | `minutes` | NVMe Critical Composite Temperature Time | integer 0 to 2^32 - 1 |
 
-`failure_predicted` comes from `IOCTL_STORAGE_PREDICT_FAILURE` on SATA/ATA and
-other buses. NVMe drives report `critical_warning_flags` (bit 0 spare below
-threshold, bit 1 temperature warning, bit 2 reliability degraded, bit 3 media
-read-only, bit 4 volatile backup failed) rather than calling
-`IOCTL_STORAGE_PREDICT_FAILURE`.
+`failure_predicted` and ATA SMART sector counters (`reallocated_sectors`,
+`pending_sectors`, `uncorrectable_sectors`) are forbidden on `bus_type: "nvme"`.
+NVMe drives report `critical_warning_flags` (bit 0 spare below threshold, bit 1
+temperature warning, bit 2 reliability degraded, bit 3 media read-only, bit 4
+volatile backup failed) and the NVMe log page `02h` counters instead.
+NVMe-only counters (`critical_warning_flags`, `percentage_used`,
+`available_spare_percent`, `available_spare_threshold_percent`, `media_errors`,
+`error_log_entries`, `warning_temperature_minutes`,
+`critical_temperature_minutes`) are forbidden on non-NVMe buses.
 
 `media_type` is `ssd`, `hdd` or `unknown`. `bus_type` is `nvme`, `sata`,
 `sas`, `usb`, `other` or `unknown`. IDs are source-local opaque indexes such as
@@ -56,6 +60,3 @@ by design capacity, so it cannot disagree with the capacities it comes from.
 Go validation is `ConditionV1.Validate`; the JSON Schema is the `condition`
 definition in `telemetry-v2.schema.json`. Both read the shared vectors in
 `fixtures/telemetry/v2-vectors.json`.
-
-Telemetry v2 readers before this block reject a sample that carries it. Ship
-the controller before endpoints that send `condition`.

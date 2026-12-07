@@ -146,9 +146,27 @@ func (c ConditionV1) Validate() error {
 		if !storageMediaTypesV1[s.MediaType] || !storageBusTypesV1[s.BusType] {
 			return fmt.Errorf("storage %s has an unknown media_type or bus_type", s.ID)
 		}
+		if err := s.validateBusFields(); err != nil {
+			return err
+		}
 		if err := validateConditionMetrics("storage", s.metrics()); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (s StorageConditionV1) validateBusFields() error {
+	if s.BusType == "nvme" {
+		if s.FailurePredicted != nil || s.ReallocatedSectors != nil || s.PendingSectors != nil || s.UncorrectableSectors != nil {
+			return fmt.Errorf("storage %s: nvme drive cannot report failure_predicted or ATA SMART sector counters", s.ID)
+		}
+		return nil
+	}
+	if s.CriticalWarningFlags != nil || s.PercentageUsed != nil || s.AvailableSpare != nil ||
+		s.AvailableSpareThreshold != nil || s.MediaErrors != nil || s.ErrorLogEntries != nil ||
+		s.WarningTemperatureMinutes != nil || s.CriticalTemperatureMinutes != nil {
+		return fmt.Errorf("storage %s: non-nvme drive cannot report NVMe health log counters", s.ID)
 	}
 	return nil
 }

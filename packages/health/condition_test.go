@@ -26,9 +26,9 @@ func TestAssessConditionThresholds(t *testing.T) {
 			{ID: "battery-1", DesignCapacity: cm(50000, "milliwatt_hours"), FullChargeCapacity: &contracts.MetricV2{Unit: "milliwatt_hours", MissingReason: "permission_denied"}},
 		},
 		Storage: []contracts.StorageConditionV1{
-			{ID: "disk-0", MediaType: "ssd", BusType: "nvme", FailurePredicted: cm(0, "flag"), PercentageUsed: cm(100, "percent"),
+			{ID: "disk-0", MediaType: "ssd", BusType: "nvme", CriticalWarningFlags: cm(0, "bitmask"), PercentageUsed: cm(100, "percent"),
 				AvailableSpare: cm(100, "percent"), AvailableSpareThreshold: cm(10, "percent"), MediaErrors: cm(0, "count"), TemperatureC: cm(41, "celsius")},
-			{ID: "disk-1", MediaType: "hdd", BusType: "sata", ReallocatedSectors: cm(8, "count"),
+			{ID: "disk-1", MediaType: "hdd", BusType: "sata", FailurePredicted: cm(0, "flag"), ReallocatedSectors: cm(8, "count"),
 				PendingSectors: &contracts.MetricV2{Unit: "count", MissingReason: "permission_denied"}},
 		}}
 	got := AssessCondition(cond, nil)
@@ -38,7 +38,7 @@ func TestAssessConditionThresholds(t *testing.T) {
 	f := findingsBySignal(got)
 	cases := map[string]string{
 		"battery-0/battery_health": ConditionDegraded, "battery-0/cycle_count": ConditionInfo,
-		"battery-1/battery_health": ConditionUnknown, "disk-0/failure_predicted": ConditionHealthy,
+		"battery-1/battery_health": ConditionUnknown, "disk-1/failure_predicted": ConditionHealthy,
 		"disk-0/percentage_used": ConditionCritical, "disk-0/available_spare": ConditionHealthy,
 		"disk-0/media_errors": ConditionHealthy, "disk-0/temperature_c": ConditionInfo,
 		"disk-1/reallocated_sectors": ConditionDegraded, "disk-1/pending_sectors": ConditionUnknown,

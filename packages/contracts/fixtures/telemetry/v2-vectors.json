@@ -998,9 +998,9 @@
               "id": "disk-0",
               "media_type": "ssd",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -1140,9 +1140,9 @@
               "id": "disk-0",
               "media_type": "ssd",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -1252,9 +1252,9 @@
               "id": "disk-0",
               "media_type": "ssd",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -1364,9 +1364,9 @@
               "id": "disk-0",
               "media_type": "flash",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -1476,9 +1476,9 @@
               "id": "disk-0",
               "media_type": "ssd",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -1589,9 +1589,9 @@
               "id": "disk-0",
               "media_type": "ssd",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -1697,9 +1697,9 @@
               "id": "disk-0",
               "media_type": "ssd",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -1809,9 +1809,9 @@
               "id": "disk-0",
               "media_type": "ssd",
               "bus_type": "nvme",
-              "failure_predicted": {
+              "critical_warning_flags": {
                 "value": 0,
-                "unit": "flag"
+                "unit": "bitmask"
               },
               "power_on_hours": {
                 "value": 8123,
@@ -2547,6 +2547,146 @@
             "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
           }
         ]
+      }
+    },
+    {
+      "name": "condition nvme rejects failure_predicted",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "failure_predicted": {
+                "value": 0,
+                "unit": "flag"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition nvme rejects ATA reallocated_sectors",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "nvme",
+              "reallocated_sectors": {
+                "value": 0,
+                "unit": "count"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition sata rejects nvme critical_warning_flags",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "hdd",
+              "bus_type": "sata",
+              "critical_warning_flags": {
+                "value": 0,
+                "unit": "bitmask"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "condition sata rejects nvme percentage_used",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "node-1",
+        "collected_at": "2026-12-07T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "memory_percent": {
+            "value": 40,
+            "unit": "percent"
+          }
+        },
+        "inventory": {
+          "components": []
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [
+            {
+              "id": "disk-0",
+              "media_type": "ssd",
+              "bus_type": "sata",
+              "percentage_used": {
+                "value": 10,
+                "unit": "percent"
+              }
+            }
+          ]
+        }
       }
     }
   ]

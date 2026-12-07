@@ -19,7 +19,7 @@ func conditionDevice(at time.Time) contracts.DeviceStateV1 {
 	state.Latest.Condition = &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
 		Batteries: []contracts.BatteryConditionV1{{ID: "battery-0", DesignCapacity: cmetric(50000, "milliwatt_hours"), FullChargeCapacity: cmetric(29000, "milliwatt_hours")}},
 		Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: "ssd", BusType: "nvme", PercentageUsed: cmetric(86, "percent"),
-			FailurePredicted: cmetric(0, "flag"), MediaErrors: &contracts.MetricV2{Unit: "count", MissingReason: "permission_denied"}}}}
+			CriticalWarningFlags: cmetric(0, "bitmask"), MediaErrors: &contracts.MetricV2{Unit: "count", MissingReason: "permission_denied"}}}}
 	return state
 }
 

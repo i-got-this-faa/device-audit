@@ -2417,18 +2417,19 @@ install with a new bootstrap.
 ## Telemetry v2 and condition v1 wire extensions, #349
 
 On 7 December 2026 `device-audit.telemetry.v2` and `device-audit.condition.v1`
-gained backward-compatible optional fields to carry already-collected NVMe, GPU
-thermal and structured error-summary signals without conflating buses or putting
-raw log text on the wire:
+were updated directly (no v1 compatibility shim — this is the V1 contract) to
+carry full NVMe log page `02h`, dedicated GPU thermal, and structured
+digest-only error-summary signals:
 
-- **NVMe log page `02h` fields and bus separation:** `StorageConditionV1` adds
-  optional nullable `critical_warning_flags` (`bitmask`, integer 0..255),
+- **NVMe log page `02h` fields and enforced bus separation:** `StorageConditionV1`
+  adds `critical_warning_flags` (`bitmask`, integer 0..255),
   `warning_temperature_minutes` (`minutes`, integer 0..2^32-1),
   `critical_temperature_minutes` (`minutes`, integer 0..2^32-1), and
-  `error_log_entries` (`count`, integer 0..10^15). `failure_predicted` (`flag`)
-  remains documented for `IOCTL_STORAGE_PREDICT_FAILURE` (SATA/ATA and other
-  buses) while NVMe drives report `critical_warning_flags` directly instead of
-  collapsing selected bits into `failure_predicted`.
+  `error_log_entries` (`count`, integer 0..10^15). Both Go validation and JSON
+  Schema enforce bus separation: `bus_type == "nvme"` forbids `failure_predicted`
+  and ATA SMART sector counters, while non-NVMe buses forbid NVMe-only counters.
+  `packages/telemetry/condition_parse.go` now emits the raw NVMe `02h` fields
+  directly instead of synthesizing `failure_predicted`.
 - **Dedicated GPU temperature:** `MetricsV2` adds optional nullable
   `gpu_temperature_c` (`celsius`), kept separate from ACPI `temperature_c` so
   vendor GPU sensors never substitute for missing ACPI zones. `SensorStates`
@@ -2445,6 +2446,3 @@ raw log text on the wire:
   `event_id` (0..65535), `level` (1 or 2), `record_count` (1..256), `window_start`,
   `window_end`, `digest_sha256`, and optional `message_sha256`. Raw event text
   is forbidden. Absence or an empty slice never proves error-free operation.
-- **Rollout order:** Deploy controller readers accepting these optional fields
-  before endpoints begin emitting them (`#351`), matching the `condition.v1`
-  rollout rule. No collector, health-rule or model behavior changes in `#349`.

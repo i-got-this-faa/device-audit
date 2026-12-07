@@ -176,7 +176,7 @@ read-only IOCTLs only, under its own 5 s deadline, by
 | `CM_Get_Device_Interface_List(GUID_DEVICE_BATTERY)` | present battery interfaces | `battery-N` by enumeration index |
 | `IOCTL_BATTERY_QUERY_TAG`, `IOCTL_BATTERY_QUERY_INFORMATION` (`BatteryInformation`) on a `GENERIC_READ` handle | `BATTERY_INFORMATION` | design and full-charge capacity, cycle count |
 | `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProperty`, `StorageDeviceSeekPenaltyProperty` on `\\.\PhysicalDrive0`-`15` opened with zero access | bus type; seek penalty | `bus_type`; `media_type` (`hdd`/`ssd`) |
-| `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProtocolSpecificProperty`, NVMe log page 02h | SMART / Health Information log | NVMe counters, temperature, `failure_predicted` |
+| `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProtocolSpecificProperty`, NVMe log page 02h | SMART / Health Information log | NVMe counters, temperature, `critical_warning_flags`, thermal timers, `error_log_entries` |
 | `IOCTL_STORAGE_PREDICT_FAILURE` | failure flag and the ATA SMART attribute table | `failure_predicted`; on SATA also SMART 5, 9, 192, 197, 198 raw |
 
 Only `BusType` is read from the storage descriptor; its vendor, product,

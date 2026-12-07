@@ -204,9 +204,10 @@ func (e *endpoint) condition() *contracts.ConditionV1 {
 		}
 		temp := math.Round((34+e.cpu*0.2)*10) / 10
 		c.Storage = append(c.Storage, contracts.StorageConditionV1{ID: "disk-0", MediaType: "ssd", BusType: "nvme",
-			FailurePredicted: n(0, "flag"), PowerOnHours: n(e.powerOnHours, "hours"), PercentageUsed: n(e.wear, "percent"),
+			CriticalWarningFlags: n(0, "bitmask"), PowerOnHours: n(e.powerOnHours, "hours"), PercentageUsed: n(e.wear, "percent"),
 			AvailableSpare: n(100-e.wear/4, "percent"), AvailableSpareThreshold: n(10, "percent"), MediaErrors: n(e.mediaErrors, "count"),
-			UnsafeShutdowns: n(12+e.cycles/40, "count"), TemperatureC: &contracts.MetricV2{Value: &temp, Unit: "celsius"}})
+			ErrorLogEntries: n(0, "count"), UnsafeShutdowns: n(12+e.cycles/40, "count"), TemperatureC: &contracts.MetricV2{Value: &temp, Unit: "celsius"},
+			WarningTemperatureMinutes: n(0, "minutes"), CriticalTemperatureMinutes: n(0, "minutes")})
 	case 1:
 		c.Storage = append(c.Storage, contracts.StorageConditionV1{ID: "disk-0", MediaType: "ssd", BusType: "sata",
 			FailurePredicted: denied("flag"), PowerOnHours: denied("hours"), ReallocatedSectors: denied("count"), PendingSectors: denied("count")})

@@ -900,7 +900,90 @@
                   }
                 ]
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "bus_type": {
+                      "const": "nvme"
+                    }
+                  }
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "failure_predicted"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "reallocated_sectors"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "pending_sectors"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "uncorrectable_sectors"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "else": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "critical_warning_flags"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "percentage_used"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "available_spare_percent"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "available_spare_threshold_percent"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "media_errors"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "error_log_entries"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "warning_temperature_minutes"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "critical_temperature_minutes"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
           }
         }
       }

@@ -20,7 +20,9 @@ const (
 	unitMilliwattHours = "milliwatt_hours"
 	unitCount          = "count"
 	unitFlag           = "flag"
+	unitBitmask        = "bitmask"
 	unitHours          = "hours"
+	unitMinutes        = "minutes"
 )
 
 // Win32 error codes that IOCTL failures are classified by. They are plain
@@ -266,15 +268,6 @@ func ParseNVMeHealthResponse(b []byte) ([]byte, error) {
 	return b[start : start+NVMeHealthLogSize], nil
 }
 
-// NVMe Critical Warning bits that mean the drive predicts its own failure:
-// spare below threshold, NVM subsystem reliability degraded, media read-only.
-const (
-	nvmeWarnSpareBelowThreshold = 1 << 0
-	nvmeWarnReliabilityDegraded = 1 << 2
-	nvmeWarnReadOnly            = 1 << 3
-	nvmeFailureWarnings         = nvmeWarnSpareBelowThreshold | nvmeWarnReliabilityDegraded | nvmeWarnReadOnly
-)
-
 // NVMeHealth holds the SMART / Health Information fields condition.v1 uses.
 // 128-bit counters are kept as low 64 bits plus a flag for any high bit.
 type NVMeHealth struct {
@@ -286,6 +279,9 @@ type NVMeHealth struct {
 	PowerOnHours         Uint128
 	UnsafeShutdowns      Uint128
 	MediaErrors          Uint128
+	ErrorLogEntries      Uint128
+	WarningTempMinutes   uint32
+	CriticalTempMinutes  uint32
 }
 
 // Uint128 is a little-endian NVMe 128-bit counter.
@@ -298,30 +294,27 @@ func readUint128(b []byte) Uint128 {
 // ParseNVMeHealthLog decodes log page 02h: Critical Warning@0, Composite
 // Temperature@1 (u16 kelvin), Available Spare@3, Available Spare
 // Threshold@4, Percentage Used@5, Power On Hours@128, Unsafe Shutdowns@144,
-// Media and Data Integrity Errors@160.
+// Media and Data Integrity Errors@160, Number of Error Information Log
+// Entries@176, Warning Composite Temperature Time@192, Critical Composite
+// Temperature Time@196.
 func ParseNVMeHealthLog(b []byte) (NVMeHealth, error) {
 	if len(b) < NVMeHealthLogSize {
 		return NVMeHealth{}, sensorErr(errors.New("telemetry: NVMe health log truncated"), "nvme_log_truncated")
 	}
+	le := binary.LittleEndian
 	return NVMeHealth{
 		CriticalWarning:      b[0],
-		CompositeKelvin:      binary.LittleEndian.Uint16(b[1:]),
+		CompositeKelvin:      le.Uint16(b[1:]),
 		AvailableSpare:       b[3],
 		AvailableSpareThresh: b[4],
 		PercentageUsed:       b[5],
 		PowerOnHours:         readUint128(b[128:]),
 		UnsafeShutdowns:      readUint128(b[144:]),
 		MediaErrors:          readUint128(b[160:]),
+		ErrorLogEntries:      readUint128(b[176:]),
+		WarningTempMinutes:   le.Uint32(b[192:]),
+		CriticalTempMinutes:  le.Uint32(b[196:]),
 	}, nil
-}
-
-// FailurePredicted is 1 when any failure-predicting Critical Warning bit is
-// set. The temperature and volatile-backup bits are not failure predictions.
-func (h NVMeHealth) FailurePredicted() float64 {
-	if h.CriticalWarning&nvmeFailureWarnings != 0 {
-		return 1
-	}
-	return 0
 }
 
 // KelvinToCelsius converts an NVMe temperature. Zero kelvin means the
@@ -347,7 +340,7 @@ func percentByte(v uint8, max float64) *contracts.MetricV2 {
 // apply fills the NVMe counters. Values outside the condition.v1 ranges are
 // collection errors, never clamped.
 func (h NVMeHealth) apply(s *contracts.StorageConditionV1) {
-	s.FailurePredicted = knownMetric(h.FailurePredicted(), unitFlag)
+	s.CriticalWarningFlags = boundedMetric(float64(h.CriticalWarning), unitBitmask, 0, 255)
 	if c, ok := KelvinToCelsius(h.CompositeKelvin); ok {
 		s.TemperatureC = boundedMetric(c, UnitCelsius, -40, 150)
 	} else {
@@ -359,10 +352,13 @@ func (h NVMeHealth) apply(s *contracts.StorageConditionV1) {
 	s.PowerOnHours = counter128(h.PowerOnHours, unitHours, 1e7)
 	s.UnsafeShutdowns = counter128(h.UnsafeShutdowns, unitCount, 1e12)
 	s.MediaErrors = counter128(h.MediaErrors, unitCount, 1e15)
+	s.ErrorLogEntries = counter128(h.ErrorLogEntries, unitCount, 1e15)
+	s.WarningTemperatureMinutes = boundedMetric(float64(h.WarningTempMinutes), unitMinutes, 0, math.MaxUint32)
+	s.CriticalTemperatureMinutes = boundedMetric(float64(h.CriticalTempMinutes), unitMinutes, 0, math.MaxUint32)
 }
 
 func nvmeNull(s *contracts.StorageConditionV1, reason string) {
-	s.FailurePredicted = nullMetric(unitFlag, reason)
+	s.CriticalWarningFlags = nullMetric(unitBitmask, reason)
 	s.TemperatureC = nullMetric(UnitCelsius, reason)
 	s.AvailableSpare = nullMetric(UnitPercent, reason)
 	s.AvailableSpareThreshold = nullMetric(UnitPercent, reason)
@@ -370,6 +366,9 @@ func nvmeNull(s *contracts.StorageConditionV1, reason string) {
 	s.PowerOnHours = nullMetric(unitHours, reason)
 	s.UnsafeShutdowns = nullMetric(unitCount, reason)
 	s.MediaErrors = nullMetric(unitCount, reason)
+	s.ErrorLogEntries = nullMetric(unitCount, reason)
+	s.WarningTemperatureMinutes = nullMetric(unitMinutes, reason)
+	s.CriticalTemperatureMinutes = nullMetric(unitMinutes, reason)
 }
 
 // STORAGE_PREDICT_FAILURE: PredictFailure (ULONG) then 512 vendor bytes,
