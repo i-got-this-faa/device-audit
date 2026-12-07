@@ -30,12 +30,20 @@ export type DeviceRow = {
   readings: Reading[];
 };
 
+export type ReadingAverage = {
+  short: string;
+  avg: number;
+  count: number;
+};
+
 export type Snapshot = {
   state: "ready" | "empty" | "not-configured";
   evaluatedAt: string;
   total: number;
   partial: boolean;
   fixtureCount: number;
+  attentionCount?: number;
+  averages?: ReadingAverage[];
   staleSeconds: number;
   offlineSeconds: number;
   counts: { state: Freshness; label: string; count: number }[];

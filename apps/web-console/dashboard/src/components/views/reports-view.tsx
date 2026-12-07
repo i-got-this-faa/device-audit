@@ -3,10 +3,10 @@
 import { utc } from "@/components/views/device-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Bar, BarChart, CartesianGrid, Cell, ErrorBar, LabelList, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, ErrorBar, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { SectionCards } from "@/components/section-cards";
-import { StatusText, toneOf, type Tone } from "@/components/status-text";
+import { StatusText, type Tone } from "@/components/status-text";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
@@ -14,10 +14,8 @@ import type { AuditManifestReferenceRow, LifecycleManifestRow } from "@/componen
 import {
   chartRowClass, colors, dash, FactList, FactsCard, linkClass, monoClass, Padded, Page, ReasonList, ReportState, TableSection,
 } from "@/components/views/reports-kit";
-import { Notice, formatCount, humanize, list, parseDecimal, type List } from "@/components/views/view-kit";
+import { Notice, formatCount, list, parseDecimal, type List } from "@/components/views/view-kit";
 import { percent } from "@/lib/format";
-
-const toneFill: Record<Tone, string> = { good: colors.good, warn: colors.warn, bad: colors.bad, idle: colors.idle, revoked: "var(--status-revoked)" };
 
 // ---------- Audit manifests ----------
 
@@ -125,10 +123,9 @@ function ChainVerificationPanel({ manifestID }: { manifestID: string }) {
     </>;
   }
 
-  return <Card data-chain-verification="true" data-manifest-id={manifestID} aria-labelledby="chain-verification-heading" role="region">
-    <CardHeader>
-      <CardTitle><h3 id="chain-verification-heading" className="text-base font-semibold">Chain receipt and finality</h3></CardTitle>
-      <CardDescription>Recompute the commitment and verify the receipt against two chain nodes.</CardDescription>
+  return <Card data-chain-verification="true" data-manifest-id={manifestID} aria-labelledby="chain-verification-heading" role="region" className="gap-2 py-3.5">
+    <CardHeader className="items-center">
+      <CardTitle><h3 id="chain-verification-heading" className="text-sm font-semibold">Chain receipt and finality</h3></CardTitle>
       <CardAction>
         <Button type="button" size="sm" variant="outline" disabled={result.kind === "checking"} onClick={() => void verify()} data-chain-verify-button>Verify now</Button>
       </CardAction>
@@ -169,80 +166,37 @@ const refColumns = [
   }),
 ];
 
-const refConfig = {
-  passed: { label: "Check passed", color: colors.good },
-  failed: { label: "Check failed", color: colors.bad },
-} satisfies ChartConfig;
-
-function ReferenceChart({ references }: { references: AuditManifestReferenceRow[] }) {
-  const byKind = new Map<string, { kind: string; passed: number; failed: number }>();
-  for (const reference of references) {
-    const entry = byKind.get(reference.Kind) ?? { kind: reference.Kind, passed: 0, failed: 0 };
-    if (reference.CheckClass === "current") entry.passed += 1; else entry.failed += 1;
-    byKind.set(reference.Kind, entry);
-  }
-  const data = [...byKind.values()];
-  if (!data.length) return null;
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle>Reference checks by kind</CardTitle>
-      <CardDescription>Live off-chain checks of the signed evidence basis</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={refConfig} className="aspect-auto w-full" style={{ height: 70 + data.length * 36 }} aria-label="Reference checks by kind">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 16 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="kind" type="category" tickLine={false} axisLine={false} width={110} tickMargin={8} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Bar dataKey="passed" stackId="checks" fill="var(--color-passed)" radius={[5, 0, 0, 5]} isAnimationActive={false}>
-            <LabelList dataKey="passed" position="insideLeft" offset={8} className="fill-white" fontSize={12} />
-          </Bar>
-          <Bar dataKey="failed" stackId="checks" fill="var(--color-failed)" radius={[0, 5, 5, 0]} isAnimationActive={false} />
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-  </Card>;
-}
-
 function ManifestDetail({ detail }: { detail: AuditManifestDetailViewData }) {
   const row = detail.Row;
   const references = list(detail.References);
   const passed = references.filter((reference) => reference.CheckClass === "current").length;
   const devices = new Set(references.map((reference) => reference.DeviceID)).size;
   return <Page>
-    <Padded className="grid grid-cols-1 gap-4">
-      <Card>
-        <CardHeader>
-          <CardTitle><h2 className="text-lg font-semibold">Manifest <span className="font-mono">{row.ManifestID}</span></h2></CardTitle>
-          <CardDescription>
-            Verification recomputes signature, manifest digest, evidence digests and retention on every load. It shows stored off-chain integrity (<span className={monoClass}>{row.Scope}</span>), not endpoint truthfulness (<span className={monoClass}>{row.EndpointTruthfulness}</span>).
-          </CardDescription>
-          <CardAction><StatusText state={row.StatusClass}>{row.EvidenceStatus}</StatusText></CardAction>
-        </CardHeader>
-      </Card>
+    <Padded className="grid grid-cols-1 gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold">Manifest <span className="font-mono">{row.ManifestID}</span></h2>
+        <StatusText state={row.StatusClass} className="text-sm">{row.EvidenceStatus}</StatusText>
+      </div>
       {row.VerifyError ? <Notice error><strong>Audit manifest verification refused:</strong> {row.VerifyError}</Notice>
         : row.EvidenceStatus !== "verified" && <Notice error><strong>Verification failed ({row.EvidenceStatus}):</strong> One or more signed evidence checks failed verification and cannot be relied upon.</Notice>}
     </Padded>
 
     <SectionCards items={[
-      { label: "Reference checks passed", value: `${percent(passed, references.length)}%`, summary: `${formatCount(passed)} of ${formatCount(references.length)} references`, detail: "Live off-chain checks on this load" },
-      { label: "Evidence references", value: formatCount(row.EvidenceCount), summary: `${formatCount(devices)} device(s)`, detail: "Signed evidence in the basis" },
-      { label: "Anchor", value: row.AnchorState, summary: row.AnchorSummary || "No anchor summary", detail: "Finality is checked below" },
-      { label: "Valid until", value: row.ExpiresAt.slice(0, 10), summary: `Created ${row.CreatedAt}`, detail: `By ${detail.CreatedBy}` },
+      { label: "Checks passed", value: `${percent(passed, references.length)}%`, summary: `${formatCount(passed)} / ${formatCount(references.length)}` },
+      { label: "Evidence", value: formatCount(row.EvidenceCount), summary: `${formatCount(devices)} devices` },
+      { label: "Anchor", value: row.AnchorState, summary: row.AnchorSummary || undefined },
+      { label: "Valid until", value: <span className="font-mono text-sm font-semibold">{row.ExpiresAt.slice(0, 10)}</span>, summary: `Policy ${row.PolicyVersion}` },
     ]} />
 
     <Padded>
-      <FactsCard title="Commitment" description={`Policy ${row.PolicyVersion}, checked ${detail.CheckedAt}`} items={[
+      <FactsCard title="Commitment" action={<span className="font-mono">Checked {detail.CheckedAt}</span>} items={[
         ["Commitment ID", row.CommitmentID, true], ["Commitment SHA-256", detail.CommitmentSHA, true],
         ["Manifest SHA-256", detail.ManifestSHA, true], ["Controller key ID", detail.ControllerKeyID, true],
-      ]} className="@xl/main:grid-cols-2" />
+        ["Created by", detail.CreatedBy, true], ["Scope", `${row.Scope} · ${row.EndpointTruthfulness}`, true],
+      ]} />
     </Padded>
 
     <Padded><ChainVerificationPanel key={row.ManifestID} manifestID={row.ManifestID} /></Padded>
-
-    <div className={chartRowClass}><ReferenceChart references={references} /></div>
 
     <Padded>
       <TableSection id="manifest-references" title="Basis and reference verification">
@@ -282,63 +236,6 @@ const manifestColumns = [
   }),
 ];
 
-const stateConfig = { count: { label: "Manifests", color: colors.primary } } satisfies ChartConfig;
-const evidenceConfig = { evidence: { label: "Evidence references", color: colors.primary } } satisfies ChartConfig;
-
-function ManifestCharts({ manifests }: { manifests: LifecycleManifestRow[] }) {
-  const states = new Map<string, { status: string; label: string; count: number; fill: string }>();
-  for (const row of manifests) {
-    const entry = states.get(row.EvidenceStatus) ?? { status: row.EvidenceStatus, label: humanize(row.EvidenceStatus), count: 0, fill: toneFill[toneOf(row.StatusClass)] };
-    entry.count += 1;
-    states.set(row.EvidenceStatus, entry);
-  }
-  const byState = [...states.values()].sort((a, b) => b.count - a.count);
-  const byEvidence = manifests.slice(0, 10).map((row) => ({ name: row.ManifestID, evidence: row.EvidenceCount }));
-  return <div className={chartRowClass}>
-    <Card className="flex flex-col">
-      <CardHeader>
-        <CardTitle>Reports by verification state</CardTitle>
-        <CardDescription>Result of the live off-chain check on this load</CardDescription>
-      </CardHeader>
-      <CardContent className="flex-1">
-        <ChartContainer config={stateConfig} className="aspect-auto w-full" style={{ height: 40 + byState.length * 40 }} aria-label="Audit reports by verification state">
-          <BarChart accessibilityLayer data={byState} layout="vertical" margin={{ left: 0, right: 32 }}>
-            <CartesianGrid horizontal={false} />
-            <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={120} tickMargin={8} />
-            <XAxis type="number" allowDecimals={false} hide />
-            <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel nameKey="label" />} />
-            <Bar dataKey="count" radius={5} barSize={20} isAnimationActive={false}>
-              {byState.map((row) => <Cell key={row.status} fill={row.fill} />)}
-              <LabelList dataKey="count" position="right" offset={8} className="fill-foreground" fontSize={12} />
-            </Bar>
-          </BarChart>
-        </ChartContainer>
-      </CardContent>
-      <CardFooter className="text-sm text-muted-foreground tabular-nums">{formatCount(manifests.length)} reports listed</CardFooter>
-    </Card>
-    <Card className="flex flex-col">
-      <CardHeader>
-        <CardTitle>Evidence references per report</CardTitle>
-        <CardDescription>A record can appear in several reports</CardDescription>
-      </CardHeader>
-      <CardContent className="flex-1">
-        <ChartContainer config={evidenceConfig} className="aspect-auto w-full" style={{ height: 40 + byEvidence.length * 36 }} aria-label="Evidence references per audit report">
-          <BarChart accessibilityLayer data={byEvidence} layout="vertical" margin={{ left: 0, right: 32 }}>
-            <CartesianGrid horizontal={false} />
-            <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={130} tick={{ fontSize: 11 }} tickMargin={8} />
-            <XAxis type="number" allowDecimals={false} hide />
-            <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
-            <Bar dataKey="evidence" fill="var(--color-evidence)" radius={5} barSize={18} isAnimationActive={false}>
-              <LabelList dataKey="evidence" position="right" offset={8} className="fill-foreground" fontSize={12} />
-            </Bar>
-          </BarChart>
-        </ChartContainer>
-      </CardContent>
-      {manifests.length > byEvidence.length && <CardFooter className="text-sm text-muted-foreground">First {byEvidence.length} of {manifests.length} reports</CardFooter>}
-    </Card>
-  </div>;
-}
-
 export function AuditView({ audit: data }: { audit: AuditData }) {
   if (data.AccessDenied) {
     return <ReportState title={data.DeniedTitle} label="Access denied" action={{ href: "/console/devices", label: "Return to enrolled devices" }}>{data.DeniedMessage}</ReportState>;
@@ -357,14 +254,14 @@ export function AuditView({ audit: data }: { audit: AuditData }) {
   const anchored = manifests.filter((row) => row.AnchorSummary.trim() !== "").length;
   const evidence = manifests.reduce((sum, row) => sum + row.EvidenceCount, 0);
   const devices = new Set(manifests.flatMap((row) => list(row.DeviceLinks).map((link) => link.Label))).size;
+  const verifiedPct = percent(verified, manifests.length);
   return <Page>
     <SectionCards items={[
-      { label: "Reports verified", value: `${formatCount(verified)} of ${formatCount(manifests.length)}`, summary: `${percent(verified, manifests.length)}% passed off-chain checks`, detail: "Signature, digests and retention on this load" },
-      { label: "Failed verification", value: formatCount(manifests.length - verified), summary: "Do not rely on these reports", detail: "Any status other than verified" },
-      { label: "Evidence references", value: formatCount(evidence), summary: `${formatCount(devices)} device(s) covered`, detail: "Across listed reports; one record may repeat" },
-      { label: "Anchor requests", value: `${formatCount(anchored)} of ${formatCount(manifests.length)}`, summary: "Recorded with an anchor summary", detail: "Finality is checked per report" },
+      { label: "Verified", value: `${formatCount(verified)} / ${formatCount(manifests.length)}`, meter: { percent: verifiedPct, tone: verified === manifests.length ? "good" : "warn" }, summary: `${verifiedPct}%` },
+      { label: "Failed", value: formatCount(manifests.length - verified) },
+      { label: "Evidence", value: formatCount(evidence), summary: `${formatCount(devices)} devices` },
+      { label: "Anchored", value: `${formatCount(anchored)} / ${formatCount(manifests.length)}` },
     ]} />
-    <ManifestCharts manifests={manifests} />
     <Padded>
       <DataTable label="Audit manifests" data={manifests} columns={manifestColumns} getRowId={(row) => row.ManifestID}
         search={{ column: "ManifestID", placeholder: "Search reports" }} align={{ evidence: "right" }} empty="No audit manifests." />
@@ -405,72 +302,6 @@ const roundColumns = [
   roundColumn.accessor("Deadline", { id: "deadline", header: "Deadline (UTC)", sortFn: "alphanumeric", sortDescFirst: true, cell: ({ row }) => <time className="tabular-nums" dateTime={row.original.Deadline}>{utc(row.original.Deadline)}</time> }),
 ];
 
-const roundConfig = {
-  admitted: { label: "Admitted", color: colors.primary },
-  other: { label: "Listed, not admitted", color: colors.muted },
-} satisfies ChartConfig;
-
-function RoundParticipationChart({ rounds }: { rounds: FederatedRoundRow[] }) {
-  const data = rounds.flatMap((round) => {
-    const counts = participation(round);
-    return counts ? [{ name: round.RoundID, admitted: counts.admitted, other: Math.max(0, counts.listed - counts.admitted) }] : [];
-  }).slice(0, 10);
-  if (!data.length) return null;
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle>Participation by round</CardTitle>
-      <CardDescription>Devices admitted against devices listed for the round</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={roundConfig} className="aspect-auto w-full" style={{ height: 70 + data.length * 36 }} aria-label="Participation by federated round">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 16 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={140} tick={{ fontSize: 11 }} tickMargin={8} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Bar dataKey="admitted" stackId="devices" fill="var(--color-admitted)" radius={[5, 0, 0, 5]} isAnimationActive={false}>
-            <LabelList dataKey="admitted" position="insideLeft" offset={8} className="fill-white" fontSize={12} />
-          </Bar>
-          <Bar dataKey="other" stackId="devices" fill="var(--color-other)" radius={[0, 5, 5, 0]} isAnimationActive={false} />
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-  </Card>;
-}
-
-const statusCountConfig = { count: { label: "Rounds", color: colors.primary } } satisfies ChartConfig;
-
-function RoundStatusChart({ rounds }: { rounds: FederatedRoundRow[] }) {
-  const counts = new Map<string, { status: string; label: string; count: number; fill: string }>();
-  for (const round of rounds) {
-    const entry = counts.get(round.Status) ?? { status: round.Status, label: round.StatusLabel, count: 0, fill: toneFill[toneOf(round.Status)] };
-    entry.count += 1;
-    counts.set(round.Status, entry);
-  }
-  const data = [...counts.values()].sort((a, b) => b.count - a.count);
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle>Rounds by status</CardTitle>
-      <CardDescription>Rounds on this page</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={statusCountConfig} className="aspect-auto w-full" style={{ height: 70 + data.length * 36 }} aria-label="Federated rounds by status">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 32 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={96} tickMargin={8} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel nameKey="label" />} />
-          <Bar dataKey="count" radius={5} barSize={20} isAnimationActive={false}>
-            {data.map((row) => <Cell key={row.status} fill={row.fill} />)}
-            <LabelList dataKey="count" position="right" offset={8} className="fill-foreground" fontSize={12} />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-  </Card>;
-}
-
 function FederatedRoundsList({ data }: { data: FederatedListData }) {
   const [view, setView] = useState("all");
   const rounds = list(data.Rounds);
@@ -499,17 +330,14 @@ function FederatedRoundsList({ data }: { data: FederatedListData }) {
   const open = rounds.filter((round) => round.Status === "open").length;
   const models = new Set(rounds.map((round) => round.BaseModelVersion)).size;
   const shown = view === "all" ? rounds : rounds.filter((round) => round.Status === view);
+  const admittedPct = percent(admitted, listed);
   return <Page>
     <SectionCards items={[
-      { label: "Rounds", value: formatCount(rounds.length), summary: data.Paged ? "On this page" : "Newest first", detail: data.NextURL ? "Older rounds are on the next page" : "All rounds in this deployment" },
-      { label: "Open rounds", value: formatCount(open), summary: `${formatCount(rounds.length - open)} not open`, detail: "Still accepting or aggregating updates" },
-      { label: "Participants admitted", value: formatCount(admitted), summary: `${percent(admitted, listed)}% of ${formatCount(listed)} listed`, detail: "Summed over rounds on this page" },
-      { label: "Base models", value: formatCount(models), summary: "Distinct versions", detail: "Models rounds were trained from" },
+      { label: "Rounds", value: formatCount(rounds.length) },
+      { label: "Open", value: formatCount(open), summary: `${formatCount(rounds.length - open)} closed` },
+      { label: "Admitted", value: formatCount(admitted), meter: listed > 0 ? { percent: admittedPct, tone: "default" } : undefined, summary: `${admittedPct}% of ${formatCount(listed)}` },
+      { label: "Base models", value: formatCount(models) },
     ]} />
-    <div className={chartRowClass}>
-      <RoundParticipationChart rounds={rounds} />
-      <RoundStatusChart rounds={rounds} />
-    </div>
     <Padded className="grid grid-cols-1 gap-3">
       <DataTable label="Federated rounds" className="federated-rounds" data={shown} columns={roundColumns} getRowId={(row) => row.RoundID}
         search={{ column: "RoundID", placeholder: "Search rounds" }}
@@ -578,40 +406,6 @@ const transitionColumns = [
   transitionColumn.accessor("By", { header: "By", enableSorting: false }),
 ];
 
-const participantConfig = { count: { label: "Participants", color: colors.primary } } satisfies ChartConfig;
-
-function ParticipantStateChart({ participants }: { participants: FederatedParticipantRow[] }) {
-  const counts = new Map<string, { state: string; label: string; count: number; fill: string }>();
-  for (const participant of participants) {
-    const entry = counts.get(participant.State) ?? { state: participant.State, label: participant.StateLabel, count: 0, fill: toneFill[toneOf(participant.State)] };
-    entry.count += 1;
-    counts.set(participant.State, entry);
-  }
-  const data = [...counts.values()].sort((a, b) => b.count - a.count);
-  if (!data.length) return null;
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle>Participants by state</CardTitle>
-      <CardDescription>Where each listed device ended up in this round</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={participantConfig} className="aspect-auto w-full" style={{ height: 50 + data.length * 36 }} aria-label="Round participants by state">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 32 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={96} tickMargin={8} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel nameKey="label" />} />
-          <Bar dataKey="count" radius={5} barSize={20} isAnimationActive={false}>
-            {data.map((row) => <Cell key={row.state} fill={row.fill} />)}
-            <LabelList dataKey="count" position="right" offset={8} className="fill-foreground" fontSize={12} />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-    <CardFooter className="text-sm text-muted-foreground tabular-nums">{formatCount(participants.length)} participants listed</CardFooter>
-  </Card>;
-}
-
 const sampleConfig = { samples: { label: "Samples", color: colors.primary } } satisfies ChartConfig;
 
 // Sample counts declared with accepted updates. Participants without an
@@ -619,10 +413,9 @@ const sampleConfig = { samples: { label: "Samples", color: colors.primary } } sa
 function SampleChart({ participants, total }: { participants: FederatedParticipantRow[]; total: number }) {
   const rows = participants.filter((participant) => participant.HasUpdate).map((participant) => ({ device: participant.DeviceID, samples: participant.SampleCount }));
   if (rows.length < 2) return null;
-  return <Card className="flex flex-col">
+  return <Card className="flex flex-col gap-2 py-3.5">
     <CardHeader>
-      <CardTitle>Samples per accepted update</CardTitle>
-      <CardDescription>Training samples each device declared with its update</CardDescription>
+      <CardTitle className="text-sm font-semibold">Samples per accepted update</CardTitle>
     </CardHeader>
     <CardContent className="flex-1">
       <ChartContainer config={sampleConfig} className="aspect-auto w-full" style={{ height: 50 + rows.length * 36 }} aria-label="Sample counts per accepted update">
@@ -655,10 +448,9 @@ function MetricChart({ metrics }: { metrics: FederatedMetricRow[] }) {
     return [{ name: metric.Name, point, lower, upper, interval: [point - lower, upper - point] as [number, number] }];
   });
   if (!rows.length || !rows.every((row) => unitInterval(row.lower) && unitInterval(row.upper))) return null;
-  return <Card className="flex flex-col">
+  return <Card className="flex flex-col gap-2 py-3.5">
     <CardHeader>
-      <CardTitle>Held-out metrics</CardTitle>
-      <CardDescription>Point estimate with 95% interval whiskers, 0–1 scale</CardDescription>
+      <CardTitle className="text-sm font-semibold">Held-out metrics</CardTitle>
     </CardHeader>
     <CardContent className="flex-1">
       <ChartContainer config={metricConfig} className="aspect-auto w-full" style={{ height: 50 + rows.length * 40 }} aria-label="Held-out metrics with 95% intervals">
@@ -688,10 +480,9 @@ function CheckChart({ checks }: { checks: FederatedCheckRow[] }) {
     return candidate === undefined || active === undefined ? [] : [{ name: `${check.Gate} · ${check.Metric}`, candidate, active }];
   });
   if (!rows.length || !rows.every((row) => unitInterval(row.candidate) && unitInterval(row.active))) return null;
-  return <Card className="flex flex-col">
+  return <Card className="flex flex-col gap-2 py-3.5">
     <CardHeader>
-      <CardTitle>Candidate against active model</CardTitle>
-      <CardDescription>Regression gate values on the 0–1 scale</CardDescription>
+      <CardTitle className="text-sm font-semibold">Candidate against active model</CardTitle>
     </CardHeader>
     <CardContent className="flex-1">
       <ChartContainer config={checkConfig} className="aspect-auto w-full" style={{ height: 80 + rows.length * 44 }} aria-label="Candidate and active model values per regression gate">
@@ -783,16 +574,17 @@ function FederatedRoundDetail({ data }: { data: FederatedRoundData }) {
     </Padded>
 
     <SectionCards items={[
-      { label: "Accepted updates", value: `${formatCount(accepted)} of ${formatCount(participants.length)}`, summary: `${percent(accepted, participants.length)}% of listed devices`, detail: `Minimum ${formatCount(data.MinParticipants)} participant(s)` },
-      { label: "Dropped", value: formatCount(data.Dropped), summary: "Left without an accepted update", detail: "Excluded from aggregation" },
-      { label: "Samples aggregated", value: aggregated ? formatCount(data.TotalSamples) : "None", summary: aggregated ? data.WeightingPolicy : "Aggregation did not succeed", detail: "Weighted by declared sample count" },
-      { label: "Metrics reported", value: formatCount(metrics.length), summary: `${formatCount(checks.length)} regression gate rows`, detail: "From held-out evaluation" },
+      { label: "Accepted updates", value: `${formatCount(accepted)} / ${formatCount(participants.length)}`, summary: `${percent(accepted, participants.length)}%` },
+      { label: "Dropped", value: formatCount(data.Dropped) },
+      { label: "Samples aggregated", value: aggregated ? formatCount(data.TotalSamples) : "None", summary: aggregated ? data.WeightingPolicy : undefined },
+      { label: "Metrics", value: formatCount(metrics.length), summary: `${formatCount(checks.length)} gates` },
     ]} />
 
-    <div className={chartRowClass}>
-      <ParticipantStateChart participants={participants} />
-      <SampleChart participants={participants} total={aggregated ? data.TotalSamples : 0} />
-    </div>
+    {participants.filter((participant) => participant.HasUpdate).length >= 2 && (
+      <Padded>
+        <SampleChart participants={participants} total={aggregated ? data.TotalSamples : 0} />
+      </Padded>
+    )}
 
     <Padded className="grid gap-4">
       <TableSection id="round-participants" title="Participants">
@@ -836,10 +628,10 @@ function FederatedRoundDetail({ data }: { data: FederatedRoundData }) {
         <CheckChart checks={checks} />
       </div>
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">
-        {metrics.length > 0 && <TableSection id="round-metrics" title="Held-out metrics" description="Point estimate and 95% interval">
+        {metrics.length > 0 && <TableSection id="round-metrics" title="Held-out metrics">
           <DataTable label="Held-out metrics" data={metrics} columns={metricColumns} getRowId={(row) => row.Name} align={{ point: "right", lower: "right", upper: "right" }} />
         </TableSection>}
-        {checks.length > 0 && <TableSection id="round-checks" title="Regression checks" description="Candidate against the active model">
+        {checks.length > 0 && <TableSection id="round-checks" title="Regression checks">
           <DataTable label="Regression checks" data={checks} columns={checkColumns} getRowId={(row) => row.key} align={{ candidate: "right", active: "right" }} />
         </TableSection>}
       </div>

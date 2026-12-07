@@ -395,13 +395,13 @@ function ForecastChart({ record }: { record: PredictionRecord }) {
     return risk ? [{ label: `${forecast.Category} · ${forecast.Horizon}`, value: Number(risk[1]) }] : [];
   });
   if (!data.length) return null;
-  return <Card className="@container/card flex min-w-0 flex-col">
-    <CardHeader>
-      <CardTitle><h2>Failure probability by category</h2></CardTitle>
-      <CardDescription>Newest assessment, <time>{utc(record.AsOf)}</time> UTC</CardDescription>
+  return <Card className="@container/card flex min-w-0 flex-col gap-2 py-3.5">
+    <CardHeader className="items-center">
+      <CardTitle className="text-sm font-semibold"><h2>Failure probability by category</h2></CardTitle>
+      <CardAction className="font-mono text-xs text-muted-foreground"><time>{utc(record.AsOf)}</time> UTC</CardAction>
     </CardHeader>
     <CardContent className="flex-1">
-      <ChartContainer config={forecastConfig} className="aspect-auto w-full" style={{ height: 64 + data.length * 44 }} aria-label="Failure probability by category">
+      <ChartContainer config={forecastConfig} className="aspect-auto w-full" style={{ height: 56 + data.length * 40 }} aria-label="Failure probability by category">
         <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 40 }}>
           <CartesianGrid horizontal={false} />
           <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={132} tickMargin={8} />
@@ -413,7 +413,6 @@ function ForecastChart({ record }: { record: PredictionRecord }) {
         </BarChart>
       </ChartContainer>
     </CardContent>
-    <CardFooter className="text-sm text-muted-foreground">Share of 100 that the component fails within the horizon.</CardFooter>
   </Card>;
 }
 
@@ -431,18 +430,20 @@ function CpuChart({ group, condition }: { group: ConditionGroup; condition: Cond
   });
   const rules = (group.Rows ?? []).map((row) => row.Rule).filter(Boolean);
   if (!data.length) return null;
-  return <Card className="condition-card @container/card min-w-0" data-kind={group.Kind} data-state={group.Status}>
-    <CardHeader>
-      <CardTitle><h3>{group.Title}</h3></CardTitle>
-      <CardDescription>{group.Subtitle} · {windows.map((window) => `${window.Label.toLowerCase()}: ${window.Known ? `${formatCount(window.Samples)} samples${window.Partial ? ", partial" : ""}` : "no known samples"}`).join(" · ")}</CardDescription>
-      <CardAction><DeviceStatus state={group.Status}>{group.StatusLabel}</DeviceStatus></CardAction>
+  return <Card className="condition-card @container/card min-w-0 gap-2 py-3.5" data-kind={group.Kind} data-state={group.Status}>
+    <CardHeader className="items-center">
+      <CardTitle className="text-sm font-semibold"><h3>{group.Title}</h3></CardTitle>
+      <CardAction className="flex items-center gap-3 text-xs">
+        <span className="text-muted-foreground tabular-nums">{windows.map((window) => `${window.Label.toLowerCase()}: ${window.Known ? `${formatCount(window.Samples)}${window.Partial ? " (partial)" : ""}` : "0"}`).join(" · ")}</span>
+        <DeviceStatus state={group.Status}>{group.StatusLabel}</DeviceStatus>
+      </CardAction>
     </CardHeader>
     <CardContent>
       <ChartContainer config={cpuConfig} className="aspect-auto h-[200px] w-full" aria-label="Processor load, average and peak">
         <BarChart accessibilityLayer data={data} margin={{ left: 0, right: 8 }}>
           <CartesianGrid vertical={false} />
           <XAxis dataKey="window" tickLine={false} axisLine={false} tickMargin={8} />
-          <YAxis domain={[0, 100]} width={36} tickLine={false} axisLine={false} tickFormatter={(value: number) => `${value}%`} />
+          <YAxis domain={[0, 100]} width={44} tickLine={false} axisLine={false} tickFormatter={(value: number) => `${value}%`} />
           <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="dashed" formatter={(value, name) => <span className="flex w-full items-center justify-between gap-4">
             <span className="text-muted-foreground">{cpuConfig[name as keyof typeof cpuConfig]?.label ?? name}</span><span className="font-mono tabular-nums">{value}%</span></span>} />} />
           <ChartLegend content={<ChartLegendContent />} />
@@ -574,19 +575,16 @@ function CurrentHealth({ current, condition, faults, assessments }: { current: P
           <Risk known={current?.RiskKnown ?? false}>{current?.Risk ?? "Unknown"}</Risk>
           {current?.Expired && <StatusText tone="warn">Stale prediction</StatusText>}
         </span>,
-        detail: current ? <><PredictionSheet record={current.Record} label="View newest assessment" /> · {current.Record.Features?.feature_version ?? current.Horizon}</> : "Health is unknown, not healthy",
       },
       {
         label: "Hardware wear",
         value: condition?.State === "ready" ? <DeviceStatus state={condition.Status}>{condition.StatusLabel}</DeviceStatus> : "Unknown",
-        summary: condition?.State === "ready" ? `Rules ${condition.RulesVersion}` : condition?.State === "not-reported" ? "Battery and storage not reported" : "No retained sample",
-        detail: "Wear & failure signals only",
+        summary: condition?.State === "ready" ? condition.RulesVersion : condition?.State === "not-reported" ? "Not reported" : undefined,
       },
       {
         label: "Operational & thermal",
         value: condition && condition.State !== "error" && condition.State !== "no-sample" ? <DeviceStatus state={opStatus}>{opLabel}</DeviceStatus> : "Unknown",
-        summary: "CPU, ACPI/GPU thermal, memory & disk space",
-        detail: "Separated from hardware wear",
+        summary: "CPU, thermal, memory & disk",
       },
       {
         label: "Fault recurrence",
@@ -594,11 +592,14 @@ function CurrentHealth({ current, condition, faults, assessments }: { current: P
           {faults.RecurrentCount > 0 ? `${formatCount(faults.RecurrentCount)} recurrent` : faults.CurrentSufficient && faults.BaselineSufficient ? "None recurrent" : "Unknown"}
         </DeviceStatus> : <DeviceStatus state="unknown">Unknown</DeviceStatus>,
         summary: faults?.State === "ready" ? `${formatCount((faults.Rows ?? []).length)} classified types in 28d` : faults?.State === "error" ? "Fault history unavailable" : "Not reported",
-        detail: "7-day vs 21-day baseline",
       },
     ]} />
     <div className="flex flex-col gap-4 px-4 empty:hidden lg:px-6">
       {current ? <>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <PredictionSheet record={current.Record} label="View newest assessment" />
+          <span>· {current.Record.Features?.feature_version ?? current.Horizon}</span>
+        </div>
         {current.Expired ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Current health is unknown; the values below are historical.</Warning>
           : current.UnknownExplanation && <Warning>{current.UnknownExplanation}</Warning>}
       </> : <Warning>No assessment has been recorded for this device. Health is unknown, not healthy.</Warning>}

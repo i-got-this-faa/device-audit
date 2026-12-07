@@ -14,5 +14,5 @@ export function DeviceNavigation({ device }: { device: string }) {
   const tabs = deviceViews
     .filter(({ segment }) => segment !== "lifecycle" || session.role === "admin")
     .map(({ segment, label }) => ({ href: segment ? `${base}/${segment}` : base, label, current: (view?.[0] ?? "") === segment }));
-  return <div className="px-4 pt-4 md:pt-6 lg:px-6"><LinkTabs label="Device views" tabs={tabs} /></div>;
+  return <div className="relative z-10 bg-card/75 px-4 pt-1 backdrop-blur-xs lg:px-6"><LinkTabs label="Device views" variant="underline" tabs={tabs} /></div>;
 }

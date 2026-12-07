@@ -58,11 +58,16 @@ export function DeviceTimeChart({ title, description, series, selector, probabil
   const visible = window && options.includes(window) ? data.filter((row) => row.at >= newest - window[2]) : data;
   const symbol = unitSymbol(activeUnit).trim();
   const zeroBased = probability || activeUnit === "percent" || activeUnit === "%";
+  const singleLabel = shown.length === 1 ? shown[0]?.label : undefined;
+  const metaLabel = description
+    ?? (singleLabel
+      ? `${singleLabel}${symbol ? ` (${symbol})` : ""} · UTC`
+      : `${symbol ? `${symbol} · ` : ""}UTC`);
 
-  return <Card className="@container/card min-w-0">
-    <CardHeader>
-      <CardTitle><h2>{title}</h2></CardTitle>
-      <CardDescription>{description ?? `${shown.map((item) => item.label).join(", ")}${symbol ? ` (${symbol})` : ""} · this page · UTC`}</CardDescription>
+  return <Card className="@container/card min-w-0 gap-2 py-3.5">
+    <CardHeader className="items-center">
+      <CardTitle className="text-sm font-semibold"><h2>{title}</h2></CardTitle>
+      <CardDescription className="text-xs">{metaLabel}</CardDescription>
       <CardAction className="flex items-center gap-2">
         {units.length > 1 && <Select value={activeUnit} onValueChange={setUnit}>
           <SelectTrigger size="sm" className="w-36" aria-label={selector}><SelectValue /></SelectTrigger>

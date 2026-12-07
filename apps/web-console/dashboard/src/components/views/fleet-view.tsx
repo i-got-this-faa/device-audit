@@ -2,22 +2,21 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { SlidersHorizontal } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
 import { StatusText, toneOf, type Tone } from "@/components/status-text";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { chartRowClass, colors, FactList, monoClass, linkClass, Padded, Page, ReasonList, ReportState, TableSection } from "@/components/views/reports-kit";
+import { colors, FactList, monoClass, linkClass, Padded, Page, ReasonList, ReportState, TableSection } from "@/components/views/reports-kit";
 import { formatCount, humanize, list, parsePercent, type List, type ScenarioLink } from "@/components/views/view-kit";
 import { percent } from "@/lib/format";
 
@@ -96,8 +95,12 @@ function Field({ id, label, children }: { id: string; label: string; children: R
   return <div className="grid gap-2"><Label htmlFor={id}>{label}</Label>{children}</div>;
 }
 
+function pushFleetQuery(href: string) {
+  const next = new URL(href, window.location.href);
+  if (next.href !== window.location.href) window.history.pushState(null, "", next);
+}
+
 export function FleetFilters({ fleet }: { fleet: FleetData }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   if (fleet.State !== "ready") return null;
   const options = fleet.Filters ?? { groups: [], network_segments: [], component_types: [] };
@@ -110,8 +113,19 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
     }
     setOpen(false);
     const query = params.toString();
-    router.push(query ? `/console/fleet?${query}` : "/console/fleet");
+    pushFleetQuery(query ? `/console/fleet?${query}` : "/console/fleet");
   }
+
+  const formKey = [
+    fleet.Scope,
+    fleet.GroupID,
+    fleet.NetworkSegmentID,
+    fleet.DeviceID,
+    fleet.ComponentType,
+    fleet.GroupBy,
+    fleet.WindowDays,
+    fleet.Limit,
+  ].join("|");
 
   return <Sheet open={open} onOpenChange={setOpen}>
     <SheetTrigger asChild>
@@ -122,7 +136,7 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
         <SheetTitle>Filters</SheetTitle>
         <SheetDescription>Scope, cohort aggregation and trend window for the fleet view.</SheetDescription>
       </SheetHeader>
-      <form method="get" action="/console/fleet" onSubmit={submit} className="flex flex-1 flex-col gap-4" data-fleet-filter-form="true">
+      <form key={formKey} method="get" action="/console/fleet" onSubmit={submit} className="flex flex-1 flex-col gap-4" data-fleet-filter-form="true">
         <div className="grid gap-4 px-4">
           <Field id="fleet-scope" label="Hierarchy scope">
             <NativeSelect id="fleet-scope" name="scope" className="w-full" defaultValue={fleet.Scope}>
@@ -165,7 +179,11 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
         </div>
         <SheetFooter className="flex-row">
           <Button type="submit">Apply filters</Button>
-          <Button asChild variant="ghost"><Link href="/console/fleet" onClick={() => setOpen(false)}>Reset filters</Link></Button>
+          <Button asChild variant="ghost"><Link href="/console/fleet" prefetch={false} onNavigate={(event) => {
+            event.preventDefault();
+            setOpen(false);
+            pushFleetQuery("/console/fleet");
+          }}>Reset filters</Link></Button>
         </SheetFooter>
       </form>
     </SheetContent>
@@ -173,46 +191,6 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
 }
 
 // ---------- Charts ----------
-
-const coverageConfig = {
-  covered: { label: "Covered", color: colors.good },
-  missing: { label: "Missing", color: colors.warn },
-} satisfies ChartConfig;
-
-function CoverageChart({ fleet }: { fleet: FleetData }) {
-  const m = fleet.Metadata;
-  const enrolled = m.enrolled_devices_in_scope;
-  if (enrolled <= 0) return null;
-  const data = [
-    { name: "Durable inventory", covered: m.inventoried_devices_in_scope, missing: m.missing_inventory_devices },
-    { name: "Group", covered: enrolled - m.missing_group_devices, missing: m.missing_group_devices },
-    { name: "Network segment", covered: enrolled - m.missing_network_segment_devices, missing: m.missing_network_segment_devices },
-  ];
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle>Inventory coverage</CardTitle>
-      <CardDescription>Enrolled devices in scope with each attribute recorded</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={coverageConfig} className="aspect-auto h-[190px] w-full" aria-label="Fleet inventory coverage">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 16 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={110} tickMargin={8} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Bar dataKey="covered" stackId="devices" fill="var(--color-covered)" radius={[5, 0, 0, 5]} isAnimationActive={false}>
-            <LabelList dataKey="covered" position="insideLeft" offset={8} className="fill-white" fontSize={12} />
-          </Bar>
-          <Bar dataKey="missing" stackId="devices" fill="var(--color-missing)" radius={[0, 5, 5, 0]} isAnimationActive={false} />
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-    <CardFooter className="text-sm text-muted-foreground tabular-nums">
-      {formatCount(m.inventoried_devices_in_scope)} of {formatCount(enrolled)} devices have durable inventory
-    </CardFooter>
-  </Card>;
-}
 
 const componentConfig = {
   withModel: { label: "Model recorded", color: colors.primary },
@@ -230,29 +208,28 @@ function ComponentTypeChart({ devices }: { devices: FleetDeviceViewRow[] }) {
   const data = [...byType.values()].sort((a, b) => b.withModel + b.missingModel - (a.withModel + a.missingModel) || a.type.localeCompare(b.type));
   if (!data.length) return null;
   const total = data.reduce((sum, row) => sum + row.withModel + row.missingModel, 0);
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle>Components by type</CardTitle>
-      <CardDescription>Inventoried components on the devices listed below, by whether a model is recorded</CardDescription>
+  return <Card className="flex flex-col gap-2 py-3.5">
+    <CardHeader className="items-center">
+      <CardTitle className="text-sm font-semibold">Components by type</CardTitle>
+      <CardAction className="text-xs text-muted-foreground tabular-nums">
+        {formatCount(total)} across {formatCount(devices.length)} devices on this page
+      </CardAction>
     </CardHeader>
     <CardContent className="flex-1">
-      <ChartContainer config={componentConfig} className="aspect-auto w-full" style={{ height: 70 + data.length * 36 }} aria-label="Components by type and model status">
+      <ChartContainer config={componentConfig} className="aspect-auto w-full" style={{ height: 56 + data.length * 32 }} aria-label="Components by type and model status">
         <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 16 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="type" type="category" tickLine={false} axisLine={false} width={96} tickMargin={8} />
+          <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+          <YAxis dataKey="type" type="category" tickLine={false} axisLine={false} width={96} tickMargin={8} tick={{ fontSize: 12 }} />
           <XAxis type="number" allowDecimals={false} hide />
           <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
           <ChartLegend content={<ChartLegendContent />} />
-          <Bar dataKey="withModel" stackId="components" fill="var(--color-withModel)" radius={[5, 0, 0, 5]} isAnimationActive={false}>
-            <LabelList dataKey="withModel" position="insideLeft" offset={8} className="fill-white" fontSize={12} />
+          <Bar dataKey="withModel" stackId="components" fill="var(--color-withModel)" barSize={16} radius={[4, 0, 0, 4]} isAnimationActive={false}>
+            <LabelList dataKey="withModel" position="insideLeft" offset={8} className="fill-white" fontSize={11} />
           </Bar>
-          <Bar dataKey="missingModel" stackId="components" fill="var(--color-missingModel)" radius={[0, 5, 5, 0]} isAnimationActive={false} />
+          <Bar dataKey="missingModel" stackId="components" fill="var(--color-missingModel)" barSize={16} radius={[0, 4, 4, 0]} isAnimationActive={false} />
         </BarChart>
       </ChartContainer>
     </CardContent>
-    <CardFooter className="text-sm text-muted-foreground tabular-nums">
-      {formatCount(total)} components on {formatCount(devices.length)} devices in this page
-    </CardFooter>
   </Card>;
 }
 
@@ -276,10 +253,9 @@ function CohortRateChart({ fleet, cohorts }: { fleet: FleetData; cohorts: FleetC
   })).filter((row) => row.current !== null || row.baseline !== null).slice(0, 12);
   if (!rows.length) return null;
   const format = (value: unknown) => typeof value === "number" ? `${value.toFixed(2)}%` : "";
-  return <Card>
+  return <Card className="gap-2 py-3.5">
     <CardHeader>
-      <CardTitle>Failure incidence by cohort</CardTitle>
-      <CardDescription>Affected devices per inventoried device, current against baseline window</CardDescription>
+      <CardTitle className="text-sm font-semibold">Failure incidence by cohort</CardTitle>
     </CardHeader>
     <CardContent>
       <ChartContainer config={rateConfig} className="aspect-auto w-full" style={{ height: 64 + rows.length * 44 }} aria-label="Failure incidence by cohort, current and baseline windows">
@@ -319,10 +295,9 @@ function DedupChart({ fleet }: { fleet: FleetData }) {
     { window: "Current", unique: d.current_failure_reports_deduplicated, removed: d.current_duplicate_reports_removed, raw: d.current_failure_reports_raw },
     { window: "Baseline", unique: d.baseline_failure_reports_deduplicated, removed: d.baseline_duplicate_reports_removed, raw: d.baseline_failure_reports_raw },
   ];
-  return <Card>
+  return <Card className="gap-2 py-3.5">
     <CardHeader>
-      <CardTitle>Failure report deduplication</CardTitle>
-      <CardDescription>Raw reports per window, with duplicates removed before cohort rates</CardDescription>
+      <CardTitle className="text-sm font-semibold">Failure report deduplication</CardTitle>
     </CardHeader>
     <CardContent>
       <ChartContainer config={dedupConfig} className="aspect-auto h-[170px] w-full" aria-label="Failure reports, unique and duplicates removed, per window">
@@ -343,57 +318,19 @@ function DedupChart({ fleet }: { fleet: FleetData }) {
   </Card>;
 }
 
-const statusConfig = { count: { label: "Assignments", color: colors.primary } } satisfies ChartConfig;
-const statusFill: Record<Tone, string> = { good: colors.good, warn: colors.warn, bad: colors.bad, idle: colors.idle, revoked: "var(--status-revoked)" };
-
-// Status counts for the diagnostics listed on this page only.
-function DiagnosticStatusChart({ fleet, rows }: { fleet: FleetData; rows: FleetDiagnosticViewRow[] }) {
-  if (rows.length < 1) return null;
-  const counts = new Map<string, { status: string; label: string; count: number }>();
-  for (const row of rows) {
-    const entry = counts.get(row.Status) ?? { status: row.Status, label: row.StatusLabel || humanize(row.Status), count: 0 };
-    entry.count += 1;
-    counts.set(row.Status, entry);
-  }
-  const data = [...counts.values()].sort((a, b) => b.count - a.count).map((row) => ({ ...row, fill: statusFill[toneOf(row.status)] }));
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle>Diagnostics by state</CardTitle>
-      <CardDescription>Assignments listed on this page</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={statusConfig} className="aspect-auto w-full" style={{ height: 40 + data.length * 36 }} aria-label="Diagnostic assignments on this page by status">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 40 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={96} />
-          <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} height={20} hide />
-          <ChartTooltip content={<ChartTooltipContent hideLabel nameKey="label" />} />
-          <Bar dataKey="count" radius={5} barSize={18} isAnimationActive={false}>
-            {data.map((row) => <Cell key={row.status} fill={row.fill} />)}
-            <LabelList dataKey="count" position="right" fill="var(--muted-foreground)" fontSize={12} />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-    <CardFooter className="text-sm text-muted-foreground tabular-nums">
-      {formatCount(rows.length)} of {formatCount(fleet.TotalDiagnostics)} matching assignments
-    </CardFooter>
-  </Card>;
-}
-
 // ---------- Overview ----------
 
-function ScopeTabs({ fleet }: { fleet: FleetData }) {
+export function FleetScopeTabs({ fleet }: { fleet: FleetData }) {
   const tabs = [
-    ...list(fleet.ScopeLinks).map((link) => ({ href: link.URL, label: link.Label, current: link.Selected })),
-    ...list(fleet.GroupLinks).map((link) => ({ href: link.URL, label: `Group: ${link.Label}`, current: link.Selected })),
-    ...list(fleet.SegmentLinks).map((link) => ({ href: link.URL, label: `Segment: ${link.Label}`, current: link.Selected })),
+    ...list(fleet.ScopeLinks).map((link) => ({ href: link.URL, label: link.Label, current: link.Selected, group: "scope" })),
+    ...list(fleet.GroupLinks).map((link) => ({ href: link.URL, label: `Group: ${link.Label}`, current: link.Selected, group: "group" })),
+    ...list(fleet.SegmentLinks).map((link) => ({ href: link.URL, label: `Segment: ${link.Label}`, current: link.Selected, group: "segment" })),
     ...(fleet.Scope === "device" && fleet.DeviceID ? [{
-      href: `/console/fleet?scope=device&device_id=${encodeURIComponent(fleet.DeviceID)}`, label: `Device: ${fleet.DeviceID}`, current: true,
+      href: `/console/fleet?scope=device&device_id=${encodeURIComponent(fleet.DeviceID)}`, label: `Device: ${fleet.DeviceID}`, current: true, group: "device",
     }] : []),
   ];
   if (!tabs.length) return null;
-  return <Padded><LinkTabs label="Fleet hierarchy scope" tabs={tabs} /></Padded>;
+  return <LinkTabs label="Fleet hierarchy scope" variant="pills" className="max-h-24 overflow-y-auto py-0.5" tabs={tabs} onNavigate={pushFleetQuery} />;
 }
 
 function Overview({ fleet }: { fleet: FleetData }) {
@@ -401,32 +338,38 @@ function Overview({ fleet }: { fleet: FleetData }) {
   const enrolled = m.enrolled_devices_in_scope;
   const grouped = enrolled - m.missing_group_devices;
   const segmented = enrolled - m.missing_network_segment_devices;
+  const invPct = percent(m.inventoried_devices_in_scope, enrolled);
+  const groupPct = percent(grouped, enrolled);
+  const segPct = percent(segmented, enrolled);
   return <>
     <SectionCards items={[
       {
-        label: "Devices in scope", value: <span data-fleet-total-matching>{formatCount(fleet.TotalMatching)}</span>,
-        summary: `${formatCount(enrolled)} enrolled`, detail: "Enrolled devices matching the filters",
+        label: "Devices in scope",
+        value: <span data-fleet-total-matching>{formatCount(fleet.TotalMatching)}</span>,
+        summary: <>{formatCount(enrolled)} enrolled · <span data-missing-model>{formatCount(m.components_without_model_count)}</span> missing model</>,
       },
       {
-        label: "Durable inventory", value: `${percent(m.inventoried_devices_in_scope, enrolled)}%`,
-        summary: `${formatCount(m.inventoried_devices_in_scope)} of ${formatCount(enrolled)} devices`,
-        detail: <span data-missing-inventory>{formatCount(m.missing_inventory_devices)} missing inventory</span>,
+        label: "Durable inventory",
+        value: `${invPct}%`,
+        meter: { percent: invPct, tone: m.missing_inventory_devices > 0 ? "warn" : "good" },
+        summary: <span data-missing-inventory>{formatCount(m.missing_inventory_devices)} missing inventory</span>,
       },
       {
-        label: "Group attribution", value: `${percent(grouped, enrolled)}%`,
-        summary: `${formatCount(grouped)} of ${formatCount(enrolled)} devices`,
-        detail: <span data-missing-group>{formatCount(m.missing_group_devices)} without a group</span>,
+        label: "Group attribution",
+        value: `${groupPct}%`,
+        meter: { percent: groupPct, tone: m.missing_group_devices > 0 ? "warn" : "good" },
+        summary: <span data-missing-group>{formatCount(m.missing_group_devices)} without a group</span>,
       },
       {
-        label: "Segment attribution", value: `${percent(segmented, enrolled)}%`,
-        summary: `${formatCount(segmented)} of ${formatCount(enrolled)} devices`,
-        detail: <><span data-missing-segment>{formatCount(m.missing_network_segment_devices)} without a segment</span>, <span data-missing-model>{formatCount(m.components_without_model_count)}</span> components missing model</>,
+        label: "Segment attribution",
+        value: `${segPct}%`,
+        meter: { percent: segPct, tone: m.missing_network_segment_devices > 0 ? "warn" : "good" },
+        summary: <span data-missing-segment>{formatCount(m.missing_network_segment_devices)} without a segment</span>,
       },
     ]} />
-    <div className={chartRowClass}>
-      <CoverageChart fleet={fleet} />
-      <ComponentTypeChart devices={list(fleet.Devices)} />
-    </div>
+    {list(fleet.Devices).some((device) => list(device.Components).length > 0) && (
+      <Padded><ComponentTypeChart devices={list(fleet.Devices)} /></Padded>
+    )}
   </>;
 }
 
@@ -636,10 +579,9 @@ function Cohorts({ fleet }: { fleet: FleetData }) {
   const batchReasons = list(fleet.BatchReasons);
   return <>
     <Padded>
-      <Card>
+      <Card className="gap-2 py-3.5">
         <CardHeader>
-          <CardTitle>Cohort accounting</CardTitle>
-          <CardDescription>Windows, report status and deduplication behind the cohort figures</CardDescription>
+          <CardTitle className="text-sm font-semibold">Cohort accounting</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3">
           <FactList items={[
@@ -649,7 +591,7 @@ function Cohorts({ fleet }: { fleet: FleetData }) {
             ["Duplicate reports removed", <span key="d" data-cohort-duplicates-removed>Current: {d?.current_duplicate_reports_removed ?? 0} · Baseline: {d?.baseline_duplicate_reports_removed ?? 0}</span>],
             ["Failed probes excluded", formatCount(d?.failed_diagnostic_probes_excluded ?? 0)],
             ["Batch policy", `${fleet.BatchPolicyVersion} · ${fleet.BatchStatus}`, true],
-          ]} className="@xl/main:grid-cols-3" />
+          ]} />
           {reasons.length > 0 && <p className="text-xs text-muted-foreground">Accounting notes: <span className={monoClass}>{reasons.join(", ")}</span></p>}
         </CardContent>
       </Card>
@@ -659,7 +601,7 @@ function Cohorts({ fleet }: { fleet: FleetData }) {
       <DedupChart fleet={fleet} />
     </div>
     <Padded>
-      <TableSection id="fleet-cohort-list" title="Component failure cohorts" description="Duplicate reports are merged before rates are computed.">
+      <TableSection id="fleet-cohort-list" title="Component failure cohorts">
         <DataTable label="Component cohorts" data={cohorts} columns={cohortColumns} getRowId={(row) => row.CohortID}
           search={{ column: "cohort", placeholder: "Search cohorts" }} align={cohortAlign}
           empty="No modelled component cohorts matched this scope and window." />
@@ -725,20 +667,17 @@ function Diagnostics({ fleet }: { fleet: FleetData }) {
   const failed = rows.filter((row) => toneOf(row.Status) === "bad").length;
   return <>
     <SectionCards items={[
-      { label: "Matching diagnostics", value: formatCount(fleet.TotalDiagnostics), summary: `${formatCount(rows.length)} on this page`, detail: "Assignments in the selected scope" },
+      { label: "Diagnostics", value: formatCount(fleet.TotalDiagnostics), summary: `${formatCount(rows.length)} shown` },
       {
         label: "Unique evidence", value: <span data-diag-dedup-summary>{formatCount(fleet.DiagDedupEvidenceCount)}</span>,
-        summary: `${formatCount(fleet.DiagRawEvidenceCount)} raw citations`, detail: "References on this page after deduplication",
+        summary: `${formatCount(fleet.DiagRawEvidenceCount)} raw`,
       },
-      { label: "Duplicates removed", value: formatCount(fleet.DiagDuplicateRemovedCount), summary: "Never double-counted", detail: "Citations merged on this page" },
-      { label: "Failed or rejected", value: formatCount(failed), summary: `of ${formatCount(rows.length)} on this page`, detail: "Assignments in a failed terminal state" },
+      { label: "Duplicates removed", value: formatCount(fleet.DiagDuplicateRemovedCount) },
+      { label: "Failed or rejected", value: formatCount(failed), summary: `of ${formatCount(rows.length)} on this page` },
     ]} />
     {rows.length === 0 ? <ReportState title={`No diagnostics ${fleet.PagedDiagnostics ? "before this cursor" : "in this scope"}`}>
       No diagnostic assignments matched the selected hierarchy scope.
-    </ReportState> : <>
-      <div className={chartRowClass}>
-        <DiagnosticStatusChart fleet={fleet} rows={rows} />
-      </div>
+    </ReportState> : (
       <Padded className="grid grid-cols-1 gap-3">
         <div data-fleet-diagnostics-list>
           <DataTable label="Fleet diagnostic history" data={rows} columns={diagColumns} getRowId={(row) => row.AssignmentID}
@@ -746,7 +685,7 @@ function Diagnostics({ fleet }: { fleet: FleetData }) {
         </div>
         {fleet.NextDiagnosticsURL && <div><Button asChild size="sm" variant="outline"><Link href={fleet.NextDiagnosticsURL} data-next-diagnostics-page>Next diagnostics page</Link></Button></div>}
       </Padded>
-    </>}
+    )}
   </>;
 }
 
@@ -795,10 +734,9 @@ export function FleetView({ fleet: data }: { fleet: FleetData }) {
 
   const body = { devices: <Devices fleet={data} />, components: <Cohorts fleet={data} />, diagnostics: <Diagnostics fleet={data} /> };
   return <Page data-fleet-console="true" data-can-admin={data.CanAdmin ? "true" : "false"} data-scope={data.Scope}>
-    <ScopeTabs fleet={data} />
     <Overview fleet={data} />
     <Tabs value={tab} onValueChange={(value) => setTab(value as FleetTab)} className="gap-4">
-      <Padded><TabsList aria-label="Fleet views">
+      <Padded><TabsList variant="line" aria-label="Fleet views">
         {tabs.map((item) => <TabsTrigger key={item.value} value={item.value}>{item.label}</TabsTrigger>)}
       </TabsList></Padded>
       {tabs.map((item) => <TabsContent key={item.value} value={item.value} forceMount className="data-[state=inactive]:hidden">

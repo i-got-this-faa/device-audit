@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import { chromium, request as playwrightRequest } from "playwright-core";
 
 const origin = process.argv[2];
 const executablePath = process.env.BROWSER_PATH;
 assert.ok(origin && executablePath, "usage: bun fleet_browser.mjs <baseURL> with BROWSER_PATH");
+const artifacts = resolve("../../../artifacts/console");
+await mkdir(artifacts, { recursive: true });
 const fixture = await playwrightRequest.newContext({ ignoreHTTPSErrors: true });
 const browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] });
 const ready = page => page.locator("main > [aria-busy='false']").waitFor();
@@ -28,6 +32,8 @@ async function fleetView(context, query) {
 }
 const table = page => page.getByRole("table", { name: "Hierarchy devices" });
 const tabs = page => page.getByRole("tablist", { name: "Fleet views" });
+const scopes = page => page.locator("main > header").getByRole("navigation", { name: "Fleet hierarchy scope" });
+const selectedScope = (page, name) => scopes(page).getByRole("link", { name, exact: true }).and(page.locator('[aria-current="page"]'));
 
 try {
   const { context: viewer, page } = await login("viewer");
@@ -69,6 +75,8 @@ try {
   assert.equal(adminView.CohortDenominators.baseline_duplicate_reports_removed, 0);
   await adminPage.locator('a[href="/console/devices/endpoint:browser-a/diagnostics"]').first().waitFor();
   await adminPage.locator('a[href="/console/devices/endpoint:browser-a/lifecycle"]').first().waitFor();
+  assert.equal(await scopes(adminPage).evaluate((el) => el.scrollWidth <= el.clientWidth), true, "fleet scope tabs must wrap without horizontal scrolling");
+  await adminPage.screenshot({ path: resolve(artifacts, "fleet-desktop.png"), fullPage: true });
 
   await tabs(adminPage).getByRole("tab", { name: "Components" }).click();
   assert.match(await adminPage.locator("[data-cohort-duplicates-removed]").innerText(), /Current: 1/);
@@ -78,10 +86,49 @@ try {
   await tabs(adminPage).getByRole("tab", { name: "Diagnostics" }).click();
   await adminPage.locator('a[href="/console/audit-manifests/man:browser:verified"]').first().waitFor();
 
-  await open(adminPage, "/console/fleet?scope=group&group_id=group%3Awest");
+  const fleetTabs = await tabs(adminPage).elementHandle();
+  const documentRequests = [];
+  const recordNavigation = request => {
+    if (request.isNavigationRequest() && request.frame() === adminPage.mainFrame()) documentRequests.push(request.url());
+  };
+  adminPage.on("request", recordNavigation);
+  let resolveGroupResponse;
+  const groupResponsePromise = new Promise(resolve => {
+    resolveGroupResponse = resolve;
+  });
+  const groupAPI = url => url.pathname === "/console/api/views/fleet" && url.searchParams.get("scope") === "group";
+  await adminPage.route(groupAPI, async route => {
+    await groupResponsePromise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    const groupRequest = adminPage.waitForRequest(request => groupAPI(new URL(request.url())));
+    await scopes(adminPage).getByRole("link", { name: "Group: group:west", exact: true }).press("Enter");
+    await groupRequest;
+    await adminPage.locator("main > [aria-busy='true']").waitFor();
+    assert.ok(await selectedScope(adminPage, "Enterprise").isVisible());
+    assert.ok(await tabs(adminPage).getByRole("tab", { name: "Diagnostics", selected: true }).isVisible());
+    assert.equal(await adminPage.getByRole("status", { name: "Loading view" }).count(), 0);
+  } finally {
+    resolveGroupResponse();
+  }
+  await selectedScope(adminPage, "Group: group:west").waitFor();
   assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "2");
-  await open(adminPage, "/console/fleet?scope=network_segment&network_segment_id=seg%3Arack-a");
+  await scopes(adminPage).getByRole("link", { name: "Segment: seg:rack-a", exact: true }).click();
+  await selectedScope(adminPage, "Segment: seg:rack-a").waitFor();
   assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "2");
+  await adminPage.goBack();
+  await selectedScope(adminPage, "Group: group:west").waitFor();
+  await adminPage.goForward();
+  await selectedScope(adminPage, "Segment: seg:rack-a").waitFor();
+  await scopes(adminPage).getByRole("link", { name: "Enterprise", exact: true }).click();
+  await selectedScope(adminPage, "Enterprise").waitFor();
+  assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "3");
+  assert.ok(await tabs(adminPage).getByRole("tab", { name: "Diagnostics", selected: true }).isVisible());
+  assert.equal(await fleetTabs.evaluate(node => node.isConnected), true);
+  assert.deepEqual(documentRequests, []);
+  adminPage.off("request", recordNavigation);
+
   await open(adminPage, "/console/fleet?scope=device&device_id=endpoint%3Abrowser-a");
   assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "1");
   assert.equal(await adminPage.locator("[data-missing-model]").innerText(), "1");
@@ -100,6 +147,8 @@ try {
 
   await adminPage.setViewportSize({ width: 320, height: 700 });
   await open(adminPage, "/console/fleet");
+  await selectedScope(adminPage, "Enterprise").waitFor();
+  assert.equal(await scopes(adminPage).evaluate((el) => el.scrollWidth <= el.clientWidth), true, "fleet scope tabs must wrap at 320px without horizontal scrolling");
   assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await admin.close();
   console.log("PASS Next fleet scopes, paging, charts, deduplication, component rows, admin links, and viewer restrictions");

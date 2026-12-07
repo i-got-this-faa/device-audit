@@ -54,6 +54,15 @@ try {
   assert.match(await rows().nth(1).innerText(), /0%/);
   assert.match(await rows().nth(1).innerText(), /Unknown/);
   await freshChart().locator(".recharts-pie-sector path").first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const freshnessLabelOffset = await freshChart().locator("svg text").filter({ hasText: /%current/ }).evaluate((label) => {
+    const sectors = [...label.ownerSVGElement.querySelectorAll(".recharts-pie-sector path")];
+    const bounds = sectors.map((sector) => sector.getBoundingClientRect());
+    const ringCenter = (Math.min(...bounds.map(({ top }) => top)) + Math.max(...bounds.map(({ bottom }) => bottom))) / 2;
+    const { top, height } = label.getBoundingClientRect();
+    return top + height / 2 - ringCenter;
+  });
+  assert.ok(Math.abs(freshnessLabelOffset) <= 4, `Freshness label is ${freshnessLabelOffset}px from the donut center`);
   const conditionBar = conditionChart().locator(".recharts-bar-rectangle path").last();
   await conditionBar.hover();
   await conditionChart().locator(".recharts-tooltip-wrapper").getByText("Not reported", { exact: true }).waitFor();

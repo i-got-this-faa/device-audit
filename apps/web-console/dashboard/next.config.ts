@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   poweredByHeader: false,
+  devIndicators: false,
   reactStrictMode: true,
 };
 

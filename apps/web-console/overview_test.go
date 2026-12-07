@@ -113,3 +113,57 @@ func TestRulerPercentIsMonotonicAndAnchored(t *testing.T) {
 		}
 	}
 }
+
+func TestOverviewAttentionAndAveragesBeforeTruncation(t *testing.T) {
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	devices := make([]contracts.DeviceStateV1, 0, 17)
+	// 12 no-sample devices fill the entire 12-row roster.
+	for i := range OverviewRosterLimit {
+		devices = append(devices, contracts.DeviceStateV1{DeviceID: "d-nosample-" + string(rune('a'+i))})
+	}
+	// 5 current critical devices are truncated from the roster, yet must still
+	// contribute to AttentionCount and fleet-wide CPU averages.
+	for i := range 5 {
+		cpu := 80.0
+		reallocated := 50.0
+		devices = append(devices, contracts.DeviceStateV1{
+			DeviceID: "d-crit-" + string(rune('a'+i)),
+			Latest: &contracts.LatestSampleV1{
+				Sequence:    1,
+				Source:      "endpoint",
+				CollectedAt: now.Add(-10 * time.Second),
+				Metrics: contracts.MetricsV2{
+					CPUUtilization: &contracts.MetricV2{Value: &cpu, Unit: "percent"},
+				},
+				Condition: &contracts.ConditionV1{
+					SchemaVersion: contracts.ConditionV1Version,
+					Batteries:     []contracts.BatteryConditionV1{},
+					Storage: []contracts.StorageConditionV1{{
+						ID:                 "disk0",
+						MediaType:          "hdd",
+						BusType:            "sata",
+						ReallocatedSectors: &contracts.MetricV2{Value: &reallocated, Unit: "count"},
+					}},
+				},
+			},
+		})
+	}
+
+	view, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{devices}}, false, now)
+	if err != nil {
+		t.Fatalf("Overview error: %v", err)
+	}
+	if len(view.Rows) != OverviewRosterLimit || view.MoreRows != 5 {
+		t.Fatalf("rows = %d, more = %d, want %d / 5", len(view.Rows), view.MoreRows, OverviewRosterLimit)
+	}
+	if view.AttentionCount != 5 {
+		t.Fatalf("AttentionCount = %d, want 5", view.AttentionCount)
+	}
+	if len(view.Averages) != 1 || view.Averages[0].Short != "CPU" || view.Averages[0].Avg != 80 || view.Averages[0].Count != 5 {
+		t.Fatalf("Averages = %+v, want CPU avg=80 count=5", view.Averages)
+	}
+	snap := view.DashboardSnapshot()
+	if snap.AttentionCount != 5 || len(snap.Averages) != 1 || snap.Averages[0].Avg != 80 {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+}

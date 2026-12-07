@@ -25,9 +25,13 @@ for f in "$secrets/ack.key" "$secrets/audit.key" "$secrets/diagnostic.key" "$sec
 	[ ! -e "$f" ] || { echo "refusing to overwrite $f" >&2; exit 1; }
 done
 
-for target in controller relay; do
-	docker build -q -f "$here/Dockerfile" --target "$target" -t "device-audit/$target:local" "$here/../.." >/dev/null
-done
+# DEMO_NO_BUILD=1 uses images already tagged device-audit/{controller,relay}:local
+# (for example the published v1.0.1 GHCR images). The default still builds them.
+if [ "${DEMO_NO_BUILD:-}" != 1 ]; then
+	for target in controller relay; do
+		docker build -q -f "$here/Dockerfile" --target "$target" -t "device-audit/$target:local" "$here/../.." >/dev/null
+	done
+fi
 run() {
 	image=$1
 	shift

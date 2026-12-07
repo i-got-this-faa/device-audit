@@ -16,7 +16,7 @@ Reference implementation: `src/components/fleet-overview.tsx`,
 | --- | --- |
 | Page shell | Already done: `AppSidebar`, `SiteHeader` (title, breadcrumbs, header actions via `ConsoleHeader`). Never add a second header bar or page title inside the page. |
 | Page body | `<div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6">`, children padded `px-4 lg:px-6`. Body lives in `@container/main`, so use `@xl/main:` / `@3xl/main:` / `@5xl/main:` breakpoints. |
-| Headline numbers | `SectionCards` from `@/components/section-cards` (label, value, summary, detail). Only real figures, no invented deltas or trend arrows. |
+| Headline numbers | `SectionCards` from `@/components/section-cards` (label, value, optional summary). Only real figures, no invented deltas or trend arrows. |
 | Charts | `Card` + `ChartContainer`/`ChartTooltip`/`ChartLegend` from `@/components/ui/chart` with recharts, following ui.shadcn.com/charts patterns (area-interactive, bar-horizontal, pie-donut-text, line, radial). Card title + one-line description, chart, optional `CardFooter` with a single sentence. Time-series charts use the dashboard-01 `ChartAreaInteractive` pattern: `CardAction` holding a `ToggleGroup` (wide) / `Select` (narrow) for the range. Plot only values the server measured; skip nulls, never fabricate points. `isAnimationActive={false}`. |
 | Lists of records | `DataTable` from `@/components/data-table` with `columnsFor<T>()`. Supports views (tabs with counts), search, column toggle, sorting, pagination. Every list with more than a couple of rows is a DataTable, not cards or `<dl>` walls. |
 | Status | `StatusText` from `@/components/status-text`: the label in the status colour. No dots, pills, swatches or icons next to status. |
