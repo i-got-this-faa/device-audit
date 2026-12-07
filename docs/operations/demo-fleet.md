@@ -6,7 +6,7 @@ This is a demo dataset. Every hostname starts with `demo-`, every machine id sta
 
 ## Command
 
-Docker with Compose, `curl`, `openssl` and Go 1.27 are required. From the repository root:
+Docker with Compose, `curl`, `openssl`, Python 3 and Go 1.27 are required. From the repository root:
 
 ```sh
 make demo-fleet
@@ -36,4 +36,15 @@ The script writes `~/.local/share/device-audit-demo/session.env` with a local ad
 
 Trust `ca.pem` from the demo directory, or accept the browser warning, then open `https://localhost/console`. The session cookie is `__Host-device-audit-session`. Its value is the `cookie=` line in `session.env`. A real GitHub OAuth app still works if you pass `DEMO_AUTH_ENV` to `tools/demo/up.sh` separately; the placeholder values written for this fleet do not complete a GitHub login.
 
-`sh tools/demo/fleet.sh run` reports every enrolled endpoint, including the ones the catalog leaves stale, offline, or without a sample. Stop the refresher first (`kill "$(cat ~/.local/share/device-audit-demo/refresh.pid)"`) if you do that, or the two loops will both deliver samples.
+`sh tools/demo/fleet.sh run` reports every enrolled endpoint, including the ones the catalog leaves stale, offline, or without a sample. That reporter is separate from this catalog. Build it in the checkout first:
+
+```sh
+go build -o bin/ ./apps/endpoint-agent ./tools/demo/simfleet
+```
+
+Stop the refresher before starting it, and only if that pid is still `demofleet`. The two loops both deliver samples if they run together.
+
+```sh
+pid=$(cat ~/.local/share/device-audit-demo/refresh.pid 2>/dev/null || true)
+case $(ps -p "$pid" -o args= 2>/dev/null) in *bin/demofleet*) kill "$pid" ;; esac
+```

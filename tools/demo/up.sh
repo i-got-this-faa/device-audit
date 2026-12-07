@@ -30,6 +30,14 @@ case $demo in *"'"* | *'
 '*) echo "DEMO_DIR must not contain a single quote or newline" >&2; exit 1 ;; esac
 relay_name=relay.device-audit.demo
 relay_port=${DEMO_RELAY_PORT:-8444}
+controller_port=${DEMO_CONTROLLER_PORT:-443}
+# Port 443 stays off the origin. Any other published controller port is part of
+# the origin the console, the health check and the OAuth callback share.
+# Certificate names stay host-only.
+public_origin=https://$DEMO_HOST
+if [ "$controller_port" != 443 ]; then
+	public_origin=https://$DEMO_HOST:$controller_port
+fi
 mkdir -p "$demo"
 env_file=$demo/.env
 marker=$demo/.initialized
@@ -83,10 +91,10 @@ DEVICE_AUDIT_JOURNAL_DIR='$journal'
 DEVICE_AUDIT_UID=$(id -u)
 DEVICE_AUDIT_GID=$(id -g)
 DEVICE_AUDIT_DEPLOYMENT_ID=demo
-DEVICE_AUDIT_PUBLIC_ORIGIN=https://$DEMO_HOST
+DEVICE_AUDIT_PUBLIC_ORIGIN=$public_origin
 DEVICE_AUDIT_RELAY_HOSTNAME=$relay_name
 DEVICE_AUDIT_RELAY_PORT=$relay_port
-DEVICE_AUDIT_CONTROLLER_PORT=${DEMO_CONTROLLER_PORT:-443}
+DEVICE_AUDIT_CONTROLLER_PORT=$controller_port
 DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$pin
 DEVICE_AUDIT_POSTGRES_PASSWORD=$(openssl rand -hex 24)
 EOF

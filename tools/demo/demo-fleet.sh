@@ -57,12 +57,17 @@ if [ -n "${DEMO_AUTH_ENV:-}" ]; then
 else
 	# Placeholder OAuth settings let the controller start. They do not sign
 	# anyone in. The seed inserts its own local demo session below.
+	controller_port=${DEMO_CONTROLLER_PORT:-443}
+	public_origin=https://$DEMO_HOST
+	if [ "$controller_port" != 443 ]; then
+		public_origin=https://$DEMO_HOST:$controller_port
+	fi
 	cat >"$auth" <<EOF
 DEVICE_AUDIT_GITHUB_CLIENT_ID=demo-fleet-placeholder
 DEVICE_AUDIT_GITHUB_CLIENT_SECRET=demo-fleet-placeholder
 DEVICE_AUDIT_GITHUB_ORG=demo-fleet
 DEVICE_AUDIT_GITHUB_ADMIN_TEAM=demo-admins
-DEVICE_AUDIT_GITHUB_REDIRECT_URL=https://$DEMO_HOST/auth/callback
+DEVICE_AUDIT_GITHUB_REDIRECT_URL=$public_origin/auth/callback
 DEVICE_AUDIT_GITHUB_REQUIRE_2FA=false
 EOF
 fi
@@ -110,9 +115,17 @@ VALUES (decode(:'digest', 'hex'), :'csrf', 'https://github.com', 'demo-operator'
     now(), now(), now(), now() + interval '8 hours', now() + interval '8 hours');
 SQL
 
-if [ -f "$demo/refresh.pid" ] && kill -0 "$(cat "$demo/refresh.pid")" 2>/dev/null; then
-	kill "$(cat "$demo/refresh.pid")" 2>/dev/null || true
-	sleep 1
+# Signal only a live demofleet process. A reused pid must not be killed.
+if [ -f "$demo/refresh.pid" ]; then
+	pid=$(tr -cd '0-9' <"$demo/refresh.pid")
+	cmd=$(ps -p "$pid" -o args= 2>/dev/null || true)
+	case $cmd in
+	*bin/demofleet*)
+		kill "$pid" 2>/dev/null || true
+		sleep 1
+		;;
+	esac
+	rm -f "$demo/refresh.pid"
 fi
 : >"$demo/demofleet.log"
 # --refresh keeps the catalog's current and stale ages while this host is up.

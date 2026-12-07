@@ -181,19 +181,20 @@ func enrollOne(ctx context.Context, c config, n node, token, meshAddress []byte)
 	if err != nil {
 		return err
 	}
-	if enrolled {
-		return nil
+	if !enrolled {
+		if len(token) == 0 {
+			return errors.New("missing enrollment credential")
+		}
+		if _, err := agent(ctx, c, token, "--enroll", "--state-dir", dir, "--enrollment-origin", c.origin, "--ca-file", c.caFile); err != nil {
+			return fmt.Errorf("enroll: %w", err)
+		}
+		slog.Info("enrolled", "device_id", n.DeviceID)
 	}
-	if len(token) == 0 {
-		return errors.New("missing enrollment credential")
-	}
-	if _, err := agent(ctx, c, token, "--enroll", "--state-dir", dir, "--enrollment-origin", c.origin, "--ca-file", c.caFile); err != nil {
-		return fmt.Errorf("enroll: %w", err)
-	}
+	// Rewrite the address even when enrollment already succeeded. A failed write
+	// on an earlier run would otherwise leave the device unable to deliver.
 	if err := os.WriteFile(filepath.Join(dir, "mesh-address"), meshAddress, 0o600); err != nil {
 		return err
 	}
-	slog.Info("enrolled", "device_id", n.DeviceID)
 	return nil
 }
 

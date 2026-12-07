@@ -4,8 +4,13 @@
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 demo=${DEMO_DIR:-$HOME/.local/share/device-audit-demo}
+# Signal only a live demofleet process. A reused pid must not be killed.
 if [ -f "$demo/refresh.pid" ]; then
-	kill "$(cat "$demo/refresh.pid")" 2>/dev/null || true
+	pid=$(tr -cd '0-9' <"$demo/refresh.pid")
+	cmd=$(ps -p "$pid" -o args= 2>/dev/null || true)
+	case $cmd in
+	*bin/demofleet*) kill "$pid" 2>/dev/null || true ;;
+	esac
 	rm -f "$demo/refresh.pid"
 fi
 # The project name up.sh recorded, never the default device-audit project.
