@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -237,17 +238,25 @@ type ErrorSummaryV1 struct {
 
 func decodeExactJSONUint(raw json.RawMessage, max uint64, name string) (uint64, error) {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || (trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9')) {
-		return 0, fmt.Errorf("error summary %s must be an integer", name)
-	}
-	var v float64
-	if err := json.Unmarshal(trimmed, &v); err != nil {
-		return 0, fmt.Errorf("error summary %s must be an integer: %w", name, err)
-	}
-	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > float64(max) || math.Trunc(v) != v {
+	if len(trimmed) == 0 || len(trimmed) > 64 || trimmed[0] < '0' || trimmed[0] > '9' {
 		return 0, fmt.Errorf("error summary %s must be an integer in 0..%d", name, max)
 	}
-	return uint64(v), nil
+	var approx float64
+	if err := json.Unmarshal(trimmed, &approx); err != nil {
+		return 0, fmt.Errorf("error summary %s must be an integer: %w", name, err)
+	}
+	if math.IsNaN(approx) || math.IsInf(approx, 0) || approx < 0 || approx > float64(max) {
+		return 0, fmt.Errorf("error summary %s must be an integer in 0..%d", name, max)
+	}
+	rat, ok := new(big.Rat).SetString(string(trimmed))
+	if !ok || !rat.IsInt() || !rat.Num().IsUint64() {
+		return 0, fmt.Errorf("error summary %s must be an integer in 0..%d", name, max)
+	}
+	val := rat.Num().Uint64()
+	if val > max {
+		return 0, fmt.Errorf("error summary %s must be an integer in 0..%d", name, max)
+	}
+	return val, nil
 }
 
 func (e *ErrorSummaryV1) UnmarshalJSON(data []byte) error {

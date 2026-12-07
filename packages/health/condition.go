@@ -186,6 +186,17 @@ func storageFindings(s contracts.StorageConditionV1) []ConditionFinding {
 			}
 			return ConditionHealthy
 		}, "The drive's own prediction: critical when it predicts failure.")
+	add(finding(s.ID, "storage", "critical_warning_flags", "NVMe critical warning flags", s.CriticalWarningFlags, "bitmask"), s.CriticalWarningFlags,
+		func(v float64) string {
+			bits := uint8(v)
+			if bits&0x0D != 0 {
+				return ConditionCritical
+			}
+			if bits != 0 {
+				return ConditionDegraded
+			}
+			return ConditionHealthy
+		}, "NVMe Critical Warning byte: critical on spare/reliability/read-only bits (0, 2, 3), degraded on thermal or volatile-backup bits.")
 	add(finding(s.ID, "storage", "percentage_used", "Rated endurance used", s.PercentageUsed, "percent"), s.PercentageUsed,
 		func(v float64) string {
 			switch {

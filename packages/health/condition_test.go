@@ -108,3 +108,26 @@ func TestConditionGradesBeforeRounding(t *testing.T) {
 		t.Fatalf("85%% CPU = %s", c.Status)
 	}
 }
+
+func TestAssessConditionGradesNVMeCriticalWarningReadOnlyBit(t *testing.T) {
+	cond := &contracts.ConditionV1{
+		SchemaVersion: contracts.ConditionV1Version,
+		Batteries:     []contracts.BatteryConditionV1{},
+		Storage: []contracts.StorageConditionV1{
+			{
+				ID:                      "disk-0",
+				MediaType:               "ssd",
+				BusType:                 "nvme",
+				PercentageUsed:          cm(10, "percent"),
+				AvailableSpare:          cm(100, "percent"),
+				AvailableSpareThreshold: cm(10, "percent"),
+				MediaErrors:             cm(0, "count"),
+				CriticalWarningFlags:    cm(8, "bitmask"), // bit 3: media read-only
+			},
+		},
+	}
+	got := AssessCondition(cond, nil)
+	if got.Status != ConditionCritical {
+		t.Fatalf("NVMe Critical Warning bit 3 (read-only) = %s, want critical (%+v)", got.Status, got.Findings)
+	}
+}

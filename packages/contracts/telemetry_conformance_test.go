@@ -163,6 +163,11 @@ func TestTelemetryV2RejectsReversedErrorSummaryWindowAndOverflow(t *testing.T) {
 	if err := telemetry.Validate(); err == nil {
 		t.Fatal("Validate() accepted more than MaxErrorSummariesV1 summaries")
 	}
+	rawSubtleFloat := []byte(`{"log":"System","provider":"stornvme","provider_sha256":"1111111111111111111111111111111111111111111111111111111111111111","event_id":7.0000000000000001,"level":2,"record_count":1,"window_start":"2026-12-07T05:00:00Z","window_end":"2026-12-07T06:00:00Z","digest_sha256":"2222222222222222222222222222222222222222222222222222222222222222"}`)
+	var decoded ErrorSummaryV1
+	if err := json.Unmarshal(rawSubtleFloat, &decoded); err == nil {
+		t.Fatalf("UnmarshalJSON accepted non-integral high-precision float: %+v", decoded)
+	}
 }
 
 func TestSensorStatesIncludesGPUTemperature(t *testing.T) {
