@@ -404,11 +404,8 @@ func SummarizeErrorBatch(batch ErrorBatch) []contracts.ErrorSummaryV1 {
 		msgSHA256   string
 	}
 	type groupState struct {
-		provider    string
-		windowStart time.Time
-		windowEnd   time.Time
-		latestMsg   string
-		records     []recordDigest
+		provider string
+		records  []recordDigest
 	}
 	groups := map[groupKey]*groupState{}
 	for _, logRes := range batch.Logs {
@@ -424,22 +421,15 @@ func SummarizeErrorBatch(batch ErrorBatch) []contracts.ErrorSummaryV1 {
 			st := groups[key]
 			ts := r.TimeCreated.UTC()
 			if st == nil {
-				st = &groupState{windowStart: ts, windowEnd: ts}
+				st = &groupState{}
 				groups[key] = st
 			}
 			if st.provider == "" && r.MessageStatus != MessageUnavailable && errorProviderPattern.MatchString(r.Provider) {
 				st.provider = r.Provider
 			}
-			if ts.Before(st.windowStart) {
-				st.windowStart = ts
-			}
-			if ts.After(st.windowEnd) {
-				st.windowEnd = ts
-			}
 			msgSHA := ""
 			if r.MessageStatus != MessageOversized && r.MessageStatus != MessageUnavailable {
 				msgSHA = sha256Hex(r.Message)
-				st.latestMsg = msgSHA
 			}
 			st.records = append(st.records, recordDigest{recordID: r.RecordID, timeCreated: ts, msgSHA256: msgSHA})
 		}
@@ -456,10 +446,18 @@ func SummarizeErrorBatch(batch ErrorBatch) []contracts.ErrorSummaryV1 {
 		if count > contracts.MaxErrorSummaryRecordsV1 {
 			count = contracts.MaxErrorSummaryRecordsV1
 		}
+		included := st.records[:count]
+		latestMsg := ""
+		for i := len(included) - 1; i >= 0; i-- {
+			if included[i].msgSHA256 != "" {
+				latestMsg = included[i].msgSHA256
+				break
+			}
+		}
 		h := sha256.New()
 		h.Write([]byte("device-audit.error-summary.v1\x00"))
 		h.Write([]byte(key.log + "\x00" + key.providerSHA256 + "\x00" + strconv.FormatUint(uint64(key.eventID), 10) + "\x00" + strconv.FormatUint(uint64(key.level), 10)))
-		for _, rec := range st.records[:count] {
+		for _, rec := range included {
 			h.Write([]byte("\x00" + strconv.FormatUint(rec.recordID, 10) + "\x00" + rec.timeCreated.Format(time.RFC3339Nano) + "\x00" + rec.msgSHA256))
 		}
 		summary := contracts.ErrorSummaryV1{
@@ -469,10 +467,10 @@ func SummarizeErrorBatch(batch ErrorBatch) []contracts.ErrorSummaryV1 {
 			EventID:        key.eventID,
 			Level:          key.level,
 			RecordCount:    uint32(count),
-			WindowStart:    st.windowStart,
-			WindowEnd:      st.windowEnd,
+			WindowStart:    included[0].timeCreated,
+			WindowEnd:      included[len(included)-1].timeCreated,
 			DigestSHA256:   hex.EncodeToString(h.Sum(nil)),
-			MessageSHA256:  st.latestMsg,
+			MessageSHA256:  latestMsg,
 		}
 		if summary.Validate() == nil {
 			out = append(out, summary)

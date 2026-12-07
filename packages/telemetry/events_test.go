@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -504,5 +505,26 @@ func TestSummarizeErrorBatchGroupingSanitizationAndBounds(t *testing.T) {
 	}
 	if capped := SummarizeErrorBatch(many); len(capped) != 32 {
 		t.Fatalf("len(capped) = %d, want 32", len(capped))
+	}
+
+	// Out-of-order timestamps (e.g. NTP step) must produce identical digests,
+	// windows, and MessageSHA256, and truncation at 256 must cap WindowEnd and MessageSHA256.
+	late := ErrorRecord{Log: LogSystem, RecordID: 101, Provider: "stornvme", EventID: 129, Level: 2, TimeCreated: t0.Add(5 * time.Minute), Message: "late", MessageStatus: MessageComplete}
+	early := ErrorRecord{Log: LogSystem, RecordID: 102, Provider: "stornvme", EventID: 129, Level: 2, TimeCreated: t0, Message: "early", MessageStatus: MessageComplete}
+	a := SummarizeErrorBatch(ErrorBatch{Logs: []LogResult{{Log: LogSystem, Outcome: LogRead, Records: []ErrorRecord{late, early}}}})
+	b := SummarizeErrorBatch(ErrorBatch{Logs: []LogResult{{Log: LogSystem, Outcome: LogRead, Records: []ErrorRecord{early, late}}}})
+	if len(a) != 1 || len(b) != 1 || a[0] != b[0] || a[0].MessageSHA256 != sha256Hex("late") {
+		t.Fatalf("order-dependent summary: a=%+v b=%+v", a, b)
+	}
+	overCap := ErrorBatch{Logs: []LogResult{{Log: LogSystem, Outcome: LogRead}}}
+	for i := range 260 {
+		overCap.Logs[0].Records = append(overCap.Logs[0].Records, ErrorRecord{
+			Log: LogSystem, RecordID: uint64(i + 1), Provider: "stornvme", EventID: 129, Level: 2,
+			TimeCreated: t0.Add(time.Duration(i) * time.Second), Message: fmt.Sprintf("msg-%d", i), MessageStatus: MessageComplete,
+		})
+	}
+	trunc := SummarizeErrorBatch(overCap)
+	if len(trunc) != 1 || trunc[0].RecordCount != 256 || !trunc[0].WindowEnd.Equal(t0.Add(255*time.Second)) || trunc[0].MessageSHA256 != sha256Hex("msg-255") {
+		t.Fatalf("truncated group did not cap window/message: %+v", trunc)
 	}
 }
