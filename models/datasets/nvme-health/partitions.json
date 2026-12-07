@@ -1,0 +1,51 @@
+{
+  "excluded": {},
+  "feature_version": "nvme-health-7d.v1",
+  "partitions": {
+    "test": {
+      "devices": [],
+      "examples": 0,
+      "examples_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "labels": {
+        "0": 0,
+        "1": 0
+      },
+      "positive_event_count": 0
+    },
+    "train": {
+      "devices": [],
+      "examples": 0,
+      "examples_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "labels": {
+        "0": 0,
+        "1": 0
+      },
+      "positive_event_count": 0
+    },
+    "validation": {
+      "devices": [],
+      "examples": 0,
+      "examples_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "labels": {
+        "0": 0,
+        "1": 0
+      },
+      "positive_event_count": 0
+    }
+  },
+  "policy_sha256": "50a12b8799346f44e3b64117c9c43fdaae12b1c1e985bcf5518fe6c2917604a3",
+  "schema_version": "device-audit.partition-manifest.v1",
+  "source": {
+    "name": "Device Audit NVMe Log Page 02h Study (awaiting labeled dataset)",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "status": "awaiting_labeled_dataset",
+    "terms_note": "No public dataset currently provides all 10 NVMe log page 02h counters with verified 7-day failure labels on consumer/enterprise NVMe fleets; synthetic labels are forbidden.",
+    "url": "https://device-audit.invalid/studies/nvme-health-v1"
+  },
+  "source_observations": {
+    "archive_bytes": 0,
+    "devices": 0,
+    "rows": 0
+  },
+  "status": "awaiting_labeled_dataset"
+}

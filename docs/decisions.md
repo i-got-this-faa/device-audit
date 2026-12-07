@@ -2548,3 +2548,27 @@ added deterministic train-only device-grouped out-of-fold Platt calibration:
   recorded failed ML06 report untouched. No synthetic substitute is evaluated
   as a Backblaze held-out result; evaluating `logistic-calibrated.backblaze-2013.v1`
   requires the pinned Backblaze 2013 archive in CI without tuning on `test`.
+
+## NVMe evaluation policy (`ml05-nvme.v1`) and dataset gate, #355
+
+On 7 December 2026 `models/evaluation/ml05-nvme-policy.json`,
+`models/datasets/nvme-health/`, `models/baseline/training-spec-nvme.json`, and
+`models/src/device_audit_models/nvme_pipeline.py` declared the pre-fit NVMe
+evaluation policy and calibrated `nvme-health-7d.v1` training pipeline while
+leaving `models/evaluation/ml05-policy.json` (`ml05.v1`) immutable:
+
+- **Predeclared `ml05-nvme.v1` policy:** Pins `feature_version: "nvme-health-7d.v1"`,
+  `policy_sha256: 1873c57c73b8b4014d2df40637abc6f79f896736660419eb8e10b88aa4c856b3`,
+  prevalence and deterministic `nvme_rule` baselines, false-positive,
+  calibration, and horizon gates, 2000-replicate device-clustered bootstrap,
+  5-fold device-grouped OOF calibration, and identical endpoint resource
+  ceilings (`<= 16 MiB` artifact, `<= 64 MiB` peak RSS, `p95 <= 200 ms`,
+  `<= 1000 ms` max latency).
+- **Honest dataset gate:** Public SSD datasets reviewed (Backblaze SSD Drive
+  Stats, Alibaba SSD FAST '20) lack standardized longitudinal NVMe log page
+  `02h` counters (`critical_warning_flags`, thermal minutes,
+  `error_log_entries`) with consumer-laptop failure labels. Rather than
+  fabricating synthetic labels, `models/datasets/nvme-health/partitions.json`
+  records `status: "awaiting_labeled_dataset"`, causing held-out evaluation to
+  fail closed with `status: "blocked"` until a real labeled NVMe dataset
+  satisfies `minimum_evidence`.
