@@ -103,6 +103,7 @@ func activateStagedModel(ctx context.Context, base inferenceConfig, store *ident
 	dir := store.root.Name()
 	if state.Active.Number != 0 {
 		active = state.Active.config(dir, base.PublisherKeyFile)
+		active.ExtraModels = cloneExtraModels(base.ExtraModels)
 	}
 	if state.Outcome == activationPending {
 		state.Outcome = activationInterrupted
@@ -157,7 +158,20 @@ func activateStagedModel(ctx context.Context, base inferenceConfig, store *ident
 		return active
 	}
 	logf("endpoint model activated: %s %s", model.ModelVersion, model.ArtifactSHA256)
-	return candidate.config(dir, base.PublisherKeyFile)
+	next := candidate.config(dir, base.PublisherKeyFile)
+	next.ExtraModels = cloneExtraModels(base.ExtraModels)
+	return next
+}
+
+func cloneExtraModels(src map[string]inferenceConfig) map[string]inferenceConfig {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]inferenceConfig, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func prepareActivation(ctx context.Context, store *identityStore, state modelActivation, base inferenceConfig, deployment string, data []byte, run inferenceRunner) (candidate, previous modelSlot, manifest contracts.ModelManifestV1, reason string) {

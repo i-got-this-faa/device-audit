@@ -452,6 +452,9 @@ func scoreDriveFeatures(drives []DriveFeatures, models map[string]*EvaluatedMode
 		}
 	}
 	slices.SortStableFunc(scored, func(a, b DrivePrediction) int {
+		if c := cmp.Compare(healthStatusRank(b.Status), healthStatusRank(a.Status)); c != 0 {
+			return c
+		}
 		if c := cmp.Compare(b.Probability, a.Probability); c != 0 {
 			return c
 		}

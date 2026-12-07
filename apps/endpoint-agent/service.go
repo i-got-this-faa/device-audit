@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +181,19 @@ func preflightServiceConfig(path string) error {
 		}
 		if err := health.ValidateLogisticArtifact(manifest, artifact); err != nil {
 			return fmt.Errorf("validate bundled model: %w", err)
+		}
+		for _, fv := range slices.Sorted(maps.Keys(cfg.Inference.ExtraModels)) {
+			extra := cfg.Inference.ExtraModels[fv]
+			extraManifest, extraArtifact, _, err := loadInferenceBundle(extra)
+			if err != nil {
+				return fmt.Errorf("validate extra model %s: %w", fv, err)
+			}
+			if extraManifest.FeatureVersion != fv {
+				return fmt.Errorf("validate extra model %s: manifest targets %s", fv, extraManifest.FeatureVersion)
+			}
+			if err := health.ValidateLogisticArtifact(extraManifest, extraArtifact); err != nil {
+				return fmt.Errorf("validate extra model %s: %w", fv, err)
+			}
 		}
 	}
 	return nil

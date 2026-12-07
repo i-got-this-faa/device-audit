@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"syscall"
 	"time"
 
@@ -169,7 +171,7 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		condition = &cond
 	}
 
-	driveModels, modelStatus, modelErrCode, modelErr := s.loadActiveEvaluatedModels(ctx, q, cfg)
+	driveModels, modelFailures, modelStatus, modelErrCode, modelErr := s.loadActiveEvaluatedModels(ctx, q, cfg)
 	if modelErr != nil && (errors.Is(modelErr, ErrRepositoryUnavailable) || ctx.Err() != nil) {
 		return DeviceHealth{}, modelErr
 	}
@@ -186,6 +188,20 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		return DeviceHealth{}, err
 	}
 	out.Features = features
+
+	// Never swallow a corrupt or verification-failing active model for a feature
+	// version present on this device even if another feature version loaded.
+	if len(modelFailures) > 0 && modelErr == nil {
+		for _, df := range features.Drives {
+			if failure, failed := modelFailures[df.Vector.FeatureVersion]; failed {
+				driveModels = nil
+				modelErr = failure.err
+				out.ModelStatus = "unavailable"
+				out.ModelError = failure.code
+				break
+			}
+		}
+	}
 
 	faultHistory, err := s.deviceFaultHistory(ctx, q, deviceID, asOf)
 	if err != nil {
@@ -319,23 +335,31 @@ func (s *PostgresRepository) deviceConditionAssessment(ctx context.Context, q db
 	}), nil
 }
 
-func (s *PostgresRepository) loadActiveEvaluatedModels(ctx context.Context, q dbQueryer, cfg HealthConfig) (map[string]*health.EvaluatedModel, string, string, error) {
+type modelLoadFailure struct {
+	code string
+	err  error
+}
+
+func (s *PostgresRepository) loadActiveEvaluatedModels(ctx context.Context, q dbQueryer, cfg HealthConfig) (map[string]*health.EvaluatedModel, map[string]modelLoadFailure, string, string, error) {
 	refsByVersion, err := s.activeModelReferencesByFeatureVersion(ctx, q)
 	if err != nil {
-		return nil, "unavailable", "registry_unavailable", err
+		return nil, nil, "unavailable", "registry_unavailable", err
 	}
 	if len(refsByVersion) == 0 {
-		return nil, "unavailable", "no_active_model", errors.New("no active model configured")
+		return nil, nil, "unavailable", "no_active_model", errors.New("no active model configured")
 	}
 	models := make(map[string]*health.EvaluatedModel, len(refsByVersion))
+	failures := map[string]modelLoadFailure{}
 	var firstCode string
 	var firstErr error
-	for fv, ref := range refsByVersion {
+	for _, fv := range slices.Sorted(maps.Keys(refsByVersion)) {
+		ref := refsByVersion[fv]
 		model, _, code, loadErr := s.loadEvaluatedModelReference(ctx, q, cfg, fv, ref)
 		if loadErr != nil {
 			if errors.Is(loadErr, ErrRepositoryUnavailable) || ctx.Err() != nil {
-				return nil, "unavailable", code, loadErr
+				return nil, nil, "unavailable", code, loadErr
 			}
+			failures[fv] = modelLoadFailure{code: code, err: loadErr}
 			if firstErr == nil {
 				firstCode, firstErr = code, loadErr
 			}
@@ -344,9 +368,9 @@ func (s *PostgresRepository) loadActiveEvaluatedModels(ctx context.Context, q db
 		models[fv] = model
 	}
 	if len(models) == 0 {
-		return nil, "unavailable", firstCode, firstErr
+		return nil, failures, "unavailable", firstCode, firstErr
 	}
-	return models, "ready", "", nil
+	return models, failures, "ready", "", nil
 }
 
 func (s *PostgresRepository) loadEvaluatedModelReference(ctx context.Context, q dbQueryer, cfg HealthConfig, expectedFeatureVersion string, ref contracts.ModelReferenceV1) (*health.EvaluatedModel, string, string, error) {
