@@ -55,6 +55,23 @@ func loadCatalog(path string) (catalog, error) {
 	return cat, nil
 }
 
+// demoLabel keeps an identifier usable as a single path segment. A prefix
+// check alone would accept "demo-../../.ssh" and filepath.Join would write
+// outside the endpoint state directory.
+func demoLabel(id, prefix string) bool {
+	if !strings.HasPrefix(id, prefix) || len(id) <= len(prefix) || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (c catalog) validate() error {
 	if c.Schema != catalogSchema {
 		return fmt.Errorf("catalog schema must be %s", catalogSchema)
@@ -64,11 +81,11 @@ func (c catalog) validate() error {
 	}
 	seen := map[string]bool{}
 	for i, n := range c.Nodes {
-		if n.DeviceID == "" || n.DeviceID != n.Hostname || !strings.HasPrefix(n.DeviceID, "demo-") {
-			return fmt.Errorf("node %d: device_id must be a demo- hostname", i)
+		if n.DeviceID != n.Hostname || !demoLabel(n.DeviceID, "demo-") {
+			return fmt.Errorf("node %d: device_id must be a demo- hostname of letters, digits and hyphens", i)
 		}
-		if !strings.HasPrefix(n.MachineID, "demo-mid-") {
-			return fmt.Errorf("%s: machine_id must start with demo-mid-", n.DeviceID)
+		if !demoLabel(n.MachineID, "demo-mid-") {
+			return fmt.Errorf("%s: machine_id must be a demo-mid- label of letters, digits and hyphens", n.DeviceID)
 		}
 		if seen[n.DeviceID] {
 			return fmt.Errorf("duplicate device_id %s", n.DeviceID)

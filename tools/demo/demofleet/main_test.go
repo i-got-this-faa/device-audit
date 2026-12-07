@@ -6,6 +6,24 @@ import (
 	"time"
 )
 
+func TestCatalogRejectsPathEscape(t *testing.T) {
+	cat, err := loadCatalog(filepath.Join("..", "fleet-seed", "nodes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat.Nodes[0].DeviceID = "demo-../../../.ssh"
+	cat.Nodes[0].Hostname = cat.Nodes[0].DeviceID
+	if err := cat.validate(); err == nil {
+		t.Fatal("device_id path escape accepted")
+	}
+	cat.Nodes[0].DeviceID = "demo-laptop-01"
+	cat.Nodes[0].Hostname = "demo-laptop-01"
+	cat.Nodes[0].MachineID = "demo-mid-../x"
+	if err := cat.validate(); err == nil {
+		t.Fatal("machine_id path escape accepted")
+	}
+}
+
 func TestCatalogGrades(t *testing.T) {
 	cat, err := loadCatalog(filepath.Join("..", "fleet-seed", "nodes.json"))
 	if err != nil {
