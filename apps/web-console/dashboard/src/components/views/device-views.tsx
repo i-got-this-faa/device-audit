@@ -214,22 +214,20 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {
         label: "Status", value: <DeviceStatus state={stateOf(device)}>{labelOf(device)}</DeviceStatus>,
         summary: device.HasSample ? `Source ${device.Source}` : "No retained sample",
-        detail: device.RevokedAt ? <>Revoked <time>{utc(device.RevokedAt)}</time></> : <>Enrolled <time>{utc(device.EnrolledAt)}</time></>,
       },
       {
         label: "Last sample", value: device.HasSample ? (age === undefined ? <time>{utc(device.ObservedAt)}</time> : formatAge(age)) : "None",
         summary: device.HasSample ? <>Observed <time>{utc(device.ObservedAt)}</time></> : "Unknown: no retained sample",
-        detail: device.HasSample ? <>Received <time>{utc(device.ReceivedAt)}</time></> : lastSequence ? `Last accepted sequence ${lastSequence}` : "No sample accepted since enrollment",
       },
       {
         label: "Sequence", value: device.HasSample ? device.Sequence : lastSequence ?? "—",
-        summary: device.HasSample ? "Latest accepted sample" : "Last accepted",
-        detail: lastSequence && Number(lastSequence) !== Number(device.Sequence) ? `Last accepted ${lastSequence}` : undefined,
+        summary: device.HasSample && lastSequence && String(lastSequence) !== String(device.Sequence)
+          ? `Last accepted ${lastSequence}`
+          : device.HasSample ? "Latest accepted sample" : "Last accepted",
       },
       {
         label: "Components", value: hasInventory ? formatCount(components.length) : "—",
         summary: hasInventory ? `${formatCount(device.MissingModelCount)} missing model metadata` : device.InventoryError ? "Inventory could not be loaded" : "No inventory recorded",
-        detail: hasInventory ? <>Revision {device.InventoryRevision}, <time>{utc(device.InventoryObservedAt)}</time></> : undefined,
       },
     ]} />
     {device.RevokedAt && <Warning>Revoked at <time>{device.RevokedAt}</time>. This device can no longer submit evidence; values below are historical.</Warning>}
@@ -248,6 +246,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h2 className="text-base font-medium">Component inventory</h2>
         {hasInventory && <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
+          <span>Revision {device.InventoryRevision}, <time>{utc(device.InventoryObservedAt)}</time></span>
           <span>Group {device.GroupID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetGroupURL}>{device.GroupID}</Link> : "unassigned"}</span>
           <span>Segment {device.NetworkSegmentID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetSegmentURL}>{device.NetworkSegmentID}</Link> : "unassigned"}</span>
         </p>}
@@ -259,6 +258,8 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
     </div> : <p className="text-sm text-muted-foreground">Component inventory metadata is read through the inventory API and is not shown here.</p>}
     <DeviceDisclosure label="Signature and digest">
       <FactGrid className="@xl/main:grid-cols-2">
+        <Fact label="Enrolled"><time>{utc(device.EnrolledAt)}</time></Fact>
+        {device.HasSample && <Fact label="Received"><time>{utc(device.ReceivedAt)}</time></Fact>}
         <Fact label="Signing key" valueClass="font-mono text-[13px] break-all">{device.SigningKeyID}</Fact>
         {device.RequestSHA256 && <Fact label="Request SHA-256" valueClass="font-mono text-[13px] break-all">{device.RequestSHA256}</Fact>}
       </FactGrid>
@@ -333,22 +334,18 @@ function InventoryList({ inventory }: { inventory: DeviceInventory }) {
       {
         label: "Devices on this page", value: formatCount(rows.length),
         summary: fixtures > 0 ? `${formatCount(fixtures)} declare a fixture source` : "All report endpoint telemetry",
-        detail: <>Ages as of <time>{utc(inventory.EvaluatedAt)}</time> UTC</>,
       },
       {
         label: "Reporting current", value: formatCount(current),
         summary: `${formatCount(current)} of ${formatCount(rows.length)} devices`,
-        detail: `Sampled within the last ${inventory.StaleAfter}`,
       },
       {
         label: "Stale or offline", value: formatCount(stale + offline),
         summary: `${formatCount(stale)} stale, ${formatCount(offline)} offline`,
-        detail: `Offline after ${inventory.OfflineAfter} without a sample`,
       },
       {
         label: "Revoked or no sample", value: formatCount(revoked + noSample),
         summary: `${formatCount(revoked)} revoked, ${formatCount(noSample)} no sample`,
-        detail: "Revoked devices can no longer submit evidence",
       },
     ]} />
     <EnrolledTable rows={rows} evaluatedAt={inventory.EvaluatedAt} />
@@ -379,17 +376,15 @@ function FixtureDetail({ device }: { device: FixtureDevice }) {
       <span className="font-mono text-[13px] text-muted-foreground">{device.ID}</span>
     </div>
     <SectionCards items={[
-      { label: "Status", value: <DeviceStatus state={device.State}>{device.Status}</DeviceStatus>, summary: "Fixture sample", detail: "Synthetic, not endpoint collection" },
-      { label: "Collected at", value: <time className="text-xl">{utc(device.CollectedAt)}</time>, summary: "UTC", detail: "Time recorded in the fixture" },
+      { label: "Status", value: <DeviceStatus state={device.State}>{device.Status}</DeviceStatus>, summary: "Fixture sample" },
+      { label: "Collected at", value: <time className="text-xl">{utc(device.CollectedAt)}</time>, summary: "UTC" },
       {
         label: "Components", value: inventory ? formatCount(components.length) : "—",
         summary: inventory ? `${formatCount(missing)} without model` : "Inventory unknown",
-        detail: inventory ? "Reported in the fixture" : "No inventory sample received",
       },
       {
         label: "Group", value: <span className="text-xl">{inventory?.group_id || "Unknown"}</span>,
         summary: inventory?.network_segment_id ? `Segment ${inventory.network_segment_id}` : "Segment unknown",
-        detail: inventory ? undefined : "Not reported",
       },
     ]} />
     {device.State === "offline" && <Warning>Offline fixture. These are historical measurements; current device condition is unknown.</Warning>}

@@ -227,16 +227,17 @@ function ManifestDetail({ detail }: { detail: AuditManifestDetailViewData }) {
     </Padded>
 
     <SectionCards items={[
-      { label: "Reference checks passed", value: `${percent(passed, references.length)}%`, summary: `${formatCount(passed)} of ${formatCount(references.length)} references`, detail: "Live off-chain checks on this load" },
-      { label: "Evidence references", value: formatCount(row.EvidenceCount), summary: `${formatCount(devices)} device(s)`, detail: "Signed evidence in the basis" },
-      { label: "Anchor", value: row.AnchorState, summary: row.AnchorSummary || "No anchor summary", detail: "Finality is checked below" },
-      { label: "Valid until", value: row.ExpiresAt.slice(0, 10), summary: `Created ${row.CreatedAt}`, detail: `By ${detail.CreatedBy}` },
+      { label: "Reference checks passed", value: `${percent(passed, references.length)}%`, summary: `${formatCount(passed)} of ${formatCount(references.length)} references` },
+      { label: "Evidence references", value: formatCount(row.EvidenceCount), summary: `${formatCount(devices)} device(s)` },
+      { label: "Anchor", value: row.AnchorState, summary: row.AnchorSummary || "No anchor summary" },
+      { label: "Valid until", value: row.ExpiresAt.slice(0, 10), summary: `Created ${row.CreatedAt}` },
     ]} />
 
     <Padded>
       <FactsCard title="Commitment" description={`Policy ${row.PolicyVersion}, checked ${detail.CheckedAt}`} items={[
         ["Commitment ID", row.CommitmentID, true], ["Commitment SHA-256", detail.CommitmentSHA, true],
         ["Manifest SHA-256", detail.ManifestSHA, true], ["Controller key ID", detail.ControllerKeyID, true],
+        ["Created by", detail.CreatedBy, true],
       ]} className="@xl/main:grid-cols-2" />
     </Padded>
 
@@ -359,10 +360,10 @@ export function AuditView({ audit: data }: { audit: AuditData }) {
   const devices = new Set(manifests.flatMap((row) => list(row.DeviceLinks).map((link) => link.Label))).size;
   return <Page>
     <SectionCards items={[
-      { label: "Reports verified", value: `${formatCount(verified)} of ${formatCount(manifests.length)}`, summary: `${percent(verified, manifests.length)}% passed off-chain checks`, detail: "Signature, digests and retention on this load" },
-      { label: "Failed verification", value: formatCount(manifests.length - verified), summary: "Do not rely on these reports", detail: "Any status other than verified" },
-      { label: "Evidence references", value: formatCount(evidence), summary: `${formatCount(devices)} device(s) covered`, detail: "Across listed reports; one record may repeat" },
-      { label: "Anchor requests", value: `${formatCount(anchored)} of ${formatCount(manifests.length)}`, summary: "Recorded with an anchor summary", detail: "Finality is checked per report" },
+      { label: "Reports verified", value: `${formatCount(verified)} of ${formatCount(manifests.length)}`, summary: `${percent(verified, manifests.length)}% passed off-chain checks` },
+      { label: "Failed verification", value: formatCount(manifests.length - verified), summary: "Do not rely on these reports" },
+      { label: "Evidence references", value: formatCount(evidence), summary: `${formatCount(devices)} device(s) covered` },
+      { label: "Anchor requests", value: `${formatCount(anchored)} of ${formatCount(manifests.length)}`, summary: "Recorded with an anchor summary" },
     ]} />
     <ManifestCharts manifests={manifests} />
     <Padded>
@@ -501,10 +502,10 @@ function FederatedRoundsList({ data }: { data: FederatedListData }) {
   const shown = view === "all" ? rounds : rounds.filter((round) => round.Status === view);
   return <Page>
     <SectionCards items={[
-      { label: "Rounds", value: formatCount(rounds.length), summary: data.Paged ? "On this page" : "Newest first", detail: data.NextURL ? "Older rounds are on the next page" : "All rounds in this deployment" },
-      { label: "Open rounds", value: formatCount(open), summary: `${formatCount(rounds.length - open)} not open`, detail: "Still accepting or aggregating updates" },
-      { label: "Participants admitted", value: formatCount(admitted), summary: `${percent(admitted, listed)}% of ${formatCount(listed)} listed`, detail: "Summed over rounds on this page" },
-      { label: "Base models", value: formatCount(models), summary: "Distinct versions", detail: "Models rounds were trained from" },
+      { label: "Rounds", value: formatCount(rounds.length), summary: data.Paged ? "On this page" : "Newest first" },
+      { label: "Open rounds", value: formatCount(open), summary: `${formatCount(rounds.length - open)} not open` },
+      { label: "Participants admitted", value: formatCount(admitted), summary: `${percent(admitted, listed)}% of ${formatCount(listed)} listed` },
+      { label: "Base models", value: formatCount(models), summary: "Distinct versions" },
     ]} />
     <div className={chartRowClass}>
       <RoundParticipationChart rounds={rounds} />
@@ -783,10 +784,10 @@ function FederatedRoundDetail({ data }: { data: FederatedRoundData }) {
     </Padded>
 
     <SectionCards items={[
-      { label: "Accepted updates", value: `${formatCount(accepted)} of ${formatCount(participants.length)}`, summary: `${percent(accepted, participants.length)}% of listed devices`, detail: `Minimum ${formatCount(data.MinParticipants)} participant(s)` },
-      { label: "Dropped", value: formatCount(data.Dropped), summary: "Left without an accepted update", detail: "Excluded from aggregation" },
-      { label: "Samples aggregated", value: aggregated ? formatCount(data.TotalSamples) : "None", summary: aggregated ? data.WeightingPolicy : "Aggregation did not succeed", detail: "Weighted by declared sample count" },
-      { label: "Metrics reported", value: formatCount(metrics.length), summary: `${formatCount(checks.length)} regression gate rows`, detail: "From held-out evaluation" },
+      { label: "Accepted updates", value: `${formatCount(accepted)} of ${formatCount(participants.length)}`, summary: `${percent(accepted, participants.length)}% of listed devices` },
+      { label: "Dropped", value: formatCount(data.Dropped), summary: "Left without an accepted update" },
+      { label: "Samples aggregated", value: aggregated ? formatCount(data.TotalSamples) : "None", summary: aggregated ? data.WeightingPolicy : "Aggregation did not succeed" },
+      { label: "Metrics reported", value: formatCount(metrics.length), summary: `${formatCount(checks.length)} regression gate rows` },
     ]} />
 
     <div className={chartRowClass}>

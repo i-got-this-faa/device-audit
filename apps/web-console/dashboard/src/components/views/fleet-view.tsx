@@ -2,7 +2,6 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { SlidersHorizontal } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
@@ -96,8 +95,12 @@ function Field({ id, label, children }: { id: string; label: string; children: R
   return <div className="grid gap-2"><Label htmlFor={id}>{label}</Label>{children}</div>;
 }
 
+function pushFleetQuery(href: string) {
+  const next = new URL(href, window.location.href);
+  if (next.href !== window.location.href) window.history.pushState(null, "", next);
+}
+
 export function FleetFilters({ fleet }: { fleet: FleetData }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   if (fleet.State !== "ready") return null;
   const options = fleet.Filters ?? { groups: [], network_segments: [], component_types: [] };
@@ -110,7 +113,7 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
     }
     setOpen(false);
     const query = params.toString();
-    router.push(query ? `/console/fleet?${query}` : "/console/fleet");
+    pushFleetQuery(query ? `/console/fleet?${query}` : "/console/fleet");
   }
 
   return <Sheet open={open} onOpenChange={setOpen}>
@@ -165,7 +168,11 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
         </div>
         <SheetFooter className="flex-row">
           <Button type="submit">Apply filters</Button>
-          <Button asChild variant="ghost"><Link href="/console/fleet" onClick={() => setOpen(false)}>Reset filters</Link></Button>
+          <Button asChild variant="ghost"><Link href="/console/fleet" prefetch={false} onNavigate={(event) => {
+            event.preventDefault();
+            setOpen(false);
+            pushFleetQuery("/console/fleet");
+          }}>Reset filters</Link></Button>
         </SheetFooter>
       </form>
     </SheetContent>
@@ -383,7 +390,7 @@ function DiagnosticStatusChart({ fleet, rows }: { fleet: FleetData; rows: FleetD
 
 // ---------- Overview ----------
 
-function ScopeTabs({ fleet }: { fleet: FleetData }) {
+export function FleetScopeTabs({ fleet }: { fleet: FleetData }) {
   const tabs = [
     ...list(fleet.ScopeLinks).map((link) => ({ href: link.URL, label: link.Label, current: link.Selected })),
     ...list(fleet.GroupLinks).map((link) => ({ href: link.URL, label: `Group: ${link.Label}`, current: link.Selected })),
@@ -393,7 +400,7 @@ function ScopeTabs({ fleet }: { fleet: FleetData }) {
     }] : []),
   ];
   if (!tabs.length) return null;
-  return <Padded><LinkTabs label="Fleet hierarchy scope" tabs={tabs} /></Padded>;
+  return <LinkTabs label="Fleet hierarchy scope" tabs={tabs} onNavigate={pushFleetQuery} />;
 }
 
 function Overview({ fleet }: { fleet: FleetData }) {
@@ -405,28 +412,26 @@ function Overview({ fleet }: { fleet: FleetData }) {
     <SectionCards items={[
       {
         label: "Devices in scope", value: <span data-fleet-total-matching>{formatCount(fleet.TotalMatching)}</span>,
-        summary: `${formatCount(enrolled)} enrolled`, detail: "Enrolled devices matching the filters",
+        summary: `${formatCount(enrolled)} enrolled`,
       },
       {
         label: "Durable inventory", value: `${percent(m.inventoried_devices_in_scope, enrolled)}%`,
-        summary: `${formatCount(m.inventoried_devices_in_scope)} of ${formatCount(enrolled)} devices`,
-        detail: <span data-missing-inventory>{formatCount(m.missing_inventory_devices)} missing inventory</span>,
+        summary: <span data-missing-inventory>{formatCount(m.missing_inventory_devices)} missing inventory</span>,
       },
       {
         label: "Group attribution", value: `${percent(grouped, enrolled)}%`,
-        summary: `${formatCount(grouped)} of ${formatCount(enrolled)} devices`,
-        detail: <span data-missing-group>{formatCount(m.missing_group_devices)} without a group</span>,
+        summary: <span data-missing-group>{formatCount(m.missing_group_devices)} without a group</span>,
       },
       {
         label: "Segment attribution", value: `${percent(segmented, enrolled)}%`,
-        summary: `${formatCount(segmented)} of ${formatCount(enrolled)} devices`,
-        detail: <><span data-missing-segment>{formatCount(m.missing_network_segment_devices)} without a segment</span>, <span data-missing-model>{formatCount(m.components_without_model_count)}</span> components missing model</>,
+        summary: <span data-missing-segment>{formatCount(m.missing_network_segment_devices)} without a segment</span>,
       },
     ]} />
     <div className={chartRowClass}>
       <CoverageChart fleet={fleet} />
       <ComponentTypeChart devices={list(fleet.Devices)} />
     </div>
+    <Padded><p className="text-sm text-muted-foreground"><span data-missing-model>{formatCount(m.components_without_model_count)}</span> components without model metadata in this scope</p></Padded>
   </>;
 }
 
@@ -725,13 +730,13 @@ function Diagnostics({ fleet }: { fleet: FleetData }) {
   const failed = rows.filter((row) => toneOf(row.Status) === "bad").length;
   return <>
     <SectionCards items={[
-      { label: "Matching diagnostics", value: formatCount(fleet.TotalDiagnostics), summary: `${formatCount(rows.length)} on this page`, detail: "Assignments in the selected scope" },
+      { label: "Matching diagnostics", value: formatCount(fleet.TotalDiagnostics), summary: `${formatCount(rows.length)} on this page` },
       {
         label: "Unique evidence", value: <span data-diag-dedup-summary>{formatCount(fleet.DiagDedupEvidenceCount)}</span>,
-        summary: `${formatCount(fleet.DiagRawEvidenceCount)} raw citations`, detail: "References on this page after deduplication",
+        summary: `${formatCount(fleet.DiagRawEvidenceCount)} raw citations`,
       },
-      { label: "Duplicates removed", value: formatCount(fleet.DiagDuplicateRemovedCount), summary: "Never double-counted", detail: "Citations merged on this page" },
-      { label: "Failed or rejected", value: formatCount(failed), summary: `of ${formatCount(rows.length)} on this page`, detail: "Assignments in a failed terminal state" },
+      { label: "Duplicates removed", value: formatCount(fleet.DiagDuplicateRemovedCount), summary: "Never double-counted" },
+      { label: "Failed or rejected", value: formatCount(failed), summary: `of ${formatCount(rows.length)} on this page` },
     ]} />
     {rows.length === 0 ? <ReportState title={`No diagnostics ${fleet.PagedDiagnostics ? "before this cursor" : "in this scope"}`}>
       No diagnostic assignments matched the selected hierarchy scope.
@@ -795,7 +800,6 @@ export function FleetView({ fleet: data }: { fleet: FleetData }) {
 
   const body = { devices: <Devices fleet={data} />, components: <Cohorts fleet={data} />, diagnostics: <Diagnostics fleet={data} /> };
   return <Page data-fleet-console="true" data-can-admin={data.CanAdmin ? "true" : "false"} data-scope={data.Scope}>
-    <ScopeTabs fleet={data} />
     <Overview fleet={data} />
     <Tabs value={tab} onValueChange={(value) => setTab(value as FleetTab)} className="gap-4">
       <Padded><TabsList aria-label="Fleet views">

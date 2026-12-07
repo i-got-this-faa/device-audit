@@ -376,24 +376,20 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
         label: "Recommendation",
         value: <span id="rec-heading">{humanize(data.RecommendationStatus === "evaluated" ? data.RecommendationAction : data.RecommendationStatus)}</span>,
         summary: <Status state={data.RecommendationStatus} cls={data.RecommendationClass} />,
-        detail: data.PolicyVersion ? `Policy ${data.PolicyVersion}` : undefined,
       },
       {
         label: "Sustainability",
         value: <span id="sus-heading">{scoreKnown ? `${score} / 100` : humanize(data.SustainabilityStatus)}</span>,
         summary: <Status state={data.SustainabilityStatus} cls={data.SustainabilityClass} />,
-        detail: data.MethodologyVersion ? `Method ${data.MethodologyVersion}` : undefined,
       },
       {
         label: "Longevity",
         value: <span id="lon-heading">{remainingHours === undefined ? humanize(data.LongevityStatus) : `${/^\s*>=/.test(remaining ?? "") ? "≥ " : ""}${remainingHours} h`}</span>,
         summary: <Status state={data.LongevityStatus} cls={data.LongevityClass} />,
-        detail: data.LongevityMethod ? `Method ${data.LongevityMethod}` : undefined,
       },
       {
         label: "Audit manifests", value: manifests.length,
         summary: manifests.length ? `${verified} verified` : "None reference this device",
-        detail: `${citations.length} cited evidence ${citations.length === 1 ? "record" : "records"}`,
       },
     ]} />
 
@@ -405,6 +401,7 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
       <DeviceDisclosure label="Evaluated inputs and provenance">
         <FactGrid className="@xl/main:grid-cols-2">
           <Fact label="Action code" valueClass="font-mono text-[13px]">{data.RecommendationAction}</Fact>
+          {data.PolicyVersion && <Fact label="Policy">{data.PolicyVersion}</Fact>}
           <Fact label="Batch ID" valueClass="font-mono text-[13px] break-all">{data.BatchID}</Fact>
           {data.FactorSetVersion && <Fact label="Factor set">{data.FactorSetVersion}</Fact>}
           {data.FactorSetSHA256 && <Fact label="Factor set SHA-256" valueClass="font-mono text-xs break-all">{data.FactorSetSHA256}</Fact>}

@@ -13,7 +13,7 @@ import { consoleScreen, screenTitles } from "@/lib/console-routes";
 import { dashboardRequest, type Session } from "@/lib/dashboard";
 
 type Auth = { state: AccessState } | { state: "ready"; session: Session; expiry: number };
-type Header = { path: string; title: string; parents?: Crumb[]; actions?: ReactNode };
+type Header = { path: string; title: string; parents?: Crumb[]; navigation?: ReactNode; actions?: ReactNode };
 type Workspace = {
   session: Session;
   revision: number;
@@ -29,11 +29,11 @@ export function useConsoleWorkspace() {
   return value;
 }
 
-export function ConsoleHeader({ title, parents, actions }: Omit<Header, "path">) {
+export function ConsoleHeader({ title, parents, navigation, actions }: Omit<Header, "path">) {
   const path = usePathname();
   const { setHeader } = useConsoleWorkspace();
   const crumbs = JSON.stringify(parents ?? []);
-  useEffect(() => setHeader({ path, title, parents: JSON.parse(crumbs) as Crumb[], actions }), [path, title, crumbs, actions, setHeader]);
+  useEffect(() => setHeader({ path, title, parents: JSON.parse(crumbs) as Crumb[], navigation, actions }), [path, title, crumbs, navigation, actions, setHeader]);
   return null;
 }
 
@@ -143,7 +143,7 @@ export function ConsoleWorkspace({ children }: { children: ReactNode }) {
       <AppSidebar variant="inset" section={area === "audit-manifests" ? "audit_manifests" : area === "dashboard" || !area ? "overview" : area}
         session={session} signOut={signOut} signingOut={signingOut} />
       <SidebarInset id="main" tabIndex={-1} className="@container/main min-w-0">
-        <SiteHeader title={activeHeader?.title ?? (screen ? screenTitles[screen] : "Dashboard")} parents={activeHeader?.parents}
+        <SiteHeader title={activeHeader?.title ?? (screen ? screenTitles[screen] : "Dashboard")} parents={activeHeader?.parents} navigation={activeHeader?.navigation}
           actions={<>
             {activeHeader?.actions}
             <Button variant="outline" size="sm" onClick={requestRefresh} aria-label="Refresh">

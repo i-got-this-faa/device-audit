@@ -39,13 +39,19 @@ function FreshnessChart({ snapshot }: { snapshot: Snapshot }) {
       <ChartContainer config={freshnessConfig} className="mx-auto aspect-square max-h-[250px]" aria-label="Fleet freshness distribution">
         <PieChart accessibilityLayer>
           <ChartTooltip cursor={false} content={<ChartTooltipContent nameKey="state" hideLabel />} />
-          <Pie data={data} dataKey="count" nameKey="state" innerRadius={62} strokeWidth={5} isAnimationActive={false}>
-            <Label content={({ viewBox }) => viewBox && "cx" in viewBox && "cy" in viewBox ? <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="middle">
-              <tspan x={viewBox.cx} y={viewBox.cy} className="fill-foreground text-3xl font-semibold">{percent(current, snapshot.total)}%</tspan>
-              <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 24} className="fill-muted-foreground text-sm">current</tspan>
-            </text> : null} />
+          <Pie data={data} dataKey="count" nameKey="state" innerRadius="58%" outerRadius="86%" strokeWidth={5} isAnimationActive={false}>
+            <Label position="center" content={({ viewBox }) => {
+              if (!viewBox || !("x" in viewBox) || !("y" in viewBox)) return null;
+              const { x = 0, y = 0, width = 0, height = 0 } = viewBox;
+              const cx = x + width / 2;
+              const cy = y + height / 2;
+              return <text textAnchor="middle" dominantBaseline="central">
+                <tspan x={cx} y={cy - 8} className="fill-foreground text-3xl font-semibold">{percent(current, snapshot.total)}%</tspan>
+                <tspan x={cx} y={cy + 16} className="fill-muted-foreground text-sm">current</tspan>
+              </text>;
+            }} />
           </Pie>
-          <ChartLegend content={<ChartLegendContent nameKey="state" />} className="flex-wrap gap-2 *:basis-1/4 *:justify-center" />
+          <ChartLegend content={<ChartLegendContent nameKey="state" className="flex-wrap gap-x-4 gap-y-2 *:whitespace-nowrap" />} />
         </PieChart>
       </ChartContainer>
     </CardContent>
@@ -96,23 +102,20 @@ export function FleetOverview({ snapshot }: { snapshot: Snapshot }) {
     <SectionCards items={[
       {
         label: "Enrolled devices", value: formatCount(snapshot.total),
+        badge: snapshot.partial ? "Partial count" : undefined,
         summary: snapshot.fixtureCount > 0 ? `${formatCount(snapshot.fixtureCount)} reporting fixture telemetry` : "All reporting device telemetry",
-        detail: snapshot.partial ? `Counts cover the first ${formatCount(snapshot.total)} devices` : "Active enrollments in this deployment",
       },
       {
         label: "Reporting current", value: `${percent(current, snapshot.total)}%`,
         summary: `${formatCount(current)} of ${formatCount(snapshot.total)} devices`,
-        detail: `Sampled within the last ${formatDuration(snapshot.staleSeconds)}`,
       },
       {
         label: "Stale or offline", value: formatCount(stale + offline),
         summary: `${formatCount(stale)} stale, ${formatCount(offline)} offline`,
-        detail: `Offline after ${formatDuration(snapshot.offlineSeconds)} without a sample`,
       },
       {
         label: "Critical or degraded", value: formatCount(condition.critical + condition.degraded),
         summary: `${formatCount(condition.critical)} critical, ${formatCount(condition.degraded)} degraded`,
-        detail: `${formatCount(condition.notReported)} devices have not reported component health`,
       },
     ]} />
     <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">

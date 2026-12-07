@@ -267,10 +267,10 @@ export function DiagnosticsView({ diagnostics, onSubmit }: { diagnostics: Device
   return <Page>
     {notice}
     {rows.length > 0 && <SectionCards items={[
-      { label: "Diagnostics on this page", value: formatCount(rows.length), summary: `${formatCount(rows.filter((row) => row.HasResult).length)} with a device-signed result`, detail: "Newest first" },
-      { label: "Succeeded", value: formatCount(count("succeeded")), summary: "The probe ran and returned a result", detail: "A result is not a health verdict" },
-      { label: "Failed or expired", value: formatCount(count("problem")), summary: "No device finding comes from these", detail: "A failed probe is not a device fault" },
-      { label: "In progress", value: formatCount(count("open")), summary: `${formatCount(count("stopped"))} cancelled`, detail: "Reload to follow stored status" },
+      { label: "Diagnostics on this page", value: formatCount(rows.length), summary: `${formatCount(rows.filter((row) => row.HasResult).length)} with a device-signed result` },
+      { label: "Succeeded", value: formatCount(count("succeeded")), summary: "The probe ran and returned a result" },
+      { label: "Failed or expired", value: formatCount(count("problem")), summary: "No device finding comes from these" },
+      { label: "In progress", value: formatCount(count("open")), summary: `${formatCount(count("stopped"))} cancelled` },
     ]} />}
     <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2 *:min-w-0 empty:hidden">
       {diagnostics.CanRequest && <RequestForm diagnostics={diagnostics} onSubmit={onSubmit} />}

@@ -574,19 +574,16 @@ function CurrentHealth({ current, condition, faults, assessments }: { current: P
           <Risk known={current?.RiskKnown ?? false}>{current?.Risk ?? "Unknown"}</Risk>
           {current?.Expired && <StatusText tone="warn">Stale prediction</StatusText>}
         </span>,
-        detail: current ? <><PredictionSheet record={current.Record} label="View newest assessment" /> · {current.Record.Features?.feature_version ?? current.Horizon}</> : "Health is unknown, not healthy",
       },
       {
         label: "Hardware wear",
         value: condition?.State === "ready" ? <DeviceStatus state={condition.Status}>{condition.StatusLabel}</DeviceStatus> : "Unknown",
         summary: condition?.State === "ready" ? `Rules ${condition.RulesVersion}` : condition?.State === "not-reported" ? "Battery and storage not reported" : "No retained sample",
-        detail: "Wear & failure signals only",
       },
       {
         label: "Operational & thermal",
         value: condition && condition.State !== "error" && condition.State !== "no-sample" ? <DeviceStatus state={opStatus}>{opLabel}</DeviceStatus> : "Unknown",
         summary: "CPU, ACPI/GPU thermal, memory & disk space",
-        detail: "Separated from hardware wear",
       },
       {
         label: "Fault recurrence",
@@ -594,11 +591,14 @@ function CurrentHealth({ current, condition, faults, assessments }: { current: P
           {faults.RecurrentCount > 0 ? `${formatCount(faults.RecurrentCount)} recurrent` : faults.CurrentSufficient && faults.BaselineSufficient ? "None recurrent" : "Unknown"}
         </DeviceStatus> : <DeviceStatus state="unknown">Unknown</DeviceStatus>,
         summary: faults?.State === "ready" ? `${formatCount((faults.Rows ?? []).length)} classified types in 28d` : faults?.State === "error" ? "Fault history unavailable" : "Not reported",
-        detail: "7-day vs 21-day baseline",
       },
     ]} />
     <div className="flex flex-col gap-4 px-4 empty:hidden lg:px-6">
       {current ? <>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <PredictionSheet record={current.Record} label="View newest assessment" />
+          <span>· {current.Record.Features?.feature_version ?? current.Horizon}</span>
+        </div>
         {current.Expired ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Current health is unknown; the values below are historical.</Warning>
           : current.UnknownExplanation && <Warning>{current.UnknownExplanation}</Warning>}
       </> : <Warning>No assessment has been recorded for this device. Health is unknown, not healthy.</Warning>}

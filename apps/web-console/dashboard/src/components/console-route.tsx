@@ -17,7 +17,7 @@ import {
   type DeviceDiagnostics, type DeviceFixtures, type DeviceHistory, type DeviceInventory, type DevicePredictions,
 } from "@/components/views/device-views";
 import { LifecycleView, type LifecycleData } from "@/components/views/lifecycle-view";
-import { FleetFilters, FleetView, type FleetData } from "@/components/views/fleet-view";
+import { FleetFilters, FleetScopeTabs, FleetView, type FleetData } from "@/components/views/fleet-view";
 import { AuditView, FederatedView, type AuditData, type FederatedListData, type FederatedRoundData } from "@/components/views/reports-view";
 import { consoleScreen, screenTitles, type ConsoleScreen } from "@/lib/console-routes";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
@@ -119,9 +119,9 @@ function AccessList({ bindings }: { bindings: NonNullable<ConsolePage["Bindings"
   const data = view === "all" ? bindings : bindings.filter(({ Role }) => Role === view);
   return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6">
     <SectionCards items={[
-      { label: "Role bindings", value: formatCount(bindings.length), summary: "People with console access", detail: "Sign-in is limited to these GitHub accounts" },
-      { label: "Administrators", value: formatCount(admins), summary: "Can enroll devices and run diagnostics", detail: "Members of the configured GitHub team" },
-      { label: "Viewers", value: formatCount(bindings.length - admins), summary: "Read-only access", detail: "No actions or evidence exports" },
+      { label: "Role bindings", value: formatCount(bindings.length), summary: "People with console access" },
+      { label: "Administrators", value: formatCount(admins), summary: "Can enroll devices and run diagnostics" },
+      { label: "Viewers", value: formatCount(bindings.length - admins), summary: "Read-only access" },
     ]} />
     <div className="binding-list px-4 lg:px-6">
       <DataTable label="Console role bindings" data={data} columns={bindingColumns} getRowId={(row) => row.Subject}
@@ -170,7 +170,7 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   const { session, requestRefresh, sessionExpired } = useConsoleWorkspace();
   const viewPath = device ? `/devices/${device}${screen === "device" ? "" : "/" + screen}` : pathname.slice("/console".length);
   const url = "/console/api/views" + viewPath + (query ? "?" + query : "");
-  const { state, pending } = useConsoleData(url, readPage);
+  const { state, pending } = useConsoleData(url, readPage, screen === "fleet");
   const request = useRef<AbortController | null>(null);
   const [submission, setSubmission] = useState<{ url: string; page?: ConsolePage; error?: string }>();
   const [saving, setSaving] = useState(false);
@@ -181,6 +181,8 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   const admin = session.role === "admin";
   const csrf = session.csrf_token;
   const actions = useMemo(() => <PageActions data={page} screen={screen} device={device} admin={admin} csrf={csrf} />, [page, screen, device, admin, csrf]);
+  const fleet = page?.Fleet;
+  const navigation = useMemo(() => fleet?.State === "ready" ? <FleetScopeTabs fleet={fleet} /> : null, [fleet]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -231,7 +233,7 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   }
 
   return <div className="flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
-    <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} actions={actions} />
+    <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} navigation={navigation} actions={actions} />
     {applied?.error && <div className="px-4 pt-4 lg:px-6"><Alert role="alert" variant="destructive"><AlertDescription>{applied.error}</AlertDescription></Alert></div>}
     {page ? <PageBody page={page} screen={screen} onSubmit={submit} saving={saving} /> : state.kind === "loading" ?
       <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" role="status" aria-label="Loading view">

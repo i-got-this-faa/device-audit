@@ -14,7 +14,6 @@ export type Metric = {
   value: ReactNode
   badge?: ReactNode
   summary?: ReactNode
-  detail?: ReactNode
 }
 
 // The dashboard-01 section cards with the figures supplied by the caller.
@@ -28,12 +27,7 @@ export function SectionCards({ items }: { items: Metric[] }) {
             <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">{item.value}</CardTitle>
             {item.badge && <CardAction><Badge variant="outline">{item.badge}</Badge></CardAction>}
           </CardHeader>
-          {(item.summary || item.detail) && (
-            <CardFooter className="flex-col items-start gap-1.5 text-sm">
-              {item.summary && <div className="line-clamp-1 flex gap-2 font-medium">{item.summary}</div>}
-              {item.detail && <div className="text-muted-foreground">{item.detail}</div>}
-            </CardFooter>
-          )}
+          {item.summary && <CardFooter className="text-sm font-medium"><div>{item.summary}</div></CardFooter>}
         </Card>
       ))}
     </div>
