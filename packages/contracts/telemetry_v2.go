@@ -235,6 +235,21 @@ type ErrorSummaryV1 struct {
 	MessageSHA256  string    `json:"message_sha256,omitempty"`
 }
 
+func decodeExactJSONUint(raw json.RawMessage, max uint64, name string) (uint64, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || (trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9')) {
+		return 0, fmt.Errorf("error summary %s must be an integer", name)
+	}
+	var v float64
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return 0, fmt.Errorf("error summary %s must be an integer: %w", name, err)
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > float64(max) || math.Trunc(v) != v {
+		return 0, fmt.Errorf("error summary %s must be an integer in 0..%d", name, max)
+	}
+	return uint64(v), nil
+}
+
 func (e *ErrorSummaryV1) UnmarshalJSON(data []byte) error {
 	if err := requireJSONFieldNames(data, "log", "provider", "provider_sha256", "event_id", "level", "record_count", "window_start", "window_end", "digest_sha256", "message_sha256"); err != nil {
 		return err
@@ -257,14 +272,48 @@ func (e *ErrorSummaryV1) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
-	type errorSummaryAlias ErrorSummaryV1
+	eventID, err := decodeExactJSONUint(fields["event_id"], math.MaxUint16, "event_id")
+	if err != nil {
+		return err
+	}
+	level, err := decodeExactJSONUint(fields["level"], math.MaxUint8, "level")
+	if err != nil {
+		return err
+	}
+	recordCount, err := decodeExactJSONUint(fields["record_count"], math.MaxUint32, "record_count")
+	if err != nil {
+		return err
+	}
+	type errorSummaryWire struct {
+		Log            string    `json:"log"`
+		Provider       string    `json:"provider,omitempty"`
+		ProviderSHA256 string    `json:"provider_sha256"`
+		EventID        any       `json:"event_id"`
+		Level          any       `json:"level"`
+		RecordCount    any       `json:"record_count"`
+		WindowStart    time.Time `json:"window_start"`
+		WindowEnd      time.Time `json:"window_end"`
+		DigestSHA256   string    `json:"digest_sha256"`
+		MessageSHA256  string    `json:"message_sha256,omitempty"`
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	var decoded errorSummaryAlias
+	var decoded errorSummaryWire
 	if err := decoder.Decode(&decoded); err != nil {
 		return err
 	}
-	*e = ErrorSummaryV1(decoded)
+	*e = ErrorSummaryV1{
+		Log:            decoded.Log,
+		Provider:       decoded.Provider,
+		ProviderSHA256: decoded.ProviderSHA256,
+		EventID:        uint16(eventID),
+		Level:          uint8(level),
+		RecordCount:    uint32(recordCount),
+		WindowStart:    decoded.WindowStart,
+		WindowEnd:      decoded.WindowEnd,
+		DigestSHA256:   decoded.DigestSHA256,
+		MessageSHA256:  decoded.MessageSHA256,
+	}
 	return nil
 }
 

@@ -23,7 +23,7 @@ No new production dependency or Python signature library is introduced.
 ## Catalogue and evidence
 
 `conformance-v1.json` lists 15 source suites, their payload/expectation fields,
-schema files, Go golden-test names and Python reader tests. It covers 408
+schema files, Go golden-test names and Python reader tests. It covers 442
 vectors across telemetry v1/v2, prediction, lifecycle, signed envelopes,
 diagnostics, federation, audit, bootstrap, inventory, revocation, device lifecycle, CT03 features and CT10 model manifests. The
 command checks all declared schemas and all fixture expectations, then runs the
@@ -33,7 +33,10 @@ duplicate reader version, missing Go reader or failing Python test fails the run
 This catalogue is test metadata, not an application wire registry.
 
 The golden suites retain their existing contract-specific assertions.
-Go checks typed decoding and semantic rules, signatures and applicable context.
+Go checks typed decoding and semantic rules, signatures and applicable context
+(including date-time ordering rules such as `window_end >= window_start` on
+`log_references` and `error_summaries`, which Draft 2020-12 JSON Schema cannot
+express portably).
 Python tests check schema shape, plus the independently implemented envelope
 reader, canonical signing bytes, finite binary model weights, update digests and
 audit commitment reconstruction where supplied. Python lifecycle/prediction

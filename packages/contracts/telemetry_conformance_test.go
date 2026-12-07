@@ -171,16 +171,22 @@ func TestSensorStatesIncludesGPUTemperature(t *testing.T) {
 		GPUTemperatureC: &MetricV2{Value: &gpuTemp, Unit: "celsius"},
 		TemperatureC:    &MetricV2{Unit: "celsius", MissingReason: "sensor_unavailable"},
 	})
-	if len(states) != 8 {
-		t.Fatalf("len(SensorStates) = %d, want 8", len(states))
+	want := []SensorStateV1{
+		{Metric: "cpu_utilization", Availability: SensorNotReported},
+		{Metric: "gpu_utilization", Availability: SensorNotReported},
+		{Metric: "memory_percent", Availability: SensorNotReported},
+		{Metric: "disk_used_percent", Availability: SensorNotReported},
+		{Metric: "battery_percent", Availability: SensorNotReported},
+		{Metric: "temperature_c", Availability: SensorMissing, MissingReason: "sensor_unavailable"},
+		{Metric: "gpu_temperature_c", Availability: SensorAvailable},
+		{Metric: "network_latency_ms", Availability: SensorNotReported},
 	}
-	want := map[string]SensorStateV1{
-		"temperature_c":     {Metric: "temperature_c", Availability: SensorMissing, MissingReason: "sensor_unavailable"},
-		"gpu_temperature_c": {Metric: "gpu_temperature_c", Availability: SensorAvailable},
+	if len(states) != len(want) {
+		t.Fatalf("len(SensorStates) = %d, want %d", len(states), len(want))
 	}
-	for _, s := range states {
-		if expected, ok := want[s.Metric]; ok && s != expected {
-			t.Fatalf("sensor %s = %+v, want %+v", s.Metric, s, expected)
+	for i, expected := range want {
+		if states[i] != expected {
+			t.Fatalf("sensor[%d] = %+v, want %+v", i, states[i], expected)
 		}
 	}
 }

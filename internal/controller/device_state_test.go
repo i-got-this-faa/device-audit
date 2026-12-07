@@ -88,18 +88,22 @@ func TestDeviceStateHTTPPaginationProvenanceAndRestart(t *testing.T) {
 		!latest.CollectedAt.Equal(collectedAt) || !latest.ReceivedAt.Equal(receivedAt) || *latest.Metrics.CPUUtilization.Value != cpu {
 		t.Fatalf("latest provenance: %+v", latest)
 	}
-	wantSensors := map[string]contracts.SensorStateV1{
-		"cpu_utilization":   {Metric: "cpu_utilization", Availability: contracts.SensorAvailable},
-		"gpu_utilization":   {Metric: "gpu_utilization", Availability: contracts.SensorMissing, MissingReason: "sensor_unavailable"},
-		"temperature_c":     {Metric: "temperature_c", Availability: contracts.SensorNotReported},
-		"gpu_temperature_c": {Metric: "gpu_temperature_c", Availability: contracts.SensorNotReported},
+	wantSensors := []contracts.SensorStateV1{
+		{Metric: "cpu_utilization", Availability: contracts.SensorAvailable},
+		{Metric: "gpu_utilization", Availability: contracts.SensorMissing, MissingReason: "sensor_unavailable"},
+		{Metric: "memory_percent", Availability: contracts.SensorNotReported},
+		{Metric: "disk_used_percent", Availability: contracts.SensorNotReported},
+		{Metric: "battery_percent", Availability: contracts.SensorNotReported},
+		{Metric: "temperature_c", Availability: contracts.SensorNotReported},
+		{Metric: "gpu_temperature_c", Availability: contracts.SensorNotReported},
+		{Metric: "network_latency_ms", Availability: contracts.SensorNotReported},
 	}
-	if len(latest.Sensors) != 8 {
+	if len(latest.Sensors) != len(wantSensors) {
 		t.Fatalf("sensors: %+v", latest.Sensors)
 	}
-	for _, sensor := range latest.Sensors {
-		if want, ok := wantSensors[sensor.Metric]; ok && sensor != want {
-			t.Fatalf("sensor %s: %+v want %+v", sensor.Metric, sensor, want)
+	for i, want := range wantSensors {
+		if latest.Sensors[i] != want {
+			t.Fatalf("sensor[%d]: %+v want %+v", i, latest.Sensors[i], want)
 		}
 	}
 	if latest.Metrics.GPUUtilization.Value != nil || latest.Metrics.GPUUtilization.Unit != "percent" {

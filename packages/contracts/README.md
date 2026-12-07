@@ -59,23 +59,29 @@ provisional contract decisions and do not define collection policy.
 
 The shared v2 vectors are checked by Go strict decoding plus
 `TelemetryV2.Validate()` and Python's Draft 2020-12 validator. Go also enforces
-that a log window ends at or after it starts; the selected JSON Schema draft
-has no portable date-time ordering keyword, so this semantic check has a Go-only
-regression. Fixture and endpoint are provenance labels only. Inventory/device
+that log-reference and error-summary windows end at or after they start; the
+selected JSON Schema draft has no portable date-time ordering keyword, so these
+semantic checks have Go-only regressions. Fixture and endpoint are provenance
+labels only. Inventory/device
 IDs are application identifiers; this schema says
 nothing about network authentication, device signatures, or chain identity,
 and no device identifier or raw log belongs on-chain.
 
+`metrics` also supports an optional dedicated nullable `gpu_temperature_c`
+(`celsius`), kept separate from ACPI `temperature_c`.
+
 A sample may also carry the optional [component condition v1](condition-v1.md)
-block: battery capacities and cycle count, and per-drive SMART and NVMe health
-counters (including NVMe `critical_warning_flags`, thermal-abuse timers and
-`error_log_entries`), dedicated nullable `gpu_temperature_c` (`celsius`, kept
-separate from ACPI `temperature_c`), and optional bounded `error_summaries` (at
-most 32 digest-only Windows `System`/`Application` Critical/Error groups carrying
-`log`, publisher-checked `provider`, `provider_sha256`, `event_id`, `level`,
-`record_count`, time window, `digest_sha256` and optional `message_sha256` — no
-raw log text). Absence of `condition` or `error_summaries` means not reported,
-never healthy or error-free.
+block (`condition`): battery capacities and cycle count, and per-drive SMART
+and NVMe health counters (including NVMe `critical_warning_flags`,
+thermal-abuse timers and `error_log_entries`).
+
+At the telemetry top level, a sample may carry optional bounded
+`error_summaries` (at most 32 digest-only Windows `System`/`Application`
+Critical/Error groups carrying `log`, optional publisher-checked `provider`,
+required `provider_sha256`, `event_id`, `level`, `record_count`, time window,
+`digest_sha256` and optional `message_sha256` — no raw log text). Absence of
+`condition` or `error_summaries` means not reported, never healthy or
+error-free.
 
 ## Federated rounds, updates and promotion v1, #77
 
