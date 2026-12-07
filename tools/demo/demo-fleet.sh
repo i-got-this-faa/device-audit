@@ -123,17 +123,25 @@ set +a
 project=$(cat "$demo/project")
 container=$(docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=postgres" --format '{{.ID}}')
 [ -n "$container" ] || { echo "postgres container is not running" >&2; exit 1; }
-docker exec -i -e PGPASSWORD="$DEVICE_AUDIT_POSTGRES_PASSWORD" "$container" \
-	psql -U device_audit -d device_audit -v ON_ERROR_STOP=1 -v digest="$digest" -v csrf="$csrf" <<'SQL'
+# The password stays in the container environment. digest and csrf are hex
+# written to a mode-600 file, so neither secret is on the host command line.
+case $digest in *[!0-9a-f]* | '') echo "session digest is not hex" >&2; exit 1 ;; esac
+case $csrf in *[!0-9a-f]* | '') echo "session csrf token is not hex" >&2; exit 1 ;; esac
+session_sql=$demo/session.sql
+cat >"$session_sql" <<EOF
 INSERT INTO console_role_bindings (issuer, subject, role, created_at, updated_at)
 VALUES ('https://github.com', 'demo-operator', 'admin', now(), now())
 ON CONFLICT (issuer, subject) DO NOTHING;
 INSERT INTO console_sessions (
     id_digest, csrf_token, issuer, subject, role,
     created_at, authenticated_at, last_seen_at, idle_expires_at, absolute_expires_at)
-VALUES (decode(:'digest', 'hex'), :'csrf', 'https://github.com', 'demo-operator', 'admin',
+VALUES (decode('${digest}', 'hex'), '${csrf}', 'https://github.com', 'demo-operator', 'admin',
     now(), now(), now(), now() + interval '8 hours', now() + interval '8 hours');
-SQL
+EOF
+docker exec -i "$container" \
+	sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -U device_audit -d device_audit -v ON_ERROR_STOP=1 -f -' \
+	<"$session_sql" || { rm -f "$session_sql"; exit 1; }
+rm -f "$session_sql"
 
 # Signal only a live demofleet process. A reused pid must not be killed.
 if [ -f "$demo/refresh.pid" ]; then
@@ -181,8 +189,12 @@ while [ "$i" -lt 300 ]; do
 done
 [ "$seeded" = 1 ] || { echo "timed out waiting for the demo fleet" >&2; exit 1; }
 
-curl -fsS --cacert "$demo/ca.pem" -H "Cookie: __Host-device-audit-session=$cookie" \
-	"$origin/console/api/dashboard/overview" >"$demo/overview.json"
+# The cookie is read from a mode-600 header file so it is not on the command line.
+overview_header=$demo/overview.header
+printf 'Cookie: __Host-device-audit-session=%s\n' "$cookie" >"$overview_header"
+curl -fsS --cacert "$demo/ca.pem" -H @"$overview_header" \
+	"$origin/console/api/dashboard/overview" >"$demo/overview.json" || { rm -f "$overview_header"; exit 1; }
+rm -f "$overview_header"
 python3 - "$demo/overview.json" <<'PY'
 import json, sys
 snap = json.load(open(sys.argv[1]))
