@@ -2598,3 +2598,28 @@ models simultaneously keyed by `feature_version`:
   populate `PredictionV2.Forecasts` (`<= 8` `storage` entries ordered by
   descending probability) whenever the model verdict is known (`healthy`,
   `degraded`, or `critical`), while keeping `Forecasts` empty on `unknown`.
+
+## Per-disk forecast diagnostics and four-layer console health views, #357
+
+On 7 December 2026 `packages/workflows/forecast_policy.go`,
+`internal/controller/forecast_diagnostics.go`, `forecast_provenance.go`,
+`device_state.go`, `apps/web-console/predictions.go`, and
+`apps/web-console/dashboard/src/components/views/device-history.tsx` updated
+`forecast-diagnostic-policy.v1` and the console health presentation in place:
+
+- **Per-disk NVMe & HDD forecast diagnostics:** `PlanForecastDiagnosticsForOptions`
+  triggers `storage_health.v1` for both `hdd-smart-7d.v1` and `nvme-health-7d.v1`
+  `degraded`/`critical` forecasts and targets the exact at-risk `storage:disk-N`
+  validated via `ParseStorageComponent` (falling back to `storage:disk-0` only
+  when no per-disk attribution exists). Classified fault recurrence escalations
+  (`RecurrentFaultTypes > 0`) schedule bounded `system_errors.v1` probes,
+  strictly preserving the two-probe read-only allowlist.
+- **Multi-model active check in `DeviceForecast`:** `forecastSource` checks
+  `activeModelReferencesByFeatureVersion` for the model's `feature_version` so
+  simultaneously active HDD and NVMe models remain `Active: true`.
+- **Four separated console health layers:** The device predictions view renders
+  Model Forecast (probability, horizon, `feature_version`, model/evaluation
+  provenance, or explicit `unknown` reason), Hardware Wear & Condition
+  (`DomainHardwareWear`), Operational & Thermal Load (`DomainOperationalPressure`),
+  and Classified Fault Recurrence (per-type 7d vs 21d counts and badges) as
+  distinct sections without conflating workload with hardware wear.

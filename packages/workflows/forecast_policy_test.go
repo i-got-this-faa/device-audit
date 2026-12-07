@@ -66,3 +66,47 @@ func TestPlanForecastDiagnosticsMapsOnlyEvaluatedStorageRiskAndAllowlistedProbes
 		t.Fatalf("strongest forecast per category not kept: %+v", plans)
 	}
 }
+
+func TestPlanForecastDiagnosticsSupportsNVMePerDiskTargetingAndFaultRecurrence(t *testing.T) {
+	critical := &contracts.HealthV2{Status: "critical", Probability: floatPtr(0.91), ProbabilityUnit: "probability", HorizonHours: uintPtr(168)}
+	plans := PlanForecastDiagnosticsForOptions(ForecastDiagnosticOptions{
+		Health:              critical,
+		FeatureVersion:      contracts.FeatureVersionNVMeHealth7DV1,
+		MinProbability:      ForecastDiagnosticMinProbability,
+		StorageComponentID:  "storage:disk-2",
+		RecurrentFaultTypes: 2,
+	})
+	if len(plans) != 2 {
+		t.Fatalf("expected storage + fault_recurrence plans, got %+v", plans)
+	}
+	byCat := map[string]ForecastDiagnosticPlan{}
+	for _, p := range plans {
+		byCat[p.Category] = p
+		if p.ProbeID != contracts.DiagnosticProbeStorageHealthV1 && p.ProbeID != contracts.DiagnosticProbeSystemErrorsV1 {
+			t.Fatalf("probe outside allowlist: %+v", p)
+		}
+		if err := p.Arguments.ValidateFor(p.ProbeID); err != nil {
+			t.Fatalf("invalid arguments for %s: %v", p.ProbeID, err)
+		}
+	}
+	storagePlan, ok := byCat["storage"]
+	if !ok || storagePlan.ProbeID != contracts.DiagnosticProbeStorageHealthV1 ||
+		storagePlan.Arguments.ComponentID == nil || *storagePlan.Arguments.ComponentID != "storage:disk-2" {
+		t.Fatalf("expected NVMe storage plan targeting storage:disk-2, got %+v", storagePlan)
+	}
+	faultPlan, ok := byCat["fault_recurrence"]
+	if !ok || faultPlan.ProbeID != contracts.DiagnosticProbeSystemErrorsV1 {
+		t.Fatalf("expected bounded system_errors.v1 plan for recurrent faults, got %+v", faultPlan)
+	}
+
+	// Invalid component ID safely falls back to storage:disk-0.
+	fallback := PlanForecastDiagnosticsForOptions(ForecastDiagnosticOptions{
+		Health:             critical,
+		FeatureVersion:     contracts.FeatureVersionNVMeHealth7DV1,
+		MinProbability:     ForecastDiagnosticMinProbability,
+		StorageComponentID: "storage:../../etc/passwd",
+	})
+	if len(fallback) != 1 || fallback[0].Arguments.ComponentID == nil || *fallback[0].Arguments.ComponentID != "storage:disk-0" {
+		t.Fatalf("invalid component ID should fall back to storage:disk-0, got %+v", fallback)
+	}
+}
