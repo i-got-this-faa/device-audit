@@ -352,8 +352,11 @@ def _fit_platt_oof_device_grouped(raw_values: array, labels: array, device_keys:
     if not all(oof_covered):
         raise TrainingRefusal("out-of-fold calibration did not cover all training rows")
 
-    # Fit unweighted 1D Platt logistic regression: y ~ sigmoid(b + a * oof_logit).
-    platt_beta = _newton(oof_logits, labels, 1.0, 1.0, cal["iterations"], float(cal["l2"]), clip, width=1)
+    # Fit prevalence-weighted 1D Platt logistic regression: y ~ sigmoid(b + a * oof_logit).
+    # Weight each kept negative by (denominator / numerator) so calibrated
+    # probabilities match true unsampled prevalence when negatives are subsampled.
+    platt_neg_weight = float(spec["negative_keep_denominator"]) / float(spec["negative_keep_numerator"])
+    platt_beta = _newton(oof_logits, labels, platt_neg_weight, 1.0, cal["iterations"], float(cal["l2"]), clip, width=1)
     cal_intercept, cal_slope = platt_beta[0], platt_beta[1]
     if not (math.isfinite(cal_intercept) and math.isfinite(cal_slope)) or cal_slope <= 0.0:
         raise TrainingRefusal("out-of-fold Platt calibration produced non-positive or non-finite slope")

@@ -478,6 +478,57 @@ class CalibratedBaselineTests(unittest.TestCase):
         self.assertGreaterEqual(prob, 0.0)
         self.assertLessEqual(prob, 1.0)
 
+    def test_subsampled_negatives_preserve_true_prevalence_calibration(self):
+        spec = {
+            **baseline.load_spec(baseline.DEFAULT_CALIBRATED_SPEC)[0],
+            "negative_keep_numerator": 1,
+            "negative_keep_denominator": 4,
+        }
+        full = baseline.Collected(width=baseline.WIDTH)
+        for dev in range(600):
+            pos = dev < 12
+            h = hashlib.sha256(f"sub-{dev}".encode()).digest()
+            noise0 = (h[0] / 255.0 - 0.5) * 3.0
+            noise1 = (h[1] / 255.0 - 0.5) * 2.2
+            noise4 = (h[2] / 255.0 - 0.5) * 2.4
+            noise5 = (h[3] / 255.0 - 0.5) * 1.8
+            for step in range(4):
+                row = [0.0] * baseline.WIDTH
+                row[0] = max(0.0, (1.4 if pos else 0.3) + noise0 + 0.05 * step)
+                row[1] = (0.4 if pos else 0.0) + noise1 * 0.4 + 0.02 * step
+                row[2] = 6.0 + 0.02 * (dev % 40)
+                row[3] = 0.02 * step
+                row[4] = max(0.0, (1.0 if pos else 0.2) + noise4)
+                row[5] = (0.2 if pos else 0.0) + noise5
+                full.values.extend(row)
+                full.labels.append(1 if pos else 0)
+                full.device_keys.append(f"sub-dev-{dev:04d}")
+                if pos:
+                    full.positive += 1
+                else:
+                    full.negative += 1
+        sub = baseline.Collected(width=baseline.WIDTH)
+        for i in range(len(full.labels)):
+            lbl = full.labels[i]
+            if lbl == 0 and (hashlib.sha256(f"keep-{i}".encode()).digest()[0] % 4) != 0:
+                continue
+            base = i * baseline.WIDTH
+            sub.values.extend(full.values[base:base + baseline.WIDTH])
+            sub.labels.append(lbl)
+            sub.device_keys.append(full.device_keys[i])
+            if lbl:
+                sub.positive += 1
+            else:
+                sub.negative += 1
+        artifact = baseline.load_artifact(baseline.fit_collected(sub, spec, "c" * 64))
+        probs = [
+            baseline.predict_probability(artifact, list(full.values[i * baseline.WIDTH:(i + 1) * baseline.WIDTH]))
+            for i in range(len(full.labels))
+        ]
+        oe = full.positive / sum(probs)
+        self.assertGreaterEqual(oe, 0.67)
+        self.assertLessEqual(oe, 1.5)
+
 
 if __name__ == "__main__":
     unittest.main()
