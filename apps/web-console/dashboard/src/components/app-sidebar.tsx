@@ -8,7 +8,6 @@ import {
   LaptopIcon,
   LayoutDashboardIcon,
   NetworkIcon,
-  ShieldCheckIcon,
   WorkflowIcon,
 } from "lucide-react"
 import { NavMain, type NavItem } from "@/components/nav-main"
@@ -49,9 +48,10 @@ export function AppSidebar({ section, session, signOut, signingOut, ...props }: 
           <SidebarMenuItem>
             <SidebarMenuButton asChild size="lg" className="data-[slot=sidebar-menu-button]:px-2! hover:bg-transparent">
               <Link href={dashboardPath}>
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-                  <ShieldCheckIcon className="size-4!" />
-                </span>
+                <svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" className="size-7! shrink-0 text-sidebar-foreground">
+                  <path d="M4 5h24l-5 5H9v3h12l-5 5H9v3h14l5 5H4z" />
+                  <path d="m24 14 4 4h-8z" />
+                </svg>
                 <span className="grid leading-tight">
                   <span className="text-sm font-semibold tracking-tight">Device Audit</span>
                   <span className="text-[11px] font-normal text-muted-foreground">Operations console</span>
