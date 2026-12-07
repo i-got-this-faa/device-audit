@@ -434,7 +434,7 @@ function CpuChart({ group, condition }: { group: ConditionGroup; condition: Cond
     <CardHeader className="items-center">
       <CardTitle className="text-sm font-semibold"><h3>{group.Title}</h3></CardTitle>
       <CardAction className="flex items-center gap-3 text-xs">
-        <span className="text-muted-foreground tabular-nums">{windows.map((window) => `${window.Label.toLowerCase()}: ${window.Known ? formatCount(window.Samples) : "0"}`).join(" · ")}</span>
+        <span className="text-muted-foreground tabular-nums">{windows.map((window) => `${window.Label.toLowerCase()}: ${window.Known ? `${formatCount(window.Samples)}${window.Partial ? " (partial)" : ""}` : "0"}`).join(" · ")}</span>
         <DeviceStatus state={group.Status}>{group.StatusLabel}</DeviceStatus>
       </CardAction>
     </CardHeader>

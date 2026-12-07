@@ -212,7 +212,7 @@ function ComponentTypeChart({ devices }: { devices: FleetDeviceViewRow[] }) {
     <CardHeader className="items-center">
       <CardTitle className="text-sm font-semibold">Components by type</CardTitle>
       <CardAction className="text-xs text-muted-foreground tabular-nums">
-        {formatCount(total)} across {formatCount(devices.length)} devices
+        {formatCount(total)} across {formatCount(devices.length)} devices on this page
       </CardAction>
     </CardHeader>
     <CardContent className="flex-1">
@@ -330,7 +330,7 @@ export function FleetScopeTabs({ fleet }: { fleet: FleetData }) {
     }] : []),
   ];
   if (!tabs.length) return null;
-  return <LinkTabs label="Fleet hierarchy scope" variant="pills" tabs={tabs} onNavigate={pushFleetQuery} />;
+  return <LinkTabs label="Fleet hierarchy scope" variant="pills" className="max-h-24 overflow-y-auto py-0.5" tabs={tabs} onNavigate={pushFleetQuery} />;
 }
 
 function Overview({ fleet }: { fleet: FleetData }) {
@@ -673,7 +673,7 @@ function Diagnostics({ fleet }: { fleet: FleetData }) {
         summary: `${formatCount(fleet.DiagRawEvidenceCount)} raw`,
       },
       { label: "Duplicates removed", value: formatCount(fleet.DiagDuplicateRemovedCount) },
-      { label: "Failed or rejected", value: formatCount(failed) },
+      { label: "Failed or rejected", value: formatCount(failed), summary: `of ${formatCount(rows.length)} on this page` },
     ]} />
     {rows.length === 0 ? <ReportState title={`No diagnostics ${fleet.PagedDiagnostics ? "before this cursor" : "in this scope"}`}>
       No diagnostic assignments matched the selected hierarchy scope.
