@@ -493,7 +493,7 @@ function ConditionDetails({ condition }: { condition: Condition }) {
   const operationalCounters = toCounterRows(operationalGroups.filter((group) => group.Kind !== "cpu"));
   return <section className="condition flex flex-col gap-4" aria-labelledby="condition-heading">
     <Heading aside={condition.State === "ready" && <DeviceStatus state={condition.Status}>{condition.StatusLabel}</DeviceStatus>}>
-      <span id="condition-heading" title={`Checked against ${condition.RulesVersion} hardware wear thresholds.`}>Hardware wear &amp; condition</span>
+      <span id="condition-heading" title={`Checked against ${condition.RulesVersion} hardware wear thresholds.`}>Component condition (hardware wear)</span>
     </Heading>
     {condition.State === "error" ? <Warning>Component condition could not be read. Condition is unknown.</Warning>
       : condition.State === "no-sample" ? <Warning>No sample is retained for this device, so component condition is unknown.</Warning>
@@ -570,7 +570,10 @@ function CurrentHealth({ current, condition, faults, assessments }: { current: P
     <SectionCards items={[
       {
         label: "Model forecast", value: <DeviceStatus state={status}>{current?.StatusLabel ?? "Unknown health"}</DeviceStatus>,
-        summary: current?.Expired ? <StatusText tone="warn">Stale prediction</StatusText> : current?.RiskKnown ? <Risk known>{current.Risk}</Risk> : "No evaluated model score",
+        summary: <span className="flex flex-wrap items-center gap-2">
+          <Risk known={current?.RiskKnown ?? false}>{current?.Risk ?? "Unknown"}</Risk>
+          {current?.Expired && <StatusText tone="warn">Stale prediction</StatusText>}
+        </span>,
         detail: current ? <><PredictionSheet record={current.Record} label="View newest assessment" /> · {current.Record.Features?.feature_version ?? current.Horizon}</> : "Health is unknown, not healthy",
       },
       {
