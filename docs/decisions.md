@@ -2413,3 +2413,213 @@ no `spool-*.json` file remains in the evidence directory. If the queue cannot
 be drained, for example because the controller is unreachable, the unsent
 evidence is lost by the purge. Proceed only once that loss is accepted, then
 install with a new bootstrap.
+
+## Telemetry v2 and condition v1 wire extensions, #349
+
+On 7 December 2026 `device-audit.telemetry.v2` and `device-audit.condition.v1`
+were updated directly (no v1 compatibility shim — this is the V1 contract) to
+carry full NVMe log page `02h`, dedicated GPU thermal, and structured
+digest-only error-summary signals:
+
+- **NVMe log page `02h` fields and enforced bus separation:** `StorageConditionV1`
+  adds `critical_warning_flags` (`bitmask`, integer 0..255),
+  `warning_temperature_minutes` (`minutes`, integer 0..2^32-1),
+  `critical_temperature_minutes` (`minutes`, integer 0..2^32-1), and
+  `error_log_entries` (`count`, integer 0..10^15). Both Go validation and JSON
+  Schema enforce bus separation: `bus_type == "nvme"` forbids `failure_predicted`
+  and ATA SMART sector counters, while non-NVMe buses forbid NVMe-only counters.
+  `packages/telemetry/condition_parse.go` now emits the raw NVMe `02h` fields
+  directly instead of synthesizing `failure_predicted`.
+- **Dedicated GPU temperature:** `MetricsV2` adds optional nullable
+  `gpu_temperature_c` (`celsius`), kept separate from ACPI `temperature_c` so
+  vendor GPU sensors never substitute for missing ACPI zones. `SensorStates`
+  now reports all eight metrics in a fixed order.
+- **Network byte rates and latency scope:** Local `SensorCollector` byte rates
+  (`network_received_rate`, `network_sent_rate`) remain local collector output
+  and are intentionally omitted from `telemetry.v2` because transient interface
+  traffic volume carries weak standalone hardware-health signal. `network_latency_ms`
+  remains optional/nullable in `telemetry.v2`, with endpoint RTT collection
+  deferred until a bounded read-only mesh RTT budget is scoped.
+- **Bounded digest-only `error_summaries`:** `TelemetryV2` adds optional
+  `error_summaries` (max 32 entries) carrying `log` (`System` or `Application`),
+  optional publisher-verified `provider`, required lowercase `provider_sha256`,
+  `event_id` (0..65535), `level` (1 or 2), `record_count` (1..256), `window_start`,
+  `window_end`, `digest_sha256`, and optional `message_sha256`. Raw event text
+  is forbidden. Absence or an empty slice never proves error-free operation.
+
+## Hardware wear vs operational pressure in condition-rules.v1, #352
+
+On 7 December 2026 `packages/health/condition.go` updated `condition-rules.v1`
+in place to separate hardware wear (`hardware_wear`) from operational and
+thermal pressure (`operational_pressure`):
+
+- `ConditionAssessment.HardwareStatus` (mirrored in `Status`) grades only
+  hardware wear/failure signals: battery capacity ratio (`< 80%` degraded,
+  `< 60%` critical), SATA/other `failure_predicted`, NVMe `critical_warning_flags`
+  (bits 0/2/3 critical, bits 1/4 or other non-zero bits degraded), NVMe
+  `percentage_used` (`>= 80%` degraded, `>= 100%` critical), `available_spare`
+  below threshold (critical), `media_errors > 0` (degraded), ATA SMART 5/197/198
+  `> 0` (degraded), NVMe `critical_temperature_minutes` (critical if increasing
+  over window, degraded if non-zero lifetime), and window increases in NVMe
+  `warning_temperature_minutes` or `error_log_entries` (degraded). `power_on_hours`,
+  `unsafe_shutdowns`, and `battery.cycle_count` stay `info` aging context.
+- `ConditionAssessment.OperationalStatus` grades operational/thermal load
+  independently so sustained workload never impersonates hardware wear:
+  sustained CPU (`>= 85%` over `>= 12` samples degraded), sustained memory
+  (`>= 90%` degraded, `>= 95%` critical), latest fixed-volume space (`>= 85%`
+  degraded, `>= 95%` critical), sustained ACPI temperature (`>= 85°C` degraded,
+  `>= 95°C` critical), sustained GPU temperature (`>= 85°C` degraded, `>= 92°C`
+  critical), and drive composite temperature (`>= 70°C` degraded, `>= 80°C`
+  critical). Missing/null metrics preserve their `missing_reason` and are never
+  treated as zero.
+
+## Classified fault recurrence and decoupled deterministic health in health-rules.v1, #354
+
+On 7 December 2026 `internal/controller/faults.go`, `packages/health/rules.go`,
+and `internal/controller/health.go` evolved `health-rules.v1` in place:
+
+- **Deterministic fault classification:** `ClassifyErrorSummary` classifies
+  structured `error_summaries` by `(log, provider/provider_sha256, event_id,
+  level)` into component buckets (`storage`, `thermal`, `power`, `gpu`,
+  `memory`, or `<log>:<provider|provider_sha256[:12]>:<event_id>:l<level>`).
+  When a sample includes `error_summaries`, those classify the sample's error
+  evidence instead of double-counting its raw `log_references` as
+  `unclassified`. Legacy samples with only `log_references` continue to map to
+  `unclassified`.
+- **Decoupled deterministic health layer:** `health.AssessHealth` evaluates
+  telemetry freshness, `ConditionAssessment.HardwareStatus`, and `FaultHistory`
+  recurrence into `Assessment.DeterministicStatus`, `DeterministicReason`, and
+  `FaultStatus` even when no evaluated ML model scored the device (SSD/NVMe-only
+  hosts, incomplete HDD vectors, or `model_unavailable`). `Condition.OperationalStatus`
+  remains separate and never escalates hardware wear.
+- **Fail-closed `PredictionV2`:** `Assessment.Health` and `Assessment.Prediction`
+  strictly retain `unknown` with `null` probability and horizon whenever no
+  evaluated model scored a complete vector. When an evaluated model succeeds,
+  `combineModelFaultsAndCondition` composes model status, fault recurrence, and
+  hardware condition while preserving the model's probability and horizon.
+
+## NVMe 7-day feature contract (`nvme-health-7d.v1`) and per-drive preprocessing, #353
+
+On 7 December 2026 `packages/contracts/features_v1.go`, `features-v1.schema.json`,
+`models/src/device_audit_models/features.py`, `packages/health/preprocess.go`,
+`internal/controller/features.go`, and `apps/endpoint-agent/inference_service.go`
+added the frozen `nvme-health-7d.v1` feature version and generalized drive
+preprocessing from single-HDD extraction to bounded per-drive extraction:
+
+- **Frozen `nvme-health-7d.v1` (21 features):** Ten NVMe log page `02h` counters
+  (`percentage_used`, `available_spare_percent`, `media_errors`, `unsafe_shutdowns`,
+  `power_on_hours`, `temperature_c`, `critical_warning_flags`,
+  `warning_temperature_minutes`, `critical_temperature_minutes`, `error_log_entries`)
+  each yield `.last` (`log1p_<unit>`) and `.delta` (`signed_log1p_<unit>`), plus
+  `temperature_c.max` (`log1p_celsius`) over the 7 UTC daily-latest readings.
+  Missing days remain `no_observation` or `incomplete_history` and are never
+  zero-filled. Both Go and Python references pass shared golden conformance
+  vectors within `1e-12` tolerance.
+- **Per-drive routing:** `health.Drive.FeatureVersion` routes `media_type == "hdd"`
+  to `hdd-smart-7d.v1` and `bus_type == "nvme"` to `nvme-health-7d.v1`. SATA SSDs
+  and unknown media stay on `condition-rules.v1` hardware wear checks until a
+  labeled SATA SSD feature version exists.
+- **Bounded multi-drive state:** Controller `payloadDriveReader` decodes each
+  UTC day's latest sample reporting any HDD or NVMe drive and produces per-drive
+  `DeviceFeatures.Drives` (`<= MaxConditionStorageV1`). Endpoint `serviceInference`
+  maintains one 7-day ring per drive (`<= MaxConditionStorageV1`), evicting drives
+  unseen for a full 7-day window.
+
+## Calibrated logistic architecture (`logistic-calibrated.v1`) and B-07 root cause, #350
+
+On 7 December 2026 `models/src/device_audit_models/baseline.py`,
+`models/baseline/training-spec-calibrated.json`, and `packages/health/logistic.go`
+added deterministic train-only device-grouped out-of-fold Platt calibration:
+
+- **B-07 root cause:** `logistic-baseline.backblaze-2013.v1` failed ML05
+  calibration gates (`brier_skill = -92.18`, `O/E = 0.00517`,
+  `calibration_slope = 0.637`) primarily because `class_weight: "balanced"`
+  upweighted positives ~571x without train-only probability calibration. It
+  beat `smart_rule` on point AP (`+0.0460`) but its 95% lower CI dipped to
+  `-0.0153` over 45 test failure events.
+- **Calibration contract:** Architecture `logistic-calibrated.v1` embeds
+  5-fold device-grouped out-of-fold Platt parameters (`calibration.slope`,
+  `calibration.intercept`, `method: "platt_oof_device_grouped"`) trained
+  exclusively on inner-train folds with per-fold standardization (zero device
+  or scaler leakage). `ParameterCount` increases by 2 (`featureCount + 3`),
+  preserving exact Go/Python scoring parity within `1e-12` and staying far
+  below ML05 artifact/latency/RSS budgets.
+- **Held-out hygiene:** `logistic-baseline.backblaze-2013.v1` keeps its
+  recorded failed ML06 report untouched. No synthetic substitute is evaluated
+  as a Backblaze held-out result; evaluating `logistic-calibrated.backblaze-2013.v1`
+  requires the pinned Backblaze 2013 archive in CI without tuning on `test`.
+
+## NVMe evaluation policy (`ml05-nvme.v1`) and dataset gate, #355
+
+On 7 December 2026 `models/evaluation/ml05-nvme-policy.json`,
+`models/datasets/nvme-health/`, `models/baseline/training-spec-nvme.json`, and
+`models/src/device_audit_models/nvme_pipeline.py` declared the pre-fit NVMe
+evaluation policy and calibrated `nvme-health-7d.v1` training pipeline while
+leaving `models/evaluation/ml05-policy.json` (`ml05.v1`) immutable:
+
+- **Predeclared `ml05-nvme.v1` policy:** Pins `feature_version: "nvme-health-7d.v1"`,
+  `policy_sha256: 1873c57c73b8b4014d2df40637abc6f79f896736660419eb8e10b88aa4c856b3`,
+  prevalence and deterministic `nvme_rule` baselines, false-positive,
+  calibration, and horizon gates, 2000-replicate device-clustered bootstrap,
+  5-fold device-grouped OOF calibration, and identical endpoint resource
+  ceilings (`<= 16 MiB` artifact, `<= 64 MiB` peak RSS, `p95 <= 200 ms`,
+  `<= 1000 ms` max latency).
+- **Honest dataset gate:** Public SSD datasets reviewed (Backblaze SSD Drive
+  Stats, Alibaba SSD FAST '20) lack standardized longitudinal NVMe log page
+  `02h` counters (`critical_warning_flags`, thermal minutes,
+  `error_log_entries`) with consumer-laptop failure labels. Rather than
+  fabricating synthetic labels, `models/datasets/nvme-health/partitions.json`
+  records `status: "awaiting_labeled_dataset"`, causing held-out evaluation to
+  fail closed with `status: "blocked"` until a real labeled NVMe dataset
+  satisfies `minimum_evidence`.
+
+## Multi-feature-version evaluated models and `PredictionV2.Forecasts`, #356
+
+On 7 December 2026 `packages/health/evaluation.go`, `packages/health/rules.go`,
+`infra/database/migrations/024_model_feature_slots.sql`,
+`internal/controller/model_registry.go`, `model_promotion.go`, `health.go`, and
+`apps/endpoint-agent/inference.go` + `model_activation.go` generalized model
+verification, registry slots, and inference to run multiple active evaluated
+models simultaneously keyed by `feature_version`:
+
+- **Pinned evaluation policy map:** `health.EvaluationPolicyForFeatureVersion`
+  pins `ml05.v1` strictly to `hdd-smart-7d.v1` and `ml05-nvme.v1` strictly to
+  `nvme-health-7d.v1`. Reports with cross-applied policies or unsupported
+  feature versions fail closed.
+- **Per-feature-version active registry slots:** Migration `024` adds
+  `model_feature_references` keyed by `(deployment_id, feature_version, slot)`
+  with database-enforced foreign keys to `model_artifacts` and `model_approvals`,
+  allowing simultaneous active HDD and NVMe models without disturbing existing
+  `model_references` promotion/rollback workflows.
+- **Per-drive scoring and `PredictionV2.Forecasts`:** Both controller
+  (`AssessHealth`) and endpoint (`predictSample`) route every preprocessed drive
+  to the active evaluated model matching its `feature_version` (never
+  cross-scoring), aggregate worst-case status and highest probability, and
+  populate `PredictionV2.Forecasts` (`<= 8` `storage` entries ordered by
+  descending probability) whenever the model verdict is known (`healthy`,
+  `degraded`, or `critical`), while keeping `Forecasts` empty on `unknown`.
+
+## Per-disk forecast diagnostics and four-layer console health views, #357
+
+On 7 December 2026 `packages/workflows/forecast_policy.go`,
+`internal/controller/forecast_diagnostics.go`, `forecast_provenance.go`,
+`device_state.go`, `apps/web-console/predictions.go`, and
+`apps/web-console/dashboard/src/components/views/device-history.tsx` updated
+`forecast-diagnostic-policy.v1` and the console health presentation in place:
+
+- **Per-disk NVMe & HDD forecast diagnostics:** `PlanForecastDiagnosticsForOptions`
+  triggers `storage_health.v1` for both `hdd-smart-7d.v1` and `nvme-health-7d.v1`
+  `degraded`/`critical` forecasts and targets the exact at-risk `storage:disk-N`
+  validated via `ParseStorageComponent` (falling back to `storage:disk-0` only
+  when no per-disk attribution exists). Classified fault recurrence escalations
+  (`RecurrentFaultTypes > 0`) schedule bounded `system_errors.v1` probes,
+  strictly preserving the two-probe read-only allowlist.
+- **Multi-model active check in `DeviceForecast`:** `forecastSource` checks
+  `activeModelReferencesByFeatureVersion` for the model's `feature_version` so
+  simultaneously active HDD and NVMe models remain `Active: true`.
+- **Four separated console health layers:** The device predictions view renders
+  Model Forecast (probability, horizon, `feature_version`, model/evaluation
+  provenance, or explicit `unknown` reason), Hardware Wear & Condition
+  (`DomainHardwareWear`), Operational & Thermal Load (`DomainOperationalPressure`),
+  and Classified Fault Recurrence (per-type 7d vs 21d counts and badges) as
+  distinct sections without conflating workload with hardware wear.

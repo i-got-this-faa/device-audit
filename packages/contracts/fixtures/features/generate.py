@@ -165,8 +165,138 @@ invalid("known value with a missing reason", vmutated(lambda v: v["features"][0]
 invalid("negative last value", vmutated(lambda v: v["features"][0].update(value=-0.5)), True)
 invalid("missing feature", vmutated(lambda v: v["features"].pop()), False)
 
+# --- nvme-health-7d.v1 shared golden vectors (#353) ---
+NVME_VERSION = "nvme-health-7d.v1"
+NVME_COUNTERS = (
+    ("percentage_used", "percent", False),
+    ("available_spare_percent", "percent", False),
+    ("media_errors", "count", False),
+    ("unsafe_shutdowns", "count", False),
+    ("power_on_hours", "hours", False),
+    ("temperature_c", "celsius", True),
+    ("critical_warning_flags", "bitmask", False),
+    ("warning_temperature_minutes", "minutes", False),
+    ("critical_temperature_minutes", "minutes", False),
+    ("error_log_entries", "count", False),
+)
+
+
+def nvme_sample(at, **vals):
+    out = {"observed_at": at}
+    for name, _, _ in NVME_COUNTERS:
+        out[name] = vals.get(name)
+    return out
+
+
+def nvme_daily(series, hour="00:00:00"):
+    return [nvme_sample(f"{d}T{hour}Z", **{k: series[k][i] for k in series}) for i, d in enumerate(DAYS)]
+
+
+def nvme_vector(state, as_of=AS_OF, start="2013-11-01", end="2013-11-07"):
+    features = []
+    for counter, unit, has_max in NVME_COUNTERS:
+        last = {"name": f"{counter}.last", "value": None, "unit": f"log1p_{unit}"}
+        delta = {"name": f"{counter}.delta", "value": None, "unit": f"signed_log1p_{unit}"}
+        peak = {"name": f"{counter}.max", "value": None, "unit": f"log1p_{unit}"} if has_max else None
+        if isinstance(state[counter], str):
+            last["missing_reason"] = delta["missing_reason"] = state[counter]
+            if peak is not None:
+                peak["missing_reason"] = state[counter]
+        else:
+            if has_max:
+                first, final, peak_v = state[counter]
+                peak["value"] = log1p(peak_v)
+            else:
+                first, final = state[counter]
+            last["value"], delta["value"] = log1p(final), signed_log1p(final - first)
+        features += [last, delta]
+        if peak is not None:
+            features.append(peak)
+    complete = all(f["value"] is not None for f in features)
+    return {"schema_version": VECTOR, "feature_version": NVME_VERSION, "as_of": as_of,
+            "window_start": start, "window_end": end,
+            "status": "complete" if complete else "incomplete", "features": features}
+
+
+nvme_series = {
+    "percentage_used": [10, 10, 11, 11, 12, 12, 13],
+    "available_spare_percent": [100, 100, 99, 99, 98, 98, 97],
+    "media_errors": [0, 0, 0, 1, 1, 2, 2],
+    "unsafe_shutdowns": [5, 5, 5, 6, 6, 6, 7],
+    "power_on_hours": [1000, 1024, 1048, 1072, 1096, 1120, 1144],
+    "temperature_c": [40, 42, 78, 55, 48, 45, 44],
+    "critical_warning_flags": [0, 0, 2, 0, 0, 0, 2],
+    "warning_temperature_minutes": [0, 0, 12, 12, 12, 15, 18],
+    "critical_temperature_minutes": [0, 0, 0, 0, 0, 1, 2],
+    "error_log_entries": [1, 1, 2, 2, 3, 4, 5],
+}
+nvme_complete_state = {
+    "percentage_used": (10, 13),
+    "available_spare_percent": (100, 97),
+    "media_errors": (0, 2),
+    "unsafe_shutdowns": (5, 7),
+    "power_on_hours": (1000, 1144),
+    "temperature_c": (40, 44, 78),
+    "critical_warning_flags": (0, 2),
+    "warning_temperature_minutes": (0, 18),
+    "critical_temperature_minutes": (0, 2),
+    "error_log_entries": (1, 5),
+}
+nvme_complete = nvme_vector(nvme_complete_state)
+nvme_base = window(nvme_daily(nvme_series), version=NVME_VERSION)
+
+valid("nvme complete 7-day window with mid-week thermal peak", nvme_base, nvme_complete)
+
+nvme_intraday = nvme_daily({**nvme_series, "temperature_c": [40, 42, 78, 55, 48, 45, 39]}, hour="01:00:00")
+nvme_intraday += [
+    nvme_sample("2013-11-07T22:00:00Z", temperature_c=44),
+    nvme_sample("2013-11-07T23:00:00Z"),
+]
+valid("nvme latest non-null intraday reading wins", window(list(reversed(nvme_intraday)), version=NVME_VERSION), nvme_complete)
+
+nvme_gap = copy.deepcopy(nvme_series)
+nvme_gap["temperature_c"] = [40, 42, None, 55, 48, 45, 44]
+valid("nvme one missing temperature day marks last delta max incomplete_history",
+      window(nvme_daily(nvme_gap), version=NVME_VERSION),
+      nvme_vector({**nvme_complete_state, "temperature_c": "incomplete_history"}))
+
+valid("nvme empty window gives no_observation",
+      window([], version=NVME_VERSION),
+      nvme_vector({c: "no_observation" for c, _, _ in NVME_COUNTERS}))
+
+valid("nvme complete vector", nvme_complete)
+valid("nvme incomplete vector", nvme_vector({**nvme_complete_state, "error_log_entries": "no_observation"}))
+
+
+def nvme_mutated(change):
+    value = copy.deepcopy(nvme_base)
+    change(value)
+    return value
+
+
+def nvme_vmutated(change):
+    value = copy.deepcopy(nvme_complete)
+    change(value)
+    return value
+
+
+invalid("nvme window with cross-bus smart_5_raw key",
+        nvme_mutated(lambda w: w["samples"][0].update(smart_5_raw=0)), False)
+invalid("nvme window missing percentage_used key",
+        nvme_mutated(lambda w: w["samples"][0].pop("percentage_used")), False)
+invalid("nvme window negative counter",
+        nvme_mutated(lambda w: w["samples"][0].update(temperature_c=-1)), False)
+invalid("nvme vector max below last",
+        nvme_vmutated(lambda v: v["features"][12].update(value=1.0)), True)
+invalid("nvme vector temperature max disagrees on missing state",
+        nvme_vmutated(lambda v: v.update(status="incomplete") or v["features"][12].update(value=None, missing_reason="no_observation")), True)
+invalid("nvme vector missing feature",
+        nvme_vmutated(lambda v: v["features"].pop()), False)
+
 path = Path(__file__).with_name("v1-vectors.json")
 path.write_text(json.dumps({"schema_version": "device-audit.feature-fixtures.v1",
-                            "feature_version": VERSION, "tolerance": 1e-12,
+                            "feature_version": VERSION,
+                            "supported_feature_versions": [VERSION, NVME_VERSION],
+                            "tolerance": 1e-12,
                             "vectors": vectors}, indent=1) + "\n", encoding="utf-8")
 print(f"wrote {len(vectors)} vectors to {path}")

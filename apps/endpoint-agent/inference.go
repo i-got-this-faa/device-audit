@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -47,12 +49,13 @@ func inferenceFailureCode(err error) string {
 }
 
 type inferenceConfig struct {
-	ManifestFile         string `json:"manifest_file"`
-	ArtifactFile         string `json:"artifact_file"`
-	PublisherKeyFile     string `json:"publisher_key_file"`
-	EvaluationFile       string `json:"evaluation_file"`
-	EvaluationSHA256     string `json:"evaluation_sha256"`
-	StagedEvaluationFile string `json:"staged_evaluation_file,omitempty"`
+	ManifestFile         string                     `json:"manifest_file"`
+	ArtifactFile         string                     `json:"artifact_file"`
+	PublisherKeyFile     string                     `json:"publisher_key_file"`
+	EvaluationFile       string                     `json:"evaluation_file"`
+	EvaluationSHA256     string                     `json:"evaluation_sha256"`
+	StagedEvaluationFile string                     `json:"staged_evaluation_file,omitempty"`
+	ExtraModels          map[string]inferenceConfig `json:"extra_models,omitempty"`
 }
 
 func (c inferenceConfig) paths() []string {
@@ -60,7 +63,36 @@ func (c inferenceConfig) paths() []string {
 	if c.StagedEvaluationFile != "" {
 		paths = append(paths, c.StagedEvaluationFile)
 	}
+	for _, extra := range c.ExtraModels {
+		paths = append(paths, extra.paths()...)
+	}
 	return paths
+}
+
+func (c inferenceConfig) configForFeatureVersion(featureVersion string) (inferenceConfig, bool) {
+	if extra, ok := c.ExtraModels[featureVersion]; ok {
+		return extra, true
+	}
+	// Read the manifest feature_version when available; if the file is missing or
+	// unreadable, fall back to the primary config so the worker reports
+	// model_unavailable fail-closed.
+	if c.ManifestFile == "" {
+		return inferenceConfig{}, false
+	}
+	raw, err := readInferenceFile(c.ManifestFile, maxModelMetadata)
+	if err != nil {
+		return c, true
+	}
+	var m struct {
+		FeatureVersion string `json:"feature_version"`
+	}
+	if json.Unmarshal(raw, &m) != nil || m.FeatureVersion == "" {
+		return c, true
+	}
+	if m.FeatureVersion == featureVersion {
+		return c, true
+	}
+	return inferenceConfig{}, false
 }
 
 type inferenceRequest struct {
@@ -110,13 +142,17 @@ func approvedEvaluation(c inferenceConfig, m contracts.ModelManifestV1) (inferen
 
 func checkInferenceEvaluation(expectedSHA string, m contracts.ModelManifestV1, payload []byte) (inferenceEvaluation, error) {
 	var report inferenceEvaluation
+	policy, ok := health.EvaluationPolicyForFeatureVersion(m.FeatureVersion)
+	if !ok {
+		return report, errors.New("unsupported feature version evaluation policy")
+	}
 	digest := sha256.Sum256(payload)
 	if hex.EncodeToString(digest[:]) != expectedSHA ||
 		json.Unmarshal(payload, &report) != nil ||
 		report.SchemaVersion != "device-audit.evaluation-report.v1" ||
-		report.PolicySHA256 != inferencePolicy || report.Gate.PolicySHA256 != inferencePolicy ||
+		report.PolicySHA256 != policy.PolicySHA256 || report.Gate.PolicySHA256 != policy.PolicySHA256 ||
 		report.EvaluationRuns != 1 || report.Partition != "test" ||
-		report.HorizonHours != inferenceHorizon || report.Model.Version != m.ModelVersion ||
+		report.HorizonHours != policy.HorizonHours || report.Model.Version != m.ModelVersion ||
 		report.Model.SHA256 != m.ArtifactSHA256 || report.Gate.Status != "pass" {
 		return report, errors.New("approved passing evaluation for this artifact is unavailable")
 	}
@@ -286,7 +322,8 @@ type inferenceSample struct {
 	deviceID string
 	digest   string
 	at       time.Time
-	readings []health.SMARTReading
+	// observations are the per-drive daily readings the window holds.
+	observations []health.DriveObservation
 }
 
 func predictSample(ctx context.Context, c inferenceConfig, sample inferenceSample, now time.Time, run inferenceRunner) contracts.PredictionV2 {
@@ -296,10 +333,21 @@ func predictSample(ctx context.Context, c inferenceConfig, sample inferenceSampl
 		Evidence:  &contracts.EvidenceV2{Digest: sample.digest, TelemetrySchemaVersion: contracts.TelemetryV2Version},
 		Forecasts: []contracts.FaultForecastV2{},
 	}
-	result := unknownInference("stale_evidence")
-	if !sample.at.After(now) && now.Sub(sample.at) < inferenceCadence {
-		result = unknownInference("model_unavailable")
-		vector, err := health.Preprocess(sample.at, sample.readings)
+	if sample.at.After(now) || now.Sub(sample.at) >= inferenceCadence {
+		res := unknownInference("stale_evidence")
+		p.Model, p.Health = res.Model, res.Health
+		return p
+	}
+	drives, err := health.PreprocessDrives(sample.at, sample.observations)
+	if err != nil {
+		res := unknownInference("model_unavailable")
+		p.Model, p.Health = res.Model, res.Health
+		return p
+	}
+	// If no drive observations exist at all, run the primary bundle against an
+	// empty HDD vector so missing-evidence returns insufficient_evidence.
+	if len(drives) == 0 {
+		vector, err := health.HDDModelFeatures(sample.at, nil)
 		if err == nil {
 			timeout, cancel := context.WithTimeout(ctx, inferenceTimeout)
 			defer cancel()
@@ -310,7 +358,104 @@ func predictSample(ctx context.Context, c inferenceConfig, sample inferenceSampl
 				}
 			}
 		}
+		res := unknownInference("model_unavailable")
+		p.Model, p.Health = res.Model, res.Health
+		return p
 	}
-	p.Model, p.Health = result.Model, result.Health
+
+	type scoredDrive struct {
+		driveID string
+		reply   inferenceResult
+	}
+	var scored []scoredDrive
+	sawInsufficient := false
+	sawFailure := false
+	for _, d := range drives {
+		cfg, ok := c.configForFeatureVersion(d.Vector.FeatureVersion)
+		if !ok {
+			sawInsufficient = true
+			continue
+		}
+		timeout, cancel := context.WithTimeout(ctx, inferenceTimeout)
+		reply, runErr := run(timeout, inferenceRequest{Config: cfg, Features: d.Vector})
+		timedOut := timeout.Err() != nil
+		cancel()
+		if runErr != nil || timedOut {
+			sawFailure = true
+			continue
+		}
+		if reply.Health.Status == "unknown" {
+			if reply.Health.UnknownReason == "insufficient_evidence" {
+				sawInsufficient = true
+			} else {
+				sawFailure = true
+			}
+			continue
+		}
+		if reply.Model != nil && reply.Health.Probability != nil && reply.Health.HorizonHours != nil {
+			scored = append(scored, scoredDrive{driveID: d.Drive.ID, reply: reply})
+		}
+	}
+	if len(scored) == 0 {
+		reason := "model_unavailable"
+		if sawInsufficient && !sawFailure {
+			reason = "insufficient_evidence"
+		}
+		res := unknownInference(reason)
+		p.Model, p.Health = res.Model, res.Health
+		return p
+	}
+	statusRank := func(s string) int {
+		switch s {
+		case "critical":
+			return 3
+		case "degraded":
+			return 2
+		case "healthy":
+			return 1
+		default:
+			return 0
+		}
+	}
+	primary := scored[0]
+	for _, s := range scored[1:] {
+		if statusRank(s.reply.Health.Status) > statusRank(primary.reply.Health.Status) ||
+			(statusRank(s.reply.Health.Status) == statusRank(primary.reply.Health.Status) &&
+				*s.reply.Health.Probability > *primary.reply.Health.Probability) {
+			primary = s
+		}
+	}
+	slices.SortStableFunc(scored, func(a, b scoredDrive) int {
+		if c := cmp.Compare(*b.reply.Health.Probability, *a.reply.Health.Probability); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.driveID, b.driveID)
+	})
+	limit := min(len(scored), 8)
+	forecasts := make([]contracts.FaultForecastV2, 0, limit)
+	for _, s := range scored[:limit] {
+		forecasts = append(forecasts, contracts.FaultForecastV2{
+			Category:        "storage",
+			Probability:     *s.reply.Health.Probability,
+			ProbabilityUnit: "probability",
+			HorizonHours:    *s.reply.Health.HorizonHours,
+		})
+	}
+	p.Model, p.Health, p.Forecasts = primary.reply.Model, primary.reply.Health, forecasts
+	if p.Validate() == nil {
+		return p
+	}
+	res := unknownInference("model_unavailable")
+	p.Model, p.Health, p.Forecasts = res.Model, res.Health, []contracts.FaultForecastV2{}
 	return p
+}
+
+// sampleHDDFeatures builds every drive's vector and returns the one the active
+// hdd-smart-7d.v1 model scores. An NVMe-only device gives an incomplete vector.
+func sampleHDDFeatures(sample inferenceSample) (contracts.FeatureVectorV1, error) {
+	drives, err := health.PreprocessDrives(sample.at, sample.observations)
+	if err != nil {
+		return contracts.FeatureVectorV1{}, err
+	}
+	return health.HDDModelFeatures(sample.at, drives)
 }

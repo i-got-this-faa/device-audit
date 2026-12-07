@@ -274,19 +274,20 @@ func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, devi
 	return env.PayloadSHA256
 }
 
-func makeSMARTMapReader(smartBySeq map[uint64][3]int64) func(evidenceRef) health.SMARTReading {
-	return func(ref evidenceRef) health.SMARTReading {
+// testHDD is the one hard disk the SMART map readers report.
+var testHDD = health.Drive{ID: "disk-0", MediaType: "hdd", BusType: "sata"}
+
+func makeSMARTMapReader(smartBySeq map[uint64][3]int64) func(evidenceRef) []health.DriveObservation {
+	return func(ref evidenceRef) []health.DriveObservation {
 		vals, ok := smartBySeq[ref.Sequence]
 		if !ok {
-			return health.SMARTReading{ObservedAt: ref.CollectedAt}
+			return nil
 		}
 		s5, s9, s197 := vals[0], vals[1], vals[2]
-		return health.SMARTReading{
-			ObservedAt:  ref.CollectedAt,
-			SMART5Raw:   &s5,
-			SMART9Raw:   &s9,
-			SMART197Raw: &s197,
-		}
+		return []health.DriveObservation{{Drive: testHDD, Reading: health.DriveReading{
+			ObservedAt: ref.CollectedAt,
+			Counters:   contracts.FeatureSampleV1{SMART5Raw: &s5, SMART9Raw: &s9, SMART197Raw: &s197},
+		}}}
 	}
 }
 
@@ -629,5 +630,270 @@ func TestEvaluateDeviceHealthReadsConditionCounters(t *testing.T) {
 	if ssd.Features.Vector.Status != contracts.FeatureStatusIncomplete || ssd.Assessment.Health.Status != health.HealthStatusUnknown ||
 		ssd.Assessment.Health.Probability != nil {
 		t.Fatalf("an SSD must not feed the hard-disk model: %+v", ssd.Assessment.Health)
+	}
+	if ssd.Assessment.Condition == nil || ssd.Assessment.Condition.HardwareStatus != health.ConditionHealthy ||
+		ssd.Assessment.DeterministicStatus != health.HealthStatusHealthy {
+		t.Fatalf("expected deterministic healthy condition on clean SSD with 28d history, got det=%q cond=%+v",
+			ssd.Assessment.DeterministicStatus, ssd.Assessment.Condition)
+	}
+}
+
+func TestEvaluateDeviceHealthDecouplesConditionAndClassifiedFaultsForNVMe(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	publisher := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{22}, 32))
+	evalDir := t.TempDir()
+	nvmeDev := "device:condition-nvme"
+	nvmeKeys := enrollTestDevice(t, b, nvmeDev)
+
+	healthyArtifact := artifactWithVersion(t, loadBaselineModelBytes(t), "baseline.healthy.v1")
+	manifest := buildSignedControllerManifest(t, publisher, healthyArtifact, health.ControllerInferenceRuntime())
+	report, digest := buildPassingML05Report(t, manifest, 0.0, 2.0)
+	writeEvalReportFile(t, evalDir, digest, report)
+	registerAndActivateModel(t, b.repo, publisher, healthyArtifact, health.ControllerInferenceRuntime(), digest, health.ML05PolicyVersion)
+	cfg := HealthConfig{PublisherKey: publisher.Public().(ed25519.PublicKey), EvaluationReports: EvaluationReportDir(evalDir)}
+
+	metric := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+	sha := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(sum[:])
+	}
+	nvmeCondition := func(wear float64) *contracts.ConditionV1 {
+		return &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Batteries:     []contracts.BatteryConditionV1{},
+			Storage: []contracts.StorageConditionV1{{
+				ID:                   "disk-0",
+				MediaType:            "ssd",
+				BusType:              "nvme",
+				CriticalWarningFlags: metric(0, "bitmask"),
+				PercentageUsed:       metric(wear, "percent"),
+			}},
+		}
+	}
+	keyID, err := contracts.SigningKeyIDV1(nvmeKeys.signing.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startDay := b.clock.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 2).Add(12 * time.Hour)
+	seq := uint64(2)
+	for i := range 28 {
+		at := startDay.AddDate(0, 0, i)
+		payload := contracts.TelemetryV2{
+			SchemaVersion: contracts.TelemetryV2Version,
+			DeviceID:      nvmeDev,
+			CollectedAt:   at,
+			Source:        "endpoint",
+			Metrics:       contracts.MetricsV2{CPUUtilization: metric(3, "percent")},
+			Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
+			LogReferences: []contracts.LogReferenceV2{},
+			Condition:     nvmeCondition(85),
+		}
+		if i == 10 || i == 25 || i == 27 {
+			payload.ErrorSummaries = []contracts.ErrorSummaryV1{{
+				Log:            "System",
+				Provider:       "stornvme",
+				ProviderSHA256: sha("prov:stornvme"),
+				EventID:        129,
+				Level:          2,
+				RecordCount:    1,
+				WindowStart:    at.Add(-time.Minute),
+				WindowEnd:      at,
+				DigestSHA256:   sha(fmt.Sprintf("nvme-err-%d", i)),
+			}}
+		}
+		payloadBytes, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.clock.Advance(at.Sub(b.clock.Now()))
+		issued := b.clock.Now().UTC()
+		env := contracts.EvidenceEnvelopeV1{
+			EnvelopeHeaderV1: contracts.EnvelopeHeaderV1{
+				SchemaVersion: contracts.EvidenceEnvelopeV1Version,
+				DeploymentID:  b.repo.deploymentID,
+				DeviceID:      nvmeDev,
+				SigningKeyID:  keyID,
+				Sequence:      seq,
+				IssuedAt:      issued.Format(time.RFC3339),
+				ExpiresAt:     issued.Add(time.Hour).Format(time.RFC3339),
+			},
+			PayloadSchemaVersion: contracts.TelemetryV2Version,
+			PayloadBase64:        base64.StdEncoding.EncodeToString(payloadBytes),
+			PayloadSHA256:        sha256DigestHex(payloadBytes),
+		}
+		msg, err := env.SigningBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Signature = hex.EncodeToString(ed25519.Sign(nvmeKeys.signing, msg))
+		if _, err := b.repo.AcceptEvidence(ctx, env); err != nil {
+			t.Fatalf("AcceptEvidence day %d: %v", i, err)
+		}
+		seq++
+	}
+	asOf := startDay.AddDate(0, 0, 27).Add(20 * time.Minute)
+	b.clock.Advance(asOf.Sub(b.clock.Now()))
+
+	got, err := b.repo.EvaluateDeviceHealth(ctx, cfg, nvmeDev, asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Assessment.Health.Status != health.HealthStatusUnknown || got.Assessment.Health.Probability != nil || got.Assessment.Health.HorizonHours != nil {
+		t.Fatalf("NVMe device without NVMe model must keep PredictionV2 unknown without fabricated numbers: %+v", got.Assessment.Health)
+	}
+	if got.Assessment.DeterministicStatus != health.HealthStatusCritical ||
+		got.Assessment.DeterministicReason != "hardware_condition_degraded_escalated_by_increasing_recurrent_faults" {
+		t.Fatalf("expected deterministic critical from degraded wear + increasing stornvme faults, got %q / %q",
+			got.Assessment.DeterministicStatus, got.Assessment.DeterministicReason)
+	}
+	if len(got.FaultHistory.History.Faults) != 1 || got.FaultHistory.History.Faults[0].Type != "storage:stornvme:129:l2" {
+		t.Fatalf("expected classified stornvme fault bucket, got %+v", got.FaultHistory.History.Faults)
+	}
+}
+
+func TestEvaluateDeviceHealthMultiModelHDDAndNVMeWithForecasts(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	publisher := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{26}, 32))
+	evalDir := t.TempDir()
+	mixedDev := "device:mixed-hdd-nvme"
+	keys := enrollTestDevice(t, b, mixedDev)
+
+	// 1. Register and activate an HDD model (ml05.v1).
+	hddArtifact := artifactWithVersion(t, loadBaselineModelBytes(t), "hdd.active.v1")
+	hddManifest := buildSignedControllerManifest(t, publisher, hddArtifact, health.ControllerInferenceRuntime())
+	hddReport, hddDigest := buildPassingML05Report(t, hddManifest, 0.0, 2.0)
+	writeEvalReportFile(t, evalDir, hddDigest, hddReport)
+	registerAndActivateModel(t, b.repo, publisher, hddArtifact, health.ControllerInferenceRuntime(), hddDigest, health.ML05PolicyVersion)
+
+	// 2. Register and activate an NVMe model (ml05-nvme.v1) simultaneously in model_feature_references.
+	nvmeNames, _, err := contracts.FeatureNamesV1(contracts.FeatureVersionNVMeHealth7DV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeros, ones, weights := make([]string, len(nvmeNames)), make([]string, len(nvmeNames)), make([]string, len(nvmeNames))
+	for i := range nvmeNames {
+		zeros[i], ones[i], weights[i] = "0x0p+0", "0x1p+0", "0x0p+0"
+	}
+	weights[0] = "0x1p+0" // percentage_used.last
+	nvmeArtifact, err := json.Marshal(map[string]any{
+		"schema_version":  "device-audit.logistic-baseline.v1",
+		"architecture":    health.LogisticBaselineArchitecture,
+		"model_version":   "nvme.active.v1",
+		"feature_version": contracts.FeatureVersionNVMeHealth7DV1,
+		"features":        nvmeNames,
+		"intercept":       "-0x1p+1", // -2.0
+		"mean":            zeros,
+		"scale":           ones,
+		"weights":         weights,
+		"predictor_clip":  "0x1.4p+5",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID, err := contracts.SigningKeyIDV1(publisher.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := health.ControllerInferenceRuntime()
+	nvmeManifest := contracts.ModelManifestV1{
+		SchemaVersion:  contracts.ModelManifestV1Version,
+		ModelVersion:   "nvme.active.v1",
+		ArtifactSHA256: sha256DigestHex(nvmeArtifact),
+		Architecture:   health.LogisticBaselineArchitecture,
+		ParameterCount: uint32(len(nvmeNames) + 1),
+		RuntimeName:    rt.Name,
+		RuntimeVersion: rt.Version,
+		FeatureVersion: contracts.FeatureVersionNVMeHealth7DV1,
+		Features:       nvmeNames,
+		Purposes:       []string{contracts.ModelPurposeInference},
+		SigningKeyID:   keyID,
+	}
+	msg, err := nvmeManifest.SigningBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nvmeManifest.Signature = hex.EncodeToString(ed25519.Sign(publisher, msg))
+	baseReportBytes, _ := buildPassingML05Report(t, nvmeManifest, 0.0, 2.0)
+	var nvmeReportMap map[string]any
+	if err := json.Unmarshal(baseReportBytes, &nvmeReportMap); err != nil {
+		t.Fatal(err)
+	}
+	nvmeReportMap["policy_sha256"] = health.ML05NVMePolicySHA256
+	nvmeReportMap["partition_manifest_sha256"] = health.ML05NVMePartitionManifestSHA256
+	nvmeReportMap["bootstrap"] = map[string]any{"unit": "device", "replicates": 2000, "seed": health.ML05NVMeBootstrapSeed, "interval": 0.95, "method": "percentile"}
+	nvmeReportMap["gate"].(map[string]any)["policy_sha256"] = health.ML05NVMePolicySHA256
+	nvmeReport, err := json.Marshal(nvmeReportMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nvmeDigest := sha256DigestHex(nvmeReport)
+	writeEvalReportFile(t, evalDir, nvmeDigest, nvmeReport)
+
+	actor := contracts.ModelActorV1{Issuer: "https://issuer.test", Subject: "admin:1"}
+	if _, _, err := b.repo.PutModelArtifact(ctx, contracts.ModelArtifactUploadV1{
+		SchemaVersion: contracts.ModelArtifactUploadV1Version, Manifest: nvmeManifest, Artifact: nvmeArtifact, SourceReference: "nvme:source:1",
+	}, publisher.Public().(ed25519.PublicKey), actor); err != nil {
+		t.Fatalf("PutModelArtifact nvme: %v", err)
+	}
+	approveWithoutEvaluationGate(t, b.repo, nvmeManifest.ModelVersion, nvmeManifest.ArtifactSHA256, nvmeDigest, health.ML05NVMePolicyVersion)
+	if _, err := b.repo.SetModelReference(ctx, contracts.ModelSlotActive, contracts.ModelReferenceRequestV1{
+		SchemaVersion: contracts.ModelReferenceRequestV1Version, ModelVersion: nvmeManifest.ModelVersion, ArtifactSHA256: nvmeManifest.ArtifactSHA256,
+	}, actor); err != nil {
+		t.Fatalf("SetModelReference nvme active: %v", err)
+	}
+
+	// Verify both HDD and NVMe models remain active simultaneously per feature_version.
+	byVersion, err := b.repo.ActiveModelReferencesByFeatureVersion(ctx)
+	if err != nil || len(byVersion) != 2 ||
+		byVersion[contracts.FeatureVersionHDDSMART7DV1].ModelVersion != "hdd.active.v1" ||
+		byVersion[contracts.FeatureVersionNVMeHealth7DV1].ModelVersion != "nvme.active.v1" {
+		t.Fatalf("expected 2 active feature models, got %+v err=%v", byVersion, err)
+	}
+
+	metric := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+	startDay := b.clock.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 2).Add(12 * time.Hour)
+	seq := uint64(2)
+	for i := range 28 {
+		at := startDay.AddDate(0, 0, i)
+		hours := float64(11000 + 24*(i-21))
+		cond := &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Batteries:     []contracts.BatteryConditionV1{},
+			Storage: []contracts.StorageConditionV1{
+				{
+					ID: "disk-0", MediaType: "hdd", BusType: "sata",
+					ReallocatedSectors: metric(0, "count"), PowerOnHours: metric(hours, "hours"), PendingSectors: metric(0, "count"),
+				},
+				{
+					ID: "disk-1", MediaType: "ssd", BusType: "nvme",
+					PercentageUsed: metric(85, "percent"), AvailableSpare: metric(100, "percent"),
+					MediaErrors: metric(0, "count"), UnsafeShutdowns: metric(2, "count"),
+					PowerOnHours: metric(hours, "hours"), TemperatureC: metric(45, "celsius"),
+					CriticalWarningFlags: metric(0, "bitmask"), WarningTemperatureMinutes: metric(0, "minutes"),
+					CriticalTemperatureMinutes: metric(0, "minutes"), ErrorLogEntries: metric(0, "count"),
+				},
+			},
+		}
+		acceptTelemetrySampleWithCondition(t, b, mixedDev, keys, seq, at, nil, cond)
+		seq++
+	}
+	asOf := startDay.AddDate(0, 0, 27).Add(20 * time.Minute)
+	b.clock.Advance(asOf.Sub(b.clock.Now()))
+
+	cfg := HealthConfig{PublisherKey: publisher.Public().(ed25519.PublicKey), EvaluationReports: EvaluationReportDir(evalDir)}
+	rec, err := b.repo.EvaluateAndRecordDeviceHealth(ctx, cfg, mixedDev, asOf)
+	if err != nil {
+		t.Fatalf("EvaluateAndRecordDeviceHealth mixed host: %v", err)
+	}
+	if rec.Health.Status != health.HealthStatusCritical || rec.ModelProvenance == nil ||
+		rec.ModelProvenance.Version != "nvme.active.v1" || rec.ModelProvenance.PolicyVersion != health.ML05NVMePolicyVersion ||
+		rec.Features.FeatureVersion != contracts.FeatureVersionNVMeHealth7DV1 {
+		t.Fatalf("unexpected mixed-host persisted record: %+v", rec)
+	}
+	if rec.Prediction == nil || len(rec.Prediction.Forecasts) != 2 ||
+		rec.Prediction.Forecasts[0].Probability < rec.Prediction.Forecasts[1].Probability {
+		t.Fatalf("expected 2 descending storage forecasts in persisted PredictionV2, got %+v", rec.Prediction)
 	}
 }

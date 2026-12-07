@@ -1,6 +1,10 @@
 {
  "schema_version": "device-audit.feature-fixtures.v1",
  "feature_version": "hdd-smart-7d.v1",
+ "supported_feature_versions": [
+  "hdd-smart-7d.v1",
+  "nvme-health-7d.v1"
+ ],
  "tolerance": 1e-12,
  "vectors": [
   {
@@ -3025,6 +3029,1763 @@
      {
       "name": "smart_197_raw.last",
       "value": 0.0,
+      "unit": "log1p_count"
+     }
+    ]
+   },
+   "schema_valid": false,
+   "valid": false,
+   "rejection": "invalid_contract",
+   "expected": null
+  },
+  {
+   "name": "nvme complete 7-day window with mid-week thermal peak",
+   "payload": {
+    "schema_version": "device-audit.feature-window.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "samples": [
+     {
+      "observed_at": "2013-11-01T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1000,
+      "temperature_c": 40,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-02T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1024,
+      "temperature_c": 42,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-03T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1048,
+      "temperature_c": 78,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-04T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1072,
+      "temperature_c": 55,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-05T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1096,
+      "temperature_c": 48,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 3
+     },
+     {
+      "observed_at": "2013-11-06T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 2,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1120,
+      "temperature_c": 45,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 15,
+      "critical_temperature_minutes": 1,
+      "error_log_entries": 4
+     },
+     {
+      "observed_at": "2013-11-07T00:00:00Z",
+      "percentage_used": 13,
+      "available_spare_percent": 97,
+      "media_errors": 2,
+      "unsafe_shutdowns": 7,
+      "power_on_hours": 1144,
+      "temperature_c": 44,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 18,
+      "critical_temperature_minutes": 2,
+      "error_log_entries": 5
+     }
+    ]
+   },
+   "schema_valid": true,
+   "valid": true,
+   "rejection": null,
+   "expected": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "complete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": 3.8066624897703196,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_celsius"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": 4.3694478524670215,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": 1.791759469228055,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_count"
+     }
+    ]
+   }
+  },
+  {
+   "name": "nvme latest non-null intraday reading wins",
+   "payload": {
+    "schema_version": "device-audit.feature-window.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "samples": [
+     {
+      "observed_at": "2013-11-07T23:00:00Z",
+      "percentage_used": null,
+      "available_spare_percent": null,
+      "media_errors": null,
+      "unsafe_shutdowns": null,
+      "power_on_hours": null,
+      "temperature_c": null,
+      "critical_warning_flags": null,
+      "warning_temperature_minutes": null,
+      "critical_temperature_minutes": null,
+      "error_log_entries": null
+     },
+     {
+      "observed_at": "2013-11-07T22:00:00Z",
+      "percentage_used": null,
+      "available_spare_percent": null,
+      "media_errors": null,
+      "unsafe_shutdowns": null,
+      "power_on_hours": null,
+      "temperature_c": 44,
+      "critical_warning_flags": null,
+      "warning_temperature_minutes": null,
+      "critical_temperature_minutes": null,
+      "error_log_entries": null
+     },
+     {
+      "observed_at": "2013-11-07T01:00:00Z",
+      "percentage_used": 13,
+      "available_spare_percent": 97,
+      "media_errors": 2,
+      "unsafe_shutdowns": 7,
+      "power_on_hours": 1144,
+      "temperature_c": 39,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 18,
+      "critical_temperature_minutes": 2,
+      "error_log_entries": 5
+     },
+     {
+      "observed_at": "2013-11-06T01:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 2,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1120,
+      "temperature_c": 45,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 15,
+      "critical_temperature_minutes": 1,
+      "error_log_entries": 4
+     },
+     {
+      "observed_at": "2013-11-05T01:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1096,
+      "temperature_c": 48,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 3
+     },
+     {
+      "observed_at": "2013-11-04T01:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1072,
+      "temperature_c": 55,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-03T01:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1048,
+      "temperature_c": 78,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-02T01:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1024,
+      "temperature_c": 42,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-01T01:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1000,
+      "temperature_c": 40,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     }
+    ]
+   },
+   "schema_valid": true,
+   "valid": true,
+   "rejection": null,
+   "expected": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "complete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": 3.8066624897703196,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_celsius"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": 4.3694478524670215,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": 1.791759469228055,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_count"
+     }
+    ]
+   }
+  },
+  {
+   "name": "nvme one missing temperature day marks last delta max incomplete_history",
+   "payload": {
+    "schema_version": "device-audit.feature-window.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "samples": [
+     {
+      "observed_at": "2013-11-01T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1000,
+      "temperature_c": 40,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-02T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1024,
+      "temperature_c": 42,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-03T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1048,
+      "temperature_c": null,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-04T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1072,
+      "temperature_c": 55,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-05T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1096,
+      "temperature_c": 48,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 3
+     },
+     {
+      "observed_at": "2013-11-06T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 2,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1120,
+      "temperature_c": 45,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 15,
+      "critical_temperature_minutes": 1,
+      "error_log_entries": 4
+     },
+     {
+      "observed_at": "2013-11-07T00:00:00Z",
+      "percentage_used": 13,
+      "available_spare_percent": 97,
+      "media_errors": 2,
+      "unsafe_shutdowns": 7,
+      "power_on_hours": 1144,
+      "temperature_c": 44,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 18,
+      "critical_temperature_minutes": 2,
+      "error_log_entries": 5
+     }
+    ]
+   },
+   "schema_valid": true,
+   "valid": true,
+   "rejection": null,
+   "expected": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "incomplete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": null,
+      "unit": "log1p_celsius",
+      "missing_reason": "incomplete_history"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": null,
+      "unit": "signed_log1p_celsius",
+      "missing_reason": "incomplete_history"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": null,
+      "unit": "log1p_celsius",
+      "missing_reason": "incomplete_history"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": 1.791759469228055,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_count"
+     }
+    ]
+   }
+  },
+  {
+   "name": "nvme empty window gives no_observation",
+   "payload": {
+    "schema_version": "device-audit.feature-window.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "samples": []
+   },
+   "schema_valid": true,
+   "valid": true,
+   "rejection": null,
+   "expected": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "incomplete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": null,
+      "unit": "log1p_percent",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": null,
+      "unit": "signed_log1p_percent",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": null,
+      "unit": "log1p_percent",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": null,
+      "unit": "signed_log1p_percent",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "media_errors.last",
+      "value": null,
+      "unit": "log1p_count",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": null,
+      "unit": "signed_log1p_count",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": null,
+      "unit": "log1p_count",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": null,
+      "unit": "signed_log1p_count",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": null,
+      "unit": "log1p_hours",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": null,
+      "unit": "signed_log1p_hours",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": null,
+      "unit": "log1p_celsius",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": null,
+      "unit": "signed_log1p_celsius",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": null,
+      "unit": "log1p_celsius",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": null,
+      "unit": "log1p_bitmask",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": null,
+      "unit": "signed_log1p_bitmask",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": null,
+      "unit": "log1p_minutes",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": null,
+      "unit": "signed_log1p_minutes",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": null,
+      "unit": "log1p_minutes",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": null,
+      "unit": "signed_log1p_minutes",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": null,
+      "unit": "log1p_count",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": null,
+      "unit": "signed_log1p_count",
+      "missing_reason": "no_observation"
+     }
+    ]
+   }
+  },
+  {
+   "name": "nvme complete vector",
+   "payload": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "complete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": 3.8066624897703196,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_celsius"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": 4.3694478524670215,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": 1.791759469228055,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_count"
+     }
+    ]
+   },
+   "schema_valid": true,
+   "valid": true,
+   "rejection": null,
+   "expected": null
+  },
+  {
+   "name": "nvme incomplete vector",
+   "payload": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "incomplete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": 3.8066624897703196,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_celsius"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": 4.3694478524670215,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": null,
+      "unit": "log1p_count",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": null,
+      "unit": "signed_log1p_count",
+      "missing_reason": "no_observation"
+     }
+    ]
+   },
+   "schema_valid": true,
+   "valid": true,
+   "rejection": null,
+   "expected": null
+  },
+  {
+   "name": "nvme window with cross-bus smart_5_raw key",
+   "payload": {
+    "schema_version": "device-audit.feature-window.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "samples": [
+     {
+      "observed_at": "2013-11-01T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1000,
+      "temperature_c": 40,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1,
+      "smart_5_raw": 0
+     },
+     {
+      "observed_at": "2013-11-02T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1024,
+      "temperature_c": 42,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-03T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1048,
+      "temperature_c": 78,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-04T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1072,
+      "temperature_c": 55,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-05T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1096,
+      "temperature_c": 48,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 3
+     },
+     {
+      "observed_at": "2013-11-06T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 2,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1120,
+      "temperature_c": 45,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 15,
+      "critical_temperature_minutes": 1,
+      "error_log_entries": 4
+     },
+     {
+      "observed_at": "2013-11-07T00:00:00Z",
+      "percentage_used": 13,
+      "available_spare_percent": 97,
+      "media_errors": 2,
+      "unsafe_shutdowns": 7,
+      "power_on_hours": 1144,
+      "temperature_c": 44,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 18,
+      "critical_temperature_minutes": 2,
+      "error_log_entries": 5
+     }
+    ]
+   },
+   "schema_valid": false,
+   "valid": false,
+   "rejection": "invalid_contract",
+   "expected": null
+  },
+  {
+   "name": "nvme window missing percentage_used key",
+   "payload": {
+    "schema_version": "device-audit.feature-window.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "samples": [
+     {
+      "observed_at": "2013-11-01T00:00:00Z",
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1000,
+      "temperature_c": 40,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-02T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1024,
+      "temperature_c": 42,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-03T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1048,
+      "temperature_c": 78,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-04T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1072,
+      "temperature_c": 55,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-05T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1096,
+      "temperature_c": 48,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 3
+     },
+     {
+      "observed_at": "2013-11-06T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 2,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1120,
+      "temperature_c": 45,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 15,
+      "critical_temperature_minutes": 1,
+      "error_log_entries": 4
+     },
+     {
+      "observed_at": "2013-11-07T00:00:00Z",
+      "percentage_used": 13,
+      "available_spare_percent": 97,
+      "media_errors": 2,
+      "unsafe_shutdowns": 7,
+      "power_on_hours": 1144,
+      "temperature_c": 44,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 18,
+      "critical_temperature_minutes": 2,
+      "error_log_entries": 5
+     }
+    ]
+   },
+   "schema_valid": false,
+   "valid": false,
+   "rejection": "invalid_contract",
+   "expected": null
+  },
+  {
+   "name": "nvme window negative counter",
+   "payload": {
+    "schema_version": "device-audit.feature-window.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "samples": [
+     {
+      "observed_at": "2013-11-01T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1000,
+      "temperature_c": -1,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-02T00:00:00Z",
+      "percentage_used": 10,
+      "available_spare_percent": 100,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1024,
+      "temperature_c": 42,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 0,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 1
+     },
+     {
+      "observed_at": "2013-11-03T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 0,
+      "unsafe_shutdowns": 5,
+      "power_on_hours": 1048,
+      "temperature_c": 78,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-04T00:00:00Z",
+      "percentage_used": 11,
+      "available_spare_percent": 99,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1072,
+      "temperature_c": 55,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 2
+     },
+     {
+      "observed_at": "2013-11-05T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 1,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1096,
+      "temperature_c": 48,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 12,
+      "critical_temperature_minutes": 0,
+      "error_log_entries": 3
+     },
+     {
+      "observed_at": "2013-11-06T00:00:00Z",
+      "percentage_used": 12,
+      "available_spare_percent": 98,
+      "media_errors": 2,
+      "unsafe_shutdowns": 6,
+      "power_on_hours": 1120,
+      "temperature_c": 45,
+      "critical_warning_flags": 0,
+      "warning_temperature_minutes": 15,
+      "critical_temperature_minutes": 1,
+      "error_log_entries": 4
+     },
+     {
+      "observed_at": "2013-11-07T00:00:00Z",
+      "percentage_used": 13,
+      "available_spare_percent": 97,
+      "media_errors": 2,
+      "unsafe_shutdowns": 7,
+      "power_on_hours": 1144,
+      "temperature_c": 44,
+      "critical_warning_flags": 2,
+      "warning_temperature_minutes": 18,
+      "critical_temperature_minutes": 2,
+      "error_log_entries": 5
+     }
+    ]
+   },
+   "schema_valid": false,
+   "valid": false,
+   "rejection": "invalid_contract",
+   "expected": null
+  },
+  {
+   "name": "nvme vector max below last",
+   "payload": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "complete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": 3.8066624897703196,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_celsius"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": 1.0,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": 1.791759469228055,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_count"
+     }
+    ]
+   },
+   "schema_valid": true,
+   "valid": false,
+   "rejection": "invalid_contract",
+   "expected": null
+  },
+  {
+   "name": "nvme vector temperature max disagrees on missing state",
+   "payload": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "incomplete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": 3.8066624897703196,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_celsius"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": null,
+      "unit": "log1p_celsius",
+      "missing_reason": "no_observation"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": 1.791759469228055,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "error_log_entries.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_count"
+     }
+    ]
+   },
+   "schema_valid": true,
+   "valid": false,
+   "rejection": "invalid_contract",
+   "expected": null
+  },
+  {
+   "name": "nvme vector missing feature",
+   "payload": {
+    "schema_version": "device-audit.feature-vector.v1",
+    "feature_version": "nvme-health-7d.v1",
+    "as_of": "2013-11-07T23:59:59Z",
+    "window_start": "2013-11-01",
+    "window_end": "2013-11-07",
+    "status": "complete",
+    "features": [
+     {
+      "name": "percentage_used.last",
+      "value": 2.6390573296152584,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "percentage_used.delta",
+      "value": 1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.last",
+      "value": 4.584967478670572,
+      "unit": "log1p_percent"
+     },
+     {
+      "name": "available_spare_percent.delta",
+      "value": -1.3862943611198906,
+      "unit": "signed_log1p_percent"
+     },
+     {
+      "name": "media_errors.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "media_errors.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.last",
+      "value": 2.0794415416798357,
+      "unit": "log1p_count"
+     },
+     {
+      "name": "unsafe_shutdowns.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_count"
+     },
+     {
+      "name": "power_on_hours.last",
+      "value": 7.0431599159883405,
+      "unit": "log1p_hours"
+     },
+     {
+      "name": "power_on_hours.delta",
+      "value": 4.976733742420574,
+      "unit": "signed_log1p_hours"
+     },
+     {
+      "name": "temperature_c.last",
+      "value": 3.8066624897703196,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "temperature_c.delta",
+      "value": 1.6094379124341003,
+      "unit": "signed_log1p_celsius"
+     },
+     {
+      "name": "temperature_c.max",
+      "value": 4.3694478524670215,
+      "unit": "log1p_celsius"
+     },
+     {
+      "name": "critical_warning_flags.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_bitmask"
+     },
+     {
+      "name": "critical_warning_flags.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_bitmask"
+     },
+     {
+      "name": "warning_temperature_minutes.last",
+      "value": 2.9444389791664403,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "warning_temperature_minutes.delta",
+      "value": 2.9444389791664403,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.last",
+      "value": 1.0986122886681098,
+      "unit": "log1p_minutes"
+     },
+     {
+      "name": "critical_temperature_minutes.delta",
+      "value": 1.0986122886681098,
+      "unit": "signed_log1p_minutes"
+     },
+     {
+      "name": "error_log_entries.last",
+      "value": 1.791759469228055,
       "unit": "log1p_count"
      }
     ]

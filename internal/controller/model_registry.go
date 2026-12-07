@@ -168,15 +168,26 @@ func (s *PostgresRepository) SetModelReference(ctx context.Context, slot contrac
 	if err := s.lockModelPromotions(ctx, tx); err != nil {
 		return contracts.ModelReferencesV1{}, err
 	}
+	setAt := s.now().UTC().Truncate(time.Microsecond)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO model_references (deployment_id, slot, model_version, artifact_sha256, set_at, actor_issuer, actor_subject)
 		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (deployment_id, slot) DO UPDATE SET model_version=EXCLUDED.model_version,
 		artifact_sha256=EXCLUDED.artifact_sha256, set_at=EXCLUDED.set_at, actor_issuer=EXCLUDED.actor_issuer, actor_subject=EXCLUDED.actor_subject`,
-		s.deploymentID, string(slot), request.ModelVersion, digest, s.now().UTC().Truncate(time.Microsecond), actor.Issuer, actor.Subject); err != nil {
+		s.deploymentID, string(slot), request.ModelVersion, digest, setAt, actor.Issuer, actor.Subject); err != nil {
+		return contracts.ModelReferencesV1{}, repositoryUnavailable(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO model_feature_references (deployment_id, feature_version, slot, model_version, artifact_sha256, set_at, actor_issuer, actor_subject)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (deployment_id, feature_version, slot) DO UPDATE SET model_version=EXCLUDED.model_version,
+		artifact_sha256=EXCLUDED.artifact_sha256, set_at=EXCLUDED.set_at, actor_issuer=EXCLUDED.actor_issuer, actor_subject=EXCLUDED.actor_subject`,
+		s.deploymentID, record.Manifest.FeatureVersion, string(slot), request.ModelVersion, digest, setAt, actor.Issuer, actor.Subject); err != nil {
 		return contracts.ModelReferencesV1{}, repositoryUnavailable(err)
 	}
 	if slot == contracts.ModelSlotActive {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM model_references WHERE deployment_id=$1 AND slot='candidate' AND model_version=$2`,
 			s.deploymentID, request.ModelVersion); err != nil {
+			return contracts.ModelReferencesV1{}, repositoryUnavailable(err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM model_feature_references WHERE deployment_id=$1 AND feature_version=$2 AND slot='candidate' AND model_version=$3`,
+			s.deploymentID, record.Manifest.FeatureVersion, request.ModelVersion); err != nil {
 			return contracts.ModelReferencesV1{}, repositoryUnavailable(err)
 		}
 	}
@@ -217,6 +228,67 @@ func (s *PostgresRepository) modelReferences(ctx context.Context, q dbQueryer) (
 		return contracts.ModelReferencesV1{}, repositoryUnavailable(err)
 	}
 	return refs, nil
+}
+
+// ActiveModelReferencesByFeatureVersion returns the active model reference for
+// each feature version configured in this deployment.
+func (s *PostgresRepository) ActiveModelReferencesByFeatureVersion(ctx context.Context) (map[string]contracts.ModelReferenceV1, error) {
+	return s.activeModelReferencesByFeatureVersion(ctx, s.db)
+}
+
+func (s *PostgresRepository) activeModelReferencesByFeatureVersion(ctx context.Context, q dbQueryer) (map[string]contracts.ModelReferenceV1, error) {
+	out := map[string]contracts.ModelReferenceV1{}
+	rows, err := q.QueryContext(ctx, `SELECT feature_version, model_version, artifact_sha256, set_at, actor_issuer, actor_subject
+		FROM model_feature_references WHERE deployment_id=$1 AND slot='active'`, s.deploymentID)
+	if err != nil {
+		return nil, repositoryUnavailable(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var fv string
+		var digest []byte
+		var ref contracts.ModelReferenceV1
+		if err := rows.Scan(&fv, &ref.ModelVersion, &digest, &ref.SetAt, &ref.SetBy.Issuer, &ref.SetBy.Subject); err != nil {
+			return nil, repositoryUnavailable(err)
+		}
+		ref.ArtifactSHA256, ref.SetAt = hex.EncodeToString(digest), ref.SetAt.UTC()
+		out[fv] = ref
+	}
+	if err := rows.Err(); err != nil {
+		return nil, repositoryUnavailable(err)
+	}
+	// Fallback to legacy single-slot model_references if a test inserted directly
+	// into model_references without populating model_feature_references.
+	refs, err := s.modelReferences(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	if refs.Active != nil {
+		manifest, err := s.storedManifest(ctx, q, refs.Active.ModelVersion)
+		if err == nil {
+			if _, ok := out[manifest.FeatureVersion]; !ok {
+				out[manifest.FeatureVersion] = *refs.Active
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *PostgresRepository) featureSlotReference(ctx context.Context, q dbQueryer, featureVersion string, slot contracts.ModelSlotV1) (*contracts.ModelReferenceV1, error) {
+	var digest []byte
+	var ref contracts.ModelReferenceV1
+	err := q.QueryRowContext(ctx, `SELECT model_version, artifact_sha256, set_at, actor_issuer, actor_subject
+		FROM model_feature_references WHERE deployment_id=$1 AND feature_version=$2 AND slot=$3`,
+		s.deploymentID, featureVersion, string(slot)).
+		Scan(&ref.ModelVersion, &digest, &ref.SetAt, &ref.SetBy.Issuer, &ref.SetBy.Subject)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, repositoryUnavailable(err)
+	}
+	ref.ArtifactSHA256, ref.SetAt = hex.EncodeToString(digest), ref.SetAt.UTC()
+	return &ref, nil
 }
 
 // ModelRegistryService exposes the registry to console administrators. Writes

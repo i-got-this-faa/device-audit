@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"syscall"
 	"time"
 
@@ -110,16 +112,17 @@ type DeviceHealth struct {
 // and assigns evidence-backed health under health-rules.v1.
 //
 // Unknown devices return ErrRepositoryNotFound and invalid queries return
-// ErrDeviceStateInvalid. SMART counters come from each day's latest sample
-// that reports a hard disk in its condition.v1 block. A device without one
-// (an SSD-only laptop, or a sample without condition) has an incomplete
-// vector, so a ready model yields unknown (insufficient_evidence) rather than
-// inventing a numerical failure risk.
+// ErrDeviceStateInvalid. Drive counters come from each day's latest sample
+// that reports a hard disk or NVMe drive in its condition.v1 block, one vector
+// per drive. The active HDD model scores the first hard disk. A device without
+// one (an NVMe-only laptop, or a sample without condition) has an incomplete
+// HDD vector, so a ready model yields unknown (insufficient_evidence) rather
+// than inventing a numerical failure risk.
 func (s *PostgresRepository) EvaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time) (DeviceHealth, error) {
 	return s.evaluateDeviceHealth(ctx, cfg, deviceID, asOf, nil)
 }
 
-func (s *PostgresRepository) evaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readSMART func(evidenceRef) health.SMARTReading) (DeviceHealth, error) {
+func (s *PostgresRepository) evaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readDrives func(evidenceRef) []health.DriveObservation) (DeviceHealth, error) {
 	if !repositoryIDPattern.MatchString(deviceID) || asOf.IsZero() || cfg.MaxEvidenceAge < 0 {
 		return DeviceHealth{}, ErrDeviceStateInvalid
 	}
@@ -128,10 +131,10 @@ func (s *PostgresRepository) evaluateDeviceHealth(ctx context.Context, cfg Healt
 		return DeviceHealth{}, repositoryUnavailable(err)
 	}
 	defer tx.Rollback()
-	return s.evaluateDeviceHealthTx(ctx, tx, cfg, deviceID, asOf, readSMART)
+	return s.evaluateDeviceHealthTx(ctx, tx, cfg, deviceID, asOf, readDrives)
 }
 
-func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQueryer, cfg HealthConfig, deviceID string, asOf time.Time, readSMART func(evidenceRef) health.SMARTReading) (DeviceHealth, error) {
+func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQueryer, cfg HealthConfig, deviceID string, asOf time.Time, readDrives func(evidenceRef) []health.DriveObservation) (DeviceHealth, error) {
 	if !repositoryIDPattern.MatchString(deviceID) || asOf.IsZero() || cfg.MaxEvidenceAge < 0 {
 		return DeviceHealth{}, ErrDeviceStateInvalid
 	}
@@ -153,29 +156,52 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		out.RevokedAt = &revoked
 	}
 
-	latest, err := s.latestDeviceEvidence(ctx, q, deviceID, to)
+	latest, latestTelemetry, err := s.latestDeviceEvidence(ctx, q, deviceID, to)
 	if err != nil {
 		return DeviceHealth{}, err
 	}
 	out.LatestSample = latest
 
-	model, modelStatus, modelErrCode, modelErr := s.loadActiveEvaluatedModel(ctx, q, cfg)
+	var condition *health.ConditionAssessment
+	if latest != nil && latestTelemetry != nil {
+		cond, err := s.deviceConditionAssessment(ctx, q, deviceID, asOf, to, latestTelemetry)
+		if err != nil {
+			return DeviceHealth{}, err
+		}
+		condition = &cond
+	}
+
+	driveModels, modelFailures, modelStatus, modelErrCode, modelErr := s.loadActiveEvaluatedModels(ctx, q, cfg)
 	if modelErr != nil && (errors.Is(modelErr, ErrRepositoryUnavailable) || ctx.Err() != nil) {
 		return DeviceHealth{}, modelErr
 	}
 	out.ModelStatus = modelStatus
 	out.ModelError = modelErrCode
 
-	if readSMART == nil {
-		if readSMART, err = s.payloadSMARTReader(ctx, q, deviceID, asOf); err != nil {
+	if readDrives == nil {
+		if readDrives, err = s.payloadDriveReader(ctx, q, deviceID, asOf); err != nil {
 			return DeviceHealth{}, err
 		}
 	}
-	features, err := buildDeviceFeatures(ctx, txFeatureEvidence{repo: s, q: q}, deviceID, asOf, readSMART)
+	features, err := buildDeviceFeatures(ctx, txFeatureEvidence{repo: s, q: q}, deviceID, asOf, readDrives)
 	if err != nil {
 		return DeviceHealth{}, err
 	}
 	out.Features = features
+
+	// Never swallow a corrupt or verification-failing active model for a feature
+	// version present on this device even if another feature version loaded.
+	if len(modelFailures) > 0 && modelErr == nil {
+		for _, df := range features.Drives {
+			if failure, failed := modelFailures[df.Vector.FeatureVersion]; failed {
+				driveModels = nil
+				modelErr = failure.err
+				out.ModelStatus = "unavailable"
+				out.ModelError = failure.code
+				break
+			}
+		}
+	}
 
 	faultHistory, err := s.deviceFaultHistory(ctx, q, deviceID, asOf)
 	if err != nil {
@@ -196,14 +222,29 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		DeviceID:       deviceID,
 		AsOf:           asOf,
 		MaxEvidenceAge: cfg.MaxEvidenceAge,
-		Model:          model,
+		DriveModels:    driveModels,
 		ModelFailure:   modelErr,
 		LatestEvidence: summary,
 		Features:       &features.Vector,
+		DriveFeatures:  features.Drives,
 		FaultHistory:   &faultHistory.History,
+		Condition:      condition,
 	})
 	if err != nil {
 		return DeviceHealth{}, err
+	}
+	// When a per-drive model scored the device (e.g. NVMe or multi-drive HDD),
+	// bind out.Features.Vector to the primary scored drive's vector so persisted
+	// prediction history records the exact feature_version and complete vector.
+	if len(assessment.DrivePredictions) > 0 && assessment.Features != nil {
+		for _, df := range features.Drives {
+			if df.Vector.FeatureVersion == assessment.Features.FeatureVersion &&
+				df.Vector.Status == contracts.FeatureStatusComplete &&
+				df.Drive == assessment.DrivePredictions[0].Drive {
+				out.Features.Vector = df.Vector
+				break
+			}
+		}
 	}
 	out.Assessment = assessment
 	out.Model = assessment.Model
@@ -214,7 +255,9 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 	return out, nil
 }
 
-func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQueryer, deviceID string, to time.Time) (*DeviceEvidenceSummary, error) {
+const conditionOperationalWindow = 24 * time.Hour
+
+func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQueryer, deviceID string, to time.Time) (*DeviceEvidenceSummary, *contracts.TelemetryV2, error) {
 	var seq uint64
 	var payload, reqDigest []byte
 	var collectedAt, receivedAt time.Time
@@ -225,16 +268,16 @@ func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQuery
 		LIMIT 1`, s.deploymentID, deviceID, to).
 		Scan(&seq, &payload, &reqDigest, &collectedAt, &receivedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, repositoryUnavailable(err)
+		return nil, nil, repositoryUnavailable(err)
 	}
 	var telemetry contracts.TelemetryV2
 	if err := json.Unmarshal(payload, &telemetry); err != nil ||
 		telemetry.SchemaVersion != contracts.TelemetryV2Version ||
 		telemetry.DeviceID != deviceID {
-		return nil, repositoryUnavailable(fmt.Errorf("stored sample %d: invalid telemetry payload", seq))
+		return nil, nil, repositoryUnavailable(fmt.Errorf("stored sample %d: invalid telemetry payload", seq))
 	}
 	sum := sha256.Sum256(payload)
 	return &DeviceEvidenceSummary{
@@ -245,18 +288,93 @@ func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQuery
 		RequestSHA256:          hex.EncodeToString(reqDigest),
 		Source:                 telemetry.Source,
 		TelemetrySchemaVersion: telemetry.SchemaVersion,
-	}, nil
+	}, &telemetry, nil
 }
 
-func (s *PostgresRepository) loadActiveEvaluatedModel(ctx context.Context, q dbQueryer, cfg HealthConfig) (*health.EvaluatedModel, string, string, error) {
-	refs, err := s.modelReferences(ctx, q)
+func (s *PostgresRepository) deviceConditionAssessment(ctx context.Context, q dbQueryer, deviceID string, asOf, to time.Time, latest *contracts.TelemetryV2) (health.ConditionAssessment, error) {
+	from := asOf.Add(-conditionOperationalWindow)
+	rows, err := q.QueryContext(ctx, `SELECT payload_bytes
+		FROM (
+			SELECT collected_at, sequence, payload_bytes
+			FROM device_evidence
+			WHERE deployment_id=$1 AND device_id=$2 AND collected_at >= $3 AND collected_at < $4
+			ORDER BY collected_at DESC, sequence DESC
+			LIMIT 2048
+		) recent
+		ORDER BY collected_at ASC, sequence ASC`, s.deploymentID, deviceID, from, to)
 	if err != nil {
-		return nil, "unavailable", "registry_unavailable", err
+		return health.ConditionAssessment{}, repositoryUnavailable(err)
 	}
-	if refs.Active == nil {
-		return nil, "unavailable", "no_active_model", errors.New("no active model configured")
+	defer rows.Close()
+
+	var metrics []contracts.MetricsV2
+	var conditions []*contracts.ConditionV1
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return health.ConditionAssessment{}, repositoryUnavailable(err)
+		}
+		var sample contracts.TelemetryV2
+		if err := json.Unmarshal(payload, &sample); err != nil {
+			return health.ConditionAssessment{}, repositoryUnavailable(fmt.Errorf("condition window payload: %w", err))
+		}
+		metrics = append(metrics, sample.Metrics)
+		if sample.Condition != nil {
+			conditions = append(conditions, sample.Condition)
+		}
 	}
-	record, err := s.modelArtifact(ctx, q, refs.Active.ModelVersion)
+	if err := rows.Err(); err != nil {
+		return health.ConditionAssessment{}, repositoryUnavailable(err)
+	}
+	op := health.OperationalSummaryFrom(conditionOperationalWindow, metrics)
+	deltas := health.StorageDeltasFrom(conditions)
+	return health.AssessCondition(health.ConditionInput{
+		Latest:       latest.Condition,
+		Operational:  &op,
+		StorageDelta: deltas,
+	}), nil
+}
+
+type modelLoadFailure struct {
+	code string
+	err  error
+}
+
+func (s *PostgresRepository) loadActiveEvaluatedModels(ctx context.Context, q dbQueryer, cfg HealthConfig) (map[string]*health.EvaluatedModel, map[string]modelLoadFailure, string, string, error) {
+	refsByVersion, err := s.activeModelReferencesByFeatureVersion(ctx, q)
+	if err != nil {
+		return nil, nil, "unavailable", "registry_unavailable", err
+	}
+	if len(refsByVersion) == 0 {
+		return nil, nil, "unavailable", "no_active_model", errors.New("no active model configured")
+	}
+	models := make(map[string]*health.EvaluatedModel, len(refsByVersion))
+	failures := map[string]modelLoadFailure{}
+	var firstCode string
+	var firstErr error
+	for _, fv := range slices.Sorted(maps.Keys(refsByVersion)) {
+		ref := refsByVersion[fv]
+		model, _, code, loadErr := s.loadEvaluatedModelReference(ctx, q, cfg, fv, ref)
+		if loadErr != nil {
+			if errors.Is(loadErr, ErrRepositoryUnavailable) || ctx.Err() != nil {
+				return nil, nil, "unavailable", code, loadErr
+			}
+			failures[fv] = modelLoadFailure{code: code, err: loadErr}
+			if firstErr == nil {
+				firstCode, firstErr = code, loadErr
+			}
+			continue
+		}
+		models[fv] = model
+	}
+	if len(models) == 0 {
+		return nil, failures, "unavailable", firstCode, firstErr
+	}
+	return models, failures, "ready", "", nil
+}
+
+func (s *PostgresRepository) loadEvaluatedModelReference(ctx context.Context, q dbQueryer, cfg HealthConfig, expectedFeatureVersion string, ref contracts.ModelReferenceV1) (*health.EvaluatedModel, string, string, error) {
+	record, err := s.modelArtifact(ctx, q, ref.ModelVersion)
 	if err != nil {
 		if errors.Is(err, ErrRepositoryNotFound) {
 			return nil, "unavailable", "active_model_not_found", err
@@ -266,13 +384,17 @@ func (s *PostgresRepository) loadActiveEvaluatedModel(ctx context.Context, q dbQ
 	if record.Approval == nil {
 		return nil, "unavailable", "not_approved", contracts.ModelRejectionNotApproved
 	}
-	if record.Manifest.ArtifactSHA256 != refs.Active.ArtifactSHA256 {
+	if record.Manifest.ArtifactSHA256 != ref.ArtifactSHA256 {
 		return nil, "unavailable", "reference_mismatch", contracts.ModelRejectionReferenceMismatch
 	}
-	if record.Approval.PolicyVersion != health.ML05PolicyVersion {
+	if expectedFeatureVersion != "" && record.Manifest.FeatureVersion != expectedFeatureVersion {
+		return nil, "unavailable", "feature_version_mismatch", contracts.ErrUnsupportedFeatureVersion
+	}
+	policy, policyOK := health.EvaluationPolicyForFeatureVersion(record.Manifest.FeatureVersion)
+	if !policyOK || record.Approval.PolicyVersion != policy.PolicyVersion {
 		return nil, "unavailable", "unsupported_policy_version", health.ErrEvaluationRejected
 	}
-	manifest, artifact, err := s.modelArtifactBytes(ctx, q, refs.Active.ModelVersion)
+	manifest, artifact, err := s.modelArtifactBytes(ctx, q, ref.ModelVersion)
 	if err != nil {
 		if errors.Is(err, ErrModelArtifactCorrupt) {
 			return nil, "unavailable", "stored_artifact_corrupt", err

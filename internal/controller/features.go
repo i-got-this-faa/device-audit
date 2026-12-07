@@ -11,7 +11,7 @@ import (
 )
 
 // evidenceRef is when one persisted sample was collected and its evidence
-// sequence. SMART counters are read separately by payloadSMARTReader.
+// sequence. Drive counters are read separately by payloadDriveReader.
 type evidenceRef struct {
 	Sequence    uint64
 	CollectedAt time.Time
@@ -24,35 +24,37 @@ type featureEvidence interface {
 	FeatureEvidence(ctx context.Context, deviceID string, from, to time.Time) (deploymentID string, refs []evidenceRef, err error)
 }
 
-// DeviceFeatures is a controller-built CT03 vector with what it was built from.
-// The vector names the feature version and its window dates. SamplesRead and
+// DeviceFeatures is the controller-built per-drive vectors with what they were
+// built from. Each vector names its feature version and window dates. Vector is
+// the hdd-smart-7d.v1 vector the active HDD model scores (health.HDDModelFeatures).
+// SamplesRead and
 // LastSequence let a caller see which persisted evidence the window held; they
 // are not a wire contract, and no endpoint serves this yet.
 type DeviceFeatures struct {
 	DeploymentID string
 	DeviceID     string
 	Vector       contracts.FeatureVectorV1
+	// Drives holds one vector per hard disk and NVMe drive, ordered by drive ID.
+	Drives []health.DriveFeatures
 	// SamplesRead counts persisted samples with collected_at inside the window.
 	SamplesRead int
 	// LastSequence is the highest evidence sequence read, or 0 for none.
 	LastSequence uint64
 }
 
-// BuildDeviceFeatures reads one device's persisted samples for the seven UTC
-// days ending on the day of asOf and runs the same health.Preprocess the
+// BuildDeviceFeatures reads one device's persisted sample references for the
+// seven UTC days ending on the day of asOf and runs the same preprocessing the
 // endpoint runs. A sample collected after asOf is never read, whatever order
-// it arrived in. Missing counters stay missing: telemetry v2 holds no SMART
-// counter, so every persisted window gives an incomplete vector today.
+// it arrived in. It decodes no payload, so every drive counter stays missing
+// and Drives is empty; EvaluateDeviceHealth reads counters with
+// payloadDriveReader.
 func BuildDeviceFeatures(ctx context.Context, evidence featureEvidence, deviceID string, asOf time.Time) (DeviceFeatures, error) {
-	return buildDeviceFeatures(ctx, evidence, deviceID, asOf, func(r evidenceRef) health.SMARTReading {
-		return health.SMARTReading{ObservedAt: r.CollectedAt}
-	})
+	return buildDeviceFeatures(ctx, evidence, deviceID, asOf, func(evidenceRef) []health.DriveObservation { return nil })
 }
 
-// buildDeviceFeatures takes the reference-to-reading step as a parameter so a
-// test can supply known counters. Persisted telemetry v2 carries none, so
-// production reads every counter as not observed.
-func buildDeviceFeatures(ctx context.Context, evidence featureEvidence, deviceID string, asOf time.Time, read func(evidenceRef) health.SMARTReading) (DeviceFeatures, error) {
+// buildDeviceFeatures takes the reference-to-drive-readings step as a parameter
+// so a test can supply known counters.
+func buildDeviceFeatures(ctx context.Context, evidence featureEvidence, deviceID string, asOf time.Time, read func(evidenceRef) []health.DriveObservation) (DeviceFeatures, error) {
 	asOf = asOf.UTC()
 	end := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC)
 	from := end.AddDate(0, 0, -(contracts.FeatureWindowDays - 1))
@@ -64,12 +66,15 @@ func buildDeviceFeatures(ctx context.Context, evidence featureEvidence, deviceID
 		return DeviceFeatures{}, fmt.Errorf("read feature window: %w", err)
 	}
 	result := DeviceFeatures{DeploymentID: deploymentID, DeviceID: deviceID, SamplesRead: len(refs)}
-	readings := make([]health.SMARTReading, len(refs))
-	for i, ref := range refs {
-		readings[i] = read(ref)
+	var observations []health.DriveObservation
+	for _, ref := range refs {
+		observations = append(observations, read(ref)...)
 		result.LastSequence = max(result.LastSequence, ref.Sequence)
 	}
-	if result.Vector, err = health.Preprocess(asOf, readings); err != nil {
+	if result.Drives, err = health.PreprocessDrives(asOf, observations); err != nil {
+		return DeviceFeatures{}, err
+	}
+	if result.Vector, err = health.HDDModelFeatures(asOf, result.Drives); err != nil {
 		return DeviceFeatures{}, err
 	}
 	return result, nil
@@ -77,7 +82,7 @@ func buildDeviceFeatures(ctx context.Context, evidence featureEvidence, deviceID
 
 // FeatureEvidence reads only the collection time and sequence of one device's
 // samples in one query. It does not decode payloads: 37,000 decoded payloads
-// cost seconds and 450 MB for a 15 s sampler's week. payloadSMARTReader decodes
+// cost seconds and 450 MB for a 15 s sampler's week. payloadDriveReader decodes
 // only each day's latest sample.
 // An unknown device is ErrRepositoryNotFound, not an empty window.
 func (s *PostgresRepository) FeatureEvidence(ctx context.Context, deviceID string, from, to time.Time) (string, []evidenceRef, error) {
@@ -124,46 +129,85 @@ func (s *PostgresRepository) featureEvidence(ctx context.Context, q dbQueryer, d
 	return s.deploymentID, refs, nil
 }
 
-// payloadSMARTReader decodes, for each UTC day in the feature window, the
-// latest sample whose condition.v1 block reports a hard disk, and reads that
-// disk's counters. A later sample of the same day without a hard disk does
-// not displace it. Preprocess keeps each day's latest reading, so the other
-// samples need no decoding. Every other sample reads as not observed.
-func (s *PostgresRepository) payloadSMARTReader(ctx context.Context, q dbQueryer, deviceID string, asOf time.Time) (func(evidenceRef) health.SMARTReading, error) {
+// payloadDriveReader decodes condition.v1 storage elements for HDD and NVMe
+// drives within the 7-day UTC feature window and folds each (UTC day, drive)
+// to the latest non-null reading per counter. Extracting individual storage
+// elements via LATERAL jsonb_array_elements guarantees that a later NVMe-only
+// or partial sample on the same day never shadows another drive or an earlier
+// non-null counter reading, preserving exact CT03 parity with the endpoint.
+func (s *PostgresRepository) payloadDriveReader(ctx context.Context, q dbQueryer, deviceID string, asOf time.Time) (func(evidenceRef) []health.DriveObservation, error) {
 	asOf = asOf.UTC()
 	end := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC)
 	from := end.AddDate(0, 0, -(contracts.FeatureWindowDays - 1))
 	to := asOf.Truncate(time.Microsecond).Add(time.Microsecond)
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT ON (date_trunc('day', collected_at AT TIME ZONE 'UTC')) sequence, payload_bytes
-		FROM device_evidence
-		WHERE deployment_id=$1 AND device_id=$2 AND collected_at >= $3 AND collected_at < $4
-		AND convert_from(payload_bytes, 'UTF8')::jsonb @@ '$.condition.storage[*].media_type == "hdd"'
-		ORDER BY date_trunc('day', collected_at AT TIME ZONE 'UTC'), collected_at DESC, sequence DESC`, s.deploymentID, deviceID, from, to)
+	rows, err := q.QueryContext(ctx, `SELECT e.sequence, e.collected_at, elem
+		FROM device_evidence e
+		CROSS JOIN LATERAL (
+			SELECT convert_from(e.payload_bytes, 'UTF8')::jsonb -> 'condition' -> 'storage' AS storage
+		) s
+		CROSS JOIN LATERAL jsonb_array_elements(
+			CASE WHEN jsonb_typeof(s.storage) = 'array' THEN s.storage ELSE '[]'::jsonb END
+		) AS elem
+		WHERE e.deployment_id=$1 AND e.device_id=$2 AND e.collected_at >= $3 AND e.collected_at < $4
+		AND (elem ->> 'media_type' = 'hdd' OR elem ->> 'bus_type' = 'nvme')
+		ORDER BY e.collected_at, e.sequence`, s.deploymentID, deviceID, from, to)
 	if err != nil {
 		return nil, repositoryUnavailable(err)
 	}
 	defer rows.Close()
-	readings := map[uint64]health.SMARTReading{}
+	type dayDriveKey struct {
+		day   time.Time
+		drive health.Drive
+	}
+	type mergedDay struct {
+		seq uint64
+		obs health.DriveObservation
+	}
+	merged := map[dayDriveKey]*mergedDay{}
 	for rows.Next() {
 		var seq uint64
-		var payload []byte
-		if err := rows.Scan(&seq, &payload); err != nil {
+		var collectedAt time.Time
+		var elemRaw []byte
+		if err := rows.Scan(&seq, &collectedAt, &elemRaw); err != nil {
 			return nil, repositoryUnavailable(err)
 		}
-		var telemetry contracts.TelemetryV2
-		if err := json.Unmarshal(payload, &telemetry); err != nil {
-			return nil, repositoryUnavailable(fmt.Errorf("stored sample %d: invalid telemetry payload", seq))
+		var storage contracts.StorageConditionV1
+		if err := json.Unmarshal(elemRaw, &storage); err != nil {
+			return nil, repositoryUnavailable(fmt.Errorf("stored sample %d: invalid storage condition", seq))
 		}
-		readings[seq] = health.ReadingFromTelemetry(telemetry)
+		at := collectedAt.UTC()
+		obsList := health.DriveReadingsFromTelemetry(contracts.TelemetryV2{
+			CollectedAt: at,
+			Condition:   &contracts.ConditionV1{Storage: []contracts.StorageConditionV1{storage}},
+		})
+		day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+		for _, obs := range obsList {
+			key := dayDriveKey{day: day, drive: obs.Drive}
+			cur := merged[key]
+			if cur == nil {
+				copied := obs
+				merged[key] = &mergedDay{seq: seq, obs: copied}
+				continue
+			}
+			version, _ := obs.Drive.FeatureVersion()
+			names, _ := contracts.FeatureCountersV1(version)
+			for i := range names {
+				if v := obs.Reading.Counters.CounterV1(version, i); v != nil {
+					cur.obs.Reading.Counters.SetCounterV1(version, i, v)
+				}
+			}
+			cur.obs.Reading.ObservedAt = at
+			cur.seq = seq
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, repositoryUnavailable(err)
 	}
-	return func(r evidenceRef) health.SMARTReading {
-		if reading, ok := readings[r.Sequence]; ok {
-			reading.ObservedAt = r.CollectedAt
-			return reading
-		}
-		return health.SMARTReading{ObservedAt: r.CollectedAt}
+	readings := map[uint64][]health.DriveObservation{}
+	for _, item := range merged {
+		readings[item.seq] = append(readings[item.seq], item.obs)
+	}
+	return func(r evidenceRef) []health.DriveObservation {
+		return readings[r.Sequence]
 	}, nil
 }

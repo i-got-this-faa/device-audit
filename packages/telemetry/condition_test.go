@@ -89,6 +89,9 @@ func nvmeLog() []byte {
 	le.PutUint64(b[128:], 4211)   // power-on hours
 	le.PutUint64(b[144:], 37)     // unsafe shutdowns
 	le.PutUint64(b[160:], 0)      // media errors
+	le.PutUint64(b[176:], 12)     // error log entries
+	le.PutUint32(b[192:], 5)      // warning temp minutes
+	le.PutUint32(b[196:], 1)      // critical temp minutes
 	return b
 }
 
@@ -107,7 +110,8 @@ func TestParseNVMeHealthLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	if h.CompositeKelvin != 310 || h.AvailableSpare != 100 || h.AvailableSpareThresh != 10 || h.PercentageUsed != 3 ||
-		h.PowerOnHours != (Uint128{Lo: 4211}) || h.UnsafeShutdowns != (Uint128{Lo: 37}) || h.FailurePredicted() != 0 {
+		h.PowerOnHours != (Uint128{Lo: 4211}) || h.UnsafeShutdowns != (Uint128{Lo: 37}) ||
+		h.ErrorLogEntries != (Uint128{Lo: 12}) || h.WarningTempMinutes != 5 || h.CriticalTempMinutes != 1 || h.CriticalWarning != 0 {
 		t.Fatalf("health = %+v", h)
 	}
 	if _, err := ParseNVMeHealthLog(make([]byte, 511)); err == nil {
@@ -115,10 +119,16 @@ func TestParseNVMeHealthLog(t *testing.T) {
 	}
 }
 
-func TestNVMeCriticalWarning(t *testing.T) {
-	for bit, want := range map[uint8]float64{0: 1, 1: 0, 2: 1, 3: 1, 4: 0, 5: 0} {
-		if got := (NVMeHealth{CriticalWarning: 1 << bit}).FailurePredicted(); got != want {
-			t.Errorf("critical warning bit %d: failure_predicted %v, want %v", bit, got, want)
+func TestNVMeCriticalWarningBitmaskPreserved(t *testing.T) {
+	for _, mask := range []uint8{0, 1 << 0, 1 << 1, 1 << 2, 1 << 3, 1 << 4, 0x1f} {
+		log := nvmeLog()
+		log[0] = mask
+		s := StorageCondition(StorageProbe{Descriptor: descriptor(BusTypeNVMe), SeekPenalty: seek(false), NVMeResponse: nvmeResponse(log)})
+		if s.FailurePredicted != nil {
+			t.Fatalf("nvme must not populate failure_predicted: %+v", s.FailurePredicted)
+		}
+		if got := value(t, s.CriticalWarningFlags, "bitmask"); got != float64(mask) {
+			t.Errorf("critical warning mask %d: got %v", mask, got)
 		}
 	}
 }
@@ -139,14 +149,17 @@ func TestNVMeBounds(t *testing.T) {
 	log[3] = 101                  // spare above 100
 	le.PutUint64(log[136:], 1)    // power-on hours high 64 bits set
 	le.PutUint64(log[144:], 2e12) // unsafe shutdowns above range
-	log[0] = nvmeWarnReadOnly
+	log[0] = 1 << 3               // read-only
 	s := StorageCondition(StorageProbe{Descriptor: descriptor(BusTypeNVMe), SeekPenalty: seek(false), NVMeResponse: nvmeResponse(log)})
 	missing(t, s.TemperatureC, "celsius", ReasonCollectionError)
 	missing(t, s.AvailableSpare, "percent", ReasonCollectionError)
 	missing(t, s.PowerOnHours, "hours", ReasonCollectionError)
 	missing(t, s.UnsafeShutdowns, "count", ReasonCollectionError)
-	if value(t, s.FailurePredicted, "flag") != 1 {
-		t.Fatal("read-only media not a failure prediction")
+	if s.FailurePredicted != nil {
+		t.Fatal("nvme must not emit failure_predicted")
+	}
+	if value(t, s.CriticalWarningFlags, "bitmask") != 8 {
+		t.Fatal("read-only media bitmask not preserved")
 	}
 }
 
@@ -241,9 +254,12 @@ func TestStorageConditionSATA(t *testing.T) {
 
 func TestStorageConditionNVMe(t *testing.T) {
 	s := StorageCondition(StorageProbe{Descriptor: descriptor(BusTypeNVMe), SeekPenalty: seek(false), NVMeResponse: nvmeResponse(nvmeLog())})
-	if s.BusType != "nvme" || s.MediaType != "ssd" || value(t, s.FailurePredicted, "flag") != 0 ||
+	if s.BusType != "nvme" || s.MediaType != "ssd" || s.FailurePredicted != nil ||
+		value(t, s.CriticalWarningFlags, "bitmask") != 0 ||
 		value(t, s.PercentageUsed, "percent") != 3 || value(t, s.PowerOnHours, "hours") != 4211 ||
 		value(t, s.UnsafeShutdowns, "count") != 37 || value(t, s.MediaErrors, "count") != 0 ||
+		value(t, s.ErrorLogEntries, "count") != 12 || value(t, s.WarningTemperatureMinutes, "minutes") != 5 ||
+		value(t, s.CriticalTemperatureMinutes, "minutes") != 1 ||
 		value(t, s.AvailableSpare, "percent") != 100 || value(t, s.AvailableSpareThreshold, "percent") != 10 {
 		t.Fatalf("drive = %+v", s)
 	}
@@ -290,10 +306,13 @@ func TestConditionPermissionDenied(t *testing.T) {
 	if nvme.MediaType != "unknown" || nvme.BusType != "nvme" {
 		t.Fatalf("nvme = %+v", nvme)
 	}
-	for _, m := range []*contracts.MetricV2{nvme.FailurePredicted, nvme.PercentageUsed, nvme.MediaErrors, sata.FailurePredicted, sata.ReallocatedSectors, closed.FailurePredicted} {
+	for _, m := range []*contracts.MetricV2{nvme.CriticalWarningFlags, nvme.PercentageUsed, nvme.MediaErrors, nvme.ErrorLogEntries, nvme.WarningTemperatureMinutes, nvme.CriticalTemperatureMinutes, sata.FailurePredicted, sata.ReallocatedSectors, closed.FailurePredicted} {
 		if m == nil || m.Value != nil || m.MissingReason != ReasonPermissionDenied {
 			t.Fatalf("metric = %+v, want permission_denied", m)
 		}
+	}
+	if nvme.FailurePredicted != nil {
+		t.Fatalf("nvme must not populate failure_predicted: %+v", nvme.FailurePredicted)
 	}
 	if closed.BusType != "unknown" || closed.MediaType != "unknown" {
 		t.Fatalf("denied drive = %+v", closed)
@@ -326,7 +345,7 @@ func TestConditionFromProbesValidates(t *testing.T) {
 	sample := SensorSample{CollectedAt: time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC), Sources: []SourceResult{
 		{Source: SensorCPU, Readings: []SensorReading{{Metric: MetricCPUUtilization, Unit: UnitPercent, Value: f64(10)}}},
 	}}
-	payload, err := EndpointTelemetryV2(sample, "device-1", c)
+	payload, err := EndpointTelemetryV2(sample, "device-1", c, nil)
 	if err != nil || payload.Condition == nil {
 		t.Fatalf("payload condition = %v, %v", payload.Condition, err)
 	}
@@ -346,7 +365,7 @@ func TestConditionFromProbesValidates(t *testing.T) {
 
 	// An invalid block is dropped, not the sample.
 	bad := &contracts.ConditionV1{SchemaVersion: "wrong"}
-	payload, err = EndpointTelemetryV2(sample, "device-1", bad)
+	payload, err = EndpointTelemetryV2(sample, "device-1", bad, nil)
 	if err != nil || payload.Condition != nil {
 		t.Fatalf("invalid condition: %v, %v", payload.Condition, err)
 	}

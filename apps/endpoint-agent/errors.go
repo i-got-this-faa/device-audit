@@ -7,14 +7,17 @@ import (
 	"errors"
 	"io"
 	"os"
+	"time"
 
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 )
 
 const (
-	errorPositionsFile     = "error-positions.state"
-	errorPositionsTempFile = "error-positions.state.tmp"
-	errorPositionsVersion  = "device-audit.endpoint-error-positions.v1"
+	errorPositionsFile       = "error-positions.state"
+	errorPositionsTempFile   = "error-positions.state.tmp"
+	errorPositionsVersion    = "device-audit.endpoint-error-positions.v1"
+	serviceErrorPollInterval = 5 * time.Minute
 )
 
 // errorPositionsState holds the last examined event-log record per log. It is
@@ -83,4 +86,90 @@ func (s *identityStore) collectErrorEvidence(ctx context.Context, collector tele
 		return errors.New("write error evidence")
 	}
 	return s.replace(errorPositionsFile, errorPositionsTempFile, encodeErrorPositions(batch.Positions(saved)))
+}
+
+// serviceErrorPoller periodically polls Windows System/Application error logs
+// for the service pipeline and returns bounded digest-only ErrorSummaryV1
+// records plus a commit callback. Callers invoke commit only after the signed
+// telemetry envelope carrying those summaries is durably spooled, so a spool
+// failure never advances error-positions.state past unread events.
+type serviceErrorPoller struct {
+	store     *identityStore
+	collector telemetry.ErrorCollector
+	interval  time.Duration
+	deadline  time.Duration
+	now       func() time.Time
+
+	polled       bool
+	lastPoll     time.Time
+	stateErrSent bool
+	readErrSent  bool
+}
+
+func newServiceErrorPoller(store *identityStore, collector telemetry.ErrorCollector) *serviceErrorPoller {
+	return &serviceErrorPoller{
+		store:     store,
+		collector: collector,
+		interval:  serviceErrorPollInterval,
+		deadline:  telemetry.DefaultSensorDeadline,
+		now:       time.Now,
+	}
+}
+
+func (p *serviceErrorPoller) poll(ctx context.Context, logf func(string, ...any)) ([]contracts.ErrorSummaryV1, func() error) {
+	if p == nil || p.store == nil || p.collector.Reader == nil {
+		return nil, nil
+	}
+	now := p.now
+	if now == nil {
+		now = time.Now
+	}
+	interval := p.interval
+	if interval <= 0 {
+		interval = serviceErrorPollInterval
+	}
+	at := now()
+	if p.polled && at.Sub(p.lastPoll) < interval {
+		return nil, nil
+	}
+	p.polled, p.lastPoll = true, at
+
+	saved, err := p.store.loadErrorPositions()
+	if err != nil {
+		if !p.stateErrSent && logf != nil {
+			p.stateErrSent = true
+			logf("error position state unreadable; scheduled error collection paused")
+		}
+		return nil, nil
+	}
+	deadline := p.deadline
+	if deadline <= 0 || deadline > telemetry.MaxSensorDeadline {
+		deadline = telemetry.DefaultSensorDeadline
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	batch, err := p.collector.Collect(pollCtx, saved)
+	if err != nil {
+		if !p.readErrSent && logf != nil {
+			p.readErrSent = true
+			logf("scheduled error collection failed; telemetry continues without error summaries")
+		}
+		return nil, nil
+	}
+	hasNext := false
+	for _, l := range batch.Logs {
+		if l.Next != nil {
+			hasNext = true
+			break
+		}
+	}
+	if !hasNext {
+		return nil, nil
+	}
+	next := batch.Positions(saved)
+	summaries := telemetry.SummarizeErrorBatch(batch)
+	commit := func() error {
+		return p.store.replace(errorPositionsFile, errorPositionsTempFile, encodeErrorPositions(next))
+	}
+	return summaries, commit
 }

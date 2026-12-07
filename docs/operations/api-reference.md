@@ -563,6 +563,10 @@ report are `not_reported`. Neither is a zero reading. Units are explicit.
           },
           {
             "availability": "not_reported",
+            "metric": "gpu_temperature_c"
+          },
+          {
+            "availability": "not_reported",
             "metric": "network_latency_ms"
           }
         ],
@@ -651,6 +655,10 @@ The next page, `...&limit=2&after=device:b`, ends with `next_after: null`:
       {
         "availability": "not_reported",
         "metric": "temperature_c"
+      },
+      {
+        "availability": "not_reported",
+        "metric": "gpu_temperature_c"
       },
       {
         "availability": "not_reported",

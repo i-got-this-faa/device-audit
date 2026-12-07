@@ -72,7 +72,7 @@ func SensorStates(m MetricsV2) []SensorStateV1 {
 		{"cpu_utilization", m.CPUUtilization}, {"gpu_utilization", m.GPUUtilization},
 		{"memory_percent", m.MemoryPercent}, {"disk_used_percent", m.DiskUsedPercent},
 		{"battery_percent", m.BatteryPercent}, {"temperature_c", m.TemperatureC},
-		{"network_latency_ms", m.NetworkLatencyMS},
+		{"gpu_temperature_c", m.GPUTemperatureC}, {"network_latency_ms", m.NetworkLatencyMS},
 	}
 	states := make([]SensorStateV1, 0, len(named))
 	for _, n := range named {

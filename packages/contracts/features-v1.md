@@ -1,15 +1,58 @@
-# Frozen feature version `hdd-smart-7d.v1`, CT03 #32
+# Frozen feature versions (`hdd-smart-7d.v1`, `nvme-health-7d.v1`), CT03 #32 & #353
 
-This is the only feature version. Training (#102), endpoint preprocessing
-(#102), controller preprocessing (#105), model manifests (#101) and federated
-rounds (`feature_version`, #77) must name it and must not substitute another
-ordering or transform. A change to any rule below needs a new feature version,
-new fixtures and a new review. It cannot be edited in place.
+Training (#102), endpoint preprocessing (#102, #353), controller preprocessing
+(#105, #353), model manifests (#101) and federated rounds (`feature_version`,
+#77) must name one of the frozen feature versions below and must not substitute
+another ordering or transform. A change to any rule needs a new feature
+version, new fixtures and a new review.
 
 Two reference implementations exist: Go in [`features_v1.go`](features_v1.go)
 and Python in [`models/src/device_audit_models/features.py`](../../models/src/device_audit_models/features.py).
 They were written separately and agree on every shared vector within the
-recorded tolerance. Consumers call one of them; they do not reimplement it.
+recorded tolerance (`1e-12`). Consumers call one of them; they do not
+reimplement it.
+
+## `nvme-health-7d.v1` (#353)
+
+`nvme-health-7d.v1` freezes the 7-UTC-day preprocessing window for NVMe drives
+reporting log page `02h` health telemetry (`condition.v1` storage blocks with
+`bus_type == "nvme"`). Every counter uses the same UTC day window, latest
+non-null daily reading selection, strict missing-value semantics
+(`no_observation` / `incomplete_history`, never zero-filled), and `log1p` /
+`signed_log1p` transforms as `hdd-smart-7d.v1`. `temperature_c` additionally
+emits `.max = log1p(max(daily_0..daily_6))` so mid-week thermal spikes are
+captured without changing daily-latest semantics.
+
+| Index | Name | Unit |
+| ---: | --- | --- |
+| 0 | `percentage_used.last` | `log1p_percent` |
+| 1 | `percentage_used.delta` | `signed_log1p_percent` |
+| 2 | `available_spare_percent.last` | `log1p_percent` |
+| 3 | `available_spare_percent.delta` | `signed_log1p_percent` |
+| 4 | `media_errors.last` | `log1p_count` |
+| 5 | `media_errors.delta` | `signed_log1p_count` |
+| 6 | `unsafe_shutdowns.last` | `log1p_count` |
+| 7 | `unsafe_shutdowns.delta` | `signed_log1p_count` |
+| 8 | `power_on_hours.last` | `log1p_hours` |
+| 9 | `power_on_hours.delta` | `signed_log1p_hours` |
+| 10 | `temperature_c.last` | `log1p_celsius` |
+| 11 | `temperature_c.delta` | `signed_log1p_celsius` |
+| 12 | `temperature_c.max` | `log1p_celsius` |
+| 13 | `critical_warning_flags.last` | `log1p_bitmask` |
+| 14 | `critical_warning_flags.delta` | `signed_log1p_bitmask` |
+| 15 | `warning_temperature_minutes.last` | `log1p_minutes` |
+| 16 | `warning_temperature_minutes.delta` | `signed_log1p_minutes` |
+| 17 | `critical_temperature_minutes.last` | `log1p_minutes` |
+| 18 | `critical_temperature_minutes.delta` | `signed_log1p_minutes` |
+| 19 | `error_log_entries.last` | `log1p_count` |
+| 20 | `error_log_entries.delta` | `signed_log1p_count` |
+
+SATA SSDs do not report NVMe log page `02h` counters and are not routed into
+either `hdd-smart-7d.v1` or `nvme-health-7d.v1`; they remain covered by
+deterministic `condition-rules.v1` hardware wear checks until a dedicated
+labeled SATA SSD feature contract is defined.
+
+## `hdd-smart-7d.v1` (#32)
 
 ## Why these inputs
 

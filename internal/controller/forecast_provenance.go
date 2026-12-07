@@ -104,11 +104,12 @@ func (s *PostgresRepository) forecastSource(ctx context.Context, q dbQueryer, ve
 	if source.Status != contracts.ForecastAvailable {
 		return source, nil
 	}
-	refs, err := s.modelReferences(ctx, q)
+	refsByVersion, err := s.activeModelReferencesByFeatureVersion(ctx, q)
 	if err != nil {
 		return contracts.ForecastSourceV1{}, err
 	}
-	model.Active = refs.Active != nil && refs.Active.ModelVersion == version && refs.Active.ArtifactSHA256 == model.ArtifactSHA256
+	activeRef, hasActive := refsByVersion[artifact.Manifest.FeatureVersion]
+	model.Active = hasActive && activeRef.ModelVersion == version && activeRef.ArtifactSHA256 == model.ArtifactSHA256
 	if model.Origin, err = s.forecastOrigin(ctx, q, version); err != nil {
 		return contracts.ForecastSourceV1{}, err
 	}

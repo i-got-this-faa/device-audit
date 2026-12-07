@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 )
 
 // ErrPredictionEvidenceDenied reports that a persisted prediction's evidence
@@ -25,6 +26,40 @@ type PredictionReader interface {
 	// LatestPrediction returns the newest record; ErrDeviceNotFound means
 	// the device has none (the history read checks the device first).
 	LatestPrediction(ctx context.Context, deviceID string) (contracts.LatestPredictionV1, error)
+}
+
+// FaultHistoryReader optionally supplies classified per-type ML10 fault
+// recurrence for the device predictions view.
+type FaultHistoryReader interface {
+	DeviceFaultHistory(ctx context.Context, deviceID string, asOf time.Time) (health.FaultHistory, error)
+}
+
+// FaultRecurrenceRow summarizes one classified fault type across the 7-day
+// current and 21-day baseline windows.
+type FaultRecurrenceRow struct {
+	Type             string
+	Recurrence       string
+	RecurrenceLabel  string
+	CountChange      string
+	CurrentReports   int
+	BaselineReports  int
+	CurrentDays      int
+	BaselineDays     int
+	DuplicateReports int
+}
+
+// FaultRecurrenceView surfaces the classified fault-recurrence health layer
+// separately from model forecasts, hardware wear, and operational load.
+type FaultRecurrenceView struct {
+	State              string
+	CurrentSampled     int
+	CurrentDays        int
+	CurrentSufficient  bool
+	BaselineSampled    int
+	BaselineDays       int
+	BaselineSufficient bool
+	RecurrentCount     int
+	Rows               []FaultRecurrenceRow
 }
 
 // DefaultPredictionWindow is the window shown when the URL names none.
@@ -84,6 +119,7 @@ type PredictionView struct {
 	Presets                    []HistoryPreset
 	Current                    *PredictionCurrent
 	Condition                  *ConditionView
+	FaultRecurrence            *FaultRecurrenceView
 	Records                    []PredictionRecord
 	NextURL                    string
 	Paged                      bool
@@ -164,7 +200,55 @@ func DevicePredictions(ctx context.Context, reader DeviceReader, query url.Value
 	// does not withhold the verified prediction history.
 	condition, condErr := DeviceCondition(ctx, reader, deviceID, now)
 	view.Condition = condition
+	if faultReader, ok := reader.(FaultHistoryReader); ok {
+		view.FaultRecurrence = deviceFaultRecurrence(ctx, faultReader, deviceID, now)
+	}
 	return view, http.StatusOK, condErr
+}
+
+var recurrenceLabels = map[health.FaultRecurrence]string{
+	health.FaultRecurrent:           "Recurrent",
+	health.FaultIsolated:            "Isolated",
+	health.FaultBaselineOnly:        "Baseline only",
+	health.FaultInsufficientHistory: "Insufficient history",
+}
+
+func deviceFaultRecurrence(ctx context.Context, reader FaultHistoryReader, deviceID string, asOf time.Time) *FaultRecurrenceView {
+	h, err := reader.DeviceFaultHistory(ctx, deviceID, asOf)
+	if err != nil {
+		return &FaultRecurrenceView{State: "error"}
+	}
+	out := &FaultRecurrenceView{
+		State:              "ready",
+		CurrentSampled:     h.Current.SampledDays,
+		CurrentDays:        h.Current.Days,
+		CurrentSufficient:  h.Current.Sufficient,
+		BaselineSampled:    h.Baseline.SampledDays,
+		BaselineDays:       h.Baseline.Days,
+		BaselineSufficient: h.Baseline.Sufficient,
+		Rows:               make([]FaultRecurrenceRow, 0, len(h.Faults)),
+	}
+	for _, f := range h.Faults {
+		if f.Recurrence == health.FaultRecurrent {
+			out.RecurrentCount++
+		}
+		label := recurrenceLabels[f.Recurrence]
+		if label == "" {
+			label = string(f.Recurrence)
+		}
+		out.Rows = append(out.Rows, FaultRecurrenceRow{
+			Type:             f.Type,
+			Recurrence:       string(f.Recurrence),
+			RecurrenceLabel:  label,
+			CountChange:      string(f.CountChange),
+			CurrentReports:   f.CurrentReports,
+			BaselineReports:  f.BaselineReports,
+			CurrentDays:      f.CurrentDays,
+			BaselineDays:     f.BaselineDays,
+			DuplicateReports: f.DuplicateReports,
+		})
+	}
+	return out
 }
 
 func predictionFailure(view *PredictionView, err error) (*PredictionView, int, error) {

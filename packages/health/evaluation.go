@@ -17,19 +17,64 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
-// Pinned ML05 evaluation and ML01 dataset policy constants from
-// models/evaluation/ml05-policy.json.
+// Pinned ML05 evaluation and dataset policy constants from
+// models/evaluation/ml05-policy.json (hdd-smart-7d.v1) and
+// models/evaluation/ml05-nvme-policy.json (nvme-health-7d.v1).
 const (
 	ML05PolicyVersion                  = "ml05.v1"
 	ML05PolicySHA256                   = "9a5d1e1e490b81b701cd86fb739d80a3b4bdbe2330c489d38265ec40e84e3d48"
 	ML01PartitionManifestSHA256        = "a786dfefa4254308b65d7fd2a9d5a785976b2dc22b8ab26892e4b2f60a1be025"
 	ML05HorizonHours            uint32 = 168
+	ML05BootstrapSeed                  = 86
+
+	ML05NVMePolicyVersion                  = "ml05-nvme.v1"
+	ML05NVMePolicySHA256                   = "1873c57c73b8b4014d2df40637abc6f79f896736660419eb8e10b88aa4c856b3"
+	ML05NVMePartitionManifestSHA256        = "faafddcdd2a74a97606d8e2da9c98bc6573c2510921854272cb790d54a56a8ea"
+	ML05NVMeHorizonHours            uint32 = 168
+	ML05NVMeBootstrapSeed                  = 355
 
 	EvaluationReportV1Version = "device-audit.evaluation-report.v1"
 	EvaluationGateV1Version   = "device-audit.evaluation-gate.v1"
 	MaxEvaluationReportBytes  = 1 << 20
 	MaxEvidenceAge            = time.Hour
 )
+
+// EvaluationPolicySpec pins one approved ML05 evaluation policy to exactly one
+// frozen feature version. Policies are never cross-applied across feature versions.
+type EvaluationPolicySpec struct {
+	FeatureVersion          string
+	PolicyVersion           string
+	PolicySHA256            string
+	PartitionManifestSHA256 string
+	HorizonHours            uint32
+	BootstrapSeed           int
+}
+
+var pinnedEvaluationPolicies = map[string]EvaluationPolicySpec{
+	contracts.FeatureVersionHDDSMART7DV1: {
+		FeatureVersion:          contracts.FeatureVersionHDDSMART7DV1,
+		PolicyVersion:           ML05PolicyVersion,
+		PolicySHA256:            ML05PolicySHA256,
+		PartitionManifestSHA256: ML01PartitionManifestSHA256,
+		HorizonHours:            ML05HorizonHours,
+		BootstrapSeed:           ML05BootstrapSeed,
+	},
+	contracts.FeatureVersionNVMeHealth7DV1: {
+		FeatureVersion:          contracts.FeatureVersionNVMeHealth7DV1,
+		PolicyVersion:           ML05NVMePolicyVersion,
+		PolicySHA256:            ML05NVMePolicySHA256,
+		PartitionManifestSHA256: ML05NVMePartitionManifestSHA256,
+		HorizonHours:            ML05NVMeHorizonHours,
+		BootstrapSeed:           ML05NVMeBootstrapSeed,
+	},
+}
+
+// EvaluationPolicyForFeatureVersion returns the pinned evaluation policy for a
+// frozen feature version, or false if the feature version has no approved policy.
+func EvaluationPolicyForFeatureVersion(featureVersion string) (EvaluationPolicySpec, bool) {
+	spec, ok := pinnedEvaluationPolicies[featureVersion]
+	return spec, ok
+}
 
 // ErrEvaluationRejected marks an ML05 evaluation report that is malformed,
 // tampered, blocked, failed, or mismatched with the policy or artifact.
@@ -293,7 +338,11 @@ func AssessEvaluationReport(evalReport []byte, manifest contracts.ModelManifestV
 	}
 	out.TestPartitionSHA256 = report.PartitionExamplesSHA256["test"]
 
-	blocked := evaluationMetadataReasons(report, manifest)
+	policy, policyOK := EvaluationPolicyForFeatureVersion(manifest.FeatureVersion)
+	if !policyOK {
+		return block("unsupported_feature_version")
+	}
+	blocked := evaluationMetadataReasons(report, manifest, policy)
 	blocked = append(blocked, evaluationCountReasons(report.Counts)...)
 	metrics, metricReasons := evaluationMetrics(report)
 	blocked = append(blocked, metricReasons...)
@@ -318,14 +367,14 @@ func AssessEvaluationReport(evalReport []byte, manifest contracts.ModelManifestV
 		return out
 	}
 	// The report's own gate must agree with the controller's reading.
-	if !embeddedGateAgrees(report, manifest) {
+	if !embeddedGateAgrees(report, manifest, policy) {
 		return block("embedded_gate_inconsistent")
 	}
 	out.Verdict = EvaluationPass
 	out.Summary = EvaluationSummary{
 		EvaluationSHA256: out.EvaluationSHA256,
-		PolicyVersion:    ML05PolicyVersion,
-		PolicySHA256:     ML05PolicySHA256,
+		PolicyVersion:    policy.PolicyVersion,
+		PolicySHA256:     policy.PolicySHA256,
 		HorizonHours:     report.HorizonHours,
 		DegradedLogit:    *points.DegradedLogit,
 		CriticalLogit:    *points.CriticalLogit,
@@ -333,7 +382,7 @@ func AssessEvaluationReport(evalReport []byte, manifest contracts.ModelManifestV
 	return out
 }
 
-func evaluationMetadataReasons(report evaluationReportWire, manifest contracts.ModelManifestV1) []string {
+func evaluationMetadataReasons(report evaluationReportWire, manifest contracts.ModelManifestV1, policy EvaluationPolicySpec) []string {
 	var reasons []string
 	add := func(failed bool, reason string) {
 		if failed {
@@ -341,16 +390,16 @@ func evaluationMetadataReasons(report evaluationReportWire, manifest contracts.M
 		}
 	}
 	add(report.SchemaVersion != EvaluationReportV1Version, "unsupported_report_schema")
-	add(report.PolicySHA256 != ML05PolicySHA256, "policy_mismatch")
-	add(report.PartitionManifestSHA256 != ML01PartitionManifestSHA256, "partition_manifest_mismatch")
+	add(report.PolicySHA256 != policy.PolicySHA256, "policy_mismatch")
+	add(report.PartitionManifestSHA256 != policy.PartitionManifestSHA256, "partition_manifest_mismatch")
 	add(report.Partition != "test", "not_held_out_partition")
-	add(report.HorizonHours != ML05HorizonHours, "horizon_mismatch")
+	add(report.HorizonHours != policy.HorizonHours, "horizon_mismatch")
 	add(report.Evaluations != 1, "held_out_reuse_or_unrecorded")
 	add(report.LabelStatus != "both_classes_present", "labels_unavailable")
 	add(report.EvaluationError != "", "evaluation_error")
 	add(report.Model == nil || report.Model.Version != manifest.ModelVersion || report.Model.SHA256 != manifest.ArtifactSHA256, "model_mismatch")
 	add(!lowerHexSHA256Pattern.MatchString(report.PartitionExamplesSHA256["test"]), "test_partition_digest_missing")
-	add(report.Bootstrap.Unit != "device" || report.Bootstrap.Replicates != 2000 || report.Bootstrap.Seed != 86 ||
+	add(report.Bootstrap.Unit != "device" || report.Bootstrap.Replicates != 2000 || report.Bootstrap.Seed != policy.BootstrapSeed ||
 		report.Bootstrap.Method != "percentile" || report.Bootstrap.Interval != 0.95, "bootstrap_procedure_mismatch")
 	return reasons
 }
@@ -422,9 +471,9 @@ var ComparisonMetrics = []string{"average_precision"}
 
 // embeddedGateAgrees checks that the report's own gate says pass and records
 // each ML05 check exactly as the controller computed it.
-func embeddedGateAgrees(report evaluationReportWire, manifest contracts.ModelManifestV1) bool {
+func embeddedGateAgrees(report evaluationReportWire, manifest contracts.ModelManifestV1, policy EvaluationPolicySpec) bool {
 	gate := report.Gate
-	if gate.SchemaVersion != EvaluationGateV1Version || gate.PolicySHA256 != ML05PolicySHA256 ||
+	if gate.SchemaVersion != EvaluationGateV1Version || gate.PolicySHA256 != policy.PolicySHA256 ||
 		gate.Status != "pass" || len(gate.BlockingReasons) != 0 {
 		return false
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 )
 
 type fakePredictions struct {
@@ -210,5 +211,49 @@ func TestDevicePredictionsQueryValidationAndPaging(t *testing.T) {
 	if !IsDevicePredictionsPath("/console/devices/device:a/predictions") || IsDevicePredictionsPath("/console/devices/device:a/predictions/x") ||
 		IsDevicePredictionsPath("/console/devices/bad id/predictions") {
 		t.Fatal("predictions path allowlist")
+	}
+}
+
+type fakePredictionsWithFaults struct {
+	fakePredictions
+	faultHistory health.FaultHistory
+}
+
+func (f *fakePredictionsWithFaults) DeviceFaultHistory(context.Context, string, time.Time) (health.FaultHistory, error) {
+	return f.faultHistory, nil
+}
+
+func TestDevicePredictionsSurfacesClassifiedFaultRecurrenceAndLayeredCondition(t *testing.T) {
+	record := knownRecord(9, evaluatedAt.Add(-5*time.Minute), 0.72)
+	reader := &fakePredictionsWithFaults{
+		fakePredictions: fakePredictions{
+			history: contracts.PredictionHistoryV1{Records: []contracts.PredictionHistoryRecordV1{record}},
+			latest:  contracts.LatestPredictionV1{EvaluatedAt: evaluatedAt, CurrentHealth: record.Health, Record: record},
+		},
+		faultHistory: health.FaultHistory{
+			AsOf:     evaluatedAt,
+			Current:  health.FaultWindow{Days: 7, SampledDays: 7, Sufficient: true},
+			Baseline: health.FaultWindow{Days: 21, SampledDays: 21, Sufficient: true},
+			Faults: []health.FaultComparison{
+				{
+					Type:            "storage:stornvme:129:l2",
+					Recurrence:      health.FaultRecurrent,
+					CountChange:     health.FaultCountIncreased,
+					CurrentReports:  3,
+					BaselineReports: 1,
+					CurrentDays:     2,
+					BaselineDays:    1,
+				},
+			},
+		},
+	}
+	view, status, err := DevicePredictions(context.Background(), reader, nil, "device:a", evaluatedAt)
+	if err != nil || status != 200 || view.FaultRecurrence == nil {
+		t.Fatalf("expected FaultRecurrence view, got status=%d err=%v view=%+v", status, err, view)
+	}
+	if view.FaultRecurrence.State != "ready" || view.FaultRecurrence.RecurrentCount != 1 ||
+		len(view.FaultRecurrence.Rows) != 1 || view.FaultRecurrence.Rows[0].Type != "storage:stornvme:129:l2" ||
+		view.FaultRecurrence.Rows[0].RecurrenceLabel != "Recurrent" {
+		t.Fatalf("unexpected FaultRecurrence rows: %+v", view.FaultRecurrence)
 	}
 }

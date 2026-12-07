@@ -43,25 +43,51 @@ func validTelemetryLines(t *testing.T) []string {
 	return lines
 }
 
-func TestFeaturesModeReportsAnIncompleteVectorForTelemetry(t *testing.T) {
+// The shared telemetry carries NVMe and hard-disk condition blocks on a few
+// days only, so every drive vector is valid and incomplete, never an error.
+func TestFeaturesModeReportsOneIncompleteVectorPerDrive(t *testing.T) {
 	var out bytes.Buffer
-	if err := runFeatures("2026-11-17T16:00:00Z", strings.NewReader(strings.Join(validTelemetryLines(t), "\n")+"\n"), &out); err != nil {
+	if err := runFeatures("2026-10-13T16:00:00Z", strings.NewReader(strings.Join(validTelemetryLines(t), "\n")+"\n"), &out); err != nil {
 		t.Fatal(err)
 	}
-	var vector contracts.FeatureVectorV1
-	if err := json.Unmarshal(out.Bytes(), &vector); err != nil {
-		t.Fatal(err)
-	}
-	if err := vector.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	if vector.Status != contracts.FeatureStatusIncomplete || vector.WindowEnd != "2026-11-17" {
-		t.Fatalf("unexpected vector: %+v", vector)
-	}
-	for _, f := range vector.Features {
-		if f.Value != nil || f.MissingReason != contracts.FeatureMissingNoObservation {
-			t.Fatalf("%s should be no_observation: %+v", f.Name, f)
+	decoder := json.NewDecoder(&out)
+	decoder.DisallowUnknownFields()
+	versions := map[string]bool{}
+	for decoder.More() {
+		var line featureLine
+		if err := decoder.Decode(&line); err != nil {
+			t.Fatal(err)
 		}
+		if err := line.Vector.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if line.DriveID == "" || line.Vector.Status != contracts.FeatureStatusIncomplete || line.Vector.WindowEnd != "2026-10-13" {
+			t.Fatalf("unexpected line: %+v", line)
+		}
+		versions[line.Vector.FeatureVersion] = true
+	}
+	if !versions[contracts.FeatureVersionNVMeHealth7DV1] || !versions[contracts.FeatureVersionHDDSMART7DV1] {
+		t.Fatalf("expected both NVMe and HDD drive vectors among %v", versions)
+	}
+}
+
+func TestFeaturesModeWritesNothingForTelemetryWithoutDrives(t *testing.T) {
+	var out bytes.Buffer
+	var line string
+	for _, l := range validTelemetryLines(t) {
+		if !strings.Contains(l, `"condition"`) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatal("no shared telemetry without a condition block")
+	}
+	if err := runFeatures("2026-11-17T16:00:00Z", strings.NewReader(line+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("wrote %q for telemetry without a condition block", out.String())
 	}
 }
 

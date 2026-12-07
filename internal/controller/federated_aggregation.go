@@ -226,6 +226,13 @@ func (s *PostgresRepository) AggregateRound(ctx context.Context, roundID string,
 		s.deploymentID, manifest.ModelVersion, candSum[:], now, by.Issuer, by.Subject); err != nil {
 		return federated.AggregationRecord{}, false, repositoryUnavailable(err)
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO model_feature_references (deployment_id, feature_version, slot, model_version, artifact_sha256, set_at, actor_issuer, actor_subject)
+		VALUES ($1,$2,'candidate',$3,$4,$5,$6,$7)
+		ON CONFLICT (deployment_id, feature_version, slot) DO UPDATE SET model_version=EXCLUDED.model_version,
+		artifact_sha256=EXCLUDED.artifact_sha256, set_at=EXCLUDED.set_at, actor_issuer=EXCLUDED.actor_issuer, actor_subject=EXCLUDED.actor_subject`,
+		s.deploymentID, manifest.FeatureVersion, manifest.ModelVersion, candSum[:], now, by.Issuer, by.Subject); err != nil {
+		return federated.AggregationRecord{}, false, repositoryUnavailable(err)
+	}
 
 	rec := federated.AggregationRecord{
 		DeploymentID:          s.deploymentID,

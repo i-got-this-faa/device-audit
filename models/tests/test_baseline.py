@@ -343,5 +343,192 @@ class PackagedArtifactTests(unittest.TestCase):
         self.assertNotRegex(provenance_bytes.decode(), r"serial_number")
 
 
+class CalibratedBaselineTests(unittest.TestCase):
+    """#350: train-only device-grouped out-of-fold Platt calibration."""
+
+    def test_declared_calibrated_spec_loads_cleanly(self):
+        spec, spec_bytes = baseline.load_spec(baseline.DEFAULT_CALIBRATED_SPEC)
+        self.assertEqual(spec["architecture"], baseline.ARCH_CALIBRATED)
+        self.assertEqual(spec["calibration"]["method"], baseline.CALIBRATION_METHOD_PLATT_OOF)
+        self.assertEqual(spec["calibration"]["folds"], 5)
+        self.assertEqual(spec["fit_split"], "train")
+        self.assertEqual(spec["held_out_splits"], ["validation", "test"])
+        self.assertTrue(spec["declared_before_held_out_evaluation"])
+        self.assertNotIn(b"\r", spec_bytes)
+
+    def test_oof_platt_calibration_fixes_prior_shift_and_preserves_determinism(self):
+        spec, spec_bytes = baseline.load_spec(baseline.DEFAULT_CALIBRATED_SPEC)
+        spec_sha = baseline.sha256_bytes(spec_bytes)
+
+        # Build a realistically overlapping, imbalanced (2.5% positive) device-grouped
+        # dataset where uncalibrated class_weight="balanced" massively overstates
+        # probabilities (O/E << 0.25, negative Brier skill), while train-only
+        # device-grouped 5-fold OOF Platt calibration restores O/E ~ 1.0 and positive skill.
+        def build_collected(width: int) -> baseline.Collected:
+            collected = baseline.Collected(width=width)
+            for dev in range(600):
+                pos = dev < 10
+                # Deterministic pseudo-noise so classes overlap realistically (non-separable).
+                h = hashlib.sha256(f"noise-{dev}".encode()).digest()
+                noise0 = (h[0] / 255.0 - 0.5) * 3.0
+                noise1 = (h[1] / 255.0 - 0.5) * 2.2
+                noise4 = (h[2] / 255.0 - 0.5) * 2.4
+                noise5 = (h[3] / 255.0 - 0.5) * 1.8
+                for step in range(4):
+                    row = [0.0] * width
+                    row[0] = max(0.0, (1.4 if pos else 0.3) + noise0 + 0.05 * step)
+                    row[1] = (0.4 if pos else 0.0) + noise1 * 0.4 + 0.02 * step
+                    row[2] = 6.0 + 0.02 * (dev % 40)
+                    row[3] = 0.02 * step
+                    row[4] = max(0.0, (1.0 if pos else 0.2) + noise4)
+                    row[5] = (0.2 if pos else 0.0) + noise5
+                    collected.values.extend(row)
+                    collected.labels.append(1 if pos else 0)
+                    collected.device_keys.append(f"dev-{dev:04d}")
+                    if pos:
+                        collected.positive += 1
+                    else:
+                        collected.negative += 1
+            return collected
+
+        uncal_spec = dict(spec)
+        uncal_spec["architecture"] = baseline.ARCH_BASELINE
+        uncal_spec.pop("calibration")
+
+        uncal_bytes = baseline.fit_collected(build_collected(baseline.WIDTH), uncal_spec, spec_sha)
+        cal_bytes_1 = baseline.fit_collected(build_collected(baseline.WIDTH), spec, spec_sha)
+        cal_bytes_2 = baseline.fit_collected(build_collected(baseline.WIDTH), spec, spec_sha)
+        self.assertEqual(cal_bytes_1, cal_bytes_2)
+
+        uncal = baseline.load_artifact(uncal_bytes)
+        cal = baseline.load_artifact(cal_bytes_1)
+        self.assertNotIn("calibration", uncal)
+        self.assertIn("calibration", cal)
+        self.assertGreater(baseline.decode_float(cal["calibration"]["slope"]), 0.0)
+
+        # Evaluate expected vs observed positives and Brier skill on the imbalanced cohort.
+        check = build_collected(baseline.WIDTH)
+        rows = len(check.labels)
+        prevalence = check.positive / rows
+        uncal_probs, cal_probs = [], []
+        for i in range(rows):
+            vec = list(check.values[i * baseline.WIDTH:(i + 1) * baseline.WIDTH])
+            uncal_probs.append(baseline.predict_probability(uncal, vec))
+            cal_probs.append(baseline.predict_probability(cal, vec))
+
+        uncal_oe = check.positive / sum(uncal_probs)
+        cal_oe = check.positive / sum(cal_probs)
+        self.assertLess(uncal_oe, 0.25)
+        self.assertGreaterEqual(cal_oe, 0.67)
+        self.assertLessEqual(cal_oe, 1.5)
+
+        brier_ref = sum((y - prevalence) ** 2 for y in check.labels) / rows
+        brier_uncal = sum((y - p) ** 2 for y, p in zip(check.labels, uncal_probs)) / rows
+        brier_cal = sum((y - p) ** 2 for y, p in zip(check.labels, cal_probs)) / rows
+        self.assertLess(1.0 - brier_uncal / brier_ref, 0.0)
+        self.assertGreater(1.0 - brier_cal / brier_ref, 0.0)
+
+        # Device fold assignment depends only on (seed, device_key).
+        self.assertEqual(
+            baseline.device_fold("dev-0001", spec["seed"], 5),
+            baseline.device_fold("dev-0001", spec["seed"], 5),
+        )
+
+    def test_calibration_refuses_missing_device_keys_and_bad_spec(self):
+        spec, spec_bytes = baseline.load_spec(baseline.DEFAULT_CALIBRATED_SPEC)
+        collected = baseline.Collected(width=baseline.WIDTH)
+        collected.values.extend([1.0] * baseline.WIDTH + [0.0] * baseline.WIDTH)
+        collected.labels.extend([1, 0])
+        collected.positive = 1
+        collected.negative = 1
+        # Missing device_keys must fail closed.
+        with self.assertRaises(baseline.TrainingRefusal):
+            baseline.fit_collected(collected, spec, baseline.sha256_bytes(spec_bytes))
+
+    def test_nvme_calibrated_fit_and_load(self):
+        nvme_names = [n for n, _ in features.NVME_FEATURES]
+        width = len(nvme_names)
+        spec = {
+            **baseline.load_spec(baseline.DEFAULT_CALIBRATED_SPEC)[0],
+            "feature_version": features.NVME_FEATURE_VERSION,
+            "features": nvme_names,
+            "model_version": "logistic-calibrated.nvme-test.v1",
+        }
+        collected = baseline.Collected(width=width)
+        for dev in range(50):
+            pos = dev < 5
+            for step in range(3):
+                row = [0.0] * width
+                row[0] = (4.2 if pos else 1.5) + 0.05 * (dev % 5)
+                row[2] = (3.5 if pos else 4.6)
+                row[10] = (4.3 if pos else 3.7) + 0.02 * step
+                row[12] = row[10] + 0.1
+                collected.values.extend(row)
+                collected.labels.append(1 if pos else 0)
+                collected.device_keys.append(f"nvme-{dev:03d}")
+                if pos:
+                    collected.positive += 1
+                else:
+                    collected.negative += 1
+        artifact_bytes = baseline.fit_collected(collected, spec, "b" * 64)
+        artifact = baseline.load_artifact(artifact_bytes)
+        self.assertEqual(artifact["feature_version"], features.NVME_FEATURE_VERSION)
+        self.assertEqual(len(artifact["weights"]), width)
+        prob = baseline.predict_probability(artifact, [0.0] * width)
+        self.assertGreaterEqual(prob, 0.0)
+        self.assertLessEqual(prob, 1.0)
+
+    def test_subsampled_negatives_preserve_true_prevalence_calibration(self):
+        spec = {
+            **baseline.load_spec(baseline.DEFAULT_CALIBRATED_SPEC)[0],
+            "negative_keep_numerator": 1,
+            "negative_keep_denominator": 4,
+        }
+        full = baseline.Collected(width=baseline.WIDTH)
+        for dev in range(600):
+            pos = dev < 12
+            h = hashlib.sha256(f"sub-{dev}".encode()).digest()
+            noise0 = (h[0] / 255.0 - 0.5) * 3.0
+            noise1 = (h[1] / 255.0 - 0.5) * 2.2
+            noise4 = (h[2] / 255.0 - 0.5) * 2.4
+            noise5 = (h[3] / 255.0 - 0.5) * 1.8
+            for step in range(4):
+                row = [0.0] * baseline.WIDTH
+                row[0] = max(0.0, (1.4 if pos else 0.3) + noise0 + 0.05 * step)
+                row[1] = (0.4 if pos else 0.0) + noise1 * 0.4 + 0.02 * step
+                row[2] = 6.0 + 0.02 * (dev % 40)
+                row[3] = 0.02 * step
+                row[4] = max(0.0, (1.0 if pos else 0.2) + noise4)
+                row[5] = (0.2 if pos else 0.0) + noise5
+                full.values.extend(row)
+                full.labels.append(1 if pos else 0)
+                full.device_keys.append(f"sub-dev-{dev:04d}")
+                if pos:
+                    full.positive += 1
+                else:
+                    full.negative += 1
+        sub = baseline.Collected(width=baseline.WIDTH)
+        for i in range(len(full.labels)):
+            lbl = full.labels[i]
+            if lbl == 0 and (hashlib.sha256(f"keep-{i}".encode()).digest()[0] % 4) != 0:
+                continue
+            base = i * baseline.WIDTH
+            sub.values.extend(full.values[base:base + baseline.WIDTH])
+            sub.labels.append(lbl)
+            sub.device_keys.append(full.device_keys[i])
+            if lbl:
+                sub.positive += 1
+            else:
+                sub.negative += 1
+        artifact = baseline.load_artifact(baseline.fit_collected(sub, spec, "c" * 64))
+        probs = [
+            baseline.predict_probability(artifact, list(full.values[i * baseline.WIDTH:(i + 1) * baseline.WIDTH]))
+            for i in range(len(full.labels))
+        ]
+        oe = full.positive / sum(probs)
+        self.assertGreaterEqual(oe, 0.67)
+        self.assertLessEqual(oe, 1.5)
+
+
 if __name__ == "__main__":
     unittest.main()

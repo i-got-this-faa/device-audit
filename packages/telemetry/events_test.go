@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -423,5 +424,107 @@ func TestBoundTextCutsAtRuneBoundary(t *testing.T) {
 	}
 	if s, status := boundText("fine\ttext\r\n", 100); s != "fine\ttext" || status != MessageComplete {
 		t.Fatalf("%q %s", s, status)
+	}
+}
+
+func TestSummarizeErrorBatchGroupingSanitizationAndBounds(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 5, 0, 0, 0, time.UTC)
+	batch := ErrorBatch{
+		Schema:      ErrorEvidenceSchema,
+		Provenance:  ProvenanceEndpointEventLog,
+		CollectedAt: t0.Add(10 * time.Minute),
+		Logs: []LogResult{
+			{
+				Log:     LogSystem,
+				Outcome: LogRead,
+				Records: []ErrorRecord{
+					{Log: LogSystem, RecordID: 10, Provider: "Microsoft-Windows-WHEA-Logger", EventID: 19, Level: 2, TimeCreated: t0, Message: "corrected hardware error", MessageStatus: MessageComplete},
+					{Log: LogSystem, RecordID: 11, Provider: "Microsoft-Windows-WHEA-Logger", EventID: 19, Level: 2, TimeCreated: t0.Add(2 * time.Minute), Message: "corrected hardware error 2", MessageStatus: MessageComplete},
+					{Log: LogSystem, RecordID: 12, Provider: "Microsoft-Windows-Kernel-Power", EventID: 41, Level: 1, TimeCreated: t0.Add(3 * time.Minute), Message: "", MessageStatus: MessageOversized},
+					{Log: LogSystem, RecordID: 13, Provider: "cmd /c whoami", EventID: 99, Level: 2, TimeCreated: t0.Add(4 * time.Minute), Message: "spoofed", MessageStatus: MessageComplete},
+					{Log: LogSystem, RecordID: 14, Provider: "UnregisteredSource", EventID: 77, Level: 2, TimeCreated: t0.Add(5 * time.Minute), Message: "", MessageStatus: MessageUnavailable},
+				},
+			},
+			{
+				Log:     LogApplication,
+				Outcome: LogRead,
+				Records: []ErrorRecord{
+					{Log: LogApplication, RecordID: 20, Provider: "Application Error", EventID: 1000, Level: 2, TimeCreated: t0.Add(6 * time.Minute), Message: "crash", MessageStatus: MessageComplete},
+				},
+			},
+		},
+	}
+	summaries := SummarizeErrorBatch(batch)
+	if len(summaries) != 5 {
+		t.Fatalf("len(summaries) = %d, want 5: %+v", len(summaries), summaries)
+	}
+	if summaries[0].Level != 1 || summaries[0].EventID != 41 || summaries[0].Provider != "Microsoft-Windows-Kernel-Power" || summaries[0].MessageSHA256 != "" {
+		t.Fatalf("first summary = %+v", summaries[0])
+	}
+	if summaries[1].Level != 2 || summaries[1].EventID != 19 || summaries[1].RecordCount != 2 ||
+		summaries[1].Provider != "Microsoft-Windows-WHEA-Logger" || !summaries[1].WindowStart.Equal(t0) ||
+		!summaries[1].WindowEnd.Equal(t0.Add(2*time.Minute)) || summaries[1].MessageSHA256 == "" {
+		t.Fatalf("second summary = %+v", summaries[1])
+	}
+	for _, s := range summaries {
+		if err := s.Validate(); err != nil {
+			t.Fatalf("summary failed validation: %v (%+v)", err, s)
+		}
+		if s.EventID == 99 && s.Provider != "" {
+			t.Fatalf("unsafe provider name was not stripped: %+v", s)
+		}
+		if s.EventID == 77 && (s.Provider != "" || s.MessageSHA256 != "") {
+			t.Fatalf("unregistered provider/message was not stripped: %+v", s)
+		}
+	}
+	again := SummarizeErrorBatch(batch)
+	if summaries[1].DigestSHA256 != again[1].DigestSHA256 {
+		t.Fatal("summary digest is not deterministic")
+	}
+	sample := SensorSample{CollectedAt: t0.Add(10 * time.Minute), Sources: []SourceResult{
+		{Source: SensorCPU, Readings: []SensorReading{{Metric: MetricCPUUtilization, Unit: UnitPercent, Value: f64(15)}}},
+	}}
+	payload, err := EndpointTelemetryV2(sample, "device-1", nil, summaries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "corrected hardware error") || strings.Contains(string(encoded), "cmd /c whoami") {
+		t.Fatalf("raw log text or unsafe provider leaked onto wire: %s", encoded)
+	}
+
+	many := ErrorBatch{Logs: []LogResult{{Log: LogSystem, Outcome: LogRead}}}
+	for i := range 40 {
+		many.Logs[0].Records = append(many.Logs[0].Records, ErrorRecord{
+			Log: LogSystem, RecordID: uint64(i + 1), Provider: "Disk", EventID: uint16(i + 1), Level: 2,
+			TimeCreated: t0.Add(time.Duration(i) * time.Second), Message: "err", MessageStatus: MessageComplete,
+		})
+	}
+	if capped := SummarizeErrorBatch(many); len(capped) != 32 {
+		t.Fatalf("len(capped) = %d, want 32", len(capped))
+	}
+
+	// Out-of-order timestamps (e.g. NTP step) must produce identical digests,
+	// windows, and MessageSHA256, and truncation at 256 must cap WindowEnd and MessageSHA256.
+	late := ErrorRecord{Log: LogSystem, RecordID: 101, Provider: "stornvme", EventID: 129, Level: 2, TimeCreated: t0.Add(5 * time.Minute), Message: "late", MessageStatus: MessageComplete}
+	early := ErrorRecord{Log: LogSystem, RecordID: 102, Provider: "stornvme", EventID: 129, Level: 2, TimeCreated: t0, Message: "early", MessageStatus: MessageComplete}
+	a := SummarizeErrorBatch(ErrorBatch{Logs: []LogResult{{Log: LogSystem, Outcome: LogRead, Records: []ErrorRecord{late, early}}}})
+	b := SummarizeErrorBatch(ErrorBatch{Logs: []LogResult{{Log: LogSystem, Outcome: LogRead, Records: []ErrorRecord{early, late}}}})
+	if len(a) != 1 || len(b) != 1 || a[0] != b[0] || a[0].MessageSHA256 != sha256Hex("late") {
+		t.Fatalf("order-dependent summary: a=%+v b=%+v", a, b)
+	}
+	overCap := ErrorBatch{Logs: []LogResult{{Log: LogSystem, Outcome: LogRead}}}
+	for i := range 260 {
+		overCap.Logs[0].Records = append(overCap.Logs[0].Records, ErrorRecord{
+			Log: LogSystem, RecordID: uint64(i + 1), Provider: "stornvme", EventID: 129, Level: 2,
+			TimeCreated: t0.Add(time.Duration(i) * time.Second), Message: fmt.Sprintf("msg-%d", i), MessageStatus: MessageComplete,
+		})
+	}
+	trunc := SummarizeErrorBatch(overCap)
+	if len(trunc) != 1 || trunc[0].RecordCount != 256 || !trunc[0].WindowEnd.Equal(t0.Add(255*time.Second)) || trunc[0].MessageSHA256 != sha256Hex("msg-255") {
+		t.Fatalf("truncated group did not cap window/message: %+v", trunc)
 	}
 }

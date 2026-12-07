@@ -126,3 +126,72 @@ func TestMetricV2UnmarshalClearsReusedValue(t *testing.T) {
 		t.Fatalf("reused metric value = %v, want nil", *metric.Value)
 	}
 }
+
+func TestTelemetryV2RejectsReversedErrorSummaryWindowAndOverflow(t *testing.T) {
+	start, _ := time.Parse(time.RFC3339, "2026-12-07T06:00:00Z")
+	end, _ := time.Parse(time.RFC3339, "2026-12-07T05:00:00Z")
+	value := 50.0
+	summary := ErrorSummaryV1{
+		Log:            "System",
+		Provider:       "Disk",
+		ProviderSHA256: "1111111111111111111111111111111111111111111111111111111111111111",
+		EventID:        7,
+		Level:          2,
+		RecordCount:    2,
+		WindowStart:    start,
+		WindowEnd:      start,
+		DigestSHA256:   "2222222222222222222222222222222222222222222222222222222222222222",
+	}
+	telemetry := TelemetryV2{
+		SchemaVersion: TelemetryV2Version, DeviceID: "node-1", CollectedAt: start, Source: "endpoint",
+		Metrics:        MetricsV2{GPUTemperatureC: &MetricV2{Value: &value, Unit: "celsius"}},
+		Inventory:      InventoryV2{Components: []ComponentV2{}},
+		LogReferences:  []LogReferenceV2{},
+		ErrorSummaries: []ErrorSummaryV1{summary},
+	}
+	if err := telemetry.Validate(); err != nil {
+		t.Fatalf("valid error summary rejected: %v", err)
+	}
+	telemetry.ErrorSummaries[0].WindowEnd = end
+	if err := telemetry.Validate(); err == nil {
+		t.Fatal("Validate() accepted a reversed error summary time window")
+	}
+	telemetry.ErrorSummaries = make([]ErrorSummaryV1, MaxErrorSummariesV1+1)
+	for i := range telemetry.ErrorSummaries {
+		telemetry.ErrorSummaries[i] = summary
+	}
+	if err := telemetry.Validate(); err == nil {
+		t.Fatal("Validate() accepted more than MaxErrorSummariesV1 summaries")
+	}
+	rawSubtleFloat := []byte(`{"log":"System","provider":"stornvme","provider_sha256":"1111111111111111111111111111111111111111111111111111111111111111","event_id":7.0000000000000001,"level":2,"record_count":1,"window_start":"2026-12-07T05:00:00Z","window_end":"2026-12-07T06:00:00Z","digest_sha256":"2222222222222222222222222222222222222222222222222222222222222222"}`)
+	var decoded ErrorSummaryV1
+	if err := json.Unmarshal(rawSubtleFloat, &decoded); err == nil {
+		t.Fatalf("UnmarshalJSON accepted non-integral high-precision float: %+v", decoded)
+	}
+}
+
+func TestSensorStatesIncludesGPUTemperature(t *testing.T) {
+	gpuTemp := 58.0
+	states := SensorStates(MetricsV2{
+		GPUTemperatureC: &MetricV2{Value: &gpuTemp, Unit: "celsius"},
+		TemperatureC:    &MetricV2{Unit: "celsius", MissingReason: "sensor_unavailable"},
+	})
+	want := []SensorStateV1{
+		{Metric: "cpu_utilization", Availability: SensorNotReported},
+		{Metric: "gpu_utilization", Availability: SensorNotReported},
+		{Metric: "memory_percent", Availability: SensorNotReported},
+		{Metric: "disk_used_percent", Availability: SensorNotReported},
+		{Metric: "battery_percent", Availability: SensorNotReported},
+		{Metric: "temperature_c", Availability: SensorMissing, MissingReason: "sensor_unavailable"},
+		{Metric: "gpu_temperature_c", Availability: SensorAvailable},
+		{Metric: "network_latency_ms", Availability: SensorNotReported},
+	}
+	if len(states) != len(want) {
+		t.Fatalf("len(SensorStates) = %d, want %d", len(states), len(want))
+	}
+	for i, expected := range want {
+		if states[i] != expected {
+			t.Fatalf("sensor[%d] = %+v, want %+v", i, states[i], expected)
+		}
+	}
+}

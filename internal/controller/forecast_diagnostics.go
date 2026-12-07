@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 	"github.com/i-got-this-faa/device-audit/packages/workflows"
 )
 
@@ -56,7 +57,20 @@ func (s *PostgresRepository) TriggerForecastDiagnostics(ctx context.Context, dev
 		return contracts.ForecastDiagnosticsV1{}, err
 	}
 	asOf := forecast.AsOf.UTC().Truncate(time.Microsecond)
-	for _, plan := range workflows.PlanForecastDiagnostics(forecast.Health, forecast.Model.FeatureVersion, forecast.Forecasts, s.forecastMinProbability()) {
+	storageComponent := s.targetStorageComponentForForecast(ctx, deviceID, forecast.Model.FeatureVersion)
+	recurrentFaults := 0
+	if latestPred, predErr := s.LatestDevicePrediction(ctx, deviceID); predErr == nil {
+		recurrentFaults = latestPred.Record.FaultBaseline.RecurrentTypes
+	}
+	plans := workflows.PlanForecastDiagnosticsForOptions(workflows.ForecastDiagnosticOptions{
+		Health:              forecast.Health,
+		FeatureVersion:      forecast.Model.FeatureVersion,
+		Forecasts:           forecast.Forecasts,
+		MinProbability:      s.forecastMinProbability(),
+		StorageComponentID:  storageComponent,
+		RecurrentFaultTypes: recurrentFaults,
+	})
+	for _, plan := range plans {
 		decision := contracts.ForecastDiagnosticDecisionV1{Category: plan.Category, Probability: plan.Probability,
 			HorizonHours: plan.HorizonHours, ProbeID: plan.ProbeID}
 
@@ -116,6 +130,52 @@ func (s *PostgresRepository) assignmentStatus(ctx context.Context, assignmentID 
 		return "", err
 	}
 	return string(rec.Status), nil
+}
+
+// targetStorageComponentForForecast chooses the exact at-risk storage:disk-N
+// component from the device's latest condition block matching featureVersion,
+// preferring the drive with the worst hardware-wear finding status and falling
+// back to empty (which selects storage:disk-0) when no drive is attributable.
+func (s *PostgresRepository) targetStorageComponentForForecast(ctx context.Context, deviceID, featureVersion string) string {
+	state, err := s.DeviceState(ctx, deviceID)
+	if err != nil || state.Latest == nil || state.Latest.Condition == nil || len(state.Latest.Condition.Storage) == 0 {
+		return ""
+	}
+	cond := health.AssessCondition(health.ConditionInput{Latest: state.Latest.Condition})
+	statusRank := map[string]int{health.ConditionUnknown: 0, health.ConditionInfo: 0, health.ConditionHealthy: 1, health.ConditionDegraded: 2, health.ConditionCritical: 3}
+	driveRank := map[string]int{}
+	for _, f := range cond.Findings {
+		if f.Kind == "storage" && f.Domain == health.DomainHardwareWear {
+			if statusRank[f.Status] > driveRank[f.Component] {
+				driveRank[f.Component] = statusRank[f.Status]
+			}
+		}
+	}
+	pickDrive := func(requireMatch bool) string {
+		bestID := ""
+		bestRank := -1
+		for _, st := range state.Latest.Condition.Storage {
+			drive := health.Drive{ID: st.ID, MediaType: st.MediaType, BusType: st.BusType}
+			fv, ok := drive.FeatureVersion()
+			if requireMatch && (!ok || fv != featureVersion) {
+				continue
+			}
+			componentID := "storage:" + st.ID
+			if _, parseErr := workflows.ParseStorageComponent(componentID); parseErr != nil {
+				continue
+			}
+			r := driveRank[st.ID]
+			if bestID == "" || r > bestRank || (r == bestRank && componentID < bestID) {
+				bestID = componentID
+				bestRank = r
+			}
+		}
+		return bestID
+	}
+	if matched := pickDrive(true); matched != "" {
+		return matched
+	}
+	return pickDrive(false)
 }
 
 func (s *PostgresRepository) insertForecastTrigger(ctx context.Context, forecast contracts.DeviceForecastV1, asOf time.Time, plan workflows.ForecastDiagnosticPlan, assignmentID string, by workflows.Actor) error {

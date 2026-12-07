@@ -14,6 +14,7 @@ import (
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 	"github.com/i-got-this-faa/device-audit/packages/lifecycle"
 )
 
@@ -143,6 +144,11 @@ func (c consoleDevices) PredictionHistory(ctx context.Context, deviceID string, 
 func (c consoleDevices) LatestPrediction(ctx context.Context, deviceID string) (contracts.LatestPredictionV1, error) {
 	latest, err := c.repository.LatestDevicePrediction(ctx, deviceID)
 	return latest, consoleDeviceError(err)
+}
+
+func (c consoleDevices) DeviceFaultHistory(ctx context.Context, deviceID string, asOf time.Time) (health.FaultHistory, error) {
+	fh, err := c.repository.DeviceFaultHistory(ctx, deviceID, asOf)
+	return fh.History, consoleDeviceError(err)
 }
 
 func consoleDeviceError(err error) error {

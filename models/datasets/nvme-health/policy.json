@@ -1,0 +1,31 @@
+{
+  "schema_version": "device-audit.partitions.v1",
+  "feature_version": "nvme-health-7d.v1",
+  "source": {
+    "name": "Device Audit NVMe Log Page 02h Study (awaiting labeled dataset)",
+    "status": "awaiting_labeled_dataset",
+    "url": "https://device-audit.invalid/studies/nvme-health-v1",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "terms_note": "No public dataset currently provides all 10 NVMe log page 02h counters with verified 7-day failure labels on consumer/enterprise NVMe fleets; synthetic labels are forbidden."
+  },
+  "device_hash_salt": "device-audit.ml01.nvme-health.v1",
+  "history_days": 7,
+  "horizon_days": 7,
+  "feature_columns": [
+    "percentage_used",
+    "available_spare_percent",
+    "media_errors",
+    "unsafe_shutdowns",
+    "power_on_hours",
+    "temperature_c",
+    "critical_warning_flags",
+    "warning_temperature_minutes",
+    "critical_temperature_minutes",
+    "error_log_entries"
+  ],
+  "splits": [
+    {"name": "train", "bucket_start": 0, "bucket_end": 7000},
+    {"name": "validation", "bucket_start": 7000, "bucket_end": 8500},
+    {"name": "test", "bucket_start": 8500, "bucket_end": 10000}
+  ]
+}

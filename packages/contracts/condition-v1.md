@@ -23,7 +23,8 @@ of a metric object is rejected.
 | `design_capacity_mwh` | `milliwatt_hours` | battery design capacity | 0 to 10^7 |
 | `full_charge_capacity_mwh` | `milliwatt_hours` | battery full-charge capacity | 0 to 10^7 |
 | `cycle_count` | `count` | battery cycle count | integer |
-| `failure_predicted` | `flag` | drive's own failure prediction | 0 or 1 |
+| `failure_predicted` | `flag` | drive's own prediction via `IOCTL_STORAGE_PREDICT_FAILURE` (SATA/ATA and other buses) | 0 or 1 |
+| `critical_warning_flags` | `bitmask` | NVMe SMART / Health log page `02h` byte 0 bitmask | integer 0 to 255 |
 | `power_on_hours` | `hours` | ATA SMART 9 raw, NVMe Power On Hours | integer |
 | `reallocated_sectors` | `count` | ATA SMART 5 raw | integer |
 | `pending_sectors` | `count` | ATA SMART 197 raw | integer |
@@ -32,8 +33,21 @@ of a metric object is rejected.
 | `available_spare_percent` | `percent` | NVMe Available Spare | 0 to 100 |
 | `available_spare_threshold_percent` | `percent` | NVMe Available Spare Threshold | 0 to 100 |
 | `media_errors` | `count` | NVMe Media and Data Integrity Errors | integer |
+| `error_log_entries` | `count` | NVMe Number of Error Information Log Entries | integer |
 | `unsafe_shutdowns` | `count` | NVMe Unsafe Shutdowns, ATA SMART 192 raw | integer |
 | `temperature_c` | `celsius` | drive composite temperature | -40 to 150 |
+| `warning_temperature_minutes` | `minutes` | NVMe Warning Composite Temperature Time | integer 0 to 2^32 - 1 |
+| `critical_temperature_minutes` | `minutes` | NVMe Critical Composite Temperature Time | integer 0 to 2^32 - 1 |
+
+`failure_predicted` and ATA SMART sector counters (`reallocated_sectors`,
+`pending_sectors`, `uncorrectable_sectors`) are forbidden on `bus_type: "nvme"`.
+NVMe drives report `critical_warning_flags` (bit 0 spare below threshold, bit 1
+temperature warning, bit 2 reliability degraded, bit 3 media read-only, bit 4
+volatile backup failed) and the NVMe log page `02h` counters instead.
+NVMe-only counters (`critical_warning_flags`, `percentage_used`,
+`available_spare_percent`, `available_spare_threshold_percent`, `media_errors`,
+`error_log_entries`, `warning_temperature_minutes`,
+`critical_temperature_minutes`) are forbidden on non-NVMe buses.
 
 `media_type` is `ssd`, `hdd` or `unknown`. `bus_type` is `nvme`, `sata`,
 `sas`, `usb`, `other` or `unknown`. IDs are source-local opaque indexes such as
@@ -46,6 +60,3 @@ by design capacity, so it cannot disagree with the capacities it comes from.
 Go validation is `ConditionV1.Validate`; the JSON Schema is the `condition`
 definition in `telemetry-v2.schema.json`. Both read the shared vectors in
 `fixtures/telemetry/v2-vectors.json`.
-
-Telemetry v2 readers before this block reject a sample that carries it. Ship
-the controller before endpoints that send `condition`.

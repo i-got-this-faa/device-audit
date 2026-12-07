@@ -67,10 +67,14 @@ func (s *PostgresRepository) PutModelEvaluation(ctx context.Context, submission 
 		return contracts.ModelEvaluationV1{}, false, err
 	}
 	defer tx.Rollback()
+	policyVersion := health.ML05PolicyVersion
+	if policy, ok := health.EvaluationPolicyForFeatureVersion(record.Manifest.FeatureVersion); ok {
+		policyVersion = policy.PolicyVersion
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO model_evaluations (deployment_id, model_version, artifact_sha256, evaluation_sha256,
 		report, policy_version, verdict, reasons, submitted_at, actor_issuer, actor_subject) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		ON CONFLICT DO NOTHING`, s.deploymentID, submission.ModelVersion, artifactDigest, reportDigest, submission.Report,
-		health.ML05PolicyVersion, string(assessment.Verdict), reasons, s.now().UTC().Truncate(time.Microsecond), actor.Issuer, actor.Subject)
+		policyVersion, string(assessment.Verdict), reasons, s.now().UTC().Truncate(time.Microsecond), actor.Issuer, actor.Subject)
 	if err != nil {
 		return contracts.ModelEvaluationV1{}, false, repositoryUnavailable(err)
 	}
@@ -206,11 +210,20 @@ func (s *PostgresRepository) PromoteModel(ctx context.Context, request contracts
 	if candidate.Manifest.ArtifactSHA256 != request.ArtifactSHA256 || evaluation.EvaluationSHA256 != request.EvaluationSHA256 {
 		return contracts.ModelPromotionV1{}, false, contracts.ModelRejectionReferenceMismatch
 	}
+	featureVersion := candidate.Manifest.FeatureVersion
 	refs, err := s.modelReferences(ctx, tx)
 	if err != nil {
 		return contracts.ModelPromotionV1{}, false, err
 	}
-	if refs.Candidate == nil || refs.Candidate.ModelVersion != request.ModelVersion || refs.Candidate.ArtifactSHA256 != request.ArtifactSHA256 {
+	featureCand, err := s.featureSlotReference(ctx, tx, featureVersion, contracts.ModelSlotCandidate)
+	if err != nil {
+		return contracts.ModelPromotionV1{}, false, err
+	}
+	candRef := featureCand
+	if candRef == nil {
+		candRef = refs.Candidate
+	}
+	if candRef == nil || candRef.ModelVersion != request.ModelVersion || candRef.ArtifactSHA256 != request.ArtifactSHA256 {
 		return contracts.ModelPromotionV1{}, false, contracts.ModelRejectionNotCandidate
 	}
 
@@ -219,7 +232,16 @@ func (s *PostgresRepository) PromoteModel(ctx context.Context, request contracts
 		return contracts.ModelPromotionV1{}, false, err
 	}
 	assessment := health.AssessEvaluationReport(report, candidate.Manifest)
-	baseline, activeAssessment, err := s.activeBaseline(ctx, tx, refs.Active)
+	activeRef, err := s.featureSlotReference(ctx, tx, featureVersion, contracts.ModelSlotActive)
+	if err != nil {
+		return contracts.ModelPromotionV1{}, false, err
+	}
+	if activeRef == nil && refs.Active != nil {
+		if activeMan, manErr := s.storedManifest(ctx, tx, refs.Active.ModelVersion); manErr == nil && activeMan.FeatureVersion == featureVersion {
+			activeRef = refs.Active
+		}
+	}
+	baseline, activeAssessment, err := s.activeBaseline(ctx, tx, activeRef)
 	if err != nil {
 		return contracts.ModelPromotionV1{}, false, err
 	}
@@ -228,13 +250,22 @@ func (s *PostgresRepository) PromoteModel(ctx context.Context, request contracts
 		decision = federated.Decision{Outcome: contracts.ModelPromotionRejected, Reasons: []string{"purpose_unsupported"}}
 	}
 
+	policyVersion := assessment.Summary.PolicyVersion
+	if policyVersion == "" {
+		if policy, ok := health.EvaluationPolicyForFeatureVersion(featureVersion); ok {
+			policyVersion = policy.PolicyVersion
+		} else {
+			policyVersion = health.ML05PolicyVersion
+		}
+	}
+
 	digest, _ := hex.DecodeString(request.ArtifactSHA256)
 	evaluationDigest, _ := hex.DecodeString(request.EvaluationSHA256)
 	decidedAt := s.now().UTC().Truncate(time.Microsecond)
 	if decision.Outcome == contracts.ModelPromotionPromoted {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO model_approvals (deployment_id, model_version, artifact_sha256, evaluation_sha256,
 			policy_version, approved_at, actor_issuer, actor_subject) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			s.deploymentID, request.ModelVersion, digest, evaluationDigest, health.ML05PolicyVersion, decidedAt, actor.Issuer, actor.Subject); err != nil {
+			s.deploymentID, request.ModelVersion, digest, evaluationDigest, policyVersion, decidedAt, actor.Issuer, actor.Subject); err != nil {
 			return contracts.ModelPromotionV1{}, false, repositoryUnavailable(err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO model_references (deployment_id, slot, model_version, artifact_sha256, set_at, actor_issuer, actor_subject)
@@ -243,10 +274,20 @@ func (s *PostgresRepository) PromoteModel(ctx context.Context, request contracts
 			s.deploymentID, request.ModelVersion, digest, decidedAt, actor.Issuer, actor.Subject); err != nil {
 			return contracts.ModelPromotionV1{}, false, repositoryUnavailable(err)
 		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO model_feature_references (deployment_id, feature_version, slot, model_version, artifact_sha256, set_at, actor_issuer, actor_subject)
+			VALUES ($1,$2,'active',$3,$4,$5,$6,$7) ON CONFLICT (deployment_id, feature_version, slot) DO UPDATE SET model_version=EXCLUDED.model_version,
+			artifact_sha256=EXCLUDED.artifact_sha256, set_at=EXCLUDED.set_at, actor_issuer=EXCLUDED.actor_issuer, actor_subject=EXCLUDED.actor_subject`,
+			s.deploymentID, featureVersion, request.ModelVersion, digest, decidedAt, actor.Issuer, actor.Subject); err != nil {
+			return contracts.ModelPromotionV1{}, false, repositoryUnavailable(err)
+		}
 	}
 	// A decided candidate leaves the candidate slot either way.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM model_references WHERE deployment_id=$1 AND slot='candidate' AND model_version=$2`,
 		s.deploymentID, request.ModelVersion); err != nil {
+		return contracts.ModelPromotionV1{}, false, repositoryUnavailable(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM model_feature_references WHERE deployment_id=$1 AND feature_version=$2 AND slot='candidate' AND model_version=$3`,
+		s.deploymentID, featureVersion, request.ModelVersion); err != nil {
 		return contracts.ModelPromotionV1{}, false, repositoryUnavailable(err)
 	}
 	reasons, err := json.Marshal(nonNilStrings(decision.Reasons))

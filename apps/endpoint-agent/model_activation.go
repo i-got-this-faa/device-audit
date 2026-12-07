@@ -103,6 +103,7 @@ func activateStagedModel(ctx context.Context, base inferenceConfig, store *ident
 	dir := store.root.Name()
 	if state.Active.Number != 0 {
 		active = state.Active.config(dir, base.PublisherKeyFile)
+		active.ExtraModels = cloneExtraModels(base.ExtraModels)
 	}
 	if state.Outcome == activationPending {
 		state.Outcome = activationInterrupted
@@ -157,7 +158,20 @@ func activateStagedModel(ctx context.Context, base inferenceConfig, store *ident
 		return active
 	}
 	logf("endpoint model activated: %s %s", model.ModelVersion, model.ArtifactSHA256)
-	return candidate.config(dir, base.PublisherKeyFile)
+	next := candidate.config(dir, base.PublisherKeyFile)
+	next.ExtraModels = cloneExtraModels(base.ExtraModels)
+	return next
+}
+
+func cloneExtraModels(src map[string]inferenceConfig) map[string]inferenceConfig {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]inferenceConfig, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func prepareActivation(ctx context.Context, store *identityStore, state modelActivation, base inferenceConfig, deployment string, data []byte, run inferenceRunner) (candidate, previous modelSlot, manifest contracts.ModelManifestV1, reason string) {
@@ -234,18 +248,36 @@ func writeModelSlot(store *identityStore, slot modelSlot, manifest contracts.Mod
 
 func probeInference(ctx context.Context, config inferenceConfig, manifest contracts.ModelManifestV1, run inferenceRunner) bool {
 	// A complete synthetic CT03 window exercises scoring even when local
-	// telemetry lacks SMART. The probe result is never published as evidence.
+	// telemetry lacks counters. The probe result is never published as evidence.
 	at := time.Now().UTC()
-	var readings [contracts.FeatureWindowDays]health.SMARTReading
-	var zero int64
+	var readings [contracts.FeatureWindowDays]health.DriveReading
+	var zero, hundred, temp int64 = 0, 100, 40
 	for i := range readings {
 		hours := int64(400 + 24*i)
-		readings[i] = health.SMARTReading{
+		var counters contracts.FeatureSampleV1
+		switch manifest.FeatureVersion {
+		case contracts.FeatureVersionNVMeHealth7DV1:
+			counters = contracts.FeatureSampleV1{
+				PercentageUsed:             &zero,
+				AvailableSparePercent:      &hundred,
+				MediaErrors:                &zero,
+				UnsafeShutdowns:            &zero,
+				PowerOnHours:               &hours,
+				TemperatureC:               &temp,
+				CriticalWarningFlags:       &zero,
+				WarningTemperatureMinutes:  &zero,
+				CriticalTemperatureMinutes: &zero,
+				ErrorLogEntries:            &zero,
+			}
+		default:
+			counters = contracts.FeatureSampleV1{SMART5Raw: &zero, SMART9Raw: &hours, SMART197Raw: &zero}
+		}
+		readings[i] = health.DriveReading{
 			ObservedAt: at.AddDate(0, 0, i-len(readings)+1),
-			SMART5Raw:  &zero, SMART9Raw: &hours, SMART197Raw: &zero,
+			Counters:   counters,
 		}
 	}
-	features, err := health.Preprocess(at, readings[:])
+	features, err := health.Preprocess(at, manifest.FeatureVersion, readings[:])
 	if err != nil {
 		return false
 	}

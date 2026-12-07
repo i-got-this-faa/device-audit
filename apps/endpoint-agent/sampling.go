@@ -64,7 +64,7 @@ func runSampling(ctx context.Context, scheduler telemetry.Scheduler, deviceID st
 			conditionFailed = true
 			fmt.Fprintf(errOut, "condition block not read: %s\n", conditionErr)
 		}
-		payload, err := telemetry.EndpointTelemetryV2(sample, deviceID, block)
+		payload, err := telemetry.EndpointTelemetryV2(sample, deviceID, block, nil)
 		if err != nil {
 			fmt.Fprintf(errOut, "snapshot at %s not emitted: %s\n", sample.CollectedAt.Format(time.RFC3339), err)
 			return nil

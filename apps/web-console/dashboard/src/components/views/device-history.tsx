@@ -210,6 +210,7 @@ type PredictionRecord = {
   ModelError: string;
   Model: PredictionModel | null;
   Evidence: PredictionEvidence | null;
+  Features?: { feature_version: string; window_start: string; window_end: string; status: string; feature_count: number };
   FeatureExplanation: string;
   FaultExplanation: string;
   Forecasts: { Category: string; Risk: string; Horizon: string }[] | null;
@@ -219,18 +220,42 @@ type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "Risk
   Record: PredictionRecord;
 };
 type ConditionCounter = { Label: string; Value: string; Unit: string; Known: boolean; Status: string; StatusLabel: string; Rule: string; Missing: string };
-type ConditionGroup = { Kind: string; Title: string; Subtitle: string; Status: string; StatusLabel: string; Rows: ConditionCounter[] | null };
+type ConditionGroup = { Kind: string; Domain?: string; Title: string; Subtitle: string; Status: string; StatusLabel: string; Rows: ConditionCounter[] | null };
 type CPUWindow = { Label: string; Average: string; Peak: string; Known: boolean; Partial: boolean; Samples: number };
 type Condition = {
   State: "ready" | "not-reported" | "no-sample" | "error";
   RulesVersion: string;
   Status: string;
   StatusLabel: string;
+  OperationalStatus?: string;
+  OperationalStatusLabel?: string;
   SampleAt: string;
   FixtureSource: boolean;
   Groups: ConditionGroup[] | null;
   CPUShort: CPUWindow;
   CPULong: CPUWindow;
+};
+type FaultRecurrenceRow = {
+  Type: string;
+  Recurrence: string;
+  RecurrenceLabel: string;
+  CountChange: string;
+  CurrentReports: number;
+  BaselineReports: number;
+  CurrentDays: number;
+  BaselineDays: number;
+  DuplicateReports: number;
+};
+type FaultRecurrence = {
+  State: "ready" | "error";
+  CurrentSampled: number;
+  CurrentDays: number;
+  CurrentSufficient: boolean;
+  BaselineSampled: number;
+  BaselineDays: number;
+  BaselineSufficient: boolean;
+  RecurrentCount: number;
+  Rows: FaultRecurrenceRow[] | null;
 };
 
 export type DevicePredictions = TimeWindow & {
@@ -240,6 +265,7 @@ export type DevicePredictions = TimeWindow & {
   MaxWindow: string;
   Current: PredictionCurrent | null;
   Condition: Condition | null;
+  FaultRecurrence?: FaultRecurrence | null;
   Records: PredictionRecord[] | null;
   NextURL: string;
   Paged: boolean;
@@ -292,6 +318,7 @@ function PredictionFacts({ record }: { record: PredictionRecord }) {
       {model ? <FactGrid className="@xl/main:grid-cols-2">
         <Fact label="Model">{model.version}</Fact>
         <Fact label="Model status">{record.ModelStatus}</Fact>
+        {record.Features?.feature_version && <Fact label="Feature set">{record.Features.feature_version}</Fact>}
         <Fact label="Promotion policy">{model.policy_version}</Fact>
         <Fact label="Model SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{model.sha256}</Fact>
         <Fact label="Evaluation report SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{model.evaluation_sha256}</Fact>
@@ -453,54 +480,121 @@ const counterColumns = [
 
 function ConditionDetails({ condition }: { condition: Condition }) {
   const groups = condition.Groups ?? [];
-  const cpu = groups.find((group) => group.Kind === "cpu");
-  const counters = groups.filter((group) => group.Kind !== "cpu").flatMap((group) => (group.Rows ?? []).map((row): CounterRow => ({
-    ...row, group: `${group.Title}${group.Subtitle ? ` · ${group.Subtitle}` : ""}`, key: `${group.Kind}/${group.Title}/${group.Subtitle}/${row.Label}`,
+  const isOperational = (group: ConditionGroup) =>
+    group.Domain === "operational_pressure" ||
+    (!group.Domain && ["cpu", "memory", "disk", "thermal", "gpu"].includes(group.Kind));
+  const hardwareGroups = groups.filter((group) => !isOperational(group));
+  const operationalGroups = groups.filter(isOperational);
+  const cpu = operationalGroups.find((group) => group.Kind === "cpu");
+  const toCounterRows = (list: ConditionGroup[]) => list.flatMap((group) => (group.Rows ?? []).map((row): CounterRow => ({
+    ...row, group: `${group.Title}${group.Subtitle ? ` · ${group.Subtitle}` : ""}`, key: `${group.Domain ?? ""}/${group.Kind}/${group.Title}/${group.Subtitle}/${row.Label}`,
   })));
-  return <section className="condition flex flex-col gap-3" aria-labelledby="condition-heading">
+  const hardwareCounters = toCounterRows(hardwareGroups);
+  const operationalCounters = toCounterRows(operationalGroups.filter((group) => group.Kind !== "cpu"));
+  return <section className="condition flex flex-col gap-4" aria-labelledby="condition-heading">
     <Heading aside={condition.State === "ready" && <DeviceStatus state={condition.Status}>{condition.StatusLabel}</DeviceStatus>}>
-      <span id="condition-heading" title={`Checked against ${condition.RulesVersion} thresholds. These checks do not change the health verdict.`}>Component condition</span>
+      <span id="condition-heading" title={`Checked against ${condition.RulesVersion} hardware wear thresholds.`}>Component condition (hardware wear)</span>
     </Heading>
     {condition.State === "error" ? <Warning>Component condition could not be read. Condition is unknown.</Warning>
       : condition.State === "no-sample" ? <Warning>No sample is retained for this device, so component condition is unknown.</Warning>
         : <>
           {condition.State === "not-reported" ? <Warning>
-            The latest sample, observed <time>{condition.SampleAt}</time>, carries no battery or storage condition. Their condition is unknown, not healthy.
-            {condition.FixtureSource && <> <span className="fixture-badge">Fixture source</span> The processor figures below are synthetic.</>}
-          </Warning> : <p className="text-sm text-muted-foreground">Counters observed <time>{condition.SampleAt}</time>.
+            The latest sample, observed <time>{condition.SampleAt}</time>, carries no battery or storage condition. Hardware wear is unknown, not healthy.
+            {condition.FixtureSource && <> <span className="fixture-badge">Fixture source</span> The operational figures below are synthetic.</>}
+          </Warning> : <p className="text-sm text-muted-foreground">Hardware counters observed <time>{condition.SampleAt}</time>.
             {condition.FixtureSource && <> <span className="fixture-badge">Fixture source</span> These counters are synthetic.</>}
           </p>}
-          {cpu && <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2"><CpuChart group={cpu} condition={condition} /></div>}
-          {counters.length > 0 && <DataTable label="Component counters" data={counters} columns={counterColumns} getRowId={(row) => row.key}
-            columnLabels={{ counter: "Counter", value: "Value", rule: "Rule" }} empty="No counters." />}
+          {hardwareCounters.length > 0 && <DataTable label="Hardware wear counters" data={hardwareCounters} columns={counterColumns} getRowId={(row) => row.key}
+            columnLabels={{ counter: "Counter", value: "Value", rule: "Rule" }} empty="No hardware counters." />}
+          {(cpu || operationalCounters.length > 0) && <div className="flex flex-col gap-3 pt-2">
+            <Heading aside={condition.OperationalStatus && <DeviceStatus state={condition.OperationalStatus}>{condition.OperationalStatusLabel ?? condition.OperationalStatus}</DeviceStatus>}>
+              <span title="Workload, capacity, and thermal load kept separate from hardware wear.">Operational &amp; thermal load</span>
+            </Heading>
+            {cpu && <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2"><CpuChart group={cpu} condition={condition} /></div>}
+            {operationalCounters.length > 0 && <DataTable label="Operational and thermal signals" data={operationalCounters} columns={counterColumns} getRowId={(row) => row.key}
+              columnLabels={{ counter: "Signal", value: "Value", rule: "Rule" }} empty="No operational signals." />}
+          </div>}
         </>}
   </section>;
 }
 
-function CurrentHealth({ current, condition, assessments }: { current: PredictionCurrent | null; condition?: Condition | null; assessments: number }) {
+const faultColumn = columnsFor<FaultRecurrenceRow>();
+const faultColumns = [
+  faultColumn.accessor("Type", {
+    header: "Fault type", filterFn: "includesString", sortFn: "alphanumeric", sortDescFirst: false, enableHiding: false,
+    cell: ({ row }) => <span className="font-mono text-[13px] font-medium whitespace-nowrap">{row.original.Type}</span>,
+  }),
+  faultColumn.display({
+    id: "recurrence", header: "Recurrence", enableHiding: false,
+    cell: ({ row }) => <DeviceStatus state={row.original.Recurrence === "recurrent" ? "degraded" : row.original.Recurrence === "insufficient_history" ? "unknown" : "healthy"}>{row.original.RecurrenceLabel}</DeviceStatus>,
+  }),
+  faultColumn.accessor("CurrentReports", {
+    id: "current", header: "7d reports (days)",
+    cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.original.CurrentReports} ({row.original.CurrentDays}d)</span>,
+  }),
+  faultColumn.accessor("BaselineReports", {
+    id: "baseline", header: "21d baseline (days)",
+    cell: ({ row }) => <span className="tabular-nums whitespace-nowrap">{row.original.BaselineReports} ({row.original.BaselineDays}d)</span>,
+  }),
+  faultColumn.accessor("CountChange", {
+    id: "trend", header: "Rate trend",
+    cell: ({ row }) => <span className="whitespace-nowrap text-muted-foreground">{row.original.CountChange}</span>,
+  }),
+];
+
+function FaultRecurrenceDetails({ faults }: { faults: FaultRecurrence }) {
+  const rows = faults.Rows ?? [];
+  return <section className="fault-recurrence flex flex-col gap-3" aria-labelledby="fault-recurrence-heading">
+    <Heading aside={faults.State === "ready" && <DeviceStatus state={faults.RecurrentCount > 0 ? "degraded" : faults.CurrentSufficient && faults.BaselineSufficient ? "healthy" : "unknown"}>
+      {faults.RecurrentCount > 0 ? `${faults.RecurrentCount} recurrent` : faults.CurrentSufficient && faults.BaselineSufficient ? "No recurrent faults" : "Insufficient history"}
+    </DeviceStatus>}>
+      <span id="fault-recurrence-heading">Classified fault recurrence</span>
+    </Heading>
+    {faults.State === "error" ? <Warning>Classified fault history could not be read.</Warning>
+      : <>
+        <p className="text-sm text-muted-foreground">
+          Current window: {faults.CurrentSampled}/{faults.CurrentDays} UTC days sampled ({faults.CurrentSufficient ? "sufficient" : "insufficient"}).
+          {" "}Baseline window: {faults.BaselineSampled}/{faults.BaselineDays} UTC days sampled ({faults.BaselineSufficient ? "sufficient" : "insufficient"}).
+        </p>
+        {rows.length > 0 ? <DataTable label="Classified fault buckets" data={rows} columns={faultColumns} getRowId={(row) => row.Type}
+          empty="No classified fault reports." /> : <p className="text-sm text-muted-foreground">No structured fault reports observed in the 28-day window; absent reports do not prove error collection ran.</p>}
+      </>}
+  </section>;
+}
+
+function CurrentHealth({ current, condition, faults, assessments }: { current: PredictionCurrent | null; condition?: Condition | null; faults?: FaultRecurrence | null; assessments: number }) {
   const status = current?.Status ?? "unknown";
+  const opStatus = condition?.OperationalStatus ?? "unknown";
+  const opLabel = condition?.OperationalStatusLabel ?? "Unknown";
   return <div className="prediction-current flex flex-col gap-4 px-0! lg:px-0!">
     <SectionCards items={[
       {
-        label: "Current health", value: <DeviceStatus state={status}>{current?.StatusLabel ?? "Unknown health"}</DeviceStatus>,
-        summary: current?.Expired ? <StatusText tone="warn">Stale prediction</StatusText> : current ? undefined : "No assessment recorded",
-        detail: current ? <>Evaluated <time>{utc(current.EvaluatedAt)}</time> UTC</> : "Health is unknown, not healthy",
+        label: "Model forecast", value: <DeviceStatus state={status}>{current?.StatusLabel ?? "Unknown health"}</DeviceStatus>,
+        summary: <span className="flex flex-wrap items-center gap-2">
+          <Risk known={current?.RiskKnown ?? false}>{current?.Risk ?? "Unknown"}</Risk>
+          {current?.Expired && <StatusText tone="warn">Stale prediction</StatusText>}
+        </span>,
+        detail: current ? <><PredictionSheet record={current.Record} label="View newest assessment" /> · {current.Record.Features?.feature_version ?? current.Horizon}</> : "Health is unknown, not healthy",
       },
       {
-        label: "Failure risk now", value: <Risk known={current?.RiskKnown ?? false} className="text-xl @[250px]/card:text-2xl">{current?.Risk ?? "Unknown"}</Risk>,
-        summary: current ? `Horizon ${current.Horizon}` : undefined,
-        detail: current ? <PredictionSheet record={current.Record} label="View newest assessment" /> : "Needs a verified model assessment",
-      },
-      {
-        label: "Component condition",
+        label: "Hardware wear",
         value: condition?.State === "ready" ? <DeviceStatus state={condition.Status}>{condition.StatusLabel}</DeviceStatus> : "Unknown",
         summary: condition?.State === "ready" ? `Rules ${condition.RulesVersion}` : condition?.State === "not-reported" ? "Battery and storage not reported" : "No retained sample",
-        detail: "Does not change the health verdict",
+        detail: "Wear & failure signals only",
       },
       {
-        label: "Assessments in window", value: formatCount(assessments),
-        summary: assessments ? "Newest first in the table below" : "None recorded",
-        detail: "Empty windows are not evidence of health",
+        label: "Operational & thermal",
+        value: condition && condition.State !== "error" && condition.State !== "no-sample" ? <DeviceStatus state={opStatus}>{opLabel}</DeviceStatus> : "Unknown",
+        summary: "CPU, ACPI/GPU thermal, memory & disk space",
+        detail: "Separated from hardware wear",
+      },
+      {
+        label: "Fault recurrence",
+        value: faults?.State === "ready" ? <DeviceStatus state={faults.RecurrentCount > 0 ? "degraded" : faults.CurrentSufficient && faults.BaselineSufficient ? "healthy" : "unknown"}>
+          {faults.RecurrentCount > 0 ? `${formatCount(faults.RecurrentCount)} recurrent` : faults.CurrentSufficient && faults.BaselineSufficient ? "None recurrent" : "Unknown"}
+        </DeviceStatus> : <DeviceStatus state="unknown">Unknown</DeviceStatus>,
+        summary: faults?.State === "ready" ? `${formatCount((faults.Rows ?? []).length)} classified types in 28d` : faults?.State === "error" ? "Fault history unavailable" : "Not reported",
+        detail: "7-day vs 21-day baseline",
       },
     ]} />
     <div className="flex flex-col gap-4 px-4 empty:hidden lg:px-6">
@@ -532,8 +626,9 @@ export function PredictionsView({ predictions }: { predictions: DevicePrediction
   const series = predictionSeries(records);
   const forecast = predictions.Current && !predictions.Current.Expired ? predictions.Current.Record : undefined;
   return <Page>
-    <CurrentHealth current={predictions.Current} condition={predictions.Condition} assessments={records.length} />
+    <CurrentHealth current={predictions.Current} condition={predictions.Condition} faults={predictions.FaultRecurrence} assessments={records.length} />
     {predictions.Condition && <ConditionDetails condition={predictions.Condition} />}
+    {predictions.FaultRecurrence && <FaultRecurrenceDetails faults={predictions.FaultRecurrence} />}
     <Heading>Prediction history</Heading>
     <WindowPicker window={predictions} label="Prediction window" action={action} />
     {predictions.State === "empty" ? <DeviceEmpty title={`No assessments ${predictions.Paged ? "after this point" : "in this window"}`}>
