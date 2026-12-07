@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { Card, CardAction, CardDescription, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Card, CardAction, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig,
 } from "@/components/ui/chart";
@@ -59,10 +59,9 @@ export function DeviceTimeChart({ title, description, series, selector, probabil
   const symbol = unitSymbol(activeUnit).trim();
   const zeroBased = probability || activeUnit === "percent" || activeUnit === "%";
 
-  return <Card className="@container/card min-w-0">
-    <CardHeader>
-      <CardTitle><h2>{title}</h2></CardTitle>
-      <CardDescription>{description ?? `${shown.map((item) => item.label).join(", ")}${symbol ? ` (${symbol})` : ""} · this page · UTC`}</CardDescription>
+  return <Card className="@container/card min-w-0 gap-2 py-3.5">
+    <CardHeader className="items-center">
+      <CardTitle className="text-sm font-semibold"><h2>{title}</h2></CardTitle>
       <CardAction className="flex items-center gap-2">
         {units.length > 1 && <Select value={activeUnit} onValueChange={setUnit}>
           <SelectTrigger size="sm" className="w-36" aria-label={selector}><SelectValue /></SelectTrigger>

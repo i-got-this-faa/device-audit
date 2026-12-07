@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusText } from "@/components/status-text";
 
-export const pageClass = "flex flex-col gap-4 py-4 md:gap-6 md:py-6";
+export const pageClass = "flex flex-col gap-4 py-4 md:gap-5 md:py-5";
 export const padClass = "px-4 lg:px-6";
 export const chartRowClass = "grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2";
 export const linkClass = "text-primary underline-offset-3 hover:underline";
@@ -13,7 +13,7 @@ export const monoClass = "font-mono text-[13px]";
 // Chart colours come from the five status tokens and the stock chart palette.
 export const colors = {
   good: "var(--status-good)", warn: "var(--status-warn)", bad: "var(--status-bad)",
-  idle: "var(--status-idle)", primary: "var(--primary)", muted: "var(--chart-3)",
+  idle: "var(--status-idle)", primary: "var(--chart-1)", muted: "var(--chart-3)",
 };
 
 export function Page({ children, ...rest }: { children: ReactNode; [data: `data-${string}`]: string | undefined }) {
@@ -45,11 +45,11 @@ export function ReportState({ title, label, state, alert, action, children }: {
 
 export type FactItem = [label: ReactNode, value: ReactNode, mono?: boolean] | false | null | undefined;
 
-export function FactList({ items, className = "@xl/main:grid-cols-4" }: { items: FactItem[]; className?: string }) {
-  return <dl className={`grid grid-cols-2 gap-x-6 gap-y-3 text-sm ${className}`}>
-    {items.filter((item): item is [ReactNode, ReactNode, boolean?] => Boolean(item)).map(([label, value, mono], index) => <div key={index} className="min-w-0">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={mono ? `${monoClass} font-medium break-all` : "font-medium break-words"}>{value}</dd>
+export function FactList({ items, className = "@xl/main:grid-cols-2" }: { items: FactItem[]; className?: string }) {
+  return <dl className={`grid grid-cols-1 gap-x-8 text-sm ${className}`}>
+    {items.filter((item): item is [ReactNode, ReactNode, boolean?] => Boolean(item)).map(([label, value, mono], index) => <div key={index} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-border/50 py-1.5 last:border-b-0">
+      <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
+      <dd className={mono ? `${monoClass} min-w-0 text-right font-medium break-all` : "min-w-0 text-right font-medium break-words"}>{value}</dd>
     </div>)}
   </dl>;
 }
@@ -58,11 +58,10 @@ export function FactList({ items, className = "@xl/main:grid-cols-4" }: { items:
 export function FactsCard({ title, description, action, items, className, children }: {
   title: ReactNode; description?: ReactNode; action?: ReactNode; items: FactItem[]; className?: string; children?: ReactNode;
 }) {
-  return <Card className="@container/card">
-    <CardHeader>
-      <CardTitle className="text-base">{title}</CardTitle>
-      {description && <CardDescription>{description}</CardDescription>}
-      {action && <CardAction>{action}</CardAction>}
+  return <Card className="@container/card gap-2 py-3.5">
+    <CardHeader className="items-center">
+      <CardTitle className="text-sm font-semibold">{title}</CardTitle>
+      {(action || description) && <CardAction className="text-xs text-muted-foreground">{action ?? description}</CardAction>}
     </CardHeader>
     <CardContent className="grid gap-3">
       <FactList items={items} className={className} />

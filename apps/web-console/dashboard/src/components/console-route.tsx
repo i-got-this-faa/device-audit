@@ -119,9 +119,9 @@ function AccessList({ bindings }: { bindings: NonNullable<ConsolePage["Bindings"
   const data = view === "all" ? bindings : bindings.filter(({ Role }) => Role === view);
   return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6">
     <SectionCards items={[
-      { label: "Role bindings", value: formatCount(bindings.length), summary: "People with console access" },
-      { label: "Administrators", value: formatCount(admins), summary: "Can enroll devices and run diagnostics" },
-      { label: "Viewers", value: formatCount(bindings.length - admins), summary: "Read-only access" },
+      { label: "Role bindings", value: formatCount(bindings.length) },
+      { label: "Administrators", value: formatCount(admins) },
+      { label: "Viewers", value: formatCount(bindings.length - admins) },
     ]} />
     <div className="binding-list px-4 lg:px-6">
       <DataTable label="Console role bindings" data={data} columns={bindingColumns} getRowId={(row) => row.Subject}
@@ -236,10 +236,8 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
     <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} navigation={navigation} actions={actions} />
     {applied?.error && <div className="px-4 pt-4 lg:px-6"><Alert role="alert" variant="destructive"><AlertDescription>{applied.error}</AlertDescription></Alert></div>}
     {page ? <PageBody page={page} screen={screen} onSubmit={submit} saving={saving} /> : state.kind === "loading" ?
-      <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" role="status" aria-label="Loading view">
-        <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
-          {[0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-32 rounded-xl" />)}
-        </div>
+      <div className="flex flex-col gap-4 py-4 md:gap-5 md:py-5" role="status" aria-label="Loading view">
+        <div className="px-4 lg:px-6"><Skeleton className="h-24 w-full rounded-xl" /></div>
         <div className="px-4 lg:px-6"><Skeleton className="h-64 w-full rounded-xl" /></div>
       </div> :
       <div className="px-4 py-4 md:py-6 lg:px-6">

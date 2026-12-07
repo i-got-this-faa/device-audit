@@ -1,18 +1,16 @@
 "use client";
 
 import { useMemo, type FormEvent } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { SectionCards } from "@/components/section-cards";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { StatusText, toneOf } from "@/components/status-text";
+import { StatusText } from "@/components/status-text";
 import { formatCount } from "@/lib/format";
 import { DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, Warning, utc } from "./device-ui";
 
@@ -79,9 +77,9 @@ function RequestForm({ diagnostics, onSubmit }: { diagnostics: DeviceDiagnostics
     <form method="post" action={diagnostics.ActionURL} className="flex flex-1 flex-col gap-(--card-spacing)" onSubmit={onSubmit}>
       <input type="hidden" name="_csrf" value={diagnostics.CSRFToken} />
       <input type="hidden" name="assignment_id" value={diagnostics.NewAssignmentID} />
-      <CardHeader>
-        <CardTitle><h2 id="request-diagnostic">Request a diagnostic</h2></CardTitle>
-        <CardDescription>The request expires after one hour.</CardDescription>
+      <CardHeader className="items-center">
+        <CardTitle className="text-sm font-semibold"><h2 id="request-diagnostic">Request a diagnostic</h2></CardTitle>
+        <CardAction className="text-xs text-muted-foreground">1h expiry</CardAction>
       </CardHeader>
       <CardContent className="grid gap-4">
         <fieldset className="grid gap-2">
@@ -219,34 +217,6 @@ function statusGroup(status: string) {
   return "open";
 }
 
-function StatusChart({ rows }: { rows: DiagnosticRow[] }) {
-  const counts = new Map<string, { status: string; label: string; count: number }>();
-  for (const row of rows) counts.set(row.Status, { status: row.Status, label: row.StatusLabel, count: (counts.get(row.Status)?.count ?? 0) + 1 });
-  const data = Array.from(counts.values(), (item) => ({ ...item, fill: `var(--color-${item.status})` }));
-  const config: ChartConfig = { count: { label: "Diagnostics" } };
-  for (const item of data) config[item.status] = { label: item.label, color: `var(--status-${toneOf(item.status)})` };
-  return <Card className="min-w-0">
-    <CardHeader>
-      <CardTitle><h2>Diagnostics by status</h2></CardTitle>
-      <CardDescription>Stored status of the requests on this page</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={config} className="aspect-auto w-full" style={{ height: 64 + data.length * 40 }} aria-label="Diagnostics by status">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 32 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={120} tickMargin={8} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent nameKey="status" hideLabel />} />
-          <Bar dataKey="count" radius={5} isAnimationActive={false}>
-            {data.map((item) => <Cell key={item.status} fill={item.fill} />)}
-            <LabelList dataKey="count" position="right" offset={8} className="fill-foreground" fontSize={12} />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-  </Card>;
-}
-
 export function DiagnosticsView({ diagnostics, onSubmit }: { diagnostics: DeviceDiagnostics; onSubmit: DiagnosticSubmit }) {
   const notice = diagnostics.Notice && <Alert role={diagnostics.NoticeKind === "error" ? "alert" : "status"} variant={diagnostics.NoticeKind === "error" ? "destructive" : "default"}
     className="diagnostic-notice" data-kind={diagnostics.NoticeKind}><AlertDescription>{diagnostics.Notice}</AlertDescription></Alert>;
@@ -267,18 +237,15 @@ export function DiagnosticsView({ diagnostics, onSubmit }: { diagnostics: Device
   return <Page>
     {notice}
     {rows.length > 0 && <SectionCards items={[
-      { label: "Diagnostics on this page", value: formatCount(rows.length), summary: `${formatCount(rows.filter((row) => row.HasResult).length)} with a device-signed result` },
-      { label: "Succeeded", value: formatCount(count("succeeded")), summary: "The probe ran and returned a result" },
-      { label: "Failed or expired", value: formatCount(count("problem")), summary: "No device finding comes from these" },
-      { label: "In progress", value: formatCount(count("open")), summary: `${formatCount(count("stopped"))} cancelled` },
+      { label: "Diagnostics", value: formatCount(rows.length), summary: `${formatCount(rows.filter((row) => row.HasResult).length)} signed` },
+      { label: "Succeeded", value: formatCount(count("succeeded")) },
+      { label: "Failed or expired", value: formatCount(count("problem")) },
+      { label: "In progress", value: formatCount(count("open")), summary: count("stopped") > 0 ? `${formatCount(count("stopped"))} cancelled` : undefined },
     ]} />}
-    <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2 *:min-w-0 empty:hidden">
-      {diagnostics.CanRequest && <RequestForm diagnostics={diagnostics} onSubmit={onSubmit} />}
-      {rows.length > 0 ? <StatusChart rows={rows} /> : diagnostics.State === "empty" && <DeviceEmpty title={`No diagnostics ${diagnostics.Paged ? "after this point" : "for this device"}`}>
-        No diagnostic has been requested for this device. This is not evidence of health.
-      </DeviceEmpty>}
-    </div>
-    {diagnostics.State !== "empty" && <>
+    {diagnostics.CanRequest && <RequestForm diagnostics={diagnostics} onSubmit={onSubmit} />}
+    {diagnostics.State === "empty" ? <DeviceEmpty title={`No diagnostics ${diagnostics.Paged ? "after this point" : "for this device"}`}>
+      No diagnostic has been requested for this device. This is not evidence of health.
+    </DeviceEmpty> : <>
       <DiagnosticsTable rows={rows} csrf={diagnostics.CSRFToken} onSubmit={onSubmit} />
       <NextPage href={diagnostics.NextURL} />
     </>}

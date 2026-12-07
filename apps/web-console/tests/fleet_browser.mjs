@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import { chromium, request as playwrightRequest } from "playwright-core";
 
 const origin = process.argv[2];
 const executablePath = process.env.BROWSER_PATH;
 assert.ok(origin && executablePath, "usage: bun fleet_browser.mjs <baseURL> with BROWSER_PATH");
+const artifacts = resolve("../../../artifacts/console");
+await mkdir(artifacts, { recursive: true });
 const fixture = await playwrightRequest.newContext({ ignoreHTTPSErrors: true });
 const browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] });
 const ready = page => page.locator("main > [aria-busy='false']").waitFor();
@@ -71,6 +75,8 @@ try {
   assert.equal(adminView.CohortDenominators.baseline_duplicate_reports_removed, 0);
   await adminPage.locator('a[href="/console/devices/endpoint:browser-a/diagnostics"]').first().waitFor();
   await adminPage.locator('a[href="/console/devices/endpoint:browser-a/lifecycle"]').first().waitFor();
+  assert.equal(await scopes(adminPage).evaluate((el) => el.scrollWidth <= el.clientWidth), true, "fleet scope tabs must wrap without horizontal scrolling");
+  await adminPage.screenshot({ path: resolve(artifacts, "fleet-desktop.png"), fullPage: true });
 
   await tabs(adminPage).getByRole("tab", { name: "Components" }).click();
   assert.match(await adminPage.locator("[data-cohort-duplicates-removed]").innerText(), /Current: 1/);
@@ -139,6 +145,7 @@ try {
   await adminPage.setViewportSize({ width: 320, height: 700 });
   await open(adminPage, "/console/fleet");
   await selectedScope(adminPage, "Enterprise").waitFor();
+  assert.equal(await scopes(adminPage).evaluate((el) => el.scrollWidth <= el.clientWidth), true, "fleet scope tabs must wrap at 320px without horizontal scrolling");
   assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await admin.close();
   console.log("PASS Next fleet scopes, paging, charts, deduplication, component rows, admin links, and viewer restrictions");

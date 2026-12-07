@@ -23,7 +23,12 @@ export function NavMain({ items, active, label }: { items: NavItem[]; active: st
         <SidebarMenu>
           {items.map(({ section, title, url, icon: Icon }) => (
             <SidebarMenuItem key={url}>
-              <SidebarMenuButton asChild tooltip={title} isActive={active === section}>
+              <SidebarMenuButton
+                asChild
+                tooltip={title}
+                isActive={active === section}
+                className="data-active:border data-active:border-border/80 data-active:bg-sidebar-accent data-active:font-medium data-active:text-foreground data-active:shadow-2xs data-active:[&_svg]:text-chart-1"
+              >
                 <Link href={url} onNavigate={() => setOpenMobile(false)} aria-current={active === section ? "page" : undefined}>
                   <Icon />
                   <span>{title}</span>

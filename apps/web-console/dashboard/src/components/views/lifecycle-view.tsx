@@ -2,20 +2,18 @@
 
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { Bar, BarChart, CartesianGrid, LabelList, Label as ChartLabel, PolarGrid, PolarRadiusAxis, RadialBar, RadialBarChart, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { SectionCards } from "@/components/section-cards";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { StatusText, toneOf } from "@/components/status-text";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DeviceDisclosure, FactGrid, Fact, Page } from "@/components/views/device-ui";
-import { StateCard, humanize, list, parseDecimal, type List, type ScenarioLink } from "@/components/views/view-kit";
+import { StateCard, humanize, list, type List, type ScenarioLink } from "@/components/views/view-kit";
 
 export type LifecycleMetricRow = { Label: string; Value: string; Tone: string };
 export type LifecycleCitationRow = { ID: string; Kind: string; SchemaVersion: string; SHA256: string };
@@ -78,112 +76,6 @@ function leadingNumber(value: string | undefined) {
 }
 
 const itemValue = (rows: LifecycleMetricRow[], label: RegExp) => rows.find((row) => label.test(row.Label))?.Value;
-
-// ---- charts -------------------------------------------------------------
-
-const comparisonConfig = { value: { label: "Value", color: "var(--chart-1)" } } satisfies ChartConfig;
-
-type ComparisonRow = { label: string; value: number };
-
-// One bar per figure that shares a unit. Blank or unparseable inputs are omitted, never drawn as zero.
-function ComparisonChart({ title, description, unit, rows, label, footer }: {
-  title: string; description: string; unit: string; rows: ComparisonRow[]; label: string; footer?: string;
-}) {
-  const format = (value: unknown) => typeof value === "number" ? `${value.toLocaleString("en-US")} ${unit}` : String(value);
-  return <Card className="flex min-w-0 flex-col">
-    <CardHeader>
-      <CardTitle><h2>{title}</h2></CardTitle>
-      <CardDescription>{description}</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={comparisonConfig} className="aspect-auto w-full" style={{ height: 56 + rows.length * 44 }} aria-label={label}>
-        <BarChart accessibilityLayer data={rows} layout="vertical" margin={{ left: 0, right: 96 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={132} tickMargin={8} />
-          <XAxis type="number" domain={[0, "auto"]} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel formatter={(value, _name, item) => <span>{item.payload.label}: {format(value)}</span>} />} />
-          <Bar dataKey="value" fill="var(--color-value)" radius={5} isAnimationActive={false}>
-            <LabelList dataKey="value" position="right" offset={8} formatter={format} className="fill-foreground" fontSize={12} />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-      <ul className="sr-only">{rows.map((row) => <li key={row.label}>{row.label}: {format(row.value)}</li>)}</ul>
-    </CardContent>
-    {footer && <CardFooter className="text-sm text-muted-foreground">{footer}</CardFooter>}
-  </Card>;
-}
-
-function savedRows(entries: [string, string][]) {
-  return entries.flatMap(([label, raw]) => {
-    const value = parseDecimal(raw);
-    return value === undefined ? [] : [{ label, value }];
-  });
-}
-
-function inputCharts(data: LifecycleData): ReactNode[] {
-  // Only saved, validated inputs are plotted; a rejected submission echoes raw text.
-  if (!data.HasSavedInputs || data.ErrorBanner || list(data.ValidationErrors).length) return [];
-  const form = data.Form;
-  const currency = /^[A-Z]{3}$/.test(form.Currency) ? form.Currency : "";
-  const costs = currency ? savedRows([["Repair", form.RepairCost], ["Upgrade", form.UpgradeCost], ["Replacement", form.ReplacementCost]]) : [];
-  const energy = savedRows([["Current device", form.CurrentEnergyKWhPerYear], ["Replacement", form.ReplacementEnergyKWhPerYear]]);
-  return [
-    costs.length >= 2 && <ComparisonChart key="cost" title="Cost options" unit={currency} rows={costs}
-      label={`Saved cost options in ${currency}`}
-      description={`Operator-entered costs in ${currency}, saved ${data.SavedAt}`} footer="Operator-entered figures, not a quote or forecast." />,
-    energy.length === 2 && <ComparisonChart key="energy" title="Annual energy" unit="kWh/yr" rows={energy}
-      label="Saved annual energy, current device and replacement"
-      description="Used by the sustainability scenario" footer="Operator-entered kWh per year, not measured telemetry." />,
-  ];
-}
-
-function longevityChart(data: LifecycleData): ReactNode {
-  const items = list(data.LongevityItems);
-  const remaining = leadingNumber(itemValue(items, /remaining life \(hours\)/i));
-  const horizon = leadingNumber(itemValue(items, /supported horizon/i));
-  const span = itemValue(items, /hazard predictions used/i)?.match(/\((\d+(?:\.\d+)?) h span\)/)?.[1];
-  const lowerBound = /^\s*>=/.test(itemValue(items, /remaining life \(hours\)/i) ?? "");
-  const rows: ComparisonRow[] = [
-    ...(remaining === undefined ? [] : [{ label: lowerBound ? "Remaining life (at least)" : "Remaining life", value: remaining }]),
-    ...(span === undefined ? [] : [{ label: "Prediction evidence span", value: Number(span) }]),
-    ...(horizon === undefined ? [] : [{ label: "Supported horizon", value: horizon }]),
-  ];
-  if (rows.length < 2) return null;
-  return <ComparisonChart key="longevity" title="Longevity" unit="h" rows={rows} label="Longevity estimate against supported horizon in hours"
-    description={`Method ${data.LongevityMethod}`} footer={data.LongevityCoverage ? `Uncertainty: ${data.LongevityCoverage}` : undefined} />;
-}
-
-const scoreConfig = { score: { label: "Sustainability score", color: "var(--chart-1)" } } satisfies ChartConfig;
-
-function sustainabilityChart(data: LifecycleData): ReactNode {
-  const items = list(data.SustainabilityItems);
-  const score = leadingNumber(itemValue(items, /^sustainability score/i));
-  if (score === undefined || score < 0 || score > 100 || !/^\s*-?\d/.test(itemValue(items, /^sustainability score/i) ?? "")) return null;
-  const others = items.filter((row) => !/^sustainability score/i.test(row.Label));
-  return <Card className="flex min-w-0 flex-col">
-    <CardHeader>
-      <CardTitle><h2>Sustainability score</h2></CardTitle>
-      <CardDescription>Method {data.MethodologyVersion}</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1 pb-0">
-      <ChartContainer config={scoreConfig} className="mx-auto aspect-square max-h-[220px]" aria-label={`Sustainability score ${score} out of 100`}>
-        <RadialBarChart data={[{ name: "score", score, fill: "var(--color-score)" }]} startAngle={90} endAngle={90 - score * 3.6} innerRadius={80} outerRadius={110}>
-          <PolarGrid gridType="circle" radialLines={false} stroke="none" className="first:fill-muted last:fill-background" polarRadius={[86, 74]} />
-          <RadialBar dataKey="score" background cornerRadius={10} isAnimationActive={false} />
-          <PolarRadiusAxis tick={false} tickLine={false} axisLine={false}>
-            <ChartLabel content={({ viewBox }) => viewBox && "cx" in viewBox && "cy" in viewBox ? <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="middle">
-              <tspan x={viewBox.cx} y={viewBox.cy} className="fill-foreground text-3xl font-semibold tabular-nums">{score}</tspan>
-              <tspan x={viewBox.cx} y={(viewBox.cy ?? 0) + 24} className="fill-muted-foreground text-sm">out of 100</tspan>
-            </text> : null} />
-          </PolarRadiusAxis>
-        </RadialBarChart>
-      </ChartContainer>
-    </CardContent>
-    {others.length > 0 && <CardFooter className="flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
-      {others.map((row) => <span key={row.Label}>{row.Label}: <span className="font-medium text-foreground">{row.Value}</span></span>)}
-    </CardFooter>}
-  </Card>;
-}
 
 // ---- evaluation details -------------------------------------------------
 
@@ -265,9 +157,11 @@ function LifecycleForm({ data, onSubmit, pending }: { data: LifecycleData; onSub
   return <form method="post" action={data.URL} onSubmit={onSubmit} aria-busy={pending || undefined}>
     <Card>
       <input type="hidden" name="_csrf" value={data.CSRFToken} />
-      <CardHeader>
-        <CardTitle><h2 id="lifecycle-form-heading">Inputs</h2></CardTitle>
-        <CardDescription>{data.HasSavedInputs ? <>Last saved <time>{data.SavedAt}</time> by {data.SavedBy}</> : "Not saved yet. Blank fields stay unassessed."}</CardDescription>
+      <CardHeader className="items-center">
+        <CardTitle className="text-sm font-semibold"><h2 id="lifecycle-form-heading">Inputs</h2></CardTitle>
+        <CardAction className="text-xs text-muted-foreground">
+          {data.HasSavedInputs ? <>Saved <time className="font-mono">{data.SavedAt}</time> by {data.SavedBy}</> : "Not saved yet"}
+        </CardAction>
       </CardHeader>
       <CardContent className="grid gap-6 @3xl/main:grid-cols-3">
         <Fieldset legend="Cost and age" hint="currency required with any cost">
@@ -360,7 +254,6 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
   const remaining = itemValue(longevity, /remaining life \(hours\)/i);
   const remainingHours = leadingNumber(remaining);
   const verified = manifests.filter((row) => row.StatusClass === "current").length;
-  const charts = [...inputCharts(data), longevityChart(data), sustainabilityChart(data)].filter(Boolean);
   const errors = [data.RecommendationErr, data.SustainabilityErr, data.LongevityErr].filter(Boolean);
 
   return <Page>
@@ -375,34 +268,38 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
       {
         label: "Recommendation",
         value: <span id="rec-heading">{humanize(data.RecommendationStatus === "evaluated" ? data.RecommendationAction : data.RecommendationStatus)}</span>,
-        summary: <Status state={data.RecommendationStatus} cls={data.RecommendationClass} />,
+        summary: <><Status state={data.RecommendationStatus} cls={data.RecommendationClass} />{data.PolicyVersion && <> · {data.PolicyVersion}</>}</>,
       },
       {
         label: "Sustainability",
         value: <span id="sus-heading">{scoreKnown ? `${score} / 100` : humanize(data.SustainabilityStatus)}</span>,
-        summary: <Status state={data.SustainabilityStatus} cls={data.SustainabilityClass} />,
+        meter: scoreKnown ? { percent: score, tone: score >= 70 ? "good" : score >= 40 ? "warn" : "bad" } : undefined,
+        summary: <><Status state={data.SustainabilityStatus} cls={data.SustainabilityClass} />{data.MethodologyVersion && <> · {data.MethodologyVersion}</>}</>,
       },
       {
         label: "Longevity",
         value: <span id="lon-heading">{remainingHours === undefined ? humanize(data.LongevityStatus) : `${/^\s*>=/.test(remaining ?? "") ? "≥ " : ""}${remainingHours} h`}</span>,
-        summary: <Status state={data.LongevityStatus} cls={data.LongevityClass} />,
+        summary: <><Status state={data.LongevityStatus} cls={data.LongevityClass} />{data.LongevityMethod && <> · {data.LongevityMethod}</>}</>,
       },
       {
         label: "Audit manifests", value: manifests.length,
-        summary: manifests.length ? `${verified} verified` : "None reference this device",
+        summary: manifests.length ? `${verified} verified` : undefined,
       },
     ]} />
 
-    {charts.length > 0 && <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2 *:only:col-span-full">{charts}</div>}
-
     <div className="flex flex-col gap-3" data-lifecycle-device={data.DeviceID}>
-      <h2 className="text-base font-medium">Evaluation</h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-medium">Evaluation</h2>
+        {data.LongevityCoverage && <p className="text-xs text-muted-foreground">Uncertainty: {data.LongevityCoverage}</p>}
+      </div>
       <EvaluationTable data={data} />
       <DeviceDisclosure label="Evaluated inputs and provenance">
         <FactGrid className="@xl/main:grid-cols-2">
           <Fact label="Action code" valueClass="font-mono text-[13px]">{data.RecommendationAction}</Fact>
           {data.PolicyVersion && <Fact label="Policy">{data.PolicyVersion}</Fact>}
           <Fact label="Batch ID" valueClass="font-mono text-[13px] break-all">{data.BatchID}</Fact>
+          {data.MethodologyVersion && <Fact label="Sustainability method">{data.MethodologyVersion}</Fact>}
+          {data.LongevityMethod && <Fact label="Longevity method">{data.LongevityMethod}</Fact>}
           {data.FactorSetVersion && <Fact label="Factor set">{data.FactorSetVersion}</Fact>}
           {data.FactorSetSHA256 && <Fact label="Factor set SHA-256" valueClass="font-mono text-xs break-all">{data.FactorSetSHA256}</Fact>}
           {rationales.map((row) => <Fact key={row.Code} label={<code className="font-mono text-[13px] break-all">{row.Code}</code>}>{row.EvidenceIDs}</Fact>)}

@@ -2,15 +2,10 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig,
-} from "@/components/ui/chart";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatAge, formatCount } from "@/lib/format";
 import {
   DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning,
@@ -93,78 +88,6 @@ export type DeviceFixtures = {
 const stateOf = (device: EnrolledDevice) => device.RevokedAt ? "revoked" : device.Freshness;
 const labelOf = (device: EnrolledDevice) => device.RevokedAt ? "Revoked" : device.FreshnessLabel;
 
-// ---- charts -------------------------------------------------------------
-
-const readingsConfig = { value: { label: "Reading", color: "var(--chart-1)" } } satisfies ChartConfig;
-
-// Latest measured percent readings (CPU, memory, disk, battery). Unmeasured sensors are omitted, never drawn as zero.
-function ReadingsChart({ sensors, description }: { sensors: Sensor[] | null; description: string }) {
-  const data = (sensors ?? []).flatMap((sensor) => {
-    const value = sensor.Unit === "percent" ? measuredValue(sensor) : undefined;
-    return value === undefined ? [] : [{ label: sensor.Name, value }];
-  });
-  if (data.length < 2) return null;
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle><h2>Utilization</h2></CardTitle>
-      <CardDescription>{description}</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={readingsConfig} className="aspect-auto w-full" style={{ height: 48 + data.length * 40 }} aria-label="Latest percent readings">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 40 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={132} tickMargin={8} />
-          <XAxis type="number" domain={[0, 100]} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel formatter={(value) => <span className="font-mono tabular-nums">{value}%</span>} />} />
-          <Bar dataKey="value" fill="var(--color-value)" radius={5} isAnimationActive={false}>
-            <LabelList dataKey="value" position="right" offset={8} className="fill-foreground" fontSize={12} formatter={(value: unknown) => `${value}%`} />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-  </Card>;
-}
-
-const componentConfig = {
-  withModel: { label: "Model reported", color: "var(--chart-1)" },
-  missing: { label: "Model missing", color: "var(--status-warn)" },
-} satisfies ChartConfig;
-
-function ComponentsChart({ components, missingLabel }: { components: ComponentRecord[]; missingLabel: string }) {
-  const byType = new Map<string, { type: string; withModel: number; missing: number }>();
-  for (const component of components) {
-    const type = component.type || "unknown";
-    const row = byType.get(type) ?? { type, withModel: 0, missing: 0 };
-    if (component.model && !component.missing_model) row.withModel += 1; else row.missing += 1;
-    byType.set(type, row);
-  }
-  const data = Array.from(byType.values());
-  if (!data.length) return null;
-  const missing = data.reduce((total, row) => total + row.missing, 0);
-  return <Card className="flex flex-col">
-    <CardHeader>
-      <CardTitle><h2>Components by type</h2></CardTitle>
-      <CardDescription>{formatCount(components.length)} reported, grouped by component type</CardDescription>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={componentConfig} className="aspect-auto w-full" style={{ height: 72 + data.length * 40 }} aria-label="Components by type">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 16 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="type" type="category" tickLine={false} axisLine={false} width={92} tickMargin={8} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Bar dataKey="withModel" stackId="a" fill="var(--color-withModel)" radius={[5, 0, 0, 5]} isAnimationActive={false} />
-          <Bar dataKey="missing" stackId="a" fill="var(--color-missing)" radius={[0, 5, 5, 0]} isAnimationActive={false} />
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-    <CardFooter className="text-sm text-muted-foreground tabular-nums">
-      {missing === 0 ? "Every component reports a model" : `${formatCount(missing)} of ${formatCount(components.length)} ${missingLabel}`}
-    </CardFooter>
-  </Card>;
-}
-
 // ---- components table ---------------------------------------------------
 
 const componentColumn = columnsFor<ComponentRecord>();
@@ -192,13 +115,12 @@ function ComponentsTable({ components, missingModel }: { components: ComponentRe
 
 // ---- measurements -------------------------------------------------------
 
-function Measurements({ sensors, description }: { sensors: Sensor[] | null; description: string }) {
-  return <Card>
-    <CardHeader>
-      <CardTitle><h2>Measurements</h2></CardTitle>
-      <CardDescription>{description}</CardDescription>
+function Measurements({ sensors }: { sensors: Sensor[] | null }) {
+  return <Card className="gap-2 py-3.5">
+    <CardHeader className="pb-0">
+      <CardTitle className="text-sm font-semibold"><h2>Measurements</h2></CardTitle>
     </CardHeader>
-    <CardContent><SensorList sensors={sensors} className="@xl/main:grid-cols-3" /></CardContent>
+    <CardContent><SensorList sensors={sensors} /></CardContent>
   </Card>;
 }
 
@@ -212,22 +134,28 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
   return <Page>
     <SectionCards items={[
       {
-        label: "Status", value: <DeviceStatus state={stateOf(device)}>{labelOf(device)}</DeviceStatus>,
-        summary: device.HasSample ? `Source ${device.Source}` : "No retained sample",
+        label: "Status",
+        value: <DeviceStatus state={stateOf(device)}>{labelOf(device)}</DeviceStatus>,
+        summary: device.HasSample ? device.Source : "No sample",
       },
       {
-        label: "Last sample", value: device.HasSample ? (age === undefined ? <time>{utc(device.ObservedAt)}</time> : formatAge(age)) : "None",
-        summary: device.HasSample ? <>Observed <time>{utc(device.ObservedAt)}</time></> : "Unknown: no retained sample",
+        label: "Last sample",
+        value: device.HasSample ? (age === undefined ? <time>{utc(device.ObservedAt)}</time> : formatAge(age)) : "None",
+        summary: device.HasSample ? <time className="font-mono">{utc(device.ObservedAt)}</time> : undefined,
       },
       {
-        label: "Sequence", value: device.HasSample ? device.Sequence : lastSequence ?? "—",
+        label: "Sequence",
+        value: device.HasSample ? device.Sequence : lastSequence ?? "—",
         summary: device.HasSample && lastSequence && String(lastSequence) !== String(device.Sequence)
           ? `Last accepted ${lastSequence}`
-          : device.HasSample ? "Latest accepted sample" : "Last accepted",
+          : undefined,
       },
       {
-        label: "Components", value: hasInventory ? formatCount(components.length) : "—",
-        summary: hasInventory ? `${formatCount(device.MissingModelCount)} missing model metadata` : device.InventoryError ? "Inventory could not be loaded" : "No inventory recorded",
+        label: "Components",
+        value: hasInventory ? formatCount(components.length) : "—",
+        summary: hasInventory
+          ? device.MissingModelCount > 0 ? `${formatCount(device.MissingModelCount)} missing model` : undefined
+          : device.InventoryError ? "Read failed" : "None recorded",
       },
     ]} />
     {device.RevokedAt && <Warning>Revoked at <time>{device.RevokedAt}</time>. This device can no longer submit evidence; values below are historical.</Warning>}
@@ -237,11 +165,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Device condition is unknown.
     </Warning>}
     {device.FixtureSource && <Warning>This signed sample declares a fixture source. Its values are synthetic, not endpoint collection.</Warning>}
-    <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2 *:data-[slot=card]:min-w-0">
-      <Measurements sensors={device.Sensors} description={device.Measured || "Unknown: no retained sample"} />
-      <ReadingsChart sensors={device.Sensors} description={device.HasSample ? `Latest sample from ${device.Source}` : "Latest retained sample"} />
-      {hasInventory && <ComponentsChart components={components} missingLabel="components have no model metadata" />}
-    </div>
+    <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h2 className="text-base font-medium">Component inventory</h2>
@@ -322,32 +246,15 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
 
 function InventoryList({ inventory }: { inventory: DeviceInventory }) {
   const rows = inventory.Rows ?? [];
-  const count = (state: string) => rows.filter((row) => stateOf(row) === state).length;
-  const current = count("current");
-  const stale = count("stale");
-  const offline = count("offline");
-  const revoked = count("revoked");
-  const noSample = count("no-sample");
   const fixtures = rows.filter((row) => row.FixtureSource).length;
   return <Page>
-    <SectionCards items={[
-      {
-        label: "Devices on this page", value: formatCount(rows.length),
-        summary: fixtures > 0 ? `${formatCount(fixtures)} declare a fixture source` : "All report endpoint telemetry",
-      },
-      {
-        label: "Reporting current", value: formatCount(current),
-        summary: `${formatCount(current)} of ${formatCount(rows.length)} devices`,
-      },
-      {
-        label: "Stale or offline", value: formatCount(stale + offline),
-        summary: `${formatCount(stale)} stale, ${formatCount(offline)} offline`,
-      },
-      {
-        label: "Revoked or no sample", value: formatCount(revoked + noSample),
-        summary: `${formatCount(revoked)} revoked, ${formatCount(noSample)} no sample`,
-      },
-    ]} />
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground tabular-nums">
+      <span>
+        <strong className="font-medium text-foreground">{formatCount(rows.length)}</strong> enrolled {rows.length === 1 ? "device" : "devices"} on this page
+        {fixtures > 0 && <> · {formatCount(fixtures)} fixture source</>}
+      </span>
+      <span>Evaluated <time className="font-mono">{utc(inventory.EvaluatedAt)}</time> UTC</span>
+    </div>
     <EnrolledTable rows={rows} evaluatedAt={inventory.EvaluatedAt} />
     <NextPage href={inventory.NextURL} />
   </Page>;
@@ -366,37 +273,37 @@ export function DeviceInventoryView({ inventory }: { inventory: DeviceInventory 
 
 // ---- fixtures -----------------------------------------------------------
 
-function FixtureDetail({ device }: { device: FixtureDevice }) {
+function FixtureDetail({ device, listURL }: { device: FixtureDevice; listURL: string }) {
   const inventory = device.Inventory;
   const components = inventory?.components ?? [];
   const missing = components.filter((component) => !component.model || component.missing_model).length;
   return <>
-    <div className="flex flex-wrap items-baseline gap-x-3">
-      <h2 className="text-xl font-semibold">{device.Name}</h2>
-      <span className="font-mono text-[13px] text-muted-foreground">{device.ID}</span>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="flex flex-wrap items-baseline gap-x-2.5">
+        <h2 className="text-base font-semibold">{device.Name}</h2>
+        <span className="font-mono text-xs text-muted-foreground">{device.ID}</span>
+      </div>
+      <Link href={listURL} className="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline">← Back to device list</Link>
     </div>
     <SectionCards items={[
-      { label: "Status", value: <DeviceStatus state={device.State}>{device.Status}</DeviceStatus>, summary: "Fixture sample" },
-      { label: "Collected at", value: <time className="text-xl">{utc(device.CollectedAt)}</time>, summary: "UTC" },
+      { label: "Status", value: <DeviceStatus state={device.State}>{device.Status}</DeviceStatus> },
+      { label: "Collected at", value: <time className="font-mono text-sm font-semibold whitespace-nowrap">{utc(device.CollectedAt)} UTC</time> },
       {
-        label: "Components", value: inventory ? formatCount(components.length) : "—",
-        summary: inventory ? `${formatCount(missing)} without model` : "Inventory unknown",
+        label: "Components",
+        value: inventory ? formatCount(components.length) : "—",
+        summary: inventory ? (missing > 0 ? `${formatCount(missing)} without model` : undefined) : "Unknown",
       },
       {
-        label: "Group", value: <span className="text-xl">{inventory?.group_id || "Unknown"}</span>,
-        summary: inventory?.network_segment_id ? `Segment ${inventory.network_segment_id}` : "Segment unknown",
+        label: "Group",
+        value: <span className="truncate text-sm font-semibold">{inventory?.group_id || "Unknown"}</span>,
+        summary: inventory?.network_segment_id || undefined,
       },
     ]} />
     {device.State === "offline" && <Warning>Offline fixture. These are historical measurements; current device condition is unknown.</Warning>}
     {device.State === "unknown" && <Warning>No telemetry has been received in this fixture. Connection state, device condition and inventory are unknown.</Warning>}
-    <div className="grid grid-cols-1 gap-4 @3xl/main:grid-cols-2 *:data-[slot=card]:min-w-0">
-      <ReadingsChart sensors={device.Sensors} description="Latest fixture sample" />
-      {components.length > 0 && <ComponentsChart components={components} missingLabel="components have no model reported" />}
-    </div>
-    <Measurements sensors={device.Sensors}
-      description={`${inventory ? `${device.Measured} ` : ""}Disk space used is not disk health. Battery charge is not battery health or remaining life. Network latency is not throughput.`} />
-    <div className="flex flex-col gap-3">
-      <h2 className="text-base font-medium">Component inventory</h2>
+    <Measurements sensors={device.Sensors} />
+    <div className="flex flex-col gap-2.5">
+      <h2 className="text-sm font-semibold">Component inventory</h2>
       {inventory ? components.length ? <ComponentsTable components={components} missingModel="Model unknown: not reported" />
         : <p className="inventory-empty text-sm text-muted-foreground">No components reported. An empty inventory does not establish that this device has no hardware.</p>
         : <p className="inventory-empty text-sm text-muted-foreground">Inventory unknown. No inventory sample has been received.</p>}
@@ -425,20 +332,19 @@ function FixtureContent({ devices }: { devices: DeviceFixtures }) {
     case "error": return <DeviceEmpty title="Device data could not be loaded" role="alert" href="?fixture=live" link="Load ready fixture">This is a simulated read failure. Device condition and sensor values are unknown.</DeviceEmpty>;
     case "empty": return <DeviceEmpty title="No devices in this fixture" href="/console/devices?fixture=live" link="Open populated fixture">An empty device list is not evidence that enrolled devices are healthy or absent from your organization.</DeviceEmpty>;
     case "not-found": return <DeviceEmpty title="Fixture selection not found" href="/console/devices?fixture=live" link="Open device fixtures">This device or scenario is not available in the selected fixture.</DeviceEmpty>;
-    case "ready": return devices.IsDetail ? devices.Detail && <FixtureDetail device={devices.Detail} /> : <FixtureList rows={devices.Rows ?? []} />;
+    case "ready": return devices.IsDetail ? devices.Detail && <FixtureDetail device={devices.Detail} listURL={devices.ListURL} /> : <FixtureList rows={devices.Rows ?? []} />;
   }
 }
 
 export function DeviceFixturesView({ devices }: { devices: DeviceFixtures }) {
   return <Page>
-    <Alert role="note" className="fixture-context sticky top-(--header-height) z-10 bg-background">
-      <AlertDescription className="flex flex-wrap items-baseline gap-x-3">
-        <strong className="fixture-badge text-foreground">Fixture data</strong>
-        <span>Synthetic samples as of <time>{devices.FixedTime}</time></span>
-      </AlertDescription>
-    </Alert>
-    <LinkTabs label="Fixture scenarios" tabs={(devices.Scenarios ?? []).map((scenario) => ({ href: scenario.URL, label: scenario.Label, current: scenario.Selected }))} />
-    {devices.IsDetail && <Link href={devices.ListURL} className="text-sm font-medium hover:underline">← Back to device list</Link>}
+    <div className="fixture-context sticky top-(--header-height) z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border bg-card/95 px-3 py-1.5 text-xs backdrop-blur-sm" role="note">
+      <div className="flex flex-wrap items-baseline gap-x-2 text-muted-foreground">
+        <strong className="fixture-badge font-semibold text-foreground">Fixture data</strong>
+        <span>Synthetic samples <time className="font-mono">{devices.FixedTime}</time></span>
+      </div>
+      <LinkTabs label="Fixture scenarios" variant="pills" className="gap-1 [&_a]:min-h-6 [&_a]:px-2 [&_a]:py-0.5 [&_a]:text-[11px]" tabs={(devices.Scenarios ?? []).map((scenario) => ({ href: scenario.URL, label: scenario.Label, current: scenario.Selected }))} />
+    </div>
     <FixtureContent devices={devices} />
   </Page>;
 }

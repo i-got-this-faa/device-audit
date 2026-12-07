@@ -24,13 +24,12 @@ export function ConsoleDashboard() {
   return <div className="flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending}>
     <ConsoleHeader title="Dashboard" />
     {snapshot?.state === "ready" ? <FleetOverview snapshot={snapshot} /> : state.kind === "loading" ?
-      <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" role="status" aria-label="Loading fleet status">
-        <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4">
-          {[0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-36 rounded-xl" />)}
-        </div>
+      <div className="flex flex-col gap-4 py-4 md:gap-5 md:py-5" role="status" aria-label="Loading fleet status">
+        <div className="px-4 lg:px-6"><Skeleton className="h-24 w-full rounded-xl" /></div>
         <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">
-          <Skeleton className="h-[380px] rounded-xl" /><Skeleton className="h-[380px] rounded-xl" />
+          <Skeleton className="h-[236px] rounded-xl" /><Skeleton className="h-[236px] rounded-xl" />
         </div>
+        <div className="px-4 lg:px-6"><Skeleton className="h-64 w-full rounded-xl" /></div>
       </div> :
       <div className="px-4 py-4 md:py-6 lg:px-6">
         <Card className="max-w-lg" role={state.kind === "error" ? "alert" : undefined}>

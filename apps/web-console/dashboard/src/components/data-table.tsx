@@ -164,9 +164,9 @@ export function DataTable<T extends RowData>({
                   </SelectContent>
                 </Select>
                 <Tabs value={view} onValueChange={onViewChange} className="hidden @4xl/main:flex">
-                  <TabsList className="**:data-[slot=badge]:size-5 **:data-[slot=badge]:rounded-full **:data-[slot=badge]:bg-muted-foreground/30 **:data-[slot=badge]:px-1">
+                  <TabsList className="bg-muted/80 **:data-[slot=badge]:h-4.5 **:data-[slot=badge]:min-w-4.5 **:data-[slot=badge]:rounded-full **:data-[slot=badge]:bg-foreground/10 **:data-[slot=badge]:px-1.5 **:data-[slot=badge]:text-[11px] **:data-[slot=badge]:font-medium **:data-[slot=badge]:text-foreground/80">
                     {views.map((item) => (
-                      <TabsTrigger key={item.value} value={item.value}>
+                      <TabsTrigger key={item.value} value={item.value} className="text-xs">
                         {item.label}
                         {item.count !== undefined && item.count > 0 && <Badge variant="secondary">{item.count}</Badge>}
                       </TabsTrigger>
@@ -217,11 +217,11 @@ export function DataTable<T extends RowData>({
           </div>
         </div>
       )}
-      <div className="overflow-hidden rounded-lg border">
+      <div className="overflow-hidden rounded-xl border bg-card">
         <Table aria-label={label}>
-          <TableHeader className="sticky top-0 z-10 bg-muted">
+          <TableHeader className="bg-muted/50">
             {table.getHeaderGroups().map((group) => (
-              <TableRow key={group.id}>
+              <TableRow key={group.id} className="hover:bg-transparent">
                 {group.headers.map((header) => {
                   const sorted = header.column.getIsSorted()
                   const SortIcon = sorted === "asc" ? ArrowUpIcon : sorted === "desc" ? ArrowDownIcon : ArrowUpDownIcon
@@ -230,17 +230,17 @@ export function DataTable<T extends RowData>({
                       key={header.id}
                       colSpan={header.colSpan}
                       aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
-                      className={cn("first:pl-4 last:pr-4", align[header.column.id] === "right" && "text-right")}
+                      className={cn("h-9 text-xs font-medium text-muted-foreground first:pl-4 last:pr-4", align[header.column.id] === "right" && "text-right")}
                     >
                       {header.isPlaceholder ? null : header.column.getCanSort() ? (
                         <Button
                           variant="ghost"
                           size="sm"
-                          className={cn("-mx-2.5 h-7", align[header.column.id] === "right" && "flex-row-reverse")}
+                          className={cn("-mx-2.5 h-7 text-xs font-medium text-muted-foreground hover:text-foreground", sorted && "text-foreground", align[header.column.id] === "right" && "flex-row-reverse")}
                           onClick={header.column.getToggleSortingHandler()}
                         >
                           <FlexRender header={header} />
-                          <SortIcon className={sorted ? "" : "text-muted-foreground"} />
+                          <SortIcon className={sorted ? "size-3.5 text-chart-1" : "size-3.5 text-muted-foreground/70"} />
                         </Button>
                       ) : (
                         <FlexRender header={header} />
@@ -254,11 +254,11 @@ export function DataTable<T extends RowData>({
           <TableBody>
             {rows.length ? (
               rows.map((row) => (
-                <TableRow key={row.id} data-row-id={row.id}>
+                <TableRow key={row.id} data-row-id={row.id} className="hover:bg-muted/35">
                   {row.getAllCells().map((cell) => (
                     <TableCell
                       key={cell.id}
-                      className={cn("first:pl-4 last:pr-4", align[cell.column.id] === "right" && "text-right tabular-nums")}
+                      className={cn("py-2.5 first:pl-4 last:pr-4", align[cell.column.id] === "right" && "text-right tabular-nums")}
                     >
                       <FlexRender cell={cell} />
                     </TableCell>
