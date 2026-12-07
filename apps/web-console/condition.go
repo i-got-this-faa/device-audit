@@ -30,11 +30,11 @@ type ConditionRow struct {
 	Rule, Missing       string
 }
 
-// ConditionGroup is one component: a battery, a drive or the CPU.
+// ConditionGroup is one component: a battery, a drive or an operational/thermal source.
 type ConditionGroup struct {
-	Kind, Title, Subtitle string
-	Status, StatusLabel   string
-	Rows                  []ConditionRow
+	Kind, Domain, Title, Subtitle string
+	Status, StatusLabel           string
+	Rows                          []ConditionRow
 }
 
 // CPUWindow is the CPU utilization average over one window.
@@ -48,12 +48,13 @@ type CPUWindow struct {
 // ready, not-reported (the latest sample carries no condition block),
 // no-sample or error.
 type ConditionView struct {
-	State, RulesVersion string
-	Status, StatusLabel string
-	SampleAt            string
-	FixtureSource       bool
-	Groups              []ConditionGroup
-	CPUShort, CPULong   CPUWindow
+	State, RulesVersion                       string
+	Status, StatusLabel                       string
+	OperationalStatus, OperationalStatusLabel string
+	SampleAt                                  string
+	FixtureSource                             bool
+	Groups                                    []ConditionGroup
+	CPUShort, CPULong                         CPUWindow
 }
 
 // ConditionSummary is the workspace's one-line condition for a device.
@@ -70,7 +71,7 @@ func SummarizeCondition(latest *contracts.LatestSampleV1) ConditionSummary {
 	if latest == nil || latest.Condition == nil {
 		return ConditionSummary{Status: health.ConditionUnknown, StatusLabel: "Not reported"}
 	}
-	a := health.AssessCondition(latest.Condition, nil)
+	a := health.AssessCondition(health.ConditionInput{Latest: latest.Condition})
 	s := ConditionSummary{Reported: true, Status: a.Status, StatusLabel: conditionStatusLabels[a.Status]}
 	switch a.Status {
 	case health.ConditionCritical:
@@ -113,19 +114,20 @@ func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, 
 		return view, nil
 	}
 	view.SampleAt, view.FixtureSource = utc(state.Latest.CollectedAt), state.Latest.Source != "endpoint"
-	short, _, err := cpuWindow(ctx, reader, deviceID, now, ConditionShortWindow)
+	short, _, err := operationalWindow(ctx, reader, deviceID, now, ConditionShortWindow)
 	if err != nil {
 		view.State = "error"
 		return view, err
 	}
-	long, longLoad, err := cpuWindow(ctx, reader, deviceID, now, ConditionLongWindow)
+	long, longOp, err := operationalWindow(ctx, reader, deviceID, now, ConditionLongWindow)
 	if err != nil {
 		view.State = "error"
 		return view, err
 	}
 	view.CPUShort, view.CPULong = short, long
-	a := health.AssessCondition(state.Latest.Condition, &longLoad)
-	view.Status, view.StatusLabel = a.Status, conditionStatusLabels[a.Status]
+	a := health.AssessCondition(health.ConditionInput{Latest: state.Latest.Condition, Operational: &longOp})
+	view.Status, view.StatusLabel = a.HardwareStatus, conditionStatusLabels[a.HardwareStatus]
+	view.OperationalStatus, view.OperationalStatusLabel = a.OperationalStatus, conditionStatusLabels[a.OperationalStatus]
 	view.State = "ready"
 	if state.Latest.Condition == nil {
 		view.State = "not-reported"
@@ -134,7 +136,7 @@ func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, 
 	return view, nil
 }
 
-func cpuWindow(ctx context.Context, reader DeviceReader, deviceID string, now time.Time, window time.Duration) (CPUWindow, health.CPULoad, error) {
+func operationalWindow(ctx context.Context, reader DeviceReader, deviceID string, now time.Time, window time.Duration) (CPUWindow, health.OperationalSummary, error) {
 	from, to := now.Add(-window), now.Add(time.Second)
 	var metrics []contracts.MetricsV2
 	after, partial := "", false
@@ -145,7 +147,7 @@ func cpuWindow(ctx context.Context, reader DeviceReader, deviceID string, now ti
 		}
 		h, err := reader.TelemetryHistory(ctx, deviceID, from, to, after, contracts.TelemetryHistoryPageMaxV1)
 		if err != nil {
-			return CPUWindow{}, health.CPULoad{}, err
+			return CPUWindow{}, health.OperationalSummary{}, err
 		}
 		for _, s := range h.Samples {
 			metrics = append(metrics, s.Metrics)
@@ -155,13 +157,13 @@ func cpuWindow(ctx context.Context, reader DeviceReader, deviceID string, now ti
 		}
 		after = *h.NextAfter
 	}
-	load := health.CPULoadFrom(window, metrics)
-	out := CPUWindow{Label: "Last " + humanWindowLabel(window), Samples: load.Samples, Partial: partial, Average: "Unknown", Peak: "Unknown"}
-	if load.Average != nil {
+	op := health.OperationalSummaryFrom(window, metrics)
+	out := CPUWindow{Label: "Last " + humanWindowLabel(window), Samples: op.CPU.Samples, Partial: partial, Average: "Unknown", Peak: "Unknown"}
+	if op.CPU.Average != nil {
 		out.Known = true
-		out.Average, out.Peak = compactNumber(*load.Average)+"%", compactNumber(*load.Peak)+"%"
+		out.Average, out.Peak = compactNumber(*op.CPU.Average)+"%", compactNumber(*op.CPU.Peak)+"%"
 	}
-	return out, load, nil
+	return out, op, nil
 }
 
 func humanWindowLabel(d time.Duration) string {
@@ -171,7 +173,7 @@ func humanWindowLabel(d time.Duration) string {
 	return strconv.Itoa(int(d/time.Hour)) + " hours"
 }
 
-var unitLabels = map[string]string{"percent": "%", "celsius": "°C", "hours": "h", "count": "", "flag": "", "milliwatt_hours": "mWh"}
+var unitLabels = map[string]string{"percent": "%", "celsius": "°C", "hours": "h", "minutes": "min", "count": "", "flag": "", "bitmask": "", "milliwatt_hours": "mWh"}
 
 var missingLabels = map[string]string{
 	"sensor_unavailable": "Not available on this device",
@@ -195,15 +197,25 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 		key := [2]string{f.Kind, f.Component}
 		i, ok := index[key]
 		if !ok {
-			g := ConditionGroup{Kind: f.Kind, Status: health.ConditionUnknown}
+			g := ConditionGroup{Kind: f.Kind, Domain: f.Domain, Status: health.ConditionUnknown}
 			switch f.Kind {
 			case "battery":
 				g.Title, g.Subtitle = "Battery", f.Component
 			case "storage":
 				s := media[f.Component]
 				g.Title, g.Subtitle = storageTitle(s), f.Component
+			case "cpu":
+				g.Title, g.Subtitle = "Processor load", "Operational workload"
+			case "memory":
+				g.Title, g.Subtitle = "Memory pressure", "Operational load"
+			case "disk":
+				g.Title, g.Subtitle = "Volume space", "Operational capacity"
+			case "thermal":
+				g.Title, g.Subtitle = "System thermal", "Operational load"
+			case "gpu":
+				g.Title, g.Subtitle = "GPU thermal", "Operational load"
 			default:
-				g.Title, g.Subtitle = "Processor load", "Retained samples"
+				g.Title, g.Subtitle = "Operational load", "Retained samples"
 			}
 			groups = append(groups, g)
 			i = len(groups) - 1
@@ -214,6 +226,12 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 			row.Known, row.Value, row.Unit = true, compactNumber(*f.Value), unitLabels[f.Unit]
 			if f.Signal == "failure_predicted" {
 				row.Value, row.Unit = map[bool]string{true: "Predicted", false: "Not predicted"}[*f.Value >= 1], ""
+			} else if f.Signal == "critical_warning_flags" {
+				if uint8(*f.Value) == 0 {
+					row.Value, row.Unit = "None", ""
+				} else {
+					row.Value, row.Unit = "0x"+strconv.FormatUint(uint64(*f.Value), 16), ""
+				}
 			}
 		} else if f.MissingReason != "" {
 			row.Missing = missingLabels[f.MissingReason]

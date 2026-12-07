@@ -2446,3 +2446,29 @@ digest-only error-summary signals:
   `event_id` (0..65535), `level` (1 or 2), `record_count` (1..256), `window_start`,
   `window_end`, `digest_sha256`, and optional `message_sha256`. Raw event text
   is forbidden. Absence or an empty slice never proves error-free operation.
+
+## Hardware wear vs operational pressure in condition-rules.v1, #352
+
+On 7 December 2026 `packages/health/condition.go` updated `condition-rules.v1`
+in place to separate hardware wear (`hardware_wear`) from operational and
+thermal pressure (`operational_pressure`):
+
+- `ConditionAssessment.HardwareStatus` (mirrored in `Status`) grades only
+  hardware wear/failure signals: battery capacity ratio (`< 80%` degraded,
+  `< 60%` critical), SATA/other `failure_predicted`, NVMe `critical_warning_flags`
+  (bits 0/2/3 critical, bits 1/4 or other non-zero bits degraded), NVMe
+  `percentage_used` (`>= 80%` degraded, `>= 100%` critical), `available_spare`
+  below threshold (critical), `media_errors > 0` (degraded), ATA SMART 5/197/198
+  `> 0` (degraded), NVMe `critical_temperature_minutes` (critical if increasing
+  over window, degraded if non-zero lifetime), and window increases in NVMe
+  `warning_temperature_minutes` or `error_log_entries` (degraded). `power_on_hours`,
+  `unsafe_shutdowns`, and `battery.cycle_count` stay `info` aging context.
+- `ConditionAssessment.OperationalStatus` grades operational/thermal load
+  independently so sustained workload never impersonates hardware wear:
+  sustained CPU (`>= 85%` over `>= 12` samples degraded), sustained memory
+  (`>= 90%` degraded, `>= 95%` critical), latest fixed-volume space (`>= 85%`
+  degraded, `>= 95%` critical), sustained ACPI temperature (`>= 85°C` degraded,
+  `>= 95°C` critical), sustained GPU temperature (`>= 85°C` degraded, `>= 92°C`
+  critical), and drive composite temperature (`>= 70°C` degraded, `>= 80°C`
+  critical). Missing/null metrics preserve their `missing_reason` and are never
+  treated as zero.

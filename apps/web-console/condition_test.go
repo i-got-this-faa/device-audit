@@ -30,7 +30,7 @@ func TestDeviceConditionGroupsFindingsAndAveragesCPU(t *testing.T) {
 		reader.history.Samples = append(reader.history.Samples, contracts.HistorySampleV1{CollectedAt: at, Metrics: contracts.MetricsV2{CPUUtilization: cmetric(90, "percent")}})
 	}
 	view, err := DeviceCondition(context.Background(), reader, "device:cond", evaluatedAt)
-	if err != nil || view.State != "ready" || view.Status != "critical" {
+	if err != nil || view.State != "ready" || view.Status != "critical" || view.OperationalStatus != "degraded" {
 		t.Fatalf("view = %+v, err = %v", view, err)
 	}
 	if len(view.Groups) != 3 || view.Groups[0].Title != "Battery" || view.Groups[0].Status != "critical" ||

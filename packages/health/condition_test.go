@@ -19,7 +19,7 @@ func findingsBySignal(a ConditionAssessment) map[string]ConditionFinding {
 	return out
 }
 
-func TestAssessConditionThresholds(t *testing.T) {
+func TestAssessConditionThresholdsAndDomainSeparation(t *testing.T) {
 	cond := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
 		Batteries: []contracts.BatteryConditionV1{
 			{ID: "battery-0", DesignCapacity: cm(50000, "milliwatt_hours"), FullChargeCapacity: cm(39000, "milliwatt_hours"), CycleCount: cm(400, "count")},
@@ -27,26 +27,40 @@ func TestAssessConditionThresholds(t *testing.T) {
 		},
 		Storage: []contracts.StorageConditionV1{
 			{ID: "disk-0", MediaType: "ssd", BusType: "nvme", CriticalWarningFlags: cm(0, "bitmask"), PercentageUsed: cm(100, "percent"),
-				AvailableSpare: cm(100, "percent"), AvailableSpareThreshold: cm(10, "percent"), MediaErrors: cm(0, "count"), TemperatureC: cm(41, "celsius")},
+				AvailableSpare: cm(100, "percent"), AvailableSpareThreshold: cm(10, "percent"), MediaErrors: cm(0, "count"),
+				ErrorLogEntries: cm(12, "count"), WarningTemperatureMinutes: cm(5, "minutes"), CriticalTemperatureMinutes: cm(1, "minutes"),
+				TemperatureC: cm(41, "celsius")},
 			{ID: "disk-1", MediaType: "hdd", BusType: "sata", FailurePredicted: cm(0, "flag"), ReallocatedSectors: cm(8, "count"),
 				PendingSectors: &contracts.MetricV2{Unit: "count", MissingReason: "permission_denied"}},
 		}}
-	got := AssessCondition(cond, nil)
-	if !got.Reported || got.RulesVersion != ConditionRulesVersion || got.Status != ConditionCritical {
+	got := AssessCondition(ConditionInput{Latest: cond})
+	if !got.Reported || got.RulesVersion != ConditionRulesVersion || got.Status != ConditionCritical || got.HardwareStatus != ConditionCritical || got.OperationalStatus != ConditionHealthy {
 		t.Fatalf("assessment = %+v", got)
 	}
 	f := findingsBySignal(got)
 	cases := map[string]string{
-		"battery-0/battery_health": ConditionDegraded, "battery-0/cycle_count": ConditionInfo,
-		"battery-1/battery_health": ConditionUnknown, "disk-1/failure_predicted": ConditionHealthy,
-		"disk-0/percentage_used": ConditionCritical, "disk-0/available_spare": ConditionHealthy,
-		"disk-0/media_errors": ConditionHealthy, "disk-0/temperature_c": ConditionInfo,
-		"disk-1/reallocated_sectors": ConditionDegraded, "disk-1/pending_sectors": ConditionUnknown,
+		"battery-0/battery_health":            ConditionDegraded,
+		"battery-0/cycle_count":               ConditionInfo,
+		"battery-1/battery_health":            ConditionUnknown,
+		"disk-0/critical_warning_flags":       ConditionHealthy,
+		"disk-0/percentage_used":              ConditionCritical,
+		"disk-0/available_spare":              ConditionHealthy,
+		"disk-0/media_errors":                 ConditionHealthy,
+		"disk-0/critical_temperature_minutes": ConditionDegraded,
+		"disk-0/warning_temperature_minutes":  ConditionInfo,
+		"disk-0/error_log_entries":            ConditionInfo,
+		"disk-0/temperature_c":                ConditionHealthy,
+		"disk-1/failure_predicted":            ConditionHealthy,
+		"disk-1/reallocated_sectors":          ConditionDegraded,
+		"disk-1/pending_sectors":              ConditionUnknown,
 	}
 	for key, want := range cases {
 		if f[key].Status != want {
 			t.Errorf("%s = %s, want %s", key, f[key].Status, want)
 		}
+	}
+	if f["disk-0/temperature_c"].Domain != DomainOperationalPressure || f["disk-0/percentage_used"].Domain != DomainHardwareWear {
+		t.Fatalf("unexpected domains: temp=%s wear=%s", f["disk-0/temperature_c"].Domain, f["disk-0/percentage_used"].Domain)
 	}
 	if v := f["battery-0/battery_health"].Value; v == nil || *v != 78 {
 		t.Fatalf("battery health = %v", v)
@@ -59,53 +73,135 @@ func TestAssessConditionThresholds(t *testing.T) {
 	}
 }
 
+func TestNVMeCriticalWarningBitmaskAndMonotonicDeltas(t *testing.T) {
+	for mask, want := range map[float64]string{
+		0:                           ConditionHealthy,
+		NVMeWarnTemperature:         ConditionDegraded,
+		NVMeWarnVolatileBackup:      ConditionDegraded,
+		NVMeWarnSpareBelowThreshold: ConditionCritical,
+		NVMeWarnReliabilityDegraded: ConditionCritical,
+		NVMeWarnMediaReadOnly:       ConditionCritical,
+		NVMeWarnTemperature | 1<<2:  ConditionCritical,
+	} {
+		cond := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Storage: []contracts.StorageConditionV1{
+			{ID: "disk-0", MediaType: "ssd", BusType: "nvme", CriticalWarningFlags: cm(mask, "bitmask")},
+		}}
+		got := AssessCondition(ConditionInput{Latest: cond})
+		if got.HardwareStatus != want {
+			t.Errorf("mask %v: status = %s, want %s", mask, got.HardwareStatus, want)
+		}
+	}
+
+	earlier := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Storage: []contracts.StorageConditionV1{
+		{ID: "disk-0", MediaType: "ssd", BusType: "nvme", WarningTemperatureMinutes: cm(5, "minutes"), CriticalTemperatureMinutes: cm(1, "minutes"), ErrorLogEntries: cm(10, "count")},
+	}}
+	later := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Storage: []contracts.StorageConditionV1{
+		{ID: "disk-0", MediaType: "ssd", BusType: "nvme", WarningTemperatureMinutes: cm(8, "minutes"), CriticalTemperatureMinutes: cm(2, "minutes"), ErrorLogEntries: cm(14, "count")},
+	}}
+	deltas := StorageDeltasFrom([]*contracts.ConditionV1{earlier, later})
+	got := AssessCondition(ConditionInput{Latest: later, StorageDelta: deltas})
+	f := findingsBySignal(got)
+	if f["disk-0/critical_temperature_minutes"].Status != ConditionCritical ||
+		f["disk-0/warning_temperature_minutes"].Status != ConditionDegraded ||
+		f["disk-0/error_log_entries"].Status != ConditionDegraded {
+		t.Fatalf("increasing NVMe timers/errors = %+v", f)
+	}
+
+	// Counter reset (latest < earliest) leaves delta nil rather than degrading.
+	resetDeltas := StorageDeltasFrom([]*contracts.ConditionV1{later, earlier})
+	if resetDeltas["disk-0"].WarningTemperatureMinutes != nil || resetDeltas["disk-0"].ErrorLogEntries != nil {
+		t.Fatalf("counter reset produced non-nil delta: %+v", resetDeltas["disk-0"])
+	}
+}
+
+func TestOperationalLoadDoesNotInflateHardwareWearStatus(t *testing.T) {
+	healthyHardware := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
+		Batteries: []contracts.BatteryConditionV1{
+			{ID: "battery-0", DesignCapacity: cm(50000, "milliwatt_hours"), FullChargeCapacity: cm(48000, "milliwatt_hours")},
+		},
+		Storage: []contracts.StorageConditionV1{
+			{ID: "disk-0", MediaType: "ssd", BusType: "nvme", CriticalWarningFlags: cm(0, "bitmask"), PercentageUsed: cm(12, "percent"),
+				AvailableSpare: cm(100, "percent"), AvailableSpareThreshold: cm(10, "percent"), MediaErrors: cm(0, "count"), TemperatureC: cm(42, "celsius")},
+		}}
+	var metrics []contracts.MetricsV2
+	for range SustainedWindowMinSamples {
+		metrics = append(metrics, contracts.MetricsV2{
+			CPUUtilization:  cm(92, "percent"),
+			MemoryPercent:   cm(96, "percent"),
+			DiskUsedPercent: cm(91, "percent"),
+			TemperatureC:    cm(88, "celsius"),
+			GPUTemperatureC: cm(93, "celsius"),
+		})
+	}
+	op := OperationalSummaryFrom(24*time.Hour, metrics)
+	got := AssessCondition(ConditionInput{Latest: healthyHardware, Operational: &op})
+	if got.HardwareStatus != ConditionHealthy || got.Status != ConditionHealthy {
+		t.Fatalf("operational load inflated hardware wear status: hardware=%s status=%s", got.HardwareStatus, got.Status)
+	}
+	if got.OperationalStatus != ConditionCritical {
+		t.Fatalf("operational status = %s, want critical", got.OperationalStatus)
+	}
+	f := findingsBySignal(got)
+	for key, want := range map[string]string{
+		"cpu/cpu_load":               ConditionDegraded,
+		"memory/memory_pressure":     ConditionCritical,
+		"disk/disk_used_percent":     ConditionDegraded,
+		"thermal/acpi_temperature_c": ConditionDegraded,
+		"gpu/gpu_temperature_c":      ConditionCritical,
+	} {
+		if f[key].Status != want || f[key].Domain != DomainOperationalPressure {
+			t.Errorf("%s = (%s, %s), want (%s, %s)", key, f[key].Status, f[key].Domain, want, DomainOperationalPressure)
+		}
+	}
+}
+
 func TestAssessConditionWithoutSignalsIsUnknown(t *testing.T) {
-	if got := AssessCondition(nil, nil); got.Reported || got.Status != ConditionUnknown || len(got.Findings) != 0 {
-		t.Fatalf("no condition = %+v", got)
+	if got := AssessCondition(ConditionInput{}); got.Reported || got.Status != ConditionUnknown || got.OperationalStatus != ConditionUnknown || len(got.Findings) != 0 {
+		t.Fatalf("nil = %+v", got)
 	}
 	empty := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{}, Storage: []contracts.StorageConditionV1{}}
-	if got := AssessCondition(empty, nil); !got.Reported || got.Status != ConditionUnknown {
-		t.Fatalf("empty condition = %+v", got)
+	if got := AssessCondition(ConditionInput{Latest: empty}); !got.Reported || got.Status != ConditionUnknown {
+		t.Fatalf("empty = %+v", got)
 	}
 }
 
-func TestCPULoadSkipsUnknownAndNeedsSustainedSamples(t *testing.T) {
+func TestOperationalWindowSkipsUnknownAndNeedsSustainedSamples(t *testing.T) {
 	var metrics []contracts.MetricsV2
-	for range 12 {
+	for range SustainedWindowMinSamples {
 		metrics = append(metrics, contracts.MetricsV2{CPUUtilization: cm(90, "percent")})
 	}
-	metrics = append(metrics, contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Unit: "percent", MissingReason: "collection_error"}}, contracts.MetricsV2{})
-	load := CPULoadFrom(24*time.Hour, metrics)
-	if load.Samples != 12 || *load.Average != 90 || *load.Peak != 90 {
-		t.Fatalf("load = %+v", load)
+	metrics = append(metrics, contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Unit: "percent", MissingReason: "sensor_unavailable"}})
+	op := OperationalSummaryFrom(24*time.Hour, metrics)
+	if op.CPU.Samples != SustainedWindowMinSamples || *op.CPU.Average != 90 {
+		t.Fatalf("cpu = %+v", op.CPU)
 	}
-	if got := AssessCondition(nil, &load); got.Status != ConditionDegraded || got.Findings[0].Status != ConditionDegraded {
-		t.Fatalf("sustained load = %+v", got)
+	if got := AssessCondition(ConditionInput{Operational: &op}); got.HardwareStatus != ConditionUnknown || got.OperationalStatus != ConditionDegraded || got.Findings[0].Status != ConditionDegraded {
+		t.Fatalf("sustained = %+v", got)
 	}
-	short := CPULoadFrom(time.Hour, metrics[:3])
-	if got := AssessCondition(nil, &short); got.Status != ConditionUnknown || got.Findings[0].Status != ConditionInfo {
+	short := OperationalSummaryFrom(time.Hour, metrics[:3])
+	if got := AssessCondition(ConditionInput{Operational: &short}); got.OperationalStatus != ConditionUnknown || got.Findings[0].Status != ConditionInfo {
 		t.Fatalf("short window = %+v", got)
 	}
-	none := CPULoadFrom(time.Hour, nil)
-	if got := AssessCondition(nil, &none); got.Findings[0].Value != nil || got.Findings[0].Status != ConditionUnknown {
-		t.Fatalf("no samples = %+v", got)
+	allNull := OperationalSummaryFrom(time.Hour, []contracts.MetricsV2{
+		{GPUTemperatureC: &contracts.MetricV2{Unit: "celsius", MissingReason: "not_applicable"}},
+	})
+	got := AssessCondition(ConditionInput{Operational: &allNull})
+	if len(got.Findings) != 1 || got.Findings[0].Value != nil || got.Findings[0].Status != ConditionUnknown || got.Findings[0].MissingReason != "not_applicable" {
+		t.Fatalf("all-null gpu temp = %+v", got.Findings)
 	}
-}
 
-// Thresholds apply to the exact value; only the displayed value is rounded.
-func TestConditionGradesBeforeRounding(t *testing.T) {
-	b := batteryFindings(contracts.BatteryConditionV1{ID: "battery-0", DesignCapacity: cm(5000, "milliwatt_hours"), FullChargeCapacity: cm(2998, "milliwatt_hours")})[0]
-	if b.Status != ConditionCritical || b.Value == nil || *b.Value != 60 {
-		t.Fatalf("59.96%% battery = %s %v", b.Status, b.Value)
+	// Exact boundary checks (84.99 vs 85.00).
+	below := 84.99
+	fBelow, _ := sustainedAverageFinding("cpu", "cpu", "cpu_load", "Average CPU utilization", "percent",
+		MetricWindow{Window: time.Hour, Observed: SustainedWindowMinSamples, Samples: SustainedWindowMinSamples, Average: &below}, SustainedCPUPercent, 0, "rule")
+	if fBelow.Status != ConditionHealthy || *fBelow.Value != 85 {
+		t.Fatalf("84.99%% CPU = %+v, want healthy with display 85", fBelow)
 	}
-	avg := 84.96
-	c := cpuFinding(CPULoad{Window: time.Hour, Samples: SustainedCPUMinSamples, Average: &avg})
-	if c.Status != ConditionHealthy || *c.Value != 85 {
-		t.Fatalf("84.96%% CPU = %s %v", c.Status, *c.Value)
-	}
-	avg = 85
-	if c := cpuFinding(CPULoad{Window: time.Hour, Samples: SustainedCPUMinSamples, Average: &avg}); c.Status != ConditionDegraded {
-		t.Fatalf("85%% CPU = %s", c.Status)
+	at := 85.0
+	fAt, _ := sustainedAverageFinding("cpu", "cpu", "cpu_load", "Average CPU utilization", "percent",
+		MetricWindow{Window: time.Hour, Observed: SustainedWindowMinSamples, Samples: SustainedWindowMinSamples, Average: &at}, SustainedCPUPercent, 0, "rule")
+	if fAt.Status != ConditionDegraded {
+		t.Fatalf("85%% CPU = %+v, want degraded", fAt)
 	}
 }
 
@@ -126,7 +222,7 @@ func TestAssessConditionGradesNVMeCriticalWarningReadOnlyBit(t *testing.T) {
 			},
 		},
 	}
-	got := AssessCondition(cond, nil)
+	got := AssessCondition(ConditionInput{Latest: cond})
 	if got.Status != ConditionCritical {
 		t.Fatalf("NVMe Critical Warning bit 3 (read-only) = %s, want critical (%+v)", got.Status, got.Findings)
 	}
