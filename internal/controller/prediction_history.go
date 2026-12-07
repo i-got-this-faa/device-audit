@@ -56,7 +56,7 @@ func (s *PostgresRepository) EvaluateAndRecordDeviceHealth(ctx context.Context, 
 	return s.evaluateAndRecordDeviceHealth(ctx, cfg, deviceID, asOf, nil)
 }
 
-func (s *PostgresRepository) evaluateAndRecordDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readSMART func(evidenceRef) health.SMARTReading) (contracts.PredictionHistoryRecordV1, error) {
+func (s *PostgresRepository) evaluateAndRecordDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readDrives func(evidenceRef) []health.DriveObservation) (contracts.PredictionHistoryRecordV1, error) {
 	if !repositoryIDPattern.MatchString(deviceID) || asOf.IsZero() || cfg.MaxEvidenceAge < 0 {
 		return contracts.PredictionHistoryRecordV1{}, ErrDeviceStateInvalid
 	}
@@ -70,7 +70,7 @@ func (s *PostgresRepository) evaluateAndRecordDeviceHealth(ctx context.Context, 
 	if _, err := tx.ExecContext(ctx, `SET LOCAL synchronous_commit = on`); err != nil {
 		return contracts.PredictionHistoryRecordV1{}, repositoryUnavailable(err)
 	}
-	dh, err := s.evaluateDeviceHealthTx(ctx, tx, cfg, deviceID, asOf, readSMART)
+	dh, err := s.evaluateDeviceHealthTx(ctx, tx, cfg, deviceID, asOf, readDrives)
 	if err != nil {
 		return contracts.PredictionHistoryRecordV1{}, err
 	}

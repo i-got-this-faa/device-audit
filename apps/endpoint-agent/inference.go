@@ -286,7 +286,8 @@ type inferenceSample struct {
 	deviceID string
 	digest   string
 	at       time.Time
-	readings []health.SMARTReading
+	// observations are the per-drive daily readings the window holds.
+	observations []health.DriveObservation
 }
 
 func predictSample(ctx context.Context, c inferenceConfig, sample inferenceSample, now time.Time, run inferenceRunner) contracts.PredictionV2 {
@@ -299,7 +300,7 @@ func predictSample(ctx context.Context, c inferenceConfig, sample inferenceSampl
 	result := unknownInference("stale_evidence")
 	if !sample.at.After(now) && now.Sub(sample.at) < inferenceCadence {
 		result = unknownInference("model_unavailable")
-		vector, err := health.Preprocess(sample.at, sample.readings)
+		vector, err := sampleHDDFeatures(sample)
 		if err == nil {
 			timeout, cancel := context.WithTimeout(ctx, inferenceTimeout)
 			defer cancel()
@@ -313,4 +314,14 @@ func predictSample(ctx context.Context, c inferenceConfig, sample inferenceSampl
 	}
 	p.Model, p.Health = result.Model, result.Health
 	return p
+}
+
+// sampleHDDFeatures builds every drive's vector and returns the one the active
+// hdd-smart-7d.v1 model scores. An NVMe-only device gives an incomplete vector.
+func sampleHDDFeatures(sample inferenceSample) (contracts.FeatureVectorV1, error) {
+	drives, err := health.PreprocessDrives(sample.at, sample.observations)
+	if err != nil {
+		return contracts.FeatureVectorV1{}, err
+	}
+	return health.HDDModelFeatures(sample.at, drives)
 }

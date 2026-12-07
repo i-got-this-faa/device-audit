@@ -172,25 +172,23 @@ func marshalEvaluation(t *testing.T, m map[string]any) ([]byte, string) {
 
 func i64(v int64) *int64 { return &v }
 
-func completeWeekReadings(anchor time.Time) []health.SMARTReading {
+func completeWeekReadings(anchor time.Time) []health.DriveReading {
 	return smartWeekReadings(anchor, []int64{0, 0, 0, 0, 8, 8, 16})
 }
 
-func healthyWeekReadings(anchor time.Time) []health.SMARTReading {
+func healthyWeekReadings(anchor time.Time) []health.DriveReading {
 	return smartWeekReadings(anchor, []int64{0, 0, 0, 0, 0, 0, 0})
 }
 
-func smartWeekReadings(anchor time.Time, smart5 []int64) []health.SMARTReading {
+func smartWeekReadings(anchor time.Time, smart5 []int64) []health.DriveReading {
 	day := time.Date(anchor.Year(), anchor.Month(), anchor.Day(), 12, 0, 0, 0, time.UTC)
 	smart9 := []int64{11000, 11024, 11048, 11072, 11096, 11120, 11144}
 	smart197 := []int64{0, 0, 0, 0, 0, 0, 0}
-	out := make([]health.SMARTReading, 7)
+	out := make([]health.DriveReading, 7)
 	for i := range 7 {
-		out[i] = health.SMARTReading{
-			ObservedAt:  day.AddDate(0, 0, i-6),
-			SMART5Raw:   i64(smart5[i]),
-			SMART9Raw:   i64(smart9[i]),
-			SMART197Raw: i64(smart197[i]),
+		out[i] = health.DriveReading{
+			ObservedAt: day.AddDate(0, 0, i-6),
+			Counters:   contracts.FeatureSampleV1{SMART5Raw: i64(smart5[i]), SMART9Raw: i64(smart9[i]), SMART197Raw: i64(smart197[i])},
 		}
 	}
 	return out
@@ -378,7 +376,7 @@ func TestVerifyEvaluationReportAndRealBaselineModel(t *testing.T) {
 		t.Fatalf("LoadControllerModel failed: %v", err)
 	}
 	asOf := time.Date(2013, 11, 7, 23, 59, 59, 0, time.UTC)
-	healthyVec, err := health.Preprocess(asOf, healthyWeekReadings(asOf))
+	healthyVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, healthyWeekReadings(asOf))
 	if err != nil {
 		t.Fatalf("Preprocess healthy failed: %v", err)
 	}
@@ -395,7 +393,7 @@ func TestVerifyEvaluationReportAndRealBaselineModel(t *testing.T) {
 		t.Fatalf("unexpected healthy prediction: %+v", healthyPred)
 	}
 
-	degradedVec, err := health.Preprocess(asOf, completeWeekReadings(asOf))
+	degradedVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, completeWeekReadings(asOf))
 	if err != nil {
 		t.Fatalf("Preprocess complete week failed: %v", err)
 	}
@@ -442,11 +440,11 @@ func TestAssessHealthRules(t *testing.T) {
 	criticalThresholdModel := loadModel(0.0, 1.0)
 
 	asOf := time.Date(2013, 11, 7, 23, 59, 59, 0, time.UTC)
-	healthyVec, err := health.Preprocess(asOf, healthyWeekReadings(asOf))
+	healthyVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, healthyWeekReadings(asOf))
 	if err != nil {
 		t.Fatal(err)
 	}
-	degradedVec, err := health.Preprocess(asOf, completeWeekReadings(asOf))
+	degradedVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, completeWeekReadings(asOf))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +466,7 @@ func TestAssessHealthRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	realSample.CollectedAt = asOf.Add(-10 * time.Minute)
-	incompleteVec, err := health.Preprocess(asOf, []health.SMARTReading{health.ReadingFromTelemetry(realSample)})
+	incompleteVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, []health.DriveReading{{ObservedAt: realSample.CollectedAt}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -753,7 +751,7 @@ func TestAssessHealthRules(t *testing.T) {
 		t.Fatal("expected negative max_evidence_age error")
 	}
 	wrongAsOf := asOf.AddDate(0, 0, -1)
-	wrongVec, err := health.Preprocess(wrongAsOf, completeWeekReadings(wrongAsOf))
+	wrongVec, err := health.Preprocess(wrongAsOf, contracts.FeatureVersionHDDSMART7DV1, completeWeekReadings(wrongAsOf))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -786,11 +784,11 @@ func TestAssessHealthDecouplesConditionAndClassifiedFaultsFromMLGating(t *testin
 	}
 	metric := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
 
-	healthyVec, err := health.Preprocess(asOf, healthyWeekReadings(asOf))
+	healthyVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, healthyWeekReadings(asOf))
 	if err != nil {
 		t.Fatal(err)
 	}
-	incompleteVec, err := health.Preprocess(asOf, nil)
+	incompleteVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

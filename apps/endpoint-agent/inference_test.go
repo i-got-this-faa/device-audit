@@ -72,13 +72,14 @@ func testInferenceBundle(t *testing.T) (inferenceRequest, contracts.ModelManifes
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC)
-	var readings []health.SMARTReading
+	var readings []health.DriveReading
 	var zero int64
 	for n := 0; n < contracts.FeatureWindowDays; n++ {
 		hours := int64(400 + 24*n)
-		readings = append(readings, health.SMARTReading{ObservedAt: at.AddDate(0, 0, n-6), SMART5Raw: &zero, SMART9Raw: &hours, SMART197Raw: &zero})
+		readings = append(readings, health.DriveReading{ObservedAt: at.AddDate(0, 0, n-6),
+			Counters: contracts.FeatureSampleV1{SMART5Raw: &zero, SMART9Raw: &hours, SMART197Raw: &zero}})
 	}
-	vector, err := health.Preprocess(at, readings)
+	vector, err := health.Preprocess(at, contracts.FeatureVersionHDDSMART7DV1, readings)
 	if err != nil {
 		t.Fatal(err)
 	}

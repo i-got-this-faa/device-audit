@@ -236,16 +236,16 @@ func probeInference(ctx context.Context, config inferenceConfig, manifest contra
 	// A complete synthetic CT03 window exercises scoring even when local
 	// telemetry lacks SMART. The probe result is never published as evidence.
 	at := time.Now().UTC()
-	var readings [contracts.FeatureWindowDays]health.SMARTReading
+	var readings [contracts.FeatureWindowDays]health.DriveReading
 	var zero int64
 	for i := range readings {
 		hours := int64(400 + 24*i)
-		readings[i] = health.SMARTReading{
+		readings[i] = health.DriveReading{
 			ObservedAt: at.AddDate(0, 0, i-len(readings)+1),
-			SMART5Raw:  &zero, SMART9Raw: &hours, SMART197Raw: &zero,
+			Counters:   contracts.FeatureSampleV1{SMART5Raw: &zero, SMART9Raw: &hours, SMART197Raw: &zero},
 		}
 	}
-	features, err := health.Preprocess(at, readings[:])
+	features, err := health.Preprocess(at, contracts.FeatureVersionHDDSMART7DV1, readings[:])
 	if err != nil {
 		return false
 	}

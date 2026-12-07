@@ -158,6 +158,10 @@ func TestFeatureNamesV1RejectsUnknownVersion(t *testing.T) {
 	if err != nil || len(names) != 6 || names[0] != "smart_5_raw.last" || units[3] != "signed_log1p_hours" {
 		t.Fatalf("names %v units %v error %v", names, units, err)
 	}
+	nvmeNames, nvmeUnits, err := FeatureNamesV1(FeatureVersionNVMeHealth7DV1)
+	if err != nil || len(nvmeNames) != 21 || nvmeNames[0] != "percentage_used.last" || nvmeNames[12] != "temperature_c.max" || nvmeUnits[12] != "log1p_celsius" {
+		t.Fatalf("nvme names %v units %v error %v", nvmeNames, nvmeUnits, err)
+	}
 	if _, _, err := FeatureNamesV1("hdd-smart-7d.v2"); !errors.Is(err, ErrUnsupportedFeatureVersion) {
 		t.Fatalf("unknown version error = %v", err)
 	}

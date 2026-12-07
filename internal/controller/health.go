@@ -110,16 +110,17 @@ type DeviceHealth struct {
 // and assigns evidence-backed health under health-rules.v1.
 //
 // Unknown devices return ErrRepositoryNotFound and invalid queries return
-// ErrDeviceStateInvalid. SMART counters come from each day's latest sample
-// that reports a hard disk in its condition.v1 block. A device without one
-// (an SSD-only laptop, or a sample without condition) has an incomplete
-// vector, so a ready model yields unknown (insufficient_evidence) rather than
-// inventing a numerical failure risk.
+// ErrDeviceStateInvalid. Drive counters come from each day's latest sample
+// that reports a hard disk or NVMe drive in its condition.v1 block, one vector
+// per drive. The active HDD model scores the first hard disk. A device without
+// one (an NVMe-only laptop, or a sample without condition) has an incomplete
+// HDD vector, so a ready model yields unknown (insufficient_evidence) rather
+// than inventing a numerical failure risk.
 func (s *PostgresRepository) EvaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time) (DeviceHealth, error) {
 	return s.evaluateDeviceHealth(ctx, cfg, deviceID, asOf, nil)
 }
 
-func (s *PostgresRepository) evaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readSMART func(evidenceRef) health.SMARTReading) (DeviceHealth, error) {
+func (s *PostgresRepository) evaluateDeviceHealth(ctx context.Context, cfg HealthConfig, deviceID string, asOf time.Time, readDrives func(evidenceRef) []health.DriveObservation) (DeviceHealth, error) {
 	if !repositoryIDPattern.MatchString(deviceID) || asOf.IsZero() || cfg.MaxEvidenceAge < 0 {
 		return DeviceHealth{}, ErrDeviceStateInvalid
 	}
@@ -128,10 +129,10 @@ func (s *PostgresRepository) evaluateDeviceHealth(ctx context.Context, cfg Healt
 		return DeviceHealth{}, repositoryUnavailable(err)
 	}
 	defer tx.Rollback()
-	return s.evaluateDeviceHealthTx(ctx, tx, cfg, deviceID, asOf, readSMART)
+	return s.evaluateDeviceHealthTx(ctx, tx, cfg, deviceID, asOf, readDrives)
 }
 
-func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQueryer, cfg HealthConfig, deviceID string, asOf time.Time, readSMART func(evidenceRef) health.SMARTReading) (DeviceHealth, error) {
+func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQueryer, cfg HealthConfig, deviceID string, asOf time.Time, readDrives func(evidenceRef) []health.DriveObservation) (DeviceHealth, error) {
 	if !repositoryIDPattern.MatchString(deviceID) || asOf.IsZero() || cfg.MaxEvidenceAge < 0 {
 		return DeviceHealth{}, ErrDeviceStateInvalid
 	}
@@ -175,12 +176,12 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 	out.ModelStatus = modelStatus
 	out.ModelError = modelErrCode
 
-	if readSMART == nil {
-		if readSMART, err = s.payloadSMARTReader(ctx, q, deviceID, asOf); err != nil {
+	if readDrives == nil {
+		if readDrives, err = s.payloadDriveReader(ctx, q, deviceID, asOf); err != nil {
 			return DeviceHealth{}, err
 		}
 	}
-	features, err := buildDeviceFeatures(ctx, txFeatureEvidence{repo: s, q: q}, deviceID, asOf, readSMART)
+	features, err := buildDeviceFeatures(ctx, txFeatureEvidence{repo: s, q: q}, deviceID, asOf, readDrives)
 	if err != nil {
 		return DeviceHealth{}, err
 	}

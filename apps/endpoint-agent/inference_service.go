@@ -10,11 +10,13 @@ import (
 )
 
 type serviceInference struct {
-	queue     chan inferenceSample
-	cancel    context.CancelFunc
-	done      chan struct{}
-	next      time.Time
-	daily     [contracts.FeatureWindowDays]health.SMARTReading
+	queue  chan inferenceSample
+	cancel context.CancelFunc
+	done   chan struct{}
+	next   time.Time
+	// drives holds one slot per UTC day for each hard disk and NVMe drive,
+	// at most contracts.MaxConditionStorageV1 drives.
+	drives    map[health.Drive]*[contracts.FeatureWindowDays]health.DriveReading
 	latestDay time.Time
 }
 
@@ -25,6 +27,7 @@ func startServiceInference(ctx context.Context, config *inferenceConfig, store *
 	ctx, cancel := context.WithCancel(ctx)
 	worker := &serviceInference{
 		queue: make(chan inferenceSample, 1), cancel: cancel, done: make(chan struct{}),
+		drives: map[health.Drive]*[contracts.FeatureWindowDays]health.DriveReading{},
 	}
 	loggedRun := func(ctx context.Context, req inferenceRequest) (inferenceResult, error) {
 		result, err := run(ctx, req)
@@ -64,41 +67,78 @@ func (w *serviceInference) close() {
 	}
 }
 
-// observe runs on the sampling goroutine. It keeps one slot per UTC day and
-// copies at most seven records per job. A full queue never stalls telemetry.
+// observe runs on the sampling goroutine. It keeps one slot per UTC day for
+// each drive and copies at most seven records per drive per job. A full queue
+// never stalls telemetry.
 func (w *serviceInference) observe(payload contracts.TelemetryV2, digest string, now time.Time) {
 	if w == nil {
 		return
 	}
-	r := health.ReadingFromTelemetry(payload)
-	day := r.ObservedAt.UTC().Truncate(24 * time.Hour)
-	if day.Before(w.latestDay) || r.ObservedAt.After(now) {
+	at := payload.CollectedAt
+	day := at.UTC().Truncate(24 * time.Hour)
+	if day.Before(w.latestDay) || at.After(now) {
 		return
 	}
 	w.latestDay = day
-	slot := &w.daily[(day.Unix()/86400%contracts.FeatureWindowDays+contracts.FeatureWindowDays)%contracts.FeatureWindowDays]
-	if slot.ObservedAt.UTC().Truncate(24*time.Hour) != day {
-		*slot = r
-	} else if !r.ObservedAt.Before(slot.ObservedAt) {
-		// CT03 keeps the latest non-null reading per counter in each UTC day.
-		if r.SMART5Raw != nil {
-			slot.SMART5Raw = r.SMART5Raw
+	index := (day.Unix()/86400%contracts.FeatureWindowDays + contracts.FeatureWindowDays) % contracts.FeatureWindowDays
+	for _, o := range health.DriveReadingsFromTelemetry(payload) {
+		ring := w.drives[o.Drive]
+		if ring == nil {
+			if len(w.drives) >= contracts.MaxConditionStorageV1 {
+				w.forgetDrivesBefore(day.AddDate(0, 0, -(contracts.FeatureWindowDays - 1)))
+			}
+			if len(w.drives) >= contracts.MaxConditionStorageV1 {
+				continue
+			}
+			ring = new([contracts.FeatureWindowDays]health.DriveReading)
+			w.drives[o.Drive] = ring
 		}
-		if r.SMART9Raw != nil {
-			slot.SMART9Raw = r.SMART9Raw
+		slot := &ring[index]
+		if slot.ObservedAt.UTC().Truncate(24*time.Hour) != day {
+			*slot = o.Reading
+		} else if !at.Before(slot.ObservedAt) {
+			// CT03 keeps the latest non-null reading per counter in each UTC day.
+			version, _ := o.Drive.FeatureVersion()
+			names, _ := contracts.FeatureCountersV1(version)
+			for i := range names {
+				if v := o.Reading.Counters.CounterV1(version, i); v != nil {
+					slot.Counters.SetCounterV1(version, i, v)
+				}
+			}
+			slot.ObservedAt = at
 		}
-		if r.SMART197Raw != nil {
-			slot.SMART197Raw = r.SMART197Raw
-		}
-		slot.ObservedAt = r.ObservedAt
 	}
 	if now.Before(w.next) {
 		return
 	}
+	var observations []health.DriveObservation
+	for drive, ring := range w.drives {
+		for _, r := range ring {
+			if !r.ObservedAt.IsZero() {
+				observations = append(observations, health.DriveObservation{Drive: drive, Reading: r})
+			}
+		}
+	}
 	select {
-	case w.queue <- inferenceSample{deviceID: payload.DeviceID, digest: digest, at: payload.CollectedAt,
-		readings: append([]health.SMARTReading(nil), w.daily[:]...)}:
+	case w.queue <- inferenceSample{deviceID: payload.DeviceID, digest: digest, at: at, observations: observations}:
 		w.next = now.Add(inferenceCadence)
 	default:
+	}
+}
+
+// forgetDrivesBefore drops drives with no slot on or after windowStart, such
+// as a removed USB disk, so a new drive can take its place.
+func (w *serviceInference) forgetDrivesBefore(windowStart time.Time) {
+	for drive, ring := range w.drives {
+		stale := true
+		for _, r := range ring {
+			if !r.ObservedAt.Before(windowStart) {
+				stale = false
+				break
+			}
+		}
+		if stale {
+			delete(w.drives, drive)
+		}
 	}
 }

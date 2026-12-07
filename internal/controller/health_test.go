@@ -274,19 +274,20 @@ func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, devi
 	return env.PayloadSHA256
 }
 
-func makeSMARTMapReader(smartBySeq map[uint64][3]int64) func(evidenceRef) health.SMARTReading {
-	return func(ref evidenceRef) health.SMARTReading {
+// testHDD is the one hard disk the SMART map readers report.
+var testHDD = health.Drive{ID: "disk-0", MediaType: "hdd", BusType: "sata"}
+
+func makeSMARTMapReader(smartBySeq map[uint64][3]int64) func(evidenceRef) []health.DriveObservation {
+	return func(ref evidenceRef) []health.DriveObservation {
 		vals, ok := smartBySeq[ref.Sequence]
 		if !ok {
-			return health.SMARTReading{ObservedAt: ref.CollectedAt}
+			return nil
 		}
 		s5, s9, s197 := vals[0], vals[1], vals[2]
-		return health.SMARTReading{
-			ObservedAt:  ref.CollectedAt,
-			SMART5Raw:   &s5,
-			SMART9Raw:   &s9,
-			SMART197Raw: &s197,
-		}
+		return []health.DriveObservation{{Drive: testHDD, Reading: health.DriveReading{
+			ObservedAt: ref.CollectedAt,
+			Counters:   contracts.FeatureSampleV1{SMART5Raw: &s5, SMART9Raw: &s9, SMART197Raw: &s197},
+		}}}
 	}
 }
 

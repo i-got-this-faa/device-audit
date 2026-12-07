@@ -69,9 +69,11 @@ def validate(manifest: object) -> None:
     _validate_body(manifest)
     if not isinstance(manifest["signature"], str) or not _SIGNATURE.fullmatch(manifest["signature"]):
         raise ManifestRejection("invalid_manifest", "signature must be lowercase hex of 64 bytes")
-    if manifest["feature_version"] != features.FEATURE_VERSION:
-        raise ManifestRejection("unsupported_feature_version", manifest["feature_version"])
-    if manifest["features"] != [name for name, _ in features.FEATURES]:
+    try:
+        expected_features = features.feature_names(manifest["feature_version"])
+    except features.UnsupportedFeatureVersion:
+        raise ManifestRejection("unsupported_feature_version", manifest["feature_version"]) from None
+    if manifest["features"] != [name for name, _ in expected_features]:
         raise ManifestRejection("feature_order_mismatch")
 
 

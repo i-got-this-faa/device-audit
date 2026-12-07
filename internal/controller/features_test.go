@@ -158,11 +158,15 @@ func TestBuildDeviceFeaturesMatchesTheEndpointOverPersistedEvidence(t *testing.T
 		t.Fatalf("provenance %+v", got)
 	}
 
-	var endpoint []health.SMARTReading
+	var endpoint []health.DriveObservation
 	for _, collected := range inWindow {
-		endpoint = append(endpoint, health.ReadingFromTelemetry(payloadFor("device:a", collected)))
+		endpoint = append(endpoint, health.DriveReadingsFromTelemetry(payloadFor("device:a", collected))...)
 	}
-	want, err := health.Preprocess(asOf, endpoint)
+	drives, err := health.PreprocessDrives(asOf, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := health.HDDModelFeatures(asOf, drives)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +216,7 @@ func TestBuildDeviceFeaturesMatchesTheSharedPipelineCases(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			counters := map[uint64]health.SMARTReading{}
+			counters := map[uint64][]health.DriveObservation{}
 			var refs []evidenceRef
 			for i, r := range c.Rows {
 				collected, err := time.Parse(time.RFC3339, r.Date+"T12:00:00Z")
@@ -221,10 +225,11 @@ func TestBuildDeviceFeaturesMatchesTheSharedPipelineCases(t *testing.T) {
 				}
 				seq := uint64(1000 - i)
 				refs = append(refs, evidenceRef{Sequence: seq, CollectedAt: collected})
-				counters[seq] = health.SMARTReading{ObservedAt: collected, SMART5Raw: r.SMART5Raw, SMART9Raw: r.SMART9Raw, SMART197Raw: r.SMART197Raw}
+				counters[seq] = []health.DriveObservation{{Drive: testHDD, Reading: health.DriveReading{ObservedAt: collected,
+					Counters: contracts.FeatureSampleV1{SMART5Raw: r.SMART5Raw, SMART9Raw: r.SMART9Raw, SMART197Raw: r.SMART197Raw}}}}
 			}
 			got, err := buildDeviceFeatures(context.Background(), &fakeEvidence{refs: refs}, "device:a", asOf,
-				func(r evidenceRef) health.SMARTReading { return counters[r.Sequence] })
+				func(r evidenceRef) []health.DriveObservation { return counters[r.Sequence] })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -257,9 +262,9 @@ func closeFeatureVectors(a, b contracts.FeatureVectorV1) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-// A later sample of the same day without a hard disk must not hide the
-// day's hard-disk reading.
-func TestPayloadSMARTReaderSkipsSamplesWithoutAHardDisk(t *testing.T) {
+// A later sample of the same day without a hard disk or NVMe drive must not
+// hide the day's drive readings, and every eligible drive in the sample is read.
+func TestPayloadDriveReaderSkipsSamplesWithoutAnEligibleDrive(t *testing.T) {
 	b := newEnrollmentTestBed(t)
 	token := b.issue(t, "device:hdd")
 	keys := newEnrollmentKeys(t)
@@ -279,23 +284,40 @@ func TestPayloadSMARTReaderSkipsSamplesWithoutAHardDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hdd := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
-		Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: "hdd", BusType: "sata", ReallocatedSectors: value(8), PowerOnHours: value(900), PendingSectors: value(1)}}}
-	ssd := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
-		Storage: []contracts.StorageConditionV1{{ID: "disk-1", MediaType: "ssd", BusType: "nvme"}}}
+	both := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
+		Storage: []contracts.StorageConditionV1{
+			{ID: "disk-0", MediaType: "hdd", BusType: "sata", ReallocatedSectors: value(8), PowerOnHours: value(900), PendingSectors: value(1)},
+			{ID: "disk-1", MediaType: "ssd", BusType: "nvme", MediaErrors: value(2), ErrorLogEntries: value(7)},
+		}}
+	sataSSD := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
+		Storage: []contracts.StorageConditionV1{{ID: "disk-2", MediaType: "ssd", BusType: "sata", PowerOnHours: value(5)}}}
+	nvmeOnly := &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{},
+		Storage: []contracts.StorageConditionV1{{ID: "disk-1", MediaType: "ssd", BusType: "nvme", MediaErrors: value(3)}}}
 	morning := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
-	insert(2, morning, hdd)
-	insert(3, morning.Add(time.Hour), ssd)
+	insert(2, morning, both)
+	insert(3, morning.Add(time.Hour), sataSSD)
 	insert(4, morning.Add(2*time.Hour), nil)
-	read, err := b.repo.payloadSMARTReader(context.Background(), b.db, "device:hdd", asOf)
+	insert(5, morning.Add(24*time.Hour), nvmeOnly)
+	read, err := b.repo.payloadDriveReader(context.Background(), b.db, "device:hdd", asOf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := read(evidenceRef{Sequence: 2, CollectedAt: morning})
-	if got.SMART5Raw == nil || *got.SMART5Raw != 8 || got.SMART9Raw == nil || *got.SMART9Raw != 900 || got.SMART197Raw == nil || *got.SMART197Raw != 1 {
-		t.Fatalf("hard-disk reading = %+v", got)
+	if len(got) != 2 || got[0].Drive.ID != "disk-0" || got[1].Drive.ID != "disk-1" || !got[0].Reading.ObservedAt.Equal(morning) {
+		t.Fatalf("drive readings = %+v", got)
 	}
-	if later := read(evidenceRef{Sequence: 4, CollectedAt: morning.Add(2 * time.Hour)}); later.SMART5Raw != nil {
-		t.Fatalf("sample without a hard disk was decoded: %+v", later)
+	if c := got[0].Reading.Counters; c.SMART5Raw == nil || *c.SMART5Raw != 8 || c.SMART9Raw == nil || *c.SMART9Raw != 900 || c.SMART197Raw == nil || *c.SMART197Raw != 1 {
+		t.Fatalf("hard-disk reading = %+v", c)
+	}
+	if c := got[1].Reading.Counters; c.MediaErrors == nil || *c.MediaErrors != 2 || c.ErrorLogEntries == nil || *c.ErrorLogEntries != 7 || c.PercentageUsed != nil {
+		t.Fatalf("nvme reading = %+v", c)
+	}
+	for _, seq := range []uint64{3, 4} {
+		if later := read(evidenceRef{Sequence: uint64(seq), CollectedAt: morning.Add(2 * time.Hour)}); len(later) != 0 {
+			t.Fatalf("sample %d without an eligible drive was decoded: %+v", seq, later)
+		}
+	}
+	if next := read(evidenceRef{Sequence: 5, CollectedAt: morning.Add(24 * time.Hour)}); len(next) != 1 || *next[0].Reading.Counters.MediaErrors != 3 {
+		t.Fatalf("an NVMe-only day was not read: %+v", next)
 	}
 }

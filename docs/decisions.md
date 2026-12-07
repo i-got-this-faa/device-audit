@@ -2497,3 +2497,30 @@ and `internal/controller/health.go` evolved `health-rules.v1` in place:
   evaluated model scored a complete vector. When an evaluated model succeeds,
   `combineModelFaultsAndCondition` composes model status, fault recurrence, and
   hardware condition while preserving the model's probability and horizon.
+
+## NVMe 7-day feature contract (`nvme-health-7d.v1`) and per-drive preprocessing, #353
+
+On 7 December 2026 `packages/contracts/features_v1.go`, `features-v1.schema.json`,
+`models/src/device_audit_models/features.py`, `packages/health/preprocess.go`,
+`internal/controller/features.go`, and `apps/endpoint-agent/inference_service.go`
+added the frozen `nvme-health-7d.v1` feature version and generalized drive
+preprocessing from single-HDD extraction to bounded per-drive extraction:
+
+- **Frozen `nvme-health-7d.v1` (21 features):** Ten NVMe log page `02h` counters
+  (`percentage_used`, `available_spare_percent`, `media_errors`, `unsafe_shutdowns`,
+  `power_on_hours`, `temperature_c`, `critical_warning_flags`,
+  `warning_temperature_minutes`, `critical_temperature_minutes`, `error_log_entries`)
+  each yield `.last` (`log1p_<unit>`) and `.delta` (`signed_log1p_<unit>`), plus
+  `temperature_c.max` (`log1p_celsius`) over the 7 UTC daily-latest readings.
+  Missing days remain `no_observation` or `incomplete_history` and are never
+  zero-filled. Both Go and Python references pass shared golden conformance
+  vectors within `1e-12` tolerance.
+- **Per-drive routing:** `health.Drive.FeatureVersion` routes `media_type == "hdd"`
+  to `hdd-smart-7d.v1` and `bus_type == "nvme"` to `nvme-health-7d.v1`. SATA SSDs
+  and unknown media stay on `condition-rules.v1` hardware wear checks until a
+  labeled SATA SSD feature version exists.
+- **Bounded multi-drive state:** Controller `payloadDriveReader` decodes each
+  UTC day's latest sample reporting any HDD or NVMe drive and produces per-drive
+  `DeviceFeatures.Drives` (`<= MaxConditionStorageV1`). Endpoint `serviceInference`
+  maintains one 7-day ring per drive (`<= MaxConditionStorageV1`), evicting drives
+  unseen for a full 7-day window.
