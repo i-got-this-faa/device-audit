@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 )
 
 func cmetric(v float64, unit string) *contracts.MetricV2 {
@@ -105,5 +106,66 @@ func TestConditionGroupsKeepKindsApart(t *testing.T) {
 	}
 	if len(view.Groups) < 2 || view.Groups[0].Kind != "battery" || view.Groups[1].Kind != "storage" || view.Groups[1].Title != "NVMe SSD" {
 		t.Fatalf("groups = %+v", view.Groups)
+	}
+}
+
+func TestDeviceConditionSeparatesDriveThermalFromWearAndUsesLatestDiskSpace(t *testing.T) {
+	wear, spare, thresh, hot, diskNow, diskOld := 10.0, 100.0, 10.0, 82.0, 96.0, 40.0
+	state := contracts.DeviceStateV1{
+		DeviceID: "device:hot-full",
+		Latest: &contracts.LatestSampleV1{
+			CollectedAt: evaluatedAt,
+			Source:      "endpoint",
+			Metrics: contracts.MetricsV2{
+				DiskUsedPercent: &contracts.MetricV2{Value: &diskNow, Unit: "percent"},
+			},
+			Condition: &contracts.ConditionV1{
+				SchemaVersion: contracts.ConditionV1Version,
+				Storage: []contracts.StorageConditionV1{{
+					ID: "disk-0", MediaType: "ssd", BusType: "nvme",
+					PercentageUsed:          &contracts.MetricV2{Value: &wear, Unit: "percent"},
+					AvailableSpare:          &contracts.MetricV2{Value: &spare, Unit: "percent"},
+					AvailableSpareThreshold: &contracts.MetricV2{Value: &thresh, Unit: "percent"},
+					TemperatureC:            &contracts.MetricV2{Value: &hot, Unit: "celsius"},
+				}},
+			},
+		},
+	}
+	reader := &fakeReader{
+		state: state,
+		history: contracts.TelemetryHistoryV1{Samples: []contracts.HistorySampleV1{
+			{CollectedAt: evaluatedAt.Add(-12 * time.Hour), Metrics: contracts.MetricsV2{
+				DiskUsedPercent: &contracts.MetricV2{Value: &diskOld, Unit: "percent"},
+			}},
+		}},
+	}
+	view, err := DeviceCondition(context.Background(), reader, "device:hot-full", evaluatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Status != health.ConditionHealthy || view.OperationalStatus != health.ConditionCritical {
+		t.Fatalf("status=%s op=%s, want healthy/critical", view.Status, view.OperationalStatus)
+	}
+	var wearGroup, thermalGroup, diskGroup *ConditionGroup
+	for i := range view.Groups {
+		g := &view.Groups[i]
+		if g.Kind == "storage" && g.Domain == health.DomainHardwareWear {
+			wearGroup = g
+		}
+		if g.Kind == "storage" && g.Domain == health.DomainOperationalPressure {
+			thermalGroup = g
+		}
+		if g.Kind == "disk" {
+			diskGroup = g
+		}
+	}
+	if wearGroup == nil || wearGroup.Status != health.ConditionHealthy {
+		t.Fatalf("hardware wear group was inflated by drive temperature: %+v", wearGroup)
+	}
+	if thermalGroup == nil || thermalGroup.Status != health.ConditionCritical {
+		t.Fatalf("drive thermal group missing or not critical: %+v", thermalGroup)
+	}
+	if diskGroup == nil || diskGroup.Status != health.ConditionCritical || len(diskGroup.Rows) == 0 || diskGroup.Rows[0].Value != "96" {
+		t.Fatalf("disk capacity did not use latest sample 96%%: %+v", diskGroup)
 	}
 }

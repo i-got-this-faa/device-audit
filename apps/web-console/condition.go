@@ -124,6 +124,24 @@ func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, 
 		view.State = "error"
 		return view, err
 	}
+	// Point-in-time fixed-volume capacity must always reflect the newest sample
+	// even when a 24h ascending history read stops at conditionHistoryPages.
+	if m := state.Latest.Metrics.DiskUsedPercent; m != nil {
+		if longOp.DiskUsed.Observed == 0 {
+			longOp.DiskUsed.Observed = 1
+		}
+		if m.Value != nil {
+			v := *m.Value
+			longOp.DiskUsed.Latest = &v
+			longOp.DiskUsed.MissingReason = ""
+			if longOp.DiskUsed.Samples == 0 {
+				longOp.DiskUsed.Samples = 1
+			}
+		} else {
+			longOp.DiskUsed.Latest = nil
+			longOp.DiskUsed.MissingReason = m.MissingReason
+		}
+	}
 	view.CPUShort, view.CPULong = short, long
 	a := health.AssessCondition(health.ConditionInput{Latest: state.Latest.Condition, Operational: &longOp})
 	view.Status, view.StatusLabel = a.HardwareStatus, conditionStatusLabels[a.HardwareStatus]
@@ -190,11 +208,12 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 		}
 	}
 	var groups []ConditionGroup
-	// IDs are unique only within a kind, so a battery and a drive may share one.
-	index := map[[2]string]int{}
+	// IDs are unique only within a (domain, kind) pair so operational thermal
+	// findings on a drive never inflate its hardware-wear card status.
+	index := map[[3]string]int{}
 	rank := map[string]int{health.ConditionHealthy: 1, health.ConditionDegraded: 2, health.ConditionCritical: 3}
 	for _, f := range findings {
-		key := [2]string{f.Kind, f.Component}
+		key := [3]string{f.Domain, f.Kind, f.Component}
 		i, ok := index[key]
 		if !ok {
 			g := ConditionGroup{Kind: f.Kind, Domain: f.Domain, Status: health.ConditionUnknown}
@@ -203,7 +222,11 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 				g.Title, g.Subtitle = "Battery", f.Component
 			case "storage":
 				s := media[f.Component]
-				g.Title, g.Subtitle = storageTitle(s), f.Component
+				if f.Domain == health.DomainOperationalPressure {
+					g.Title, g.Subtitle = storageTitle(s)+" thermal", f.Component
+				} else {
+					g.Title, g.Subtitle = storageTitle(s), f.Component
+				}
 			case "cpu":
 				g.Title, g.Subtitle = "Processor load", "Operational workload"
 			case "memory":
