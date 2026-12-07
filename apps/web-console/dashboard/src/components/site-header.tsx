@@ -22,7 +22,7 @@ export function SiteHeader({ title, parents = [], summary, navigation, actions }
   actions?: ReactNode
 }) {
   return (
-    <header className="sticky top-0 z-20 flex shrink-0 flex-col rounded-t-xl border-b bg-card/95 backdrop-blur-sm transition-[width,height] ease-linear">
+    <header className="sticky top-0 z-20 flex shrink-0 flex-col rounded-t-xl border-b bg-card/82 backdrop-blur-md transition-[width,height] ease-linear">
       <div className={cn("flex w-full min-w-0 items-center gap-x-2 px-4 lg:px-6", summary && "flex-wrap @5xl/main:flex-nowrap @5xl/main:gap-x-4")}>
         <div className={cn("flex h-(--header-height) min-w-0 items-center gap-1 lg:gap-2", summary && "flex-1 @5xl/main:flex-none")}>
           <SidebarTrigger className="-ml-1" aria-label="Toggle navigation" />

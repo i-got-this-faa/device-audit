@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { ConsoleAccess, type AccessState } from "@/components/console-access";
+import { HardwareBackdrop } from "@/components/hardware-backdrop";
 import { SiteHeader, type Crumb } from "@/components/site-header";
 import { consoleScreen, screenTitles } from "@/lib/console-routes";
 import { dashboardRequest, type Session } from "@/lib/dashboard";
@@ -142,7 +143,8 @@ export function ConsoleWorkspace({ children }: { children: ReactNode }) {
       <a className="sr-only z-50 focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:rounded-md focus:bg-card focus:px-3 focus:py-2 focus:ring-[3px] focus:ring-ring/50 focus:outline-1 focus:outline-ring" href="#main">Skip to content</a>
       <AppSidebar variant="inset" section={area === "audit-manifests" ? "audit_manifests" : area === "dashboard" || !area ? "overview" : area}
         session={session} signOut={signOut} signingOut={signingOut} />
-      <SidebarInset id="main" tabIndex={-1} className="@container/main min-w-0 bg-background">
+      <SidebarInset id="main" tabIndex={-1} className="@container/main relative min-w-0 bg-background">
+        <HardwareBackdrop />
         <SiteHeader title={activeHeader?.title ?? (screen ? screenTitles[screen] : "Dashboard")} parents={activeHeader?.parents} summary={activeHeader?.summary} navigation={activeHeader?.navigation}
           actions={<>
             {activeHeader?.actions}

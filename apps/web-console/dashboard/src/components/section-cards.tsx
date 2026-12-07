@@ -32,7 +32,7 @@ export function SectionCards({ items }: { items: Metric[] }) {
 
   return (
     <div data-slot="section-cards" className="px-4 lg:px-6">
-      <div className={cn("grid overflow-hidden rounded-xl border bg-card", cols)}>
+      <div className={cn("grid overflow-hidden rounded-xl border bg-card/88 shadow-2xs backdrop-blur-[2px]", cols)}>
         {items.map((item) => {
           const content = (
             <>

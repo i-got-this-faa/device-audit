@@ -98,6 +98,11 @@
   button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
 }
 
+.dither-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 /* Hidden while the tab is backgrounded so a restored page never flashes stale protected data. */
 [data-dashboard-paused="true"],
 body:has([data-dashboard-paused="true"]) :is([data-slot="sheet-content"], [data-slot="sheet-overlay"], [data-slot="dropdown-menu-content"]) {

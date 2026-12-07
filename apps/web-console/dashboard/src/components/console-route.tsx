@@ -235,7 +235,7 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
     }
   }
 
-  return <div className="flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
+  return <div className="relative z-10 flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
     <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} summary={summary} navigation={navigation} actions={actions} />
     {applied?.error && <div className="px-4 pt-4 lg:px-6"><Alert role="alert" variant="destructive"><AlertDescription>{applied.error}</AlertDescription></Alert></div>}
     {page ? <PageBody page={page} screen={screen} onSubmit={submit} saving={saving} /> : state.kind === "loading" ?

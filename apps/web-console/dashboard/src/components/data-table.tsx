@@ -164,7 +164,7 @@ export function DataTable<T extends RowData>({
                   </SelectContent>
                 </Select>
                 <Tabs value={view} onValueChange={onViewChange} className="hidden @4xl/main:flex">
-                  <TabsList className="bg-muted/80 **:data-[slot=badge]:h-4.5 **:data-[slot=badge]:min-w-4.5 **:data-[slot=badge]:rounded-full **:data-[slot=badge]:bg-foreground/10 **:data-[slot=badge]:px-1.5 **:data-[slot=badge]:text-[11px] **:data-[slot=badge]:font-medium **:data-[slot=badge]:text-foreground/80">
+                  <TabsList className="border border-border/70 bg-card/85 backdrop-blur-xs **:data-[slot=badge]:h-4.5 **:data-[slot=badge]:min-w-4.5 **:data-[slot=badge]:rounded-full **:data-[slot=badge]:bg-foreground/10 **:data-[slot=badge]:px-1.5 **:data-[slot=badge]:text-[11px] **:data-[slot=badge]:font-medium **:data-[slot=badge]:text-foreground/80">
                     {views.map((item) => (
                       <TabsTrigger key={item.value} value={item.value} className="text-xs">
                         {item.label}
@@ -179,14 +179,14 @@ export function DataTable<T extends RowData>({
           <div className="flex flex-wrap items-center gap-2">
             {search && searchColumn && (
               <div className="relative">
-                <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   type="search"
                   aria-label={search.placeholder}
                   placeholder={search.placeholder}
                   value={query}
                   onChange={(event) => searchColumn.setFilterValue(event.target.value)}
-                  className="h-8 w-48 pl-8 lg:w-64"
+                  className="h-8 w-48 bg-card/90 pl-8 backdrop-blur-xs lg:w-64"
                 />
               </div>
             )}
@@ -217,7 +217,7 @@ export function DataTable<T extends RowData>({
           </div>
         </div>
       )}
-      <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="overflow-hidden rounded-xl border bg-card/88 shadow-2xs backdrop-blur-[2px]">
         <Table aria-label={label}>
           <TableHeader className="bg-muted/50">
             {table.getHeaderGroups().map((group) => (
