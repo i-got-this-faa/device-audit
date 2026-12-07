@@ -244,18 +244,21 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
     view={view} onViewChange={setView} align={align} columnLabels={labels} empty="No devices in this view." />;
 }
 
-function InventoryList({ inventory }: { inventory: DeviceInventory }) {
+export function InventorySummary({ inventory }: { inventory: DeviceInventory }) {
   const rows = inventory.Rows ?? [];
   const fixtures = rows.filter((row) => row.FixtureSource).length;
+  return <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+    <span>
+      <strong className="font-medium text-foreground">{formatCount(rows.length)}</strong> enrolled {rows.length === 1 ? "device" : "devices"} on this page
+      {fixtures > 0 && <> · {formatCount(fixtures)} fixture source</>}
+    </span>
+    <span>Evaluated <time className="font-mono">{utc(inventory.EvaluatedAt)}</time> UTC</span>
+  </div>;
+}
+
+function InventoryList({ inventory }: { inventory: DeviceInventory }) {
   return <Page>
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground tabular-nums">
-      <span>
-        <strong className="font-medium text-foreground">{formatCount(rows.length)}</strong> enrolled {rows.length === 1 ? "device" : "devices"} on this page
-        {fixtures > 0 && <> · {formatCount(fixtures)} fixture source</>}
-      </span>
-      <span>Evaluated <time className="font-mono">{utc(inventory.EvaluatedAt)}</time> UTC</span>
-    </div>
-    <EnrolledTable rows={rows} evaluatedAt={inventory.EvaluatedAt} />
+    <EnrolledTable rows={inventory.Rows ?? []} evaluatedAt={inventory.EvaluatedAt} />
     <NextPage href={inventory.NextURL} />
   </Page>;
 }

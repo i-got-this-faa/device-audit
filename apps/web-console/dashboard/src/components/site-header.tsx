@@ -1,5 +1,6 @@
 import Link from "next/link"
 import { Fragment, type ReactNode } from "react"
+import { cn } from "cn"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -13,16 +14,17 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 
 export type Crumb = { label: string; href: string }
 
-export function SiteHeader({ title, parents = [], navigation, actions }: {
+export function SiteHeader({ title, parents = [], summary, navigation, actions }: {
   title: string
   parents?: Crumb[]
+  summary?: ReactNode
   navigation?: ReactNode
   actions?: ReactNode
 }) {
   return (
     <header className="sticky top-0 z-20 flex shrink-0 flex-col rounded-t-xl border-b bg-card/95 backdrop-blur-sm transition-[width,height] ease-linear">
-      <div className="flex h-(--header-height) w-full min-w-0 items-center gap-x-2 px-4 lg:px-6">
-        <div className="flex min-w-0 items-center gap-1 lg:gap-2">
+      <div className={cn("flex w-full min-w-0 items-center gap-x-2 px-4 lg:px-6", summary && "flex-wrap @5xl/main:flex-nowrap @5xl/main:gap-x-4")}>
+        <div className={cn("flex h-(--header-height) min-w-0 items-center gap-1 lg:gap-2", summary && "flex-1 @5xl/main:flex-none")}>
           <SidebarTrigger className="-ml-1" aria-label="Toggle navigation" />
           <Separator orientation="vertical" className="mx-2 data-[orientation=vertical]:h-4" />
           {parents.length ? (
@@ -45,6 +47,7 @@ export function SiteHeader({ title, parents = [], navigation, actions }: {
             <h1 className="truncate text-[15px] font-semibold tracking-tight">{title}</h1>
           )}
         </div>
+        {summary && <div className="order-last w-full min-w-0 pb-2 @5xl/main:order-none @5xl/main:w-auto @5xl/main:flex-1 @5xl/main:pb-0">{summary}</div>}
         <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>
       </div>
       {navigation && (

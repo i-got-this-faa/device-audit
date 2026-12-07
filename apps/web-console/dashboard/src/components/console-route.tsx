@@ -13,7 +13,7 @@ import { formatCount } from "@/lib/format";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { EnrollDevice } from "@/components/enroll-device";
 import {
-  DeviceFixturesView, DeviceInventoryView, DiagnosticsView, HistoryView, PredictionsView,
+  DeviceFixturesView, DeviceInventoryView, DiagnosticsView, HistoryView, InventorySummary, PredictionsView,
   type DeviceDiagnostics, type DeviceFixtures, type DeviceHistory, type DeviceInventory, type DevicePredictions,
 } from "@/components/views/device-views";
 import { LifecycleView, type LifecycleData } from "@/components/views/lifecycle-view";
@@ -183,6 +183,9 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   const actions = useMemo(() => <PageActions data={page} screen={screen} device={device} admin={admin} csrf={csrf} />, [page, screen, device, admin, csrf]);
   const fleet = page?.Fleet;
   const navigation = useMemo(() => fleet?.State === "ready" ? <FleetScopeTabs fleet={fleet} /> : null, [fleet]);
+  const inventory = page?.Inventory;
+  const summary = useMemo(() => screen === "devices" && inventory?.State === "ready" && !inventory.IsDetail
+    ? <InventorySummary inventory={inventory} /> : null, [screen, inventory]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -233,7 +236,7 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   }
 
   return <div className="flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
-    <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} navigation={navigation} actions={actions} />
+    <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} summary={summary} navigation={navigation} actions={actions} />
     {applied?.error && <div className="px-4 pt-4 lg:px-6"><Alert role="alert" variant="destructive"><AlertDescription>{applied.error}</AlertDescription></Alert></div>}
     {page ? <PageBody page={page} screen={screen} onSubmit={submit} saving={saving} /> : state.kind === "loading" ?
       <div className="flex flex-col gap-4 py-4 md:gap-5 md:py-5" role="status" aria-label="Loading view">
