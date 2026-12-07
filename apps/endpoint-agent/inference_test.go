@@ -399,3 +399,87 @@ func TestServiceConfigPreflightRejectsUnapprovedModel(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPredictSampleMultiModelPopulatesForecasts(t *testing.T) {
+	at := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	var zero, hundred, temp, wear int64 = 0, 100, 44, 85
+	hddDrive := health.Drive{ID: "disk-0", MediaType: "hdd", BusType: "sata"}
+	nvmeDrive := health.Drive{ID: "disk-1", MediaType: "ssd", BusType: "nvme"}
+	var obs []health.DriveObservation
+	for i := range contracts.FeatureWindowDays {
+		hours := int64(1000 + 24*i)
+		day := at.AddDate(0, 0, i-6)
+		obs = append(obs,
+			health.DriveObservation{
+				Drive: hddDrive,
+				Reading: health.DriveReading{
+					ObservedAt: day,
+					Counters:   contracts.FeatureSampleV1{SMART5Raw: &zero, SMART9Raw: &hours, SMART197Raw: &zero},
+				},
+			},
+			health.DriveObservation{
+				Drive: nvmeDrive,
+				Reading: health.DriveReading{
+					ObservedAt: day,
+					Counters: contracts.FeatureSampleV1{
+						PercentageUsed:             &wear,
+						AvailableSparePercent:      &hundred,
+						MediaErrors:                &zero,
+						UnsafeShutdowns:            &zero,
+						PowerOnHours:               &hours,
+						TemperatureC:               &temp,
+						CriticalWarningFlags:       &zero,
+						WarningTemperatureMinutes:  &zero,
+						CriticalTemperatureMinutes: &zero,
+						ErrorLogEntries:            &zero,
+					},
+				},
+			},
+		)
+	}
+
+	dir := t.TempDir()
+	hddManPath := filepath.Join(dir, "hdd-manifest.json")
+	nvmeManPath := filepath.Join(dir, "nvme-manifest.json")
+	writeJSON(t, hddManPath, map[string]any{"feature_version": contracts.FeatureVersionHDDSMART7DV1})
+	writeJSON(t, nvmeManPath, map[string]any{"feature_version": contracts.FeatureVersionNVMeHealth7DV1})
+	cfg := inferenceConfig{
+		ManifestFile: hddManPath,
+		ExtraModels: map[string]inferenceConfig{
+			contracts.FeatureVersionNVMeHealth7DV1: {ManifestFile: nvmeManPath},
+		},
+	}
+
+	horizon := uint32(168)
+	hddProb := 0.12
+	nvmeProb := 0.88
+	run := func(_ context.Context, req inferenceRequest) (inferenceResult, error) {
+		switch req.Features.FeatureVersion {
+		case contracts.FeatureVersionHDDSMART7DV1:
+			return inferenceResult{
+				Model:  &contracts.ModelReferenceV2{Version: "hdd.v1", SHA256: strings.Repeat("1", 64)},
+				Health: contracts.HealthV2{Status: "healthy", Probability: &hddProb, ProbabilityUnit: "probability", HorizonHours: &horizon},
+			}, nil
+		case contracts.FeatureVersionNVMeHealth7DV1:
+			return inferenceResult{
+				Model:  &contracts.ModelReferenceV2{Version: "nvme.v1", SHA256: strings.Repeat("2", 64)},
+				Health: contracts.HealthV2{Status: "critical", Probability: &nvmeProb, ProbabilityUnit: "probability", HorizonHours: &horizon},
+			}, nil
+		default:
+			return unknownInference("model_unavailable"), nil
+		}
+	}
+
+	pred := predictSample(t.Context(), cfg, inferenceSample{
+		deviceID: "device:mixed", digest: strings.Repeat("a", 64), at: at, observations: obs,
+	}, at, run)
+	if err := pred.Validate(); err != nil {
+		t.Fatalf("invalid PredictionV2: %v", err)
+	}
+	if pred.Health.Status != "critical" || pred.Model == nil || pred.Model.Version != "nvme.v1" {
+		t.Fatalf("expected critical nvme.v1 verdict, got %+v", pred)
+	}
+	if len(pred.Forecasts) != 2 || pred.Forecasts[0].Probability != nvmeProb || pred.Forecasts[1].Probability != hddProb {
+		t.Fatalf("expected 2 descending storage forecasts, got %+v", pred.Forecasts)
+	}
+}

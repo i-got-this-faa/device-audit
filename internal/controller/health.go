@@ -169,7 +169,7 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		condition = &cond
 	}
 
-	model, modelStatus, modelErrCode, modelErr := s.loadActiveEvaluatedModel(ctx, q, cfg)
+	driveModels, modelStatus, modelErrCode, modelErr := s.loadActiveEvaluatedModels(ctx, q, cfg)
 	if modelErr != nil && (errors.Is(modelErr, ErrRepositoryUnavailable) || ctx.Err() != nil) {
 		return DeviceHealth{}, modelErr
 	}
@@ -206,15 +206,29 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		DeviceID:       deviceID,
 		AsOf:           asOf,
 		MaxEvidenceAge: cfg.MaxEvidenceAge,
-		Model:          model,
+		DriveModels:    driveModels,
 		ModelFailure:   modelErr,
 		LatestEvidence: summary,
 		Features:       &features.Vector,
+		DriveFeatures:  features.Drives,
 		FaultHistory:   &faultHistory.History,
 		Condition:      condition,
 	})
 	if err != nil {
 		return DeviceHealth{}, err
+	}
+	// When a per-drive model scored the device (e.g. NVMe or multi-drive HDD),
+	// bind out.Features.Vector to the primary scored drive's vector so persisted
+	// prediction history records the exact feature_version and complete vector.
+	if len(assessment.DrivePredictions) > 0 && assessment.Features != nil {
+		for _, df := range features.Drives {
+			if df.Vector.FeatureVersion == assessment.Features.FeatureVersion &&
+				df.Vector.Status == contracts.FeatureStatusComplete &&
+				df.Drive == assessment.DrivePredictions[0].Drive {
+				out.Features.Vector = df.Vector
+				break
+			}
+		}
 	}
 	out.Assessment = assessment
 	out.Model = assessment.Model
@@ -305,15 +319,38 @@ func (s *PostgresRepository) deviceConditionAssessment(ctx context.Context, q db
 	}), nil
 }
 
-func (s *PostgresRepository) loadActiveEvaluatedModel(ctx context.Context, q dbQueryer, cfg HealthConfig) (*health.EvaluatedModel, string, string, error) {
-	refs, err := s.modelReferences(ctx, q)
+func (s *PostgresRepository) loadActiveEvaluatedModels(ctx context.Context, q dbQueryer, cfg HealthConfig) (map[string]*health.EvaluatedModel, string, string, error) {
+	refsByVersion, err := s.activeModelReferencesByFeatureVersion(ctx, q)
 	if err != nil {
 		return nil, "unavailable", "registry_unavailable", err
 	}
-	if refs.Active == nil {
+	if len(refsByVersion) == 0 {
 		return nil, "unavailable", "no_active_model", errors.New("no active model configured")
 	}
-	record, err := s.modelArtifact(ctx, q, refs.Active.ModelVersion)
+	models := make(map[string]*health.EvaluatedModel, len(refsByVersion))
+	var firstCode string
+	var firstErr error
+	for fv, ref := range refsByVersion {
+		model, _, code, loadErr := s.loadEvaluatedModelReference(ctx, q, cfg, fv, ref)
+		if loadErr != nil {
+			if errors.Is(loadErr, ErrRepositoryUnavailable) || ctx.Err() != nil {
+				return nil, "unavailable", code, loadErr
+			}
+			if firstErr == nil {
+				firstCode, firstErr = code, loadErr
+			}
+			continue
+		}
+		models[fv] = model
+	}
+	if len(models) == 0 {
+		return nil, "unavailable", firstCode, firstErr
+	}
+	return models, "ready", "", nil
+}
+
+func (s *PostgresRepository) loadEvaluatedModelReference(ctx context.Context, q dbQueryer, cfg HealthConfig, expectedFeatureVersion string, ref contracts.ModelReferenceV1) (*health.EvaluatedModel, string, string, error) {
+	record, err := s.modelArtifact(ctx, q, ref.ModelVersion)
 	if err != nil {
 		if errors.Is(err, ErrRepositoryNotFound) {
 			return nil, "unavailable", "active_model_not_found", err
@@ -323,13 +360,17 @@ func (s *PostgresRepository) loadActiveEvaluatedModel(ctx context.Context, q dbQ
 	if record.Approval == nil {
 		return nil, "unavailable", "not_approved", contracts.ModelRejectionNotApproved
 	}
-	if record.Manifest.ArtifactSHA256 != refs.Active.ArtifactSHA256 {
+	if record.Manifest.ArtifactSHA256 != ref.ArtifactSHA256 {
 		return nil, "unavailable", "reference_mismatch", contracts.ModelRejectionReferenceMismatch
 	}
-	if record.Approval.PolicyVersion != health.ML05PolicyVersion {
+	if expectedFeatureVersion != "" && record.Manifest.FeatureVersion != expectedFeatureVersion {
+		return nil, "unavailable", "feature_version_mismatch", contracts.ErrUnsupportedFeatureVersion
+	}
+	policy, policyOK := health.EvaluationPolicyForFeatureVersion(record.Manifest.FeatureVersion)
+	if !policyOK || record.Approval.PolicyVersion != policy.PolicyVersion {
 		return nil, "unavailable", "unsupported_policy_version", health.ErrEvaluationRejected
 	}
-	manifest, artifact, err := s.modelArtifactBytes(ctx, q, refs.Active.ModelVersion)
+	manifest, artifact, err := s.modelArtifactBytes(ctx, q, ref.ModelVersion)
 	if err != nil {
 		if errors.Is(err, ErrModelArtifactCorrupt) {
 			return nil, "unavailable", "stored_artifact_corrupt", err

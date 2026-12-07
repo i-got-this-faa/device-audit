@@ -2572,3 +2572,29 @@ leaving `models/evaluation/ml05-policy.json` (`ml05.v1`) immutable:
   records `status: "awaiting_labeled_dataset"`, causing held-out evaluation to
   fail closed with `status: "blocked"` until a real labeled NVMe dataset
   satisfies `minimum_evidence`.
+
+## Multi-feature-version evaluated models and `PredictionV2.Forecasts`, #356
+
+On 7 December 2026 `packages/health/evaluation.go`, `packages/health/rules.go`,
+`infra/database/migrations/024_model_feature_slots.sql`,
+`internal/controller/model_registry.go`, `model_promotion.go`, `health.go`, and
+`apps/endpoint-agent/inference.go` + `model_activation.go` generalized model
+verification, registry slots, and inference to run multiple active evaluated
+models simultaneously keyed by `feature_version`:
+
+- **Pinned evaluation policy map:** `health.EvaluationPolicyForFeatureVersion`
+  pins `ml05.v1` strictly to `hdd-smart-7d.v1` and `ml05-nvme.v1` strictly to
+  `nvme-health-7d.v1`. Reports with cross-applied policies or unsupported
+  feature versions fail closed.
+- **Per-feature-version active registry slots:** Migration `024` adds
+  `model_feature_references` keyed by `(deployment_id, feature_version, slot)`
+  with database-enforced foreign keys to `model_artifacts` and `model_approvals`,
+  allowing simultaneous active HDD and NVMe models without disturbing existing
+  `model_references` promotion/rollback workflows.
+- **Per-drive scoring and `PredictionV2.Forecasts`:** Both controller
+  (`AssessHealth`) and endpoint (`predictSample`) route every preprocessed drive
+  to the active evaluated model matching its `feature_version` (never
+  cross-scoring), aggregate worst-case status and highest probability, and
+  populate `PredictionV2.Forecasts` (`<= 8` `storage` entries ordered by
+  descending probability) whenever the model verdict is known (`healthy`,
+  `degraded`, or `critical`), while keeping `Forecasts` empty on `unknown`.

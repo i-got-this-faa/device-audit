@@ -1,9 +1,11 @@
 package health
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -48,19 +50,39 @@ type FaultSummary struct {
 	DuplicateReports         int
 }
 
-// AssessmentInput supplies the evaluated model, triggering telemetry summary,
-// CT03 feature vector, ML10 fault comparison, and condition-rules.v1
+// DrivePrediction records one evaluated model prediction for a specific
+// physical storage device on the host.
+type DrivePrediction struct {
+	Drive            Drive
+	FeatureVersion   string
+	Model            contracts.ModelReferenceV2
+	PolicyVersion    string
+	PolicySHA256     string
+	EvaluationSHA256 string
+	Status           string
+	Logit            float64
+	Probability      float64
+	HorizonHours     uint32
+}
+
+// AssessmentInput supplies the evaluated model(s), triggering telemetry summary,
+// CT03 feature vector(s), ML10 fault comparison, and condition-rules.v1
 // assessment for one device at AsOf.
 type AssessmentInput struct {
 	DeviceID       string
 	AsOf           time.Time
 	MaxEvidenceAge time.Duration
 	Model          *EvaluatedModel
+	// DriveModels maps feature_version (e.g. hdd-smart-7d.v1, nvme-health-7d.v1)
+	// to its verified active evaluated model. Never cross-applied across versions.
+	DriveModels    map[string]*EvaluatedModel
 	ModelFailure   error
 	LatestEvidence *EvidenceSummary
 	Features       *contracts.FeatureVectorV1
-	FaultHistory   *FaultHistory
-	Condition      *ConditionAssessment
+	// DriveFeatures holds per-drive preprocessed vectors extracted by PreprocessDrives.
+	DriveFeatures []DriveFeatures
+	FaultHistory  *FaultHistory
+	Condition     *ConditionAssessment
 }
 
 // FeatureProvenance summarizes the CT03 feature window evaluated for an assessment.
@@ -98,6 +120,7 @@ type Assessment struct {
 	FaultStatus          string
 	DeterministicStatus  string
 	DeterministicReason  string
+	DrivePredictions     []DrivePrediction
 	Features             *FeatureProvenance
 	CurrentFaultWindow   *FaultWindow
 	BaselineFaultWindow  *FaultWindow
@@ -132,7 +155,7 @@ func AssessHealth(input AssessmentInput) (Assessment, error) {
 	if err := validateAssessmentEvidence(input.LatestEvidence); err != nil {
 		return Assessment{}, err
 	}
-	if err := validateAssessmentWindows(asOf, input.Features, input.FaultHistory); err != nil {
+	if err := validateAssessmentWindows(asOf, input.Features, input.DriveFeatures, input.FaultHistory); err != nil {
 		return Assessment{}, err
 	}
 
@@ -178,17 +201,15 @@ func AssessHealth(input AssessmentInput) (Assessment, error) {
 		input.LatestEvidence, asOf, maxAge, out.Condition, input.FaultHistory, out.FaultSummary,
 	)
 
-	if input.Model == nil || input.ModelFailure != nil {
+	modelsByVersion := collectAvailableModels(input.Model, input.DriveModels)
+	if len(modelsByVersion) == 0 || (input.ModelFailure != nil && len(input.DriveModels) == 0) {
 		out.Health.UnknownReason = UnknownReasonModelUnavailable
 		out.RuleReason = "model_unavailable"
 		return finalizeAssessment(out, input.LatestEvidence, maxAge)
 	}
 
-	ref := input.Model.Reference()
-	out.Model = &ref
-	out.PolicyVersion = input.Model.PolicyVersion
-	out.PolicySHA256 = input.Model.PolicySHA256
-	out.EvaluationSHA256 = input.Model.EvaluationSHA256
+	defaultModel := selectPrimaryAvailableModel(input.Model, modelsByVersion)
+	setModelAttribution(&out, defaultModel)
 
 	if input.LatestEvidence == nil {
 		out.Health.UnknownReason = UnknownReasonInsufficientEvidence
@@ -203,26 +224,66 @@ func AssessHealth(input AssessmentInput) (Assessment, error) {
 		return finalizeAssessment(out, input.LatestEvidence, maxAge)
 	}
 
-	if input.Features == nil {
-		out.Health.UnknownReason = UnknownReasonInsufficientEvidence
-		out.RuleReason = "missing_feature_vector"
-		return finalizeAssessment(out, input.LatestEvidence, maxAge)
-	}
-
-	pred, err := input.Model.Predict(*input.Features)
-	if err != nil {
-		if errors.Is(err, ErrIncompleteFeatures) {
+	var pred ModelPrediction
+	if len(input.DriveFeatures) > 0 {
+		scored, primaryDrive, primaryVec, incompleteMatched, hadMatchedModel, inferErr := scoreDriveFeatures(input.DriveFeatures, modelsByVersion)
+		if inferErr != nil {
+			clearModelAttribution(&out)
+			out.Health.UnknownReason = UnknownReasonModelUnavailable
+			out.RuleReason = "model_inference_failed"
+			return finalizeAssessment(out, input.LatestEvidence, maxAge)
+		}
+		if len(scored) == 0 {
+			out.Health.UnknownReason = UnknownReasonInsufficientEvidence
+			if incompleteMatched || !hadMatchedModel {
+				out.RuleReason = "incomplete_feature_vector"
+			} else {
+				out.RuleReason = "incomplete_feature_vector"
+			}
+			return finalizeAssessment(out, input.LatestEvidence, maxAge)
+		}
+		out.DrivePredictions = scored
+		setModelAttribution(&out, modelsByVersion[primaryDrive.FeatureVersion])
+		out.Features = &FeatureProvenance{
+			FeatureVersion: primaryVec.FeatureVersion,
+			WindowStart:    primaryVec.WindowStart,
+			WindowEnd:      primaryVec.WindowEnd,
+			Status:         primaryVec.Status,
+			FeatureCount:   len(primaryVec.Features),
+		}
+		pred = ModelPrediction{
+			Model:        primaryDrive.Model,
+			Status:       primaryDrive.Status,
+			Logit:        primaryDrive.Logit,
+			Probability:  primaryDrive.Probability,
+			HorizonHours: primaryDrive.HorizonHours,
+		}
+	} else {
+		if input.Features == nil {
+			out.Health.UnknownReason = UnknownReasonInsufficientEvidence
+			out.RuleReason = "missing_feature_vector"
+			return finalizeAssessment(out, input.LatestEvidence, maxAge)
+		}
+		m := modelsByVersion[input.Features.FeatureVersion]
+		if m == nil {
 			out.Health.UnknownReason = UnknownReasonInsufficientEvidence
 			out.RuleReason = "incomplete_feature_vector"
 			return finalizeAssessment(out, input.LatestEvidence, maxAge)
 		}
-		out.Model = nil
-		out.PolicyVersion = ""
-		out.PolicySHA256 = ""
-		out.EvaluationSHA256 = ""
-		out.Health.UnknownReason = UnknownReasonModelUnavailable
-		out.RuleReason = "model_inference_failed"
-		return finalizeAssessment(out, input.LatestEvidence, maxAge)
+		setModelAttribution(&out, m)
+		var err error
+		pred, err = m.Predict(*input.Features)
+		if err != nil {
+			if errors.Is(err, ErrIncompleteFeatures) {
+				out.Health.UnknownReason = UnknownReasonInsufficientEvidence
+				out.RuleReason = "incomplete_feature_vector"
+				return finalizeAssessment(out, input.LatestEvidence, maxAge)
+			}
+			clearModelAttribution(&out)
+			out.Health.UnknownReason = UnknownReasonModelUnavailable
+			out.RuleReason = "model_inference_failed"
+			return finalizeAssessment(out, input.LatestEvidence, maxAge)
+		}
 	}
 	out.ModelStatus = pred.Status
 
@@ -261,16 +322,27 @@ func validateAssessmentEvidence(e *EvidenceSummary) error {
 	return nil
 }
 
-func validateAssessmentWindows(asOf time.Time, features *contracts.FeatureVectorV1, history *FaultHistory) error {
+func validateAssessmentWindows(asOf time.Time, features *contracts.FeatureVectorV1, driveFeatures []DriveFeatures, history *FaultHistory) error {
 	end := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC)
 	start := end.AddDate(0, 0, -(contracts.FeatureWindowDays - 1))
-	if features != nil {
-		if err := features.Validate(); err != nil {
+	checkVec := func(v contracts.FeatureVectorV1) error {
+		if err := v.Validate(); err != nil {
 			return fmt.Errorf("invalid feature vector: %w", err)
 		}
-		if features.AsOf != asOf.Truncate(time.Second).Format(time.RFC3339) ||
-			features.WindowStart != start.Format(time.DateOnly) || features.WindowEnd != end.Format(time.DateOnly) {
+		if v.AsOf != asOf.Truncate(time.Second).Format(time.RFC3339) ||
+			v.WindowStart != start.Format(time.DateOnly) || v.WindowEnd != end.Format(time.DateOnly) {
 			return errors.New("feature vector window does not match as_of")
+		}
+		return nil
+	}
+	if features != nil {
+		if err := checkVec(*features); err != nil {
+			return err
+		}
+	}
+	for _, df := range driveFeatures {
+		if err := checkVec(df.Vector); err != nil {
+			return err
 		}
 	}
 	if history != nil {
@@ -279,6 +351,113 @@ func validateAssessmentWindows(asOf time.Time, features *contracts.FeatureVector
 		}
 	}
 	return nil
+}
+
+func collectAvailableModels(single *EvaluatedModel, byVersion map[string]*EvaluatedModel) map[string]*EvaluatedModel {
+	out := make(map[string]*EvaluatedModel, len(byVersion)+1)
+	if single != nil {
+		out[single.Manifest.FeatureVersion] = single
+	}
+	for fv, m := range byVersion {
+		if m != nil && m.Manifest.FeatureVersion == fv {
+			out[fv] = m
+		}
+	}
+	return out
+}
+
+func selectPrimaryAvailableModel(single *EvaluatedModel, byVersion map[string]*EvaluatedModel) *EvaluatedModel {
+	if single != nil {
+		return single
+	}
+	if m := byVersion[contracts.FeatureVersionHDDSMART7DV1]; m != nil {
+		return m
+	}
+	if m := byVersion[contracts.FeatureVersionNVMeHealth7DV1]; m != nil {
+		return m
+	}
+	for _, m := range byVersion {
+		return m
+	}
+	return nil
+}
+
+func setModelAttribution(out *Assessment, m *EvaluatedModel) {
+	if m == nil {
+		clearModelAttribution(out)
+		return
+	}
+	ref := m.Reference()
+	out.Model = &ref
+	out.PolicyVersion = m.PolicyVersion
+	out.PolicySHA256 = m.PolicySHA256
+	out.EvaluationSHA256 = m.EvaluationSHA256
+}
+
+func clearModelAttribution(out *Assessment) {
+	out.Model = nil
+	out.PolicyVersion = ""
+	out.PolicySHA256 = ""
+	out.EvaluationSHA256 = ""
+}
+
+func healthStatusRank(status string) int {
+	switch status {
+	case HealthStatusCritical:
+		return 3
+	case HealthStatusDegraded:
+		return 2
+	case HealthStatusHealthy:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func scoreDriveFeatures(drives []DriveFeatures, models map[string]*EvaluatedModel) (scored []DrivePrediction, primary DrivePrediction, primaryVec contracts.FeatureVectorV1, incompleteMatched, hadMatchedModel bool, err error) {
+	hasPrimary := false
+	for _, df := range drives {
+		m := models[df.Vector.FeatureVersion]
+		if m == nil {
+			continue
+		}
+		hadMatchedModel = true
+		pred, predErr := m.Predict(df.Vector)
+		if predErr != nil {
+			if errors.Is(predErr, ErrIncompleteFeatures) {
+				incompleteMatched = true
+				continue
+			}
+			return nil, DrivePrediction{}, contracts.FeatureVectorV1{}, false, true, predErr
+		}
+		dp := DrivePrediction{
+			Drive:            df.Drive,
+			FeatureVersion:   df.Vector.FeatureVersion,
+			Model:            pred.Model,
+			PolicyVersion:    m.PolicyVersion,
+			PolicySHA256:     m.PolicySHA256,
+			EvaluationSHA256: m.EvaluationSHA256,
+			Status:           pred.Status,
+			Logit:            pred.Logit,
+			Probability:      pred.Probability,
+			HorizonHours:     pred.HorizonHours,
+		}
+		scored = append(scored, dp)
+		if !hasPrimary ||
+			healthStatusRank(dp.Status) > healthStatusRank(primary.Status) ||
+			(healthStatusRank(dp.Status) == healthStatusRank(primary.Status) && dp.Probability > primary.Probability) {
+			primary = dp
+			primaryVec = df.Vector
+			hasPrimary = true
+		}
+	}
+	slices.SortStableFunc(scored, func(a, b DrivePrediction) int {
+		if c := cmp.Compare(b.Probability, a.Probability); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Drive.ID, b.Drive.ID)
+	})
+	return scored, primary, primaryVec, incompleteMatched, hadMatchedModel, nil
 }
 
 func summarizeFaults(history FaultHistory) (FaultSummary, string) {
@@ -449,8 +628,28 @@ func finalizeAssessment(out Assessment, latest *EvidenceSummary, maxAge time.Dur
 		return out, nil
 	}
 	expires := out.AsOf.Add(maxAge)
+	forecasts := []contracts.FaultForecastV2{}
 	if out.Health.Status != HealthStatusUnknown {
 		expires = latest.CollectedAt.Add(maxAge)
+		if len(out.DrivePredictions) > 0 {
+			limit := min(len(out.DrivePredictions), 8)
+			forecasts = make([]contracts.FaultForecastV2, 0, limit)
+			for _, dp := range out.DrivePredictions[:limit] {
+				forecasts = append(forecasts, contracts.FaultForecastV2{
+					Category:        "storage",
+					Probability:     dp.Probability,
+					ProbabilityUnit: "probability",
+					HorizonHours:    dp.HorizonHours,
+				})
+			}
+		} else if out.Health.Probability != nil && out.Health.HorizonHours != nil {
+			forecasts = []contracts.FaultForecastV2{{
+				Category:        "storage",
+				Probability:     *out.Health.Probability,
+				ProbabilityUnit: "probability",
+				HorizonHours:    *out.Health.HorizonHours,
+			}}
+		}
 	}
 	prediction := contracts.PredictionV2{
 		SchemaVersion: contracts.PredictionV2Version,
@@ -463,7 +662,7 @@ func finalizeAssessment(out Assessment, latest *EvidenceSummary, maxAge time.Dur
 		GeneratedAt: out.AsOf,
 		ExpiresAt:   expires,
 		Health:      out.Health,
-		Forecasts:   []contracts.FaultForecastV2{},
+		Forecasts:   forecasts,
 	}
 	if err := prediction.Validate(); err != nil {
 		return Assessment{}, fmt.Errorf("invalid prediction output: %w", err)

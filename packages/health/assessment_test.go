@@ -25,7 +25,10 @@ func assess(t *testing.T, manifest contracts.ModelManifestV1, edit func(report m
 }
 
 func TestAssessEvaluationReportSeparatesFailedFromBlocked(t *testing.T) {
-	manifest := contracts.ModelManifestV1{ModelVersion: "candidate.1"}
+	manifest := contracts.ModelManifestV1{
+		ModelVersion:   "candidate.1",
+		FeatureVersion: contracts.FeatureVersionHDDSMART7DV1,
+	}
 	manifest.ArtifactSHA256 = "7a9d3b1c5e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b"
 
 	if got := assess(t, manifest, nil); got.Verdict != health.EvaluationPass || len(got.Reasons) != 0 ||
@@ -74,8 +77,11 @@ func TestAssessEvaluationReportSeparatesFailedFromBlocked(t *testing.T) {
 
 // The recorded ML06 report is the real example of a model that must not be promoted.
 func TestAssessEvaluationReportFailsTheRecordedML06Candidate(t *testing.T) {
-	manifest := contracts.ModelManifestV1{ModelVersion: "logistic-baseline.backblaze-2013.v1",
-		ArtifactSHA256: "e5cbc59e4bb6cebe348e7d3edfab1bbe998720ed27c3445f1409b7ecc7c3d3c8"}
+	manifest := contracts.ModelManifestV1{
+		ModelVersion:   "logistic-baseline.backblaze-2013.v1",
+		ArtifactSHA256: "e5cbc59e4bb6cebe348e7d3edfab1bbe998720ed27c3445f1409b7ecc7c3d3c8",
+		FeatureVersion: contracts.FeatureVersionHDDSMART7DV1,
+	}
 	got := health.AssessEvaluationReport(loadRealFailedEvaluationReport(t), manifest)
 	want := []string{"gate_failed:baseline_average_precision", "gate_failed:brier_skill", "gate_failed:observed_expected_low", "gate_failed:calibration_slope_low"}
 	if got.Verdict != health.EvaluationFail || !slices.Equal(got.Reasons, want) {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -709,8 +710,14 @@ func TestAssessHealthRules(t *testing.T) {
 				if tc.wantProb > 0 && !got.Prediction.ExpiresAt.Equal(tc.input.LatestEvidence.CollectedAt.Add(health.MaxEvidenceAge)) {
 					t.Fatalf("prediction outlives freshness window: %v", got.Prediction.ExpiresAt)
 				}
-				if len(got.Prediction.Forecasts) != 0 {
-					t.Fatalf("expected empty forecasts without horizon model, got %d", len(got.Prediction.Forecasts))
+				if tc.wantProb > 0 {
+					if len(got.Prediction.Forecasts) != 1 || got.Prediction.Forecasts[0].Category != "storage" ||
+						!(math.Abs(got.Prediction.Forecasts[0].Probability-tc.wantProb) < 1e-12) ||
+						got.Prediction.Forecasts[0].HorizonHours != 168 {
+						t.Fatalf("expected populated storage forecast, got %+v", got.Prediction.Forecasts)
+					}
+				} else if len(got.Prediction.Forecasts) != 0 {
+					t.Fatalf("expected empty forecasts for unknown status, got %d", len(got.Prediction.Forecasts))
 				}
 			}
 			if tc.wantFaultNote != "" && !strings.Contains(got.FaultObservationNote, tc.wantFaultNote) {
@@ -986,5 +993,268 @@ func TestAssessHealthDecouplesConditionAndClassifiedFaultsFromMLGating(t *testin
 	}
 	if got.DeterministicStatus != health.HealthStatusUnknown || got.DeterministicReason != "stale_telemetry_evidence" {
 		t.Fatalf("stale evidence must keep deterministic status unknown, got %q / %q", got.DeterministicStatus, got.DeterministicReason)
+	}
+}
+
+func TestNVMeEvaluationPolicyPinsMatchRepoFiles(t *testing.T) {
+	manifestBytes, err := os.ReadFile(filepath.Join("..", "..", "models", "datasets", "nvme-health", "partitions.json"))
+	if err != nil {
+		t.Fatalf("read nvme partitions.json: %v", err)
+	}
+	manifestSum := sha256.Sum256(manifestBytes)
+	if got := hex.EncodeToString(manifestSum[:]); got != health.ML05NVMePartitionManifestSHA256 {
+		t.Fatalf("ML05NVMePartitionManifestSHA256 mismatch: constant=%s file=%s", health.ML05NVMePartitionManifestSHA256, got)
+	}
+	policy, ok := health.EvaluationPolicyForFeatureVersion(contracts.FeatureVersionNVMeHealth7DV1)
+	if !ok || policy.PolicyVersion != health.ML05NVMePolicyVersion || policy.PolicySHA256 != health.ML05NVMePolicySHA256 ||
+		policy.PartitionManifestSHA256 != health.ML05NVMePartitionManifestSHA256 || policy.BootstrapSeed != health.ML05NVMeBootstrapSeed {
+		t.Fatalf("unexpected nvme policy spec: %+v ok=%v", policy, ok)
+	}
+	if _, ok := health.EvaluationPolicyForFeatureVersion("unsupported.v99"); ok {
+		t.Fatal("unsupported feature version must not have an evaluation policy")
+	}
+}
+
+func makeSyntheticNVMeArtifact(t *testing.T, version string, intercept float64) []byte {
+	t.Helper()
+	names, _, err := contracts.FeatureNamesV1(contracts.FeatureVersionNVMeHealth7DV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeros := make([]string, len(names))
+	ones := make([]string, len(names))
+	weights := make([]string, len(names))
+	for i := range names {
+		zeros[i] = "0x0p+0"
+		ones[i] = "0x1p+0"
+		weights[i] = "0x0p+0"
+	}
+	weights[0] = "0x1p+0" // percentage_used.last
+	doc := map[string]any{
+		"schema_version":          "device-audit.logistic-baseline.v1",
+		"architecture":            health.LogisticBaselineArchitecture,
+		"model_version":           version,
+		"feature_version":         contracts.FeatureVersionNVMeHealth7DV1,
+		"features":                names,
+		"intercept":               fmt.Sprintf("%x", intercept),
+		"mean":                    zeros,
+		"scale":                   ones,
+		"weights":                 weights,
+		"predictor_clip":          "0x1.4p+5",
+		"seed":                    355,
+		"positive_rows":           100,
+		"negative_rows":           10000,
+		"incomplete_excluded":     0,
+		"negative_subsampled_out": 0,
+		"initialization":          "zeros",
+		"iterations":              15,
+		"l2":                      "0x1p+0",
+		"standardize":             "population_stddev",
+		"spec_version":            "test.nvme.v1",
+		"spec_sha256":             strings.Repeat("b", 64),
+		"class_weight":            map[string]string{"0": "0x1p+0", "1": "0x1p+0"},
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func signNVMeTestManifest(t *testing.T, key ed25519.PrivateKey, artifact []byte, version string) contracts.ModelManifestV1 {
+	t.Helper()
+	names, _, err := contracts.FeatureNamesV1(contracts.FeatureVersionNVMeHealth7DV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID, err := contracts.SigningKeyIDV1(key.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(artifact)
+	rt := health.ControllerInferenceRuntime()
+	m := contracts.ModelManifestV1{
+		SchemaVersion:  contracts.ModelManifestV1Version,
+		ModelVersion:   version,
+		ArtifactSHA256: hex.EncodeToString(sum[:]),
+		Architecture:   health.LogisticBaselineArchitecture,
+		ParameterCount: uint32(len(names) + 1),
+		RuntimeName:    rt.Name,
+		RuntimeVersion: rt.Version,
+		FeatureVersion: contracts.FeatureVersionNVMeHealth7DV1,
+		Features:       names,
+		Purposes:       []string{contracts.ModelPurposeInference},
+		SigningKeyID:   keyID,
+	}
+	msg, err := m.SigningBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Signature = hex.EncodeToString(ed25519.Sign(key, msg))
+	return m
+}
+
+func buildPassingNVMeEvaluationMap(manifest contracts.ModelManifestV1, degradedLogit, criticalLogit float64) map[string]any {
+	report := buildPassingEvaluationMap(manifest, degradedLogit, criticalLogit)
+	report["policy_sha256"] = health.ML05NVMePolicySHA256
+	report["partition_manifest_sha256"] = health.ML05NVMePartitionManifestSHA256
+	report["bootstrap"] = map[string]any{
+		"unit":       "device",
+		"replicates": 2000,
+		"seed":       health.ML05NVMeBootstrapSeed,
+		"interval":   0.95,
+		"method":     "percentile",
+	}
+	gate := report["gate"].(map[string]any)
+	gate["policy_sha256"] = health.ML05NVMePolicySHA256
+	return report
+}
+
+func TestAssessHealthMultiModelAndForecasts(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{36}, 32))
+	pub := key.Public().(ed25519.PublicKey)
+
+	// Load HDD model (ml05.v1).
+	hddArtifact := loadRealBaselineArtifact(t)
+	hddManifest := signTestManifest(t, key, hddArtifact, health.ControllerInferenceRuntime(), contracts.ModelPurposeInference)
+	hddEvalBytes, hddEvalDigest := marshalEvaluation(t, buildPassingEvaluationMap(hddManifest, 0.0, 2.0))
+	hddModel, err := health.LoadControllerModel(hddManifest, hddArtifact, pub, hddEvalBytes, hddEvalDigest)
+	if err != nil {
+		t.Fatalf("load hdd model: %v", err)
+	}
+
+	// Load NVMe model (ml05-nvme.v1).
+	nvmeArtifact := makeSyntheticNVMeArtifact(t, "nvme.baseline.v1", -2.0)
+	nvmeManifest := signNVMeTestManifest(t, key, nvmeArtifact, "nvme.baseline.v1")
+
+	// Cross-policy report (ml05.v1 applied to nvme-health-7d.v1) must be rejected fail-closed.
+	wrongEvalBytes, wrongEvalDigest := marshalEvaluation(t, buildPassingEvaluationMap(nvmeManifest, 0.0, 2.0))
+	if _, err := health.LoadControllerModel(nvmeManifest, nvmeArtifact, pub, wrongEvalBytes, wrongEvalDigest); !errors.Is(err, health.ErrEvaluationRejected) {
+		t.Fatalf("cross-policy NVMe evaluation should fail closed, got %v", err)
+	}
+
+	nvmeEvalBytes, nvmeEvalDigest := marshalEvaluation(t, buildPassingNVMeEvaluationMap(nvmeManifest, 0.0, 2.0))
+	nvmeModel, err := health.LoadControllerModel(nvmeManifest, nvmeArtifact, pub, nvmeEvalBytes, nvmeEvalDigest)
+	if err != nil {
+		t.Fatalf("load nvme model: %v", err)
+	}
+
+	asOf := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	freshEvidence := &health.EvidenceSummary{
+		Sequence:               55,
+		CollectedAt:            asOf.Add(-5 * time.Minute),
+		PayloadSHA256:          strings.Repeat("e", 64),
+		TelemetrySchemaVersion: contracts.TelemetryV2Version,
+	}
+	cleanHist, err := health.CompareFaultHistory(asOf, health.FaultEvidence{SampleDays: allSampleDays(asOf, 28)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hddVec, err := health.Preprocess(asOf, contracts.FeatureVersionHDDSMART7DV1, healthyWeekReadings(asOf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeNVMeVec := func(pctUsed int64) contracts.FeatureVectorV1 {
+		t.Helper()
+		var zero, hundred, temp int64 = 0, 100, 45
+		var readings [contracts.FeatureWindowDays]health.DriveReading
+		for i := range readings {
+			hours := int64(1000 + 24*i)
+			p := pctUsed
+			readings[i] = health.DriveReading{
+				ObservedAt: asOf.AddDate(0, 0, i-6),
+				Counters: contracts.FeatureSampleV1{
+					PercentageUsed:             &p,
+					AvailableSparePercent:      &hundred,
+					MediaErrors:                &zero,
+					UnsafeShutdowns:            &zero,
+					PowerOnHours:               &hours,
+					TemperatureC:               &temp,
+					CriticalWarningFlags:       &zero,
+					WarningTemperatureMinutes:  &zero,
+					CriticalTemperatureMinutes: &zero,
+					ErrorLogEntries:            &zero,
+				},
+			}
+		}
+		v, err := health.Preprocess(asOf, contracts.FeatureVersionNVMeHealth7DV1, readings[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	nvmeHotVec := makeNVMeVec(85) // log1p(85) ≈ 4.45 -> logit ≈ +2.45 >= 2.0 -> critical!
+
+	// 1. Mixed HDD (healthy) + NVMe (critical) host: worst-case NVMe drives critical verdict,
+	// both drives appear in DrivePredictions and PredictionV2.Forecasts ordered by descending probability.
+	mixed, err := health.AssessHealth(health.AssessmentInput{
+		DeviceID: "device:mixed-1",
+		AsOf:     asOf,
+		DriveModels: map[string]*health.EvaluatedModel{
+			contracts.FeatureVersionHDDSMART7DV1:   hddModel,
+			contracts.FeatureVersionNVMeHealth7DV1: nvmeModel,
+		},
+		LatestEvidence: freshEvidence,
+		DriveFeatures: []health.DriveFeatures{
+			{Drive: health.Drive{ID: "disk-0", MediaType: "hdd", BusType: "sata"}, Vector: hddVec},
+			{Drive: health.Drive{ID: "disk-1", MediaType: "ssd", BusType: "nvme"}, Vector: nvmeHotVec},
+		},
+		FaultHistory: &cleanHist,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mixed.Health.Status != health.HealthStatusCritical || mixed.Model == nil || mixed.Model.Version != "nvme.baseline.v1" ||
+		mixed.PolicyVersion != health.ML05NVMePolicyVersion {
+		t.Fatalf("expected critical NVMe verdict on mixed host, got status=%q model=%+v policy=%q", mixed.Health.Status, mixed.Model, mixed.PolicyVersion)
+	}
+	if len(mixed.DrivePredictions) != 2 || mixed.DrivePredictions[0].Drive.ID != "disk-1" ||
+		mixed.DrivePredictions[0].Probability <= mixed.DrivePredictions[1].Probability {
+		t.Fatalf("unexpected DrivePredictions order: %+v", mixed.DrivePredictions)
+	}
+	if mixed.Prediction == nil || len(mixed.Prediction.Forecasts) != 2 ||
+		mixed.Prediction.Forecasts[0].Probability < mixed.Prediction.Forecasts[1].Probability {
+		t.Fatalf("expected 2 descending storage forecasts, got %+v", mixed.Prediction.Forecasts)
+	}
+
+	// 2. NVMe-only host with only NVMe model active (no HDD model active).
+	nvmeOnly, err := health.AssessHealth(health.AssessmentInput{
+		DeviceID: "device:nvme-only",
+		AsOf:     asOf,
+		DriveModels: map[string]*health.EvaluatedModel{
+			contracts.FeatureVersionNVMeHealth7DV1: nvmeModel,
+		},
+		LatestEvidence: freshEvidence,
+		DriveFeatures: []health.DriveFeatures{
+			{Drive: health.Drive{ID: "disk-0", MediaType: "ssd", BusType: "nvme"}, Vector: nvmeHotVec},
+		},
+		FaultHistory: &cleanHist,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nvmeOnly.Health.Status != health.HealthStatusCritical || len(nvmeOnly.Prediction.Forecasts) != 1 {
+		t.Fatalf("expected NVMe-only critical prediction with 1 forecast, got %+v", nvmeOnly)
+	}
+
+	// 3. NVMe-only host with only HDD model active must NOT cross-score.
+	mismatch, err := health.AssessHealth(health.AssessmentInput{
+		DeviceID: "device:nvme-no-model",
+		AsOf:     asOf,
+		DriveModels: map[string]*health.EvaluatedModel{
+			contracts.FeatureVersionHDDSMART7DV1: hddModel,
+		},
+		LatestEvidence: freshEvidence,
+		DriveFeatures: []health.DriveFeatures{
+			{Drive: health.Drive{ID: "disk-0", MediaType: "ssd", BusType: "nvme"}, Vector: nvmeHotVec},
+		},
+		FaultHistory: &cleanHist,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mismatch.Health.Status != health.HealthStatusUnknown || mismatch.Health.Probability != nil || len(mismatch.Prediction.Forecasts) != 0 {
+		t.Fatalf("HDD model must not cross-score NVMe drive: %+v", mismatch.Health)
 	}
 }
