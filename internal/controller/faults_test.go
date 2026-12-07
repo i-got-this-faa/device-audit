@@ -251,7 +251,9 @@ func TestDeviceFaultHistoryClassifiesErrorSummaries(t *testing.T) {
 				[]contracts.LogReferenceV2{{ReferenceID: "errors:d2", SHA256: sha("ref-2"), ByteSize: 128, WindowStart: at.Add(-time.Minute), WindowEnd: at}},
 				[]contracts.ErrorSummaryV1{
 					makeSummary("System", "stornvme", 129, 2, "nvme-cur-1", at),
-					makeSummary("Application", "", 1000, 2, "app-once", at),
+					// Reuse the same raw digest across a different classified fault type;
+					// untrusted cross-type digest reuse must not break fault history.
+					makeSummary("Application", "", 1000, 2, "nvme-cur-1", at),
 				},
 			)
 		case -1:

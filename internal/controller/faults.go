@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -199,10 +201,11 @@ func (s *PostgresRepository) deviceFaultHistory(ctx context.Context, q dbQueryer
 		}
 		if len(summaries) > 0 {
 			for _, summary := range summaries {
+				faultType := ClassifyErrorSummary(summary)
 				evidence.Reports = append(evidence.Reports, health.FaultReport{
-					Type:           ClassifyErrorSummary(summary),
+					Type:           faultType,
 					ReportedAt:     collectedAt.UTC(),
-					EvidenceSHA256: strings.ToLower(summary.DigestSHA256),
+					EvidenceSHA256: typedFaultEvidenceSHA256(faultType, summary.DigestSHA256),
 					Sequence:       sequence,
 				})
 			}
@@ -226,4 +229,12 @@ func (s *PostgresRepository) deviceFaultHistory(ctx context.Context, q dbQueryer
 		return DeviceFaultHistory{}, fmt.Errorf("compare fault history: %w", err)
 	}
 	return result, nil
+}
+
+// typedFaultEvidenceSHA256 binds an error summary's digest to its classified
+// fault type so untrusted cross-type digest reuse cannot fail fault comparison,
+// while duplicate reports of the same classified type still deduplicate.
+func typedFaultEvidenceSHA256(faultType, rawSHA256 string) string {
+	sum := sha256.Sum256([]byte("device-audit.fault-evidence.v1\x00" + faultType + "\x00" + strings.ToLower(rawSHA256)))
+	return hex.EncodeToString(sum[:])
 }
