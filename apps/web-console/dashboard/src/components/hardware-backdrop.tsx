@@ -99,10 +99,12 @@ export function HardwareBackdrop({ className }: { className?: string }) {
     canvas.height = GRID_H;
 
     let cancelled = false;
+    let ready = false;
     let rafId = 0;
     let lastDraw = 0;
     const startTime = performance.now();
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let reducedMotion = motionQuery.matches;
 
     const compiled = CONDUIT_PATHS.map((path) => ({ path, ...compilePath(path.points) }));
 
@@ -228,20 +230,22 @@ export function HardwareBackdrop({ className }: { className?: string }) {
     };
 
     const tick = (now: number) => {
-      if (cancelled) return;
-      if (!document.hidden && now - lastDraw >= 42) {
+      rafId = 0;
+      if (cancelled || reducedMotion || document.hidden) return;
+      if (now - lastDraw >= 42) {
         lastDraw = now;
         drawFrame(now);
       }
-      if (!reducedMotion) {
+      if (!reducedMotion && !document.hidden) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
 
     const startLoop = () => {
       if (cancelled) return;
+      ready = true;
       drawFrame(performance.now());
-      if (!reducedMotion) {
+      if (!reducedMotion && !document.hidden && !rafId) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -280,16 +284,35 @@ export function HardwareBackdrop({ className }: { className?: string }) {
     img.src = datacenterBackdrop.src;
 
     const onVisibility = () => {
-      if (!document.hidden && !reducedMotion && !rafId) {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (ready && !reducedMotion && !rafId) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    const onMotionChange = (event: MediaQueryListEvent) => {
+      reducedMotion = event.matches;
+      if (reducedMotion) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (ready && !cancelled) drawFrame(performance.now());
+      } else if (ready && !document.hidden && !rafId) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    motionQuery.addEventListener("change", onMotionChange);
 
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(rafId);
+      if (rafId) window.cancelAnimationFrame(rafId);
       document.removeEventListener("visibilitychange", onVisibility);
+      motionQuery.removeEventListener("change", onMotionChange);
     };
   }, []);
 

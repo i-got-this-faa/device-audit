@@ -108,7 +108,7 @@ func (n node) condition() *contracts.ConditionV1 {
 		c.Storage = append(c.Storage, contracts.StorageConditionV1{
 			ID: "disk-0", MediaType: "unknown", BusType: "unknown",
 			FailurePredicted: denied("flag"), PowerOnHours: denied("hours"),
-			PercentageUsed: denied("percent"), ReallocatedSectors: denied("count"),
+			ReallocatedSectors: denied("count"),
 		})
 		return c
 	}
@@ -153,16 +153,18 @@ func (n node) condition() *contracts.ConditionV1 {
 	}
 	disk := contracts.StorageConditionV1{
 		ID: "disk-0", MediaType: mediaType, BusType: bus,
-		FailurePredicted: count(predicted, "flag"), PowerOnHours: count(hours, "hours"),
+		PowerOnHours: count(hours, "hours"),
 		TemperatureC: &contracts.MetricV2{Value: floatPtr(math.Round((34+n.CPUPercent*0.15)*10) / 10), Unit: "celsius"},
 	}
-	if mediaType == "ssd" {
+	if bus == "nvme" {
+		disk.CriticalWarningFlags = count(0, "bitmask")
 		disk.PercentageUsed = count(wear, "percent")
 		disk.AvailableSpare = count(spare, "percent")
 		disk.AvailableSpareThreshold = count(threshold, "percent")
 		disk.MediaErrors = count(media, "count")
 		disk.UnsafeShutdowns = count(4, "count")
 	} else {
+		disk.FailurePredicted = count(predicted, "flag")
 		disk.ReallocatedSectors = count(realloc, "count")
 		disk.PendingSectors = count(pending, "count")
 		disk.UncorrectableSectors = count(uncorrectable, "count")
@@ -185,5 +187,5 @@ func (n node) expectedCondition() string {
 	if sample.Condition == nil {
 		return "not-reported"
 	}
-	return health.AssessCondition(sample.Condition, nil).Status
+	return health.AssessCondition(health.ConditionInput{Latest: sample.Condition}).Status
 }

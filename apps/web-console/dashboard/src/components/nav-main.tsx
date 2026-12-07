@@ -27,7 +27,7 @@ export function NavMain({ items, active, label }: { items: NavItem[]; active: st
                 asChild
                 tooltip={title}
                 isActive={active === section}
-                className="data-active:border data-active:border-border/80 data-active:bg-sidebar-accent data-active:font-medium data-active:text-foreground data-active:shadow-2xs data-active:[&_svg]:text-chart-1"
+                className="data-[active=true]:border data-[active=true]:border-border/80 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-foreground data-[active=true]:shadow-2xs data-[active=true]:[&_svg]:text-chart-1"
               >
                 <Link href={url} onNavigate={() => setOpenMobile(false)} aria-current={active === section ? "page" : undefined}>
                   <Icon />

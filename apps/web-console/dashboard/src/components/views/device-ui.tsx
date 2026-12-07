@@ -130,7 +130,14 @@ export function SensorList({ sensors, className }: { sensors: Sensor[] | null; c
     {(sensors ?? []).map((sensor) => {
       const numeric = sensor.Measured && sensor.Unit === "percent" ? measuredValue(sensor) : undefined;
       const clamped = numeric === undefined ? undefined : Math.max(0, Math.min(100, numeric));
-      const barTone = clamped === undefined ? "" : clamped >= 90 ? "bg-status-bad" : clamped >= 75 ? "bg-status-warn" : "bg-chart-1";
+      const utilizationScale = !/battery/i.test(sensor.Name);
+      const barTone = clamped === undefined
+        ? ""
+        : utilizationScale && clamped >= 90
+          ? "bg-status-bad"
+          : utilizationScale && clamped >= 75
+            ? "bg-status-warn"
+            : "bg-chart-1";
       return (
         <div key={sensor.Name} className="flex min-w-0 items-center justify-between gap-3 border-b border-border/60 py-2 text-sm last:border-b-0">
           <dt className="shrink-0 text-xs font-medium text-muted-foreground">{sensor.Name}</dt>

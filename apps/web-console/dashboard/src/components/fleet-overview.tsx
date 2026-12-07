@@ -183,7 +183,7 @@ export function FleetOverview({ snapshot }: { snapshot: Snapshot }) {
     const flagged = snapshot.rows.filter(
       (row) => row.freshness === "offline" || row.freshness === "stale" || row.condition === "critical" || row.condition === "degraded"
     ).length;
-    const totalIssues = snapshot.partial ? Math.max(stale + offline, condition.critical + condition.degraded) : flagged;
+    const totalIssues = snapshot.attentionCount ?? (snapshot.partial ? Math.max(stale + offline, condition.critical + condition.degraded) : flagged);
     const parts = [
       offline > 0 ? `${formatCount(offline)} offline` : null,
       stale > 0 ? `${formatCount(stale)} stale` : null,
@@ -191,13 +191,18 @@ export function FleetOverview({ snapshot }: { snapshot: Snapshot }) {
       condition.degraded > 0 ? `${formatCount(condition.degraded)} degraded` : null,
     ].filter(Boolean);
     const tone: Tone = offline > 0 || condition.critical > 0 ? "bad" : stale > 0 || condition.degraded > 0 ? "warn" : "good";
+    const avgFor = (short: string) => {
+      const serverAvg = snapshot.averages?.find((item) => item.short === short);
+      if (serverAvg) return { avg: serverAvg.avg, count: serverAvg.count };
+      return averageReading(snapshot.rows, short);
+    };
     return {
       attentionCount: totalIssues,
       attentionParts: parts,
       attentionTone: tone,
-      cpuAvg: averageReading(snapshot.rows, "CPU"),
-      memAvg: averageReading(snapshot.rows, "Mem"),
-      diskAvg: averageReading(snapshot.rows, "Disk"),
+      cpuAvg: avgFor("CPU"),
+      memAvg: avgFor("Mem"),
+      diskAvg: avgFor("Disk"),
     };
   }, [snapshot, stale, offline, condition]);
 

@@ -155,7 +155,9 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         value: hasInventory ? formatCount(components.length) : "—",
         summary: hasInventory
           ? device.MissingModelCount > 0 ? `${formatCount(device.MissingModelCount)} missing model` : undefined
-          : device.InventoryError ? "Read failed" : "None recorded",
+          : !device.InventoryAware
+            ? "Not loaded"
+            : device.InventoryError ? "Read failed" : "None recorded",
       },
     ]} />
     {device.RevokedAt && <Warning>Revoked at <time>{device.RevokedAt}</time>. This device can no longer submit evidence; values below are historical.</Warning>}

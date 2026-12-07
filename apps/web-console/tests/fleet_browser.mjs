@@ -92,10 +92,13 @@ try {
     if (request.isNavigationRequest() && request.frame() === adminPage.mainFrame()) documentRequests.push(request.url());
   };
   adminPage.on("request", recordNavigation);
-  const groupResponse = Promise.withResolvers();
+  let resolveGroupResponse;
+  const groupResponsePromise = new Promise(resolve => {
+    resolveGroupResponse = resolve;
+  });
   const groupAPI = url => url.pathname === "/console/api/views/fleet" && url.searchParams.get("scope") === "group";
   await adminPage.route(groupAPI, async route => {
-    await groupResponse.promise;
+    await groupResponsePromise;
     await route.continue();
   }, { times: 1 });
   try {
@@ -107,7 +110,7 @@ try {
     assert.ok(await tabs(adminPage).getByRole("tab", { name: "Diagnostics", selected: true }).isVisible());
     assert.equal(await adminPage.getByRole("status", { name: "Loading view" }).count(), 0);
   } finally {
-    groupResponse.resolve();
+    resolveGroupResponse();
   }
   await selectedScope(adminPage, "Group: group:west").waitFor();
   assert.equal(await adminPage.locator("[data-fleet-total-matching]").innerText(), "2");

@@ -57,10 +57,18 @@ if [ -n "${DEMO_AUTH_ENV:-}" ]; then
 else
 	# Placeholder OAuth settings let the controller start. They do not sign
 	# anyone in. The seed inserts its own local demo session below.
-	controller_port=${DEMO_CONTROLLER_PORT:-443}
-	public_origin=https://$DEMO_HOST
-	if [ "$controller_port" != 443 ]; then
-		public_origin=https://$DEMO_HOST:$controller_port
+	saved_origin=""
+	if [ -f "$demo/.env" ]; then
+		saved_origin=$(sed -n "s/^DEVICE_AUDIT_PUBLIC_ORIGIN='\{0,1\}\([^']*\)'\{0,1\}\$/\1/p" "$demo/.env")
+	fi
+	if [ -n "$saved_origin" ]; then
+		public_origin=$saved_origin
+	else
+		controller_port=${DEMO_CONTROLLER_PORT:-443}
+		public_origin=https://$DEMO_HOST
+		if [ "$controller_port" != 443 ]; then
+			public_origin=https://$DEMO_HOST:$controller_port
+		fi
 	fi
 	cat >"$auth" <<EOF
 DEVICE_AUDIT_GITHUB_CLIENT_ID=demo-fleet-placeholder

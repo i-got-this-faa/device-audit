@@ -3,6 +3,7 @@ package webconsole
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strconv"
@@ -83,6 +84,14 @@ type OverviewRow struct {
 	Condition      ConditionSummary
 }
 
+// OverviewAverage is the fleet-wide mean for one percentage reading across all
+// scanned devices before roster truncation.
+type OverviewAverage struct {
+	Short string
+	Avg   int
+	Count int
+}
+
 // OverviewView is the workspace dashboard. State is one of ready, empty,
 // not-configured or error.
 type OverviewView struct {
@@ -98,6 +107,8 @@ type OverviewView struct {
 	Counts                     []OverviewCount
 	Reporting                  int
 	FixtureCount               int
+	AttentionCount             int
+	Averages                   []OverviewAverage
 	Headline                   string
 	Rows                       []OverviewRow
 	MoreRows                   int
@@ -155,6 +166,16 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 	view.State, view.Total = "ready", len(states)
 
 	counts := map[Freshness]int{}
+	type readingAcc struct {
+		sum   float64
+		count int
+	}
+	avgOrder := []string{"CPU", "Mem", "Disk"}
+	avgTotals := map[string]*readingAcc{
+		"CPU":  {},
+		"Mem":  {},
+		"Disk": {},
+	}
 	rows := make([]OverviewRow, 0, len(states))
 	for _, state := range states {
 		row := overviewRow(state, now)
@@ -171,10 +192,39 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 		default:
 			c.Unknown++
 		}
+		if row.Freshness == FreshnessOffline || row.Freshness == FreshnessStale ||
+			(row.Condition.Reported && (row.Condition.Status == "critical" || row.Condition.Status == "degraded")) {
+			view.AttentionCount++
+		}
+		if state.Latest != nil {
+			for _, item := range []struct {
+				short  string
+				metric *contracts.MetricV2
+			}{
+				{"CPU", state.Latest.Metrics.CPUUtilization},
+				{"Mem", state.Latest.Metrics.MemoryPercent},
+				{"Disk", state.Latest.Metrics.DiskUsedPercent},
+			} {
+				if item.metric != nil && item.metric.Value != nil {
+					acc := avgTotals[item.short]
+					acc.sum += *item.metric.Value
+					acc.count++
+				}
+			}
+		}
 		if row.FixtureSource {
 			view.FixtureCount++
 		}
 		rows = append(rows, row)
+	}
+	for _, short := range avgOrder {
+		if acc := avgTotals[short]; acc.count > 0 {
+			view.Averages = append(view.Averages, OverviewAverage{
+				Short: short,
+				Avg:   int(math.Round(acc.sum / float64(acc.count))),
+				Count: acc.count,
+			})
+		}
 	}
 	rank := map[Freshness]int{}
 	for i, state := range overviewOrder {

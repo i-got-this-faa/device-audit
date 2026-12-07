@@ -10,12 +10,20 @@ type DashboardSnapshot struct {
 	Total          int                `json:"total"`
 	Partial        bool               `json:"partial"`
 	FixtureCount   int                `json:"fixtureCount"`
+	AttentionCount int                `json:"attentionCount"`
+	Averages       []dashboardAverage `json:"averages,omitempty"`
 	StaleSeconds   int64              `json:"staleSeconds"`
 	OfflineSeconds int64              `json:"offlineSeconds"`
 	Counts         []dashboardCount   `json:"counts"`
 	Condition      dashboardCondition `json:"condition"`
 	Rows           []dashboardRow     `json:"rows"`
 	MoreRows       int                `json:"moreRows"`
+}
+
+type dashboardAverage struct {
+	Short string `json:"short"`
+	Avg   int    `json:"avg"`
+	Count int    `json:"count"`
 }
 
 type dashboardCount struct {
@@ -58,10 +66,15 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 	condition := v.Condition
 	snapshot := DashboardSnapshot{
 		State: v.State, EvaluatedAt: v.EvaluatedAt, Total: v.Total, Partial: v.Partial,
-		FixtureCount: v.FixtureCount, StaleSeconds: v.StaleSeconds, OfflineSeconds: v.OfflineSeconds,
+		FixtureCount: v.FixtureCount, AttentionCount: v.AttentionCount,
+		Averages:     make([]dashboardAverage, 0, len(v.Averages)),
+		StaleSeconds: v.StaleSeconds, OfflineSeconds: v.OfflineSeconds,
 		Counts: make([]dashboardCount, 0, len(v.Counts)), Rows: make([]dashboardRow, 0, len(v.Rows)), MoreRows: v.MoreRows,
 		Condition: dashboardCondition{Critical: condition.Critical, Degraded: condition.Degraded,
 			Healthy: condition.Healthy, Unknown: condition.Unknown, NotReported: condition.NotReported},
+	}
+	for _, avg := range v.Averages {
+		snapshot.Averages = append(snapshot.Averages, dashboardAverage{Short: avg.Short, Avg: avg.Avg, Count: avg.Count})
 	}
 	for _, count := range v.Counts {
 		snapshot.Counts = append(snapshot.Counts, dashboardCount{State: count.State, Label: count.Label, Count: count.Count})

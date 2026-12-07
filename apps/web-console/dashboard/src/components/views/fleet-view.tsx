@@ -116,6 +116,17 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
     pushFleetQuery(query ? `/console/fleet?${query}` : "/console/fleet");
   }
 
+  const formKey = [
+    fleet.Scope,
+    fleet.GroupID,
+    fleet.NetworkSegmentID,
+    fleet.DeviceID,
+    fleet.ComponentType,
+    fleet.GroupBy,
+    fleet.WindowDays,
+    fleet.Limit,
+  ].join("|");
+
   return <Sheet open={open} onOpenChange={setOpen}>
     <SheetTrigger asChild>
       <Button variant="outline" size="sm" aria-label="Filters"><SlidersHorizontal aria-hidden="true" />Filters</Button>
@@ -125,7 +136,7 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
         <SheetTitle>Filters</SheetTitle>
         <SheetDescription>Scope, cohort aggregation and trend window for the fleet view.</SheetDescription>
       </SheetHeader>
-      <form method="get" action="/console/fleet" onSubmit={submit} className="flex flex-1 flex-col gap-4" data-fleet-filter-form="true">
+      <form key={formKey} method="get" action="/console/fleet" onSubmit={submit} className="flex flex-1 flex-col gap-4" data-fleet-filter-form="true">
         <div className="grid gap-4 px-4">
           <Field id="fleet-scope" label="Hierarchy scope">
             <NativeSelect id="fleet-scope" name="scope" className="w-full" defaultValue={fleet.Scope}>
