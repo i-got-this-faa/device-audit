@@ -663,7 +663,7 @@ func TestEvaluateDeviceHealthDecouplesConditionAndClassifiedFaultsForNVMe(t *tes
 			Batteries:     []contracts.BatteryConditionV1{},
 			Storage: []contracts.StorageConditionV1{{
 				ID:                   "disk-0",
-				MediaType:            "nvme",
+				MediaType:            "ssd",
 				BusType:              "nvme",
 				CriticalWarningFlags: metric(0, "bitmask"),
 				PercentageUsed:       metric(wear, "percent"),
@@ -683,7 +683,7 @@ func TestEvaluateDeviceHealthDecouplesConditionAndClassifiedFaultsForNVMe(t *tes
 			DeviceID:      nvmeDev,
 			CollectedAt:   at,
 			Source:        "endpoint",
-			Metrics:       contracts.MetricsV2{},
+			Metrics:       contracts.MetricsV2{CPUUtilization: metric(3, "percent")},
 			Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
 			LogReferences: []contracts.LogReferenceV2{},
 			Condition:     nvmeCondition(85),
