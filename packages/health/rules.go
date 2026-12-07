@@ -49,7 +49,8 @@ type FaultSummary struct {
 }
 
 // AssessmentInput supplies the evaluated model, triggering telemetry summary,
-// CT03 feature vector, and ML10 fault comparison for one device at AsOf.
+// CT03 feature vector, ML10 fault comparison, and condition-rules.v1
+// assessment for one device at AsOf.
 type AssessmentInput struct {
 	DeviceID       string
 	AsOf           time.Time
@@ -59,6 +60,7 @@ type AssessmentInput struct {
 	LatestEvidence *EvidenceSummary
 	Features       *contracts.FeatureVectorV1
 	FaultHistory   *FaultHistory
+	Condition      *ConditionAssessment
 }
 
 // FeatureProvenance summarizes the CT03 feature window evaluated for an assessment.
@@ -74,6 +76,14 @@ type FeatureProvenance struct {
 // produced under HealthRulesVersion. Prediction is nil only when no telemetry
 // sample exists at or before AsOf (because PredictionV2 requires an evidence
 // digest and never fabricates one).
+//
+// Health / Prediction strictly reflect the probabilistic evaluated model
+// verdict (failing closed to unknown with nil probability/horizon whenever no
+// evaluated model scored a complete vector). DeterministicStatus,
+// DeterministicReason, FaultStatus, and Condition evaluate freshness, hardware
+// wear, and classified fault recurrence independently so SSD/NVMe-only hosts
+// still surface hardware wear and fault recurrence without fabricating model
+// risk scores.
 type Assessment struct {
 	RulesVersion         string
 	DeviceID             string
@@ -84,6 +94,10 @@ type Assessment struct {
 	EvaluationSHA256     string
 	ModelStatus          string
 	RuleReason           string
+	Condition            *ConditionAssessment
+	FaultStatus          string
+	DeterministicStatus  string
+	DeterministicReason  string
 	Features             *FeatureProvenance
 	CurrentFaultWindow   *FaultWindow
 	BaselineFaultWindow  *FaultWindow
@@ -123,17 +137,27 @@ func AssessHealth(input AssessmentInput) (Assessment, error) {
 	}
 
 	out := Assessment{
-		RulesVersion: HealthRulesVersion,
-		DeviceID:     input.DeviceID,
-		AsOf:         asOf,
-		ModelStatus:  HealthStatusUnknown,
+		RulesVersion:        HealthRulesVersion,
+		DeviceID:            input.DeviceID,
+		AsOf:                asOf,
+		ModelStatus:         HealthStatusUnknown,
+		FaultStatus:         HealthStatusUnknown,
+		DeterministicStatus: HealthStatusUnknown,
 		Health: contracts.HealthV2{
 			Status:          HealthStatusUnknown,
 			ProbabilityUnit: "probability",
 		},
 	}
+	if input.Condition != nil {
+		condCopy := *input.Condition
+		if len(input.Condition.Findings) > 0 {
+			condCopy.Findings = append([]ConditionFinding(nil), input.Condition.Findings...)
+		}
+		out.Condition = &condCopy
+	}
 	if input.FaultHistory != nil {
 		out.FaultSummary, out.FaultObservationNote = summarizeFaults(*input.FaultHistory)
+		out.FaultStatus = classifyFaultStatus(*input.FaultHistory, out.FaultSummary)
 		currentWindow := input.FaultHistory.Current
 		baselineWindow := input.FaultHistory.Baseline
 		out.CurrentFaultWindow = &currentWindow
@@ -150,6 +174,9 @@ func AssessHealth(input AssessmentInput) (Assessment, error) {
 			FeatureCount:   len(input.Features.Features),
 		}
 	}
+	out.DeterministicStatus, out.DeterministicReason = evaluateDeterministicHealth(
+		input.LatestEvidence, asOf, maxAge, out.Condition, input.FaultHistory, out.FaultSummary,
+	)
 
 	if input.Model == nil || input.ModelFailure != nil {
 		out.Health.UnknownReason = UnknownReasonModelUnavailable
@@ -205,7 +232,7 @@ func AssessHealth(input AssessmentInput) (Assessment, error) {
 		return finalizeAssessment(out, input.LatestEvidence, maxAge)
 	}
 
-	finalStatus, unknownReason, ruleReason := combineModelAndFaults(pred.Status, *input.FaultHistory, out.FaultSummary)
+	finalStatus, unknownReason, ruleReason := combineModelFaultsAndCondition(pred.Status, *input.FaultHistory, out.FaultSummary, out.Condition)
 	if finalStatus == HealthStatusUnknown {
 		out.Health.UnknownReason = unknownReason
 		out.RuleReason = ruleReason
@@ -278,7 +305,99 @@ func summarizeFaults(history FaultHistory) (FaultSummary, string) {
 		}
 		return summary, "no_log_references_observed_with_insufficient_history; missing days are unobserved"
 	}
+	for _, f := range history.Faults {
+		if f.Type != "unclassified" {
+			return summary, "classified_fault_reports_compared_against_baseline_window"
+		}
+	}
 	return summary, "log_references_compared_against_baseline_window"
+}
+
+func classifyFaultStatus(history FaultHistory, summary FaultSummary) string {
+	if summary.RecurrentTypes > 0 {
+		return HealthStatusDegraded
+	}
+	if !history.Current.Sufficient || !history.Baseline.Sufficient || summary.InsufficientHistoryTypes > 0 {
+		return HealthStatusUnknown
+	}
+	return HealthStatusHealthy
+}
+
+func hasIncreasingRecurrentFault(history *FaultHistory) bool {
+	if history == nil {
+		return false
+	}
+	for _, f := range history.Faults {
+		if f.Recurrence == FaultRecurrent && f.CountChange == FaultCountIncreased {
+			return true
+		}
+	}
+	return false
+}
+
+func evaluateDeterministicHealth(latest *EvidenceSummary, asOf time.Time, maxAge time.Duration, condition *ConditionAssessment, history *FaultHistory, summary FaultSummary) (status, reason string) {
+	if latest == nil {
+		return HealthStatusUnknown, "no_telemetry_evidence"
+	}
+	collected := latest.CollectedAt.UTC()
+	if collected.After(asOf) || asOf.Sub(collected) >= maxAge {
+		return HealthStatusUnknown, "stale_telemetry_evidence"
+	}
+	hwStatus := ConditionUnknown
+	if condition != nil && condition.HardwareStatus != "" {
+		hwStatus = condition.HardwareStatus
+	}
+	hasRecurrent := summary.RecurrentTypes > 0
+	hasIncreased := hasIncreasingRecurrentFault(history)
+	switch hwStatus {
+	case ConditionCritical:
+		if hasRecurrent {
+			return HealthStatusCritical, "hardware_condition_critical_with_recurrent_faults"
+		}
+		return HealthStatusCritical, "hardware_condition_critical"
+	case ConditionDegraded:
+		if hasIncreased {
+			return HealthStatusCritical, "hardware_condition_degraded_escalated_by_increasing_recurrent_faults"
+		}
+		if hasRecurrent {
+			return HealthStatusDegraded, "hardware_condition_degraded_with_recurrent_faults"
+		}
+		return HealthStatusDegraded, "hardware_condition_degraded"
+	}
+	if hasRecurrent {
+		return HealthStatusDegraded, "recurrent_faults"
+	}
+	if hwStatus == ConditionHealthy {
+		if history == nil || !history.Current.Sufficient || !history.Baseline.Sufficient || summary.InsufficientHistoryTypes > 0 {
+			return HealthStatusUnknown, "insufficient_fault_history_for_healthy"
+		}
+		if summary.IsolatedTypes > 0 {
+			return HealthStatusHealthy, "hardware_healthy_with_isolated_fault"
+		}
+		if summary.BaselineOnlyTypes > 0 {
+			return HealthStatusHealthy, "hardware_healthy_with_baseline_only_fault"
+		}
+		return HealthStatusHealthy, "hardware_healthy_with_sufficient_baseline"
+	}
+	return HealthStatusUnknown, "insufficient_hardware_condition_evidence"
+}
+
+func combineModelFaultsAndCondition(modelStatus string, history FaultHistory, summary FaultSummary, condition *ConditionAssessment) (status, unknownReason, ruleReason string) {
+	status, unknownReason, ruleReason = combineModelAndFaults(modelStatus, history, summary)
+	if condition == nil {
+		return status, unknownReason, ruleReason
+	}
+	switch condition.HardwareStatus {
+	case ConditionCritical:
+		if status != HealthStatusCritical {
+			return HealthStatusCritical, "", "model_" + modelStatus + "_escalated_by_critical_hardware_condition"
+		}
+	case ConditionDegraded:
+		if status == HealthStatusHealthy || status == HealthStatusUnknown {
+			return HealthStatusDegraded, "", "model_" + modelStatus + "_escalated_by_degraded_hardware_condition"
+		}
+	}
+	return status, unknownReason, ruleReason
 }
 
 func combineModelAndFaults(modelStatus string, history FaultHistory, summary FaultSummary) (status, unknownReason, ruleReason string) {

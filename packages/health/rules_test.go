@@ -768,3 +768,225 @@ func TestAssessHealthRules(t *testing.T) {
 		t.Fatal("expected mismatched fault window error")
 	}
 }
+
+func TestAssessHealthDecouplesConditionAndClassifiedFaultsFromMLGating(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{16}, 32))
+	pub := key.Public().(ed25519.PublicKey)
+	artifact := loadRealBaselineArtifact(t)
+	manifest := signTestManifest(t, key, artifact, health.ControllerInferenceRuntime(), contracts.ModelPurposeInference)
+	evalBytes, evalDigest := marshalEvaluation(t, buildPassingEvaluationMap(manifest, 0.0, 2.0))
+	model, err := health.LoadControllerModel(manifest, artifact, pub, evalBytes, evalDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	asOf := time.Date(2026, 11, 24, 15, 0, 0, 0, time.UTC)
+	day := func(offsetDays int) time.Time {
+		return time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 12, 0, 0, 0, time.UTC).AddDate(0, 0, offsetDays)
+	}
+	metric := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+
+	healthyVec, err := health.Preprocess(asOf, healthyWeekReadings(asOf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	incompleteVec, err := health.Preprocess(asOf, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshEvidence := &health.EvidenceSummary{
+		Sequence:               42,
+		CollectedAt:            asOf.Add(-5 * time.Minute),
+		PayloadSHA256:          strings.Repeat("b", 64),
+		TelemetrySchemaVersion: contracts.TelemetryV2Version,
+	}
+
+	buildHistory := func(totalDays int, reports []health.FaultReport) *health.FaultHistory {
+		t.Helper()
+		h, err := health.CompareFaultHistory(asOf, health.FaultEvidence{
+			SampleDays: allSampleDays(asOf, totalDays),
+			Reports:    reports,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &h
+	}
+
+	cleanHistory := buildHistory(28, nil)
+	classifiedRecurrentIncreased := buildHistory(28, []health.FaultReport{
+		{Type: "storage:stornvme:129:l2", ReportedAt: day(-14), EvidenceSHA256: strings.Repeat("1", 64), Sequence: 14},
+		{Type: "storage:stornvme:129:l2", ReportedAt: day(-3), EvidenceSHA256: strings.Repeat("2", 64), Sequence: 25},
+		{Type: "storage:stornvme:129:l2", ReportedAt: day(-1), EvidenceSHA256: strings.Repeat("3", 64), Sequence: 27},
+		{Type: "application:appcrash:1000:l2", ReportedAt: day(-2), EvidenceSHA256: strings.Repeat("4", 64), Sequence: 26},
+	})
+
+	nvmeCritical := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{
+				ID:                   "disk-0",
+				MediaType:            "nvme",
+				BusType:              "nvme",
+				CriticalWarningFlags: metric(0x04, "bitmask"),
+				PercentageUsed:       metric(25, "percent"),
+			}},
+		},
+	})
+	nvmeDegraded := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{
+				ID:             "disk-0",
+				MediaType:      "nvme",
+				BusType:        "nvme",
+				PercentageUsed: metric(85, "percent"),
+			}},
+		},
+	})
+	var highCPUMetrics []contracts.MetricsV2
+	for range health.SustainedWindowMinSamples {
+		highCPUMetrics = append(highCPUMetrics, contracts.MetricsV2{CPUUtilization: metric(95, "percent")})
+	}
+	highCPUOp := health.OperationalSummaryFrom(24*time.Hour, highCPUMetrics)
+	nvmeHealthyHighCPU := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{
+				ID:                   "disk-0",
+				MediaType:            "nvme",
+				BusType:              "nvme",
+				CriticalWarningFlags: metric(0, "bitmask"),
+				PercentageUsed:       metric(10, "percent"),
+			}},
+		},
+		Operational: &highCPUOp,
+	})
+
+	// 1. NVMe-only device with incomplete HDD vector + recurrent classified faults:
+	// deterministic health surfaces degraded without fabricating PredictionV2 probability/horizon.
+	got, err := health.AssessHealth(health.AssessmentInput{
+		DeviceID:       "device:nvme-1",
+		AsOf:           asOf,
+		Model:          model,
+		LatestEvidence: freshEvidence,
+		Features:       &incompleteVec,
+		FaultHistory:   classifiedRecurrentIncreased,
+		Condition:      &nvmeHealthyHighCPU,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Health.Status != health.HealthStatusUnknown || got.Health.Probability != nil || got.Health.HorizonHours != nil {
+		t.Fatalf("PredictionV2 must stay fail-closed unknown without model score: %+v", got.Health)
+	}
+	if got.DeterministicStatus != health.HealthStatusDegraded || got.DeterministicReason != "recurrent_faults" {
+		t.Fatalf("expected deterministic degraded from recurrent faults, got status=%q reason=%q", got.DeterministicStatus, got.DeterministicReason)
+	}
+	if got.FaultStatus != health.HealthStatusDegraded || !strings.Contains(got.FaultObservationNote, "classified_fault_reports") {
+		t.Fatalf("unexpected fault status/note: %q / %q", got.FaultStatus, got.FaultObservationNote)
+	}
+	if got.Prediction == nil || got.Prediction.Validate() != nil {
+		t.Fatalf("expected valid fail-closed PredictionV2, got %+v", got.Prediction)
+	}
+
+	// 2. NVMe-only device with degraded wear + increasing recurrent classified faults escalates to critical.
+	got, err = health.AssessHealth(health.AssessmentInput{
+		DeviceID:       "device:nvme-2",
+		AsOf:           asOf,
+		Model:          model,
+		LatestEvidence: freshEvidence,
+		Features:       &incompleteVec,
+		FaultHistory:   classifiedRecurrentIncreased,
+		Condition:      &nvmeDegraded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Health.Status != health.HealthStatusUnknown || got.Health.Probability != nil {
+		t.Fatalf("expected unknown model verdict, got %+v", got.Health)
+	}
+	if got.DeterministicStatus != health.HealthStatusCritical || got.DeterministicReason != "hardware_condition_degraded_escalated_by_increasing_recurrent_faults" {
+		t.Fatalf("expected deterministic critical escalation, got status=%q reason=%q", got.DeterministicStatus, got.DeterministicReason)
+	}
+
+	// 3. Model unavailable still evaluates critical hardware condition on NVMe.
+	got, err = health.AssessHealth(health.AssessmentInput{
+		DeviceID:       "device:nvme-3",
+		AsOf:           asOf,
+		Model:          nil,
+		ModelFailure:   health.ErrEvaluationRejected,
+		LatestEvidence: freshEvidence,
+		Features:       &incompleteVec,
+		FaultHistory:   cleanHistory,
+		Condition:      &nvmeCritical,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Health.Status != health.HealthStatusUnknown || got.Health.UnknownReason != health.UnknownReasonModelUnavailable {
+		t.Fatalf("expected unknown model_unavailable, got %+v", got.Health)
+	}
+	if got.DeterministicStatus != health.HealthStatusCritical || got.DeterministicReason != "hardware_condition_critical" {
+		t.Fatalf("expected deterministic critical without model, got status=%q reason=%q", got.DeterministicStatus, got.DeterministicReason)
+	}
+
+	// 4. Healthy NVMe + sustained high CPU keeps hardware wear healthy (never conflated with workload).
+	got, err = health.AssessHealth(health.AssessmentInput{
+		DeviceID:       "device:nvme-4",
+		AsOf:           asOf,
+		Model:          model,
+		LatestEvidence: freshEvidence,
+		Features:       &incompleteVec,
+		FaultHistory:   cleanHistory,
+		Condition:      &nvmeHealthyHighCPU,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DeterministicStatus != health.HealthStatusHealthy || got.Condition == nil ||
+		got.Condition.HardwareStatus != health.ConditionHealthy || got.Condition.OperationalStatus != health.ConditionDegraded {
+		t.Fatalf("operational CPU load must not degrade deterministic hardware health: det=%q cond=%+v", got.DeterministicStatus, got.Condition)
+	}
+
+	// 5. Verified model healthy + critical hardware condition escalates model Health.Status while preserving model probability/horizon.
+	got, err = health.AssessHealth(health.AssessmentInput{
+		DeviceID:       "device:hdd-nvme",
+		AsOf:           asOf,
+		Model:          model,
+		LatestEvidence: freshEvidence,
+		Features:       &healthyVec,
+		FaultHistory:   cleanHistory,
+		Condition:      &nvmeCritical,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Health.Status != health.HealthStatusCritical || got.RuleReason != "model_healthy_escalated_by_critical_hardware_condition" ||
+		got.Health.Probability == nil || got.Health.HorizonHours == nil {
+		t.Fatalf("expected critical composition preserving model probability/horizon, got status=%q rule=%q health=%+v", got.Health.Status, got.RuleReason, got.Health)
+	}
+
+	// 6. Stale evidence keeps deterministic status unknown.
+	staleEvidence := &health.EvidenceSummary{
+		Sequence:               42,
+		CollectedAt:            asOf.Add(-2 * time.Hour),
+		PayloadSHA256:          strings.Repeat("b", 64),
+		TelemetrySchemaVersion: contracts.TelemetryV2Version,
+	}
+	got, err = health.AssessHealth(health.AssessmentInput{
+		DeviceID:       "device:nvme-stale",
+		AsOf:           asOf,
+		Model:          model,
+		LatestEvidence: staleEvidence,
+		Features:       &incompleteVec,
+		FaultHistory:   classifiedRecurrentIncreased,
+		Condition:      &nvmeCritical,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DeterministicStatus != health.HealthStatusUnknown || got.DeterministicReason != "stale_telemetry_evidence" {
+		t.Fatalf("stale evidence must keep deterministic status unknown, got %q / %q", got.DeterministicStatus, got.DeterministicReason)
+	}
+}

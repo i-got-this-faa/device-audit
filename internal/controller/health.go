@@ -153,11 +153,20 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		out.RevokedAt = &revoked
 	}
 
-	latest, err := s.latestDeviceEvidence(ctx, q, deviceID, to)
+	latest, latestTelemetry, err := s.latestDeviceEvidence(ctx, q, deviceID, to)
 	if err != nil {
 		return DeviceHealth{}, err
 	}
 	out.LatestSample = latest
+
+	var condition *health.ConditionAssessment
+	if latest != nil && latestTelemetry != nil {
+		cond, err := s.deviceConditionAssessment(ctx, q, deviceID, asOf, to, latestTelemetry)
+		if err != nil {
+			return DeviceHealth{}, err
+		}
+		condition = &cond
+	}
 
 	model, modelStatus, modelErrCode, modelErr := s.loadActiveEvaluatedModel(ctx, q, cfg)
 	if modelErr != nil && (errors.Is(modelErr, ErrRepositoryUnavailable) || ctx.Err() != nil) {
@@ -201,6 +210,7 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 		LatestEvidence: summary,
 		Features:       &features.Vector,
 		FaultHistory:   &faultHistory.History,
+		Condition:      condition,
 	})
 	if err != nil {
 		return DeviceHealth{}, err
@@ -214,7 +224,9 @@ func (s *PostgresRepository) evaluateDeviceHealthTx(ctx context.Context, q dbQue
 	return out, nil
 }
 
-func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQueryer, deviceID string, to time.Time) (*DeviceEvidenceSummary, error) {
+const conditionOperationalWindow = 24 * time.Hour
+
+func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQueryer, deviceID string, to time.Time) (*DeviceEvidenceSummary, *contracts.TelemetryV2, error) {
 	var seq uint64
 	var payload, reqDigest []byte
 	var collectedAt, receivedAt time.Time
@@ -225,16 +237,16 @@ func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQuery
 		LIMIT 1`, s.deploymentID, deviceID, to).
 		Scan(&seq, &payload, &reqDigest, &collectedAt, &receivedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, repositoryUnavailable(err)
+		return nil, nil, repositoryUnavailable(err)
 	}
 	var telemetry contracts.TelemetryV2
 	if err := json.Unmarshal(payload, &telemetry); err != nil ||
 		telemetry.SchemaVersion != contracts.TelemetryV2Version ||
 		telemetry.DeviceID != deviceID {
-		return nil, repositoryUnavailable(fmt.Errorf("stored sample %d: invalid telemetry payload", seq))
+		return nil, nil, repositoryUnavailable(fmt.Errorf("stored sample %d: invalid telemetry payload", seq))
 	}
 	sum := sha256.Sum256(payload)
 	return &DeviceEvidenceSummary{
@@ -245,7 +257,51 @@ func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQuery
 		RequestSHA256:          hex.EncodeToString(reqDigest),
 		Source:                 telemetry.Source,
 		TelemetrySchemaVersion: telemetry.SchemaVersion,
-	}, nil
+	}, &telemetry, nil
+}
+
+func (s *PostgresRepository) deviceConditionAssessment(ctx context.Context, q dbQueryer, deviceID string, asOf, to time.Time, latest *contracts.TelemetryV2) (health.ConditionAssessment, error) {
+	from := asOf.Add(-conditionOperationalWindow)
+	rows, err := q.QueryContext(ctx, `SELECT payload_bytes
+		FROM (
+			SELECT collected_at, sequence, payload_bytes
+			FROM device_evidence
+			WHERE deployment_id=$1 AND device_id=$2 AND collected_at >= $3 AND collected_at < $4
+			ORDER BY collected_at DESC, sequence DESC
+			LIMIT 2048
+		) recent
+		ORDER BY collected_at ASC, sequence ASC`, s.deploymentID, deviceID, from, to)
+	if err != nil {
+		return health.ConditionAssessment{}, repositoryUnavailable(err)
+	}
+	defer rows.Close()
+
+	var metrics []contracts.MetricsV2
+	var conditions []*contracts.ConditionV1
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return health.ConditionAssessment{}, repositoryUnavailable(err)
+		}
+		var sample contracts.TelemetryV2
+		if err := json.Unmarshal(payload, &sample); err != nil {
+			return health.ConditionAssessment{}, repositoryUnavailable(fmt.Errorf("condition window payload: %w", err))
+		}
+		metrics = append(metrics, sample.Metrics)
+		if sample.Condition != nil {
+			conditions = append(conditions, sample.Condition)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return health.ConditionAssessment{}, repositoryUnavailable(err)
+	}
+	op := health.OperationalSummaryFrom(conditionOperationalWindow, metrics)
+	deltas := health.StorageDeltasFrom(conditions)
+	return health.AssessCondition(health.ConditionInput{
+		Latest:       latest.Condition,
+		Operational:  &op,
+		StorageDelta: deltas,
+	}), nil
 }
 
 func (s *PostgresRepository) loadActiveEvaluatedModel(ctx context.Context, q dbQueryer, cfg HealthConfig) (*health.EvaluatedModel, string, string, error) {

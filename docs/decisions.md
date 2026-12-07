@@ -2472,3 +2472,28 @@ thermal pressure (`operational_pressure`):
   critical), and drive composite temperature (`>= 70°C` degraded, `>= 80°C`
   critical). Missing/null metrics preserve their `missing_reason` and are never
   treated as zero.
+
+## Classified fault recurrence and decoupled deterministic health in health-rules.v1, #354
+
+On 7 December 2026 `internal/controller/faults.go`, `packages/health/rules.go`,
+and `internal/controller/health.go` evolved `health-rules.v1` in place:
+
+- **Deterministic fault classification:** `ClassifyErrorSummary` classifies
+  structured `error_summaries` by `(log, provider/provider_sha256, event_id,
+  level)` into component buckets (`storage`, `thermal`, `power`, `gpu`,
+  `memory`, or `<log>:<provider|provider_sha256[:12]>:<event_id>:l<level>`).
+  When a sample includes `error_summaries`, those classify the sample's error
+  evidence instead of double-counting its raw `log_references` as
+  `unclassified`. Legacy samples with only `log_references` continue to map to
+  `unclassified`.
+- **Decoupled deterministic health layer:** `health.AssessHealth` evaluates
+  telemetry freshness, `ConditionAssessment.HardwareStatus`, and `FaultHistory`
+  recurrence into `Assessment.DeterministicStatus`, `DeterministicReason`, and
+  `FaultStatus` even when no evaluated ML model scored the device (SSD/NVMe-only
+  hosts, incomplete HDD vectors, or `model_unavailable`). `Condition.OperationalStatus`
+  remains separate and never escalates hardware wear.
+- **Fail-closed `PredictionV2`:** `Assessment.Health` and `Assessment.Prediction`
+  strictly retain `unknown` with `null` probability and horizon whenever no
+  evaluated model scored a complete vector. When an evaluated model succeeds,
+  `combineModelFaultsAndCondition` composes model status, fault recurrence, and
+  hardware condition while preserving the model's probability and horizon.
