@@ -240,7 +240,7 @@ func (s ReliabilitySummaryV1) validate(r FleetReliabilityRequestV1, window Relia
 	if s.Status != status || len(s.Layers) != len(ReliabilityLayers()) {
 		return fmt.Errorf("invalid reliability status or layer count")
 	}
-	var observedDevices, observedDays, affectedDevices, issueDays int64
+	var affectedDevices, issueDays int64
 	for i, layer := range s.Layers {
 		m := layer.ReliabilityMetricsV1
 		a := s.AnyIssue
@@ -251,14 +251,11 @@ func (s ReliabilitySummaryV1) validate(r FleetReliabilityRequestV1, window Relia
 			int64(m.IssueDeviceDays) > days*int64(m.AffectedDevices) {
 			return fmt.Errorf("invalid reliability layer metrics")
 		}
-		observedDevices += int64(m.ObservedDevices)
-		observedDays += int64(m.ObservedDeviceDays)
 		affectedDevices += int64(m.AffectedDevices)
 		issueDays += int64(m.IssueDeviceDays)
 	}
-	if int64(s.AnyIssue.ObservedDevices) > observedDevices || int64(s.AnyIssue.ObservedDeviceDays) > observedDays ||
-		int64(s.AnyIssue.AffectedDevices) > affectedDevices || int64(s.AnyIssue.IssueDeviceDays) > issueDays {
-		return fmt.Errorf("any-issue counts exceed summed layer counts")
+	if int64(s.AnyIssue.AffectedDevices) > affectedDevices || int64(s.AnyIssue.IssueDeviceDays) > issueDays {
+		return fmt.Errorf("any-issue findings exceed summed layer findings")
 	}
 	return nil
 }

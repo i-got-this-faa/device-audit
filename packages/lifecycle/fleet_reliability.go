@@ -19,6 +19,7 @@ type ReliabilityDay struct {
 	DeviceID          string
 	Day               time.Time
 	Inventory         *c.InventoryV2
+	TelemetryObserved bool // a validated device sample, independent of layer evaluation
 	DeviceEvidence    ReliabilityDayEvidence
 	ComponentEvidence map[string]ReliabilityDayEvidence // keyed by inventory component ID
 }
@@ -245,6 +246,7 @@ func attributeReliabilityDay(request c.FleetReliabilityRequestV1, day Reliabilit
 	}) {
 		return reliabilityDayScope{}, false
 	}
+	result.evidence.telemetryObserved = day.TelemetryObserved
 	result.evidence.merge(day.DeviceEvidence)
 	key := c.ReliabilityCohortKeyV1{Manufacturer: inventory.Manufacturer}
 	if request.GroupBy != c.ReliabilityByManufacturer {
