@@ -129,16 +129,22 @@ def fit_nvme_collected(rows: Iterable[tuple[str, int, dict]], spec: dict, spec_s
 
 
 def evaluate_nvme_report(validation_rows, test_rows, train_prevalence: float | None,
-                         artifact_meta: dict | None, policy: dict) -> dict:
+                         artifact_meta: dict | None, policy: dict,
+                         partition_examples_sha256: Mapping[str, str] | None = None) -> dict:
     """Build an ``evaluation-report.v1`` for an NVMe candidate and run ML05-NVMe gates.
 
-    ``validation_rows`` and ``test_rows`` are iterables of ``held_out_metrics.ScoredWindow``
-    where ``smart`` holds ``nvme_rule_score(window["samples"])``. When minimum evidence
-    or both classes are unavailable, returns a report whose ``gate.status`` is ``blocked``.
+    ``validation_rows`` must contain validation negative windows only
+    (``label == 0``), matching ``operating_point_uses=validation_negative_scores_only``.
+    ``test_rows`` are iterables of ``held_out_metrics.ScoredWindow`` where ``smart``
+    holds ``nvme_rule_score(window["samples"])``. When minimum evidence or both
+    classes are unavailable, returns a report whose ``gate.status`` is ``blocked``.
     """
     from .held_out_metrics import Metrics, bootstrap, operating_point
 
     evaluation.validate_policy(policy)
+    val = list(validation_rows)
+    if any(row.label != 0 for row in val):
+        raise ValueError("validation_rows must contain negative windows only (label == 0)")
     study, procedure = policy["study"], policy["procedure"]
     report = {
         "schema_version": evaluation.REPORT_VERSION,
@@ -153,7 +159,8 @@ def evaluate_nvme_report(validation_rows, test_rows, train_prevalence: float | N
         "counts": {},
         "metrics": {},
     }
-    val = list(validation_rows)
+    if partition_examples_sha256 is not None:
+        report["partition_examples_sha256"] = dict(partition_examples_sha256)
     test = list(test_rows)
     positives = sum(row.label for row in test)
     report["counts"] = {

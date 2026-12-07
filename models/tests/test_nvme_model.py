@@ -130,9 +130,15 @@ class NVMePolicyAndPipelineTests(unittest.TestCase):
         val_rows = [ScoredWindow("nvme-val-0", 0, 0, -3.0, 0)]
         test_rows = [ScoredWindow("nvme-test-0", 1, 3, 1.5, 500), ScoredWindow("nvme-test-1", 0, 0, -2.5, 0)]
         meta = {"version": doc["model_version"], "artifact_sha256": baseline.sha256_bytes(artifact_1)}
-        report = nvme_pipeline.evaluate_nvme_report(val_rows, test_rows, 0.1, meta, nvme_policy)
+        digests = {"train": "a" * 64, "validation": "b" * 64, "test": "c" * 64}
+        report = nvme_pipeline.evaluate_nvme_report(val_rows, test_rows, 0.1, meta, nvme_policy, partition_examples_sha256=digests)
         self.assertEqual(report["gate"]["status"], "blocked")
+        self.assertEqual(report["partition_examples_sha256"], digests)
         self.assertTrue(any(r.startswith("insufficient:") for r in report["gate"]["blocking_reasons"]))
+
+        # Positive rows in validation_rows must be rejected to enforce validation_negative_scores_only.
+        with self.assertRaises(ValueError):
+            nvme_pipeline.evaluate_nvme_report([ScoredWindow("nvme-val-pos", 1, 1, 1.0, 100)], test_rows, 0.1, meta, nvme_policy)
 
         # Evaluating with zero labeled data (matching awaiting_labeled_dataset) is also blocked.
         empty_report = nvme_pipeline.evaluate_nvme_report([], [], None, meta, nvme_policy)
