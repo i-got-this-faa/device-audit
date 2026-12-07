@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -435,7 +437,18 @@ func TestTriggerForecastDiagnosticsTargetsExactAtRiskNVMeDisk(t *testing.T) {
 				},
 			},
 		}
-		acceptTelemetrySampleWithCondition(t, b, dev, keys, seq, at, nil, cond)
+		var refs []contracts.LogReferenceV2
+		if i == 10 || i == 25 || i == 26 {
+			sum := sha256.Sum256([]byte(fmt.Sprintf("nvme-fault-day-%d", i)))
+			refs = []contracts.LogReferenceV2{{
+				ReferenceID: fmt.Sprintf("err:%d", i),
+				SHA256:      hex.EncodeToString(sum[:]),
+				ByteSize:    128,
+				WindowStart: at.Add(-time.Minute),
+				WindowEnd:   at,
+			}}
+		}
+		acceptTelemetrySampleWithCondition(t, b, dev, keys, seq, at, refs, cond)
 		seq++
 	}
 	asOf := startDay.AddDate(0, 0, 27).Add(20 * time.Minute)
@@ -449,10 +462,24 @@ func TestTriggerForecastDiagnosticsTargetsExactAtRiskNVMeDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TriggerForecastDiagnostics: %v", err)
 	}
-	if len(res.Decisions) != 1 || res.Decisions[0].Category != "storage" || res.Decisions[0].Outcome != contracts.ForecastDiagnosticLaunched {
-		t.Fatalf("expected launched storage diagnostic, got %+v", res)
+	if len(res.Decisions) != 2 {
+		t.Fatalf("expected 2 launched diagnostics (fault_recurrence + storage), got %+v", res)
 	}
-	assignment, err := b.repo.DiagnosticAssignment(ctx, res.Decisions[0].AssignmentID)
+	byCat := map[string]contracts.ForecastDiagnosticDecisionV1{}
+	for _, d := range res.Decisions {
+		if d.Outcome != contracts.ForecastDiagnosticLaunched {
+			t.Fatalf("expected launched outcome for %s, got %+v", d.Category, d)
+		}
+		byCat[d.Category] = d
+	}
+	if byCat["fault_recurrence"].ProbeID != contracts.DiagnosticProbeSystemErrorsV1 {
+		t.Fatalf("expected fault_recurrence -> system_errors.v1, got %+v", byCat["fault_recurrence"])
+	}
+	storageDecision, ok := byCat["storage"]
+	if !ok || storageDecision.ProbeID != contracts.DiagnosticProbeStorageHealthV1 {
+		t.Fatalf("expected storage -> storage_health.v1, got %+v", storageDecision)
+	}
+	assignment, err := b.repo.DiagnosticAssignment(ctx, storageDecision.AssignmentID)
 	if err != nil {
 		t.Fatal(err)
 	}

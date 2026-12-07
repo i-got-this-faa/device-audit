@@ -592,8 +592,8 @@ function CurrentHealth({ current, condition, faults, assessments }: { current: P
         label: "Fault recurrence",
         value: faults?.State === "ready" ? <DeviceStatus state={faults.RecurrentCount > 0 ? "degraded" : faults.CurrentSufficient && faults.BaselineSufficient ? "healthy" : "unknown"}>
           {faults.RecurrentCount > 0 ? `${formatCount(faults.RecurrentCount)} recurrent` : faults.CurrentSufficient && faults.BaselineSufficient ? "None recurrent" : "Unknown"}
-        </DeviceStatus> : formatCount(assessments),
-        summary: faults?.State === "ready" ? `${formatCount((faults.Rows ?? []).length)} classified types in 28d` : `${formatCount(assessments)} assessments in window`,
+        </DeviceStatus> : <DeviceStatus state="unknown">Unknown</DeviceStatus>,
+        summary: faults?.State === "ready" ? `${formatCount((faults.Rows ?? []).length)} classified types in 28d` : faults?.State === "error" ? "Fault history unavailable" : "Not reported",
         detail: "7-day vs 21-day baseline",
       },
     ]} />
