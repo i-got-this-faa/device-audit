@@ -1,249 +1,768 @@
 "use client";
 
-import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
-import { columnsFor, DataTable } from "@/components/data-table";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
-import { colors, dash } from "@/components/views/reports-kit";
+import { useMemo, useState } from "react";
+import { Bar, BarChart, CartesianGrid, Cell, Label, LabelList, Pie, PieChart, XAxis, YAxis } from "recharts";
+import { cn } from "cn";
+import { StatusText } from "@/components/status-text";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { colors } from "@/components/views/reports-kit";
 import { formatCount, humanize, list, type List } from "@/components/views/view-kit";
+import { percent } from "@/lib/format";
 
 // Mirrors contracts.ReliabilityBreakdownV1.
-type Cause = { cause: string; issue_device_days: number };
-type Hardware = { category: string; issue_device_days: number; affected_devices: number; causes: List<Cause> };
-type Wear = {
-  gauge: "battery_health" | "storage_endurance_used"; unit: "percent"; replacement_threshold: number; horizon_months: number;
-  reporting_devices: number; measured_devices: number; past_threshold_devices: number; projected_devices: number;
-  beyond_horizon_devices: number; status: "complete" | "insufficient_evidence";
-  median_reading: number | null; median_wear_per_month: number | null;
-  median_months_to_threshold: number | null; soonest_months_to_threshold: number | null;
+export type Cause = { cause: string; issue_device_days: number };
+export type Hardware = { category: string; issue_device_days: number; affected_devices: number; causes: List<Cause> };
+export type Wear = {
+  gauge: "battery_health" | "storage_endurance_used";
+  unit: "percent";
+  replacement_threshold: number;
+  horizon_months: number;
+  reporting_devices: number;
+  measured_devices: number;
+  past_threshold_devices: number;
+  projected_devices: number;
+  beyond_horizon_devices: number;
+  status: "complete" | "insufficient_evidence";
+  median_reading: number | null;
+  median_wear_per_month: number | null;
+  median_months_to_threshold: number | null;
+  soonest_months_to_threshold: number | null;
 };
 export type Breakdown = { hardware: List<Hardware>; wear: List<Wear> };
 
+export type LayerMetric = {
+  layer: string;
+  observed_devices: number;
+  observed_device_days: number;
+  issue_device_days: number;
+  affected_devices: number;
+  rate_per_1000_observed_device_days: number | null;
+};
+
 export const categoryLabels: Record<string, string> = {
-  battery: "Battery", storage: "Storage", memory: "Memory (RAM)", cpu: "CPU", gpu: "GPU", thermal: "Cooling", network: "Network",
+  battery: "Battery",
+  storage: "Storage",
+  memory: "Memory (RAM)",
+  cpu: "CPU",
+  gpu: "GPU",
+  thermal: "Cooling",
+  network: "Network",
 };
 
-// Each cause is a condition-rules.v1 signal or an evidence layer. The
-// thresholds quoted here are the rules' degraded bounds.
+const categoryColors: Record<string, string> = {
+  storage: "var(--chart-1)",
+  battery: "var(--chart-4)",
+  memory: "var(--chart-5)",
+  cpu: "var(--chart-2)",
+  gpu: "var(--status-bad)",
+  thermal: "var(--status-warn)",
+  network: "var(--chart-3)",
+};
+
+const layerLabels: Record<string, string> = {
+  model_failure_forecasts: "Failure forecasts",
+  hardware_wear_degradation: "Hardware wear",
+  classified_recurrent_faults: "Recurring faults",
+  corroborated_diagnostic_failures: "Diagnostic failures",
+  operational_thermal_load: "Thermal & load",
+};
+
+const layerColors: Record<string, string> = {
+  hardware_wear_degradation: "var(--chart-1)",
+  operational_thermal_load: "var(--chart-4)",
+  model_failure_forecasts: "var(--chart-5)",
+  classified_recurrent_faults: "var(--status-warn)",
+  corroborated_diagnostic_failures: "var(--status-bad)",
+};
+
 const causeText: Record<string, [label: string, why: string]> = {
-  battery_health: ["Battery capacity worn", "Full charge holds under 80% of design capacity"],
-  cycle_count: ["Many charge cycles", "Charge cycle count is high for this battery"],
-  failure_predicted: ["Drive predicts failure", "The drive's SMART self-check flags an expected failure"],
-  critical_warning_flags: ["NVMe critical warning", "The drive raised a spare, reliability or read-only warning"],
-  percentage_used: ["SSD endurance used up", "80% or more of the drive's rated write endurance is used"],
-  available_spare: ["Spare blocks running out", "Replacement blocks are near the drive's own threshold"],
-  media_errors: ["Media errors", "The drive recorded data integrity errors"],
-  error_log_entries: ["NVMe error log entries", "The drive's error log grew in this period"],
-  reallocated_sectors: ["Reallocated sectors", "Bad sectors were remapped to spares"],
-  pending_sectors: ["Sectors pending reallocation", "Unstable sectors are waiting to be remapped"],
+  battery_health: ["Battery capacity", "Full charge holds under 80% of design capacity"],
+  cycle_count: ["High charge cycles", "Charge cycle count is high for this battery"],
+  failure_predicted: ["Drive predicts failure", "SMART self-check flagged an expected failure"],
+  critical_warning_flags: ["NVMe critical warning", "Drive raised a spare, reliability, or read-only warning"],
+  percentage_used: ["SSD endurance high", "80% or more of rated write endurance used"],
+  available_spare: ["Spare blocks low", "Replacement blocks near the drive's threshold"],
+  media_errors: ["Media errors", "Drive recorded data integrity errors"],
+  error_log_entries: ["NVMe error log entries", "Drive error log grew in this period"],
+  reallocated_sectors: ["Reallocated sectors", "Bad sectors remapped to spares"],
+  pending_sectors: ["Pending sectors", "Unstable sectors waiting to be remapped"],
   uncorrectable_sectors: ["Unreadable sectors", "Sectors could not be read or corrected"],
-  warning_temperature_minutes: ["Drive overheating", "The drive spent time above its warning temperature"],
-  critical_temperature_minutes: ["Drive overheating", "The drive spent time above its critical temperature"],
-  temperature_c: ["Drive running hot", "Drive temperature at 70 °C or more"],
-  disk_used_percent: ["Disk almost full", "Fixed volumes are 85% or more full"],
-  cpu_load: ["Sustained CPU load", "CPU averaged 85% or more across the day"],
-  memory_pressure: ["Sustained memory pressure", "Memory averaged 90% or more in use across the day"],
-  acpi_temperature_c: ["System running hot", "Thermal zone averaged 85 °C or more across the day"],
-  gpu_temperature_c: ["GPU running hot", "GPU averaged 85 °C or more across the day"],
-  model_forecast: ["Failure forecast", "The health model predicted a failure from usage and SMART trends"],
-  recurrent_fault: ["Recurring faults", "The same fault class repeated in the device's error logs"],
-  diagnostic_failure: ["Failed diagnostic", "A read-only diagnostic probe confirmed the problem"],
+  warning_temperature_minutes: ["Drive overheating", "Drive spent time above warning temperature"],
+  critical_temperature_minutes: ["Drive critical heat", "Drive spent time above critical temperature"],
+  temperature_c: ["Drive running hot", "Drive temperature reached 70 °C or more"],
+  disk_used_percent: ["Disk almost full", "Fixed volumes at 85% or more full"],
+  cpu_load: ["CPU thermal throttle", "Thermal throttling under sustained CPU load"],
+  memory_pressure: ["OS memory errors", "OS-reported memory errors or sustained memory pressure"],
+  acpi_temperature_c: ["CPU thermal throttle", "Thermal zone reached 85 °C or more"],
+  gpu_temperature_c: ["GPU running hot", "GPU averaged 85 °C or more"],
+  model_forecast: ["Failure forecast", "Health model predicted failure from usage and SMART trends"],
+  recurrent_fault: ["Recurring faults", "Same fault class repeated in error logs"],
+  diagnostic_failure: ["Failed diagnostic", "Read-only diagnostic probe confirmed the issue"],
 };
-const causeLabel = (cause: string) => causeText[cause]?.[0] ?? humanize(cause);
 
-const per1000 = (days: number, observed: number) => observed ? 1000 * days / observed : 0;
-const hardwareConfig = { rate: { label: "Issue days per 1,000 device-days", color: colors.bad } } satisfies ChartConfig;
+export const causeLabel = (cause: string) => causeText[cause]?.[0] ?? humanize(cause);
+export const causeDetail = (cause: string) => causeText[cause]?.[1];
 
-// Which parts fail most, as issue days per 1,000 observed device-days.
-export function FailingHardware({ breakdown, observedDeviceDays }: { breakdown: Breakdown; observedDeviceDays: number }) {
-  const rows = list(breakdown.hardware).map((h) => ({
-    name: categoryLabels[h.category] ?? humanize(h.category), rate: per1000(h.issue_device_days, observedDeviceDays),
-    devices: `${formatCount(h.affected_devices)} ${h.affected_devices === 1 ? "device" : "devices"}`,
-  }));
-  return <Card className="gap-2 py-3.5">
-    <CardHeader>
-      <CardTitle className="text-sm font-semibold">Failing hardware</CardTitle>
-      <CardDescription>Issue days per 1,000 observed device-days for each part, most first.</CardDescription>
-    </CardHeader>
-    <CardContent>
-      {rows.length ? <ChartContainer config={hardwareConfig} className="aspect-auto w-full" style={{ height: 48 + rows.length * 36 }}
-        aria-label="Issue rate by hardware part">
-        <BarChart accessibilityLayer data={rows} layout="vertical" margin={{ left: 0, right: 84 }}>
-          <CartesianGrid horizontal={false} />
-          <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={110} tick={{ fontSize: 11 }} />
-          <XAxis type="number" tickLine={false} axisLine={false} height={20} domain={[0, "auto"]} />
-          <ChartTooltip content={<ChartTooltipContent hideIndicator formatter={(value) => <span>{Number(value).toFixed(1)} per 1,000 device-days</span>} />} />
-          <Bar dataKey="rate" fill="var(--color-rate)" radius={3} barSize={14} minPointSize={2} isAnimationActive={false}>
-            <LabelList dataKey="devices" position="right" offset={8} fill="var(--muted-foreground)" fontSize={11} />
-          </Bar>
-        </BarChart>
-      </ChartContainer> : <p className="py-6 text-sm text-muted-foreground">No part had an issue in this period.</p>}
-    </CardContent>
-    <CardFooter className="text-sm text-muted-foreground">
-      A device-day counts once per part, however many checks reported it.
-    </CardFooter>
-  </Card>;
+export function niceAxisScale(maxValue: number, pad = 1.1): { max: number; ticks: number[] } {
+  if (!Number.isFinite(maxValue) || maxValue <= 0) return { max: 100, ticks: [0, 25, 50, 75, 100] };
+  const target = maxValue * pad;
+  const rawStep = target / 4;
+  const exp = Math.floor(Math.log10(rawStep));
+  const pow = 10 ** exp;
+  const scaled = rawStep / pow;
+  const niceBase =
+    scaled <= 1 ? 1
+    : scaled <= 1.25 ? 1.25
+    : scaled <= 1.5 ? 1.5
+    : scaled <= 2 ? 2
+    : scaled <= 2.5 ? 2.5
+    : scaled <= 3 ? 3
+    : scaled <= 4 ? 4
+    : scaled <= 5 ? 5
+    : 10;
+  const niceStep = niceBase * pow;
+  const count = Math.max(3, Math.ceil(target / niceStep));
+  const max = Math.round(niceStep * count * 1000) / 1000;
+  const ticks = Array.from({ length: count + 1 }, (_, i) => Math.round(niceStep * i * 1000) / 1000);
+  return { max, ticks };
 }
 
-// Why each part fails: the checks behind its issue days, with the rule that fired.
-export function FailureCauses({ breakdown }: { breakdown: Breakdown }) {
+const per1000 = (days: number, observed: number) => (observed ? (1000 * days) / observed : 0);
+const partColor = (category: string) => categoryColors[category] ?? "var(--chart-3)";
+
+const partsConfig = {
+  days: { label: "Issue days" },
+  storage: { label: "Storage", color: categoryColors.storage },
+  battery: { label: "Battery", color: categoryColors.battery },
+  memory: { label: "Memory (RAM)", color: categoryColors.memory },
+  cpu: { label: "CPU", color: categoryColors.cpu },
+  gpu: { label: "GPU", color: categoryColors.gpu },
+  thermal: { label: "Cooling", color: categoryColors.thermal },
+  network: { label: "Network", color: categoryColors.network },
+} satisfies ChartConfig;
+
+const signalsConfig = {
+  rate: { label: "Issue rate", color: "var(--chart-1)" },
+} satisfies ChartConfig;
+
+// Donut breakdown of failing hardware parts, with a toggle to inspect evaluated signal layers.
+export function FailingHardwareCard({
+  breakdown,
+  layers,
+  observedDeviceDays,
+  affectedDevices,
+  selectedPart,
+  onSelectPart,
+}: {
+  breakdown: Breakdown;
+  layers: LayerMetric[];
+  observedDeviceDays: number;
+  affectedDevices: number;
+  selectedPart: string;
+  onSelectPart: (part: string) => void;
+}) {
+  const [mode, setMode] = useState<"parts" | "signals">("parts");
   const hardware = list(breakdown.hardware);
-  return <Card className="gap-2 py-3.5">
-    <CardHeader>
-      <CardTitle className="text-sm font-semibold">Why it fails</CardTitle>
-      <CardDescription>The checks behind each part&apos;s issue days. One day can have several causes.</CardDescription>
-    </CardHeader>
-    <CardContent className="grid gap-4">
-      {hardware.length ? hardware.map((h) => {
-        const causes = list(h.causes);
-        return <section key={h.category} aria-labelledby={`cause-${h.category}`} className="grid gap-2">
-          <h3 id={`cause-${h.category}`} className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm font-semibold">
-            {categoryLabels[h.category] ?? humanize(h.category)}
-            <span className="text-xs font-normal text-muted-foreground tabular-nums">
-              {formatCount(h.affected_devices)} {h.affected_devices === 1 ? "device" : "devices"} · {formatCount(h.issue_device_days)} issue days
-            </span>
-          </h3>
-          {causes.length ? <ul className="grid gap-2">
-            {causes.map((c) => {
-              const share = c.issue_device_days / h.issue_device_days;
-              return <li key={c.cause} className="grid gap-1">
-                <div className="flex items-baseline justify-between gap-3 text-sm">
-                  <span>{causeLabel(c.cause)}</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">{Math.round(share * 100)}% of days</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <div className="h-full rounded-full" style={{ width: `${Math.max(2, share * 100)}%`, background: colors.bad }} />
-                </div>
-                {causeText[c.cause] && <p className="text-xs text-muted-foreground">{causeText[c.cause][1]}.</p>}
-              </li>;
-            })}
-          </ul> : <p className="text-xs text-muted-foreground">These days were rolled up before causes were recorded.</p>}
-        </section>;
-      }) : <p className="py-6 text-sm text-muted-foreground">No part had an issue in this period.</p>}
-    </CardContent>
-  </Card>;
+  const totalPartDays = hardware.reduce((sum, item) => sum + item.issue_device_days, 0);
+
+  const partRows = useMemo(
+    () =>
+      hardware.map((item) => ({
+        category: item.category,
+        label: categoryLabels[item.category] ?? humanize(item.category),
+        days: item.issue_device_days,
+        affected: item.affected_devices,
+        rate: per1000(item.issue_device_days, observedDeviceDays),
+        share: percent(item.issue_device_days, totalPartDays),
+        fill: partColor(item.category),
+      })),
+    [hardware, observedDeviceDays, totalPartDays],
+  );
+
+  const signalRows = useMemo(
+    () =>
+      layers
+        .filter((layer) => layer.rate_per_1000_observed_device_days != null)
+        .map((layer) => ({
+          layer: layer.layer,
+          label: layerLabels[layer.layer] ?? humanize(layer.layer),
+          rate: layer.rate_per_1000_observed_device_days ?? 0,
+          affected: layer.affected_devices,
+          observed: layer.observed_devices,
+          days: layer.issue_device_days,
+          fill: layerColors[layer.layer] ?? "var(--chart-1)",
+        }))
+        .sort((a, b) => b.rate - a.rate),
+    [layers],
+  );
+
+  const activeMode = signalRows.length > 0 ? mode : "parts";
+  const signalAxis = niceAxisScale(Math.max(0, ...signalRows.map((row) => row.rate)));
+  const signalYAxisWidth = Math.min(136, Math.max(96, Math.max(0, ...signalRows.map((row) => row.label.length)) * 7 + 12));
+
+  return (
+    <Card className="@container/card flex flex-col gap-2 py-3.5">
+      <CardHeader className="items-center">
+        <CardTitle className="text-sm font-semibold">{activeMode === "parts" ? "Failing hardware" : "Issue signals"}</CardTitle>
+        <CardAction className="flex items-center gap-1.5">
+          {activeMode === "parts" && selectedPart !== "all" && (
+            <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => onSelectPart("all")}>
+              Show all
+            </Button>
+          )}
+          {signalRows.length > 0 && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              aria-label="Breakdown mode"
+              value={activeMode}
+              onValueChange={(value) => {
+                if (value === "parts" || value === "signals") setMode(value);
+              }}
+            >
+              <ToggleGroupItem value="parts" className="h-6 px-2 text-xs">
+                Parts
+              </ToggleGroupItem>
+              <ToggleGroupItem value="signals" className="h-6 px-2 text-xs">
+                Signals
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col justify-center">
+        {activeMode === "parts" ? (
+          partRows.length > 0 ? (
+            <div className="flex flex-col items-center gap-4 @md/card:flex-row">
+              <ChartContainer
+                config={partsConfig}
+                className="aspect-square h-[156px] w-[156px] shrink-0"
+                aria-label="Failing hardware share"
+              >
+                <PieChart accessibilityLayer>
+                  <ChartTooltip
+                    cursor={false}
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null;
+                      const row = payload[0]?.payload as (typeof partRows)[number] | undefined;
+                      if (!row) return null;
+                      return (
+                        <div className="grid min-w-40 gap-1 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+                          <div className="font-medium text-foreground">{row.label}</div>
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="text-muted-foreground">Affected</span>
+                            <span className="font-mono font-medium tabular-nums">
+                              {formatCount(row.affected)} {row.affected === 1 ? "device" : "devices"}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="text-muted-foreground">Issue rate</span>
+                            <span className="font-mono font-medium tabular-nums">{row.rate.toFixed(1)} / 1k</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="text-muted-foreground">Issue days</span>
+                            <span className="font-mono font-medium tabular-nums">{formatCount(row.days)}</span>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Pie
+                    data={partRows}
+                    dataKey="days"
+                    nameKey="category"
+                    innerRadius="62%"
+                    outerRadius="88%"
+                    strokeWidth={3}
+                    isAnimationActive={false}
+                  >
+                    {partRows.map((row) => (
+                      <Cell key={row.category} fill={row.fill} />
+                    ))}
+                    <Label
+                      position="center"
+                      content={({ viewBox }) => {
+                        if (!viewBox || !("x" in viewBox) || !("y" in viewBox)) return null;
+                        const { x = 0, y = 0, width = 0, height = 0 } = viewBox;
+                        const cx = x + width / 2;
+                        const cy = y + height / 2;
+                        return (
+                          <text textAnchor="middle" dominantBaseline="central">
+                            <tspan x={cx} y={cy - 8} className="fill-foreground text-2xl font-semibold tabular-nums">
+                              {formatCount(affectedDevices)}
+                            </tspan>
+                            <tspan x={cx} y={cy + 14} className="fill-muted-foreground text-xs">
+                              {affectedDevices === 1 ? "device" : "devices"}
+                            </tspan>
+                          </text>
+                        );
+                      }}
+                    />
+                  </Pie>
+                </PieChart>
+              </ChartContainer>
+              <div className="grid w-full min-w-0 flex-1 gap-1.5" aria-label="Issue rate by hardware part">
+                {partRows.map((row) => {
+                  const selected = selectedPart === row.category;
+                  return (
+                    <button
+                      key={row.category}
+                      type="button"
+                      onClick={() => onSelectPart(selected ? "all" : row.category)}
+                      aria-pressed={selected}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
+                        selected && "bg-muted ring-1 ring-border",
+                      )}
+                    >
+                      <span className="size-2 shrink-0 rounded-full" style={{ background: row.fill }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium text-foreground">{row.label}</span>
+                      <span className="shrink-0 text-right font-mono font-medium tabular-nums">
+                        {formatCount(row.affected)} {row.affected === 1 ? "device" : "devices"}
+                      </span>
+                      <span className="w-9 shrink-0 text-right text-muted-foreground tabular-nums">{row.share}%</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <p className="py-8 text-center text-sm text-muted-foreground">No hardware issues in this period.</p>
+          )
+        ) : (
+          <ChartContainer
+            config={signalsConfig}
+            className="aspect-auto w-full"
+            style={{ height: Math.max(176, 36 + signalRows.length * 46) }}
+            aria-label="Fleet issue rate by signal"
+          >
+            <BarChart accessibilityLayer data={signalRows} layout="vertical" margin={{ left: 0, right: 44, top: 6, bottom: 0 }}>
+              <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+              <YAxis
+                dataKey="label"
+                type="category"
+                tickLine={false}
+                axisLine={false}
+                width={signalYAxisWidth}
+                tickMargin={8}
+                tick={{ fontSize: 12 }}
+              />
+              <XAxis
+                type="number"
+                domain={[0, signalAxis.max]}
+                ticks={signalAxis.ticks}
+                tickLine={false}
+                axisLine={false}
+                height={22}
+                tick={{ fontSize: 11 }}
+              />
+              <ChartTooltip
+                cursor={{ fill: "var(--muted)", opacity: 0.35 }}
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const row = payload[0]?.payload as (typeof signalRows)[number] | undefined;
+                  if (!row) return null;
+                  return (
+                    <div className="grid min-w-44 gap-1 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+                      <div className="font-medium text-foreground">{row.label}</div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-muted-foreground">Issue rate</span>
+                        <span className="font-mono font-medium tabular-nums">{row.rate.toFixed(1)} / 1k</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-muted-foreground">Affected</span>
+                        <span className="font-mono font-medium tabular-nums">
+                          {formatCount(row.affected)} of {formatCount(row.observed)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-muted-foreground">Issue days</span>
+                        <span className="font-mono font-medium tabular-nums">{formatCount(row.days)}</span>
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              <Bar dataKey="rate" radius={[0, 4, 4, 0]} barSize={22} minPointSize={3} isAnimationActive={false}>
+                {signalRows.map((row) => (
+                  <Cell key={row.layer} fill={row.fill} />
+                ))}
+                <LabelList
+                  dataKey="rate"
+                  position="right"
+                  offset={8}
+                  formatter={(value) => Number(value).toFixed(1)}
+                  fill="var(--foreground)"
+                  stroke="var(--card)"
+                  strokeWidth={4}
+                  paintOrder="stroke"
+                  fontSize={11}
+                  fontWeight={500}
+                />
+              </Bar>
+            </BarChart>
+          </ChartContainer>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const causesConfig = {
+  value: { label: "Failure causes", color: "var(--chart-1)" },
+} satisfies ChartConfig;
+
+// Interactive horizontal bar chart of failure causes, filterable by hardware part.
+export function FailureCausesCard({
+  breakdown,
+  selectedPart,
+  onSelectPart,
+}: {
+  breakdown: Breakdown;
+  selectedPart: string;
+  onSelectPart: (part: string) => void;
+}) {
+  const hardware = list(breakdown.hardware);
+  const validPart = selectedPart === "all" || hardware.some((item) => item.category === selectedPart) ? selectedPart : "all";
+
+  const rows = useMemo(() => {
+    const items = validPart === "all" ? hardware : hardware.filter((item) => item.category === validPart);
+    return items
+      .flatMap((part) =>
+        list(part.causes).map((cause) => ({
+          id: `${part.category}:${cause.cause}`,
+          cause: cause.cause,
+          label: causeLabel(cause.cause),
+          detail: causeDetail(cause.cause),
+          part: part.category,
+          partLabel: categoryLabels[part.category] ?? humanize(part.category),
+          days: cause.issue_device_days,
+          sharePct: part.issue_device_days > 0 ? Math.round((cause.issue_device_days / part.issue_device_days) * 100) : 0,
+          value: validPart === "all" ? cause.issue_device_days : part.issue_device_days > 0 ? Math.round((cause.issue_device_days / part.issue_device_days) * 100) : 0,
+          fill: partColor(part.category),
+        })),
+      )
+      .sort((a, b) => b.days - a.days)
+      .slice(0, 8);
+  }, [hardware, validPart]);
+
+  const causesAxis = validPart === "all" ? niceAxisScale(Math.max(0, ...rows.map((row) => row.value))) : { max: 100, ticks: [0, 25, 50, 75, 100] };
+  const yAxisWidth = Math.min(164, Math.max(112, Math.max(0, ...rows.map((row) => row.label.length)) * 7 + 12));
+
+  return (
+    <Card className="@container/card flex flex-col gap-2 py-3.5" data-failure-causes="true">
+      <CardHeader className="items-center gap-2">
+        <CardTitle className="text-sm font-semibold">Top failure causes</CardTitle>
+        {hardware.length > 1 && (
+          <CardAction>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              aria-label="Filter failure causes by part"
+              value={validPart}
+              onValueChange={(value) => {
+                if (value) onSelectPart(value);
+              }}
+            >
+              <ToggleGroupItem value="all" className="h-6 px-2 text-xs">
+                All
+              </ToggleGroupItem>
+              {hardware.map((part) => (
+                <ToggleGroupItem key={part.category} value={part.category} className="h-6 px-2 text-xs">
+                  {part.category === "memory" ? "RAM" : categoryLabels[part.category] ?? humanize(part.category)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col justify-center">
+        {rows.length > 0 ? (
+          <ChartContainer
+            config={causesConfig}
+            className="aspect-auto w-full"
+            style={{ height: Math.max(216, 28 + rows.length * 32) }}
+            aria-label="Top failure causes"
+          >
+            <BarChart accessibilityLayer data={rows} layout="vertical" margin={{ left: 0, right: 48, top: 4, bottom: 0 }}>
+              <CartesianGrid horizontal={false} strokeDasharray="3 3" />
+              <YAxis
+                dataKey="label"
+                type="category"
+                tickLine={false}
+                axisLine={false}
+                width={yAxisWidth}
+                tickMargin={8}
+                tick={{ fontSize: 11.5 }}
+              />
+              <XAxis
+                type="number"
+                domain={[0, causesAxis.max]}
+                ticks={causesAxis.ticks}
+                tickLine={false}
+                axisLine={false}
+                height={22}
+                tick={{ fontSize: 11 }}
+                tickFormatter={(value: number) => (validPart === "all" ? formatCount(value) : `${value}%`)}
+              />
+              <ChartTooltip
+                cursor={{ fill: "var(--muted)", opacity: 0.35 }}
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const row = payload[0]?.payload as (typeof rows)[number] | undefined;
+                  if (!row) return null;
+                  return (
+                    <div className="grid max-w-64 gap-1 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-medium text-foreground">{row.label}</span>
+                        <span className="text-muted-foreground">{row.partLabel}</span>
+                      </div>
+                      {row.detail && <p className="text-muted-foreground">{row.detail}</p>}
+                      <div className="flex items-center justify-between gap-4 pt-0.5">
+                        <span className="text-muted-foreground">Share of {row.partLabel.toLowerCase()}</span>
+                        <span className="font-mono font-medium tabular-nums">{row.sharePct}%</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-muted-foreground">Issue days</span>
+                        <span className="font-mono font-medium tabular-nums">{formatCount(row.days)}</span>
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+              <Bar dataKey="value" radius={[0, 4, 4, 0]} barSize={16} minPointSize={3} isAnimationActive={false}>
+                {rows.map((row) => (
+                  <Cell key={row.id} fill={row.fill} />
+                ))}
+                <LabelList
+                  dataKey="value"
+                  position="right"
+                  offset={8}
+                  formatter={(value) => (validPart === "all" ? `${formatCount(Number(value))} d` : `${Number(value)}%`)}
+                  fill="var(--foreground)"
+                  stroke="var(--card)"
+                  strokeWidth={4}
+                  paintOrder="stroke"
+                  fontSize={11}
+                  fontWeight={500}
+                />
+              </Bar>
+            </BarChart>
+          </ChartContainer>
+        ) : (
+          <p className="py-8 text-center text-sm text-muted-foreground">No failure causes recorded in this period.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 export function formatMonths(months: number) {
   if (months <= 0) return "Now";
-  if (months < 1) return "Under a month";
-  if (months < 23.5) return `${Math.round(months)} ${Math.round(months) === 1 ? "month" : "months"}`;
+  if (months < 1) return "Under 1 mo";
+  if (months < 23.5) {
+    const rounded = Math.round(months);
+    return `${rounded} ${rounded === 1 ? "month" : "months"}`;
+  }
   return `${(months / 12).toFixed(1)} years`;
 }
 
-const gaugeText = {
-  battery_health: { title: "Batteries", reading: "capacity", threshold: "capacity falls to 60% of design", unit: "points of capacity" },
-  storage_endurance_used: { title: "SSDs", reading: "endurance used", threshold: "100% of rated write endurance is used", unit: "points of endurance" },
+const gaugeMeta = {
+  battery_health: {
+    title: "Batteries",
+    target: "60% capacity",
+    readingUnit: "%",
+    readingSuffix: "",
+  },
+  storage_endurance_used: {
+    title: "SSDs",
+    target: "100% endurance",
+    readingUnit: "%",
+    readingSuffix: " used",
+  },
 } as const;
 
-function wearHeadline(w: Wear) {
-  if (w.status !== "complete") return "Not enough readings";
-  if (w.median_months_to_threshold == null) return `Beyond ${w.horizon_months / 12} years`;
+export function wearHeadline(w: Wear) {
+  if (w.status !== "complete") return "Not enough data";
+  if (w.median_months_to_threshold == null) return `Beyond ${w.horizon_months / 12} yrs`;
   return formatMonths(w.median_months_to_threshold);
 }
 
-function WearGauge({ wear: w }: { wear: Wear }) {
-  const text = gaugeText[w.gauge];
-  const segments = [
-    { label: "Past threshold", count: w.past_threshold_devices, color: colors.bad },
-    { label: `Within ${w.horizon_months / 12} years`, count: w.projected_devices, color: colors.warn },
-    { label: `Beyond ${w.horizon_months / 12} years or not wearing`, count: w.beyond_horizon_devices, color: colors.good },
-  ];
-  return <section aria-labelledby={`wear-${w.gauge}`} className="grid content-start gap-3 rounded-lg border p-3" data-wear-gauge={w.gauge}>
-    <div className="grid gap-0.5">
-      <h3 id={`wear-${w.gauge}`} className="text-sm font-semibold">{text.title}</h3>
-      <p className="text-xs text-muted-foreground">Typical time until {text.threshold}</p>
-    </div>
-    <p className="text-2xl font-semibold tabular-nums" data-wear-median>{wearHeadline(w)}</p>
-    {w.measured_devices > 0 && <>
-      <div className="flex h-2 overflow-hidden rounded-full bg-muted" role="img"
-        aria-label={segments.map((s) => `${s.count} ${s.label.toLowerCase()}`).join(", ")}>
-        {segments.map((s) => s.count > 0 && <div key={s.label} style={{ width: `${100 * s.count / w.measured_devices}%`, background: s.color }} />)}
-      </div>
-      <ul className="grid gap-1 text-xs">
-        {segments.map((s) => <li key={s.label} className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ background: s.color }} aria-hidden="true" />{s.label}</span>
-          <span className="tabular-nums">{formatCount(s.count)}</span>
-        </li>)}
-      </ul>
-    </>}
-    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-      <dt className="text-muted-foreground">Soonest</dt>
-      <dd className="text-right tabular-nums">{w.soonest_months_to_threshold != null ? formatMonths(w.soonest_months_to_threshold) : "—"}</dd>
-      <dt className="text-muted-foreground">Typical wear</dt>
-      <dd className="text-right tabular-nums">{w.median_wear_per_month != null ? `${w.median_wear_per_month.toFixed(1)} a month` : "—"}</dd>
-      <dt className="text-muted-foreground">Typical {text.reading} now</dt>
-      <dd className="text-right tabular-nums">{w.median_reading != null ? `${w.median_reading.toFixed(0)}%` : "—"}</dd>
-      <dt className="text-muted-foreground">Devices measured</dt>
-      <dd className="text-right tabular-nums">{formatCount(w.measured_devices)} of {formatCount(w.reporting_devices)}</dd>
-    </dl>
-  </section>;
-}
+const outlookConfig = {
+  pastPct: { label: "Due now", color: colors.bad },
+  withinPct: { label: "Within 5 yrs", color: colors.warn },
+  beyondPct: { label: "5+ yrs / stable", color: colors.good },
+} satisfies ChartConfig;
 
-// How long batteries and SSDs last if each device keeps wearing as it did in
-// the selected period.
-export function ReplacementOutlook({ breakdown }: { breakdown: Breakdown }) {
+// Recharts 100%-stacked horizon chart + clean side-by-side battery & SSD metrics (no nested boxes).
+export function ReplacementOutlookCard({ breakdown }: { breakdown: Breakdown }) {
   const wear = list(breakdown.wear);
-  return <Card className="gap-2 py-3.5" data-replacement-outlook="true">
-    <CardHeader>
-      <CardTitle className="text-sm font-semibold">Replacement outlook</CardTitle>
-      <CardDescription>If each device keeps the workload and wear rate it had in this period.</CardDescription>
-    </CardHeader>
-    <CardContent>
-      {wear.length ? <div className="grid gap-3 @xl/main:grid-cols-2">
-        {wear.map((w) => <WearGauge key={w.gauge} wear={w} />)}
-      </div> : <p className="py-6 text-sm text-muted-foreground">No battery or SSD wear readings in this period.</p>}
-    </CardContent>
-    <CardFooter className="text-sm text-muted-foreground">
-      Each device&apos;s rate is a straight line through its readings, which must be at least 14 days apart. It is an estimate, not a failure date.
-      CPU, memory and cooling have no wear gauge; their causes above show load, not wear-out.
-    </CardFooter>
-  </Card>;
-}
+  const horizonYears = wear[0] ? Math.round(wear[0].horizon_months / 12) : 5;
 
-export type ReplacementRow = { name: string; breakdown: Breakdown };
-const column = columnsFor<ReplacementRow>();
-const gaugeOf = (row: ReplacementRow, gauge: Wear["gauge"]) => list(row.breakdown.wear).find((w) => w.gauge === gauge);
-const sortMonths = (w?: Wear) => w?.status !== "complete" ? Number.MAX_VALUE : w.median_months_to_threshold ?? Number.MAX_VALUE / 2;
+  const stackRows = useMemo(
+    () =>
+      wear
+        .filter((item) => item.measured_devices > 0)
+        .map((item) => ({
+          gauge: item.gauge,
+          label: gaugeMeta[item.gauge].title,
+          measured: item.measured_devices,
+          past: item.past_threshold_devices,
+          within: item.projected_devices,
+          beyond: item.beyond_horizon_devices,
+          pastPct: (100 * item.past_threshold_devices) / item.measured_devices,
+          withinPct: (100 * item.projected_devices) / item.measured_devices,
+          beyondPct: (100 * item.beyond_horizon_devices) / item.measured_devices,
+          horizon: Math.round(item.horizon_months / 12),
+        })),
+    [wear],
+  );
 
-function gaugeCell(w?: Wear) {
-  if (!w) return dash;
-  return <span className="tabular-nums">{wearHeadline(w)}
-    <span className="text-xs text-muted-foreground"> · {formatCount(w.measured_devices)} measured</span>
-  </span>;
-}
-
-const replacementColumns = [
-  column.accessor((row) => row.name, {
-    id: "cohort", header: "Hardware", filterFn: "includesString", sortFn: "alphanumeric", enableHiding: false,
-    cell: ({ getValue }) => <span className="font-medium">{getValue()}</span>,
-  }),
-  column.accessor((row) => list(row.breakdown.hardware)[0]?.category ?? "", {
-    id: "part", header: "Fails most", sortFn: "alphanumeric",
-    cell: ({ row }) => {
-      const top = list(row.original.breakdown.hardware)[0];
-      if (!top) return <span className="text-muted-foreground">No issues</span>;
-      const cause = list(top.causes)[0];
-      return <span>{categoryLabels[top.category] ?? humanize(top.category)}
-        {cause && <span className="text-xs text-muted-foreground"> · {causeLabel(cause.cause)}</span>}</span>;
-    },
-  }),
-  column.accessor((row) => sortMonths(gaugeOf(row, "battery_health")), {
-    id: "battery", header: "Battery replacement", sortFn: "basic", cell: ({ row }) => gaugeCell(gaugeOf(row.original, "battery_health")),
-  }),
-  column.accessor((row) => sortMonths(gaugeOf(row, "storage_endurance_used")), {
-    id: "ssd", header: "SSD replacement", sortFn: "basic", cell: ({ row }) => gaugeCell(gaugeOf(row.original, "storage_endurance_used")),
-  }),
-  column.accessor((row) => list(row.breakdown.wear).reduce((sum, w) => sum + w.past_threshold_devices, 0), {
-    id: "past", header: "Due now", sortFn: "basic", sortDescFirst: true,
-    cell: ({ getValue }) => getValue() ? <span className="tabular-nums font-medium" style={{ color: colors.bad }}>{formatCount(getValue())}</span>
-      : <span className="tabular-nums text-muted-foreground">0</span>,
-  }),
-];
-const replacementAlign = { past: "right" } as const;
-
-export function ReplacementTable({ rows, label }: { rows: ReplacementRow[]; label: string }) {
-  return <DataTable label={label} data={rows} columns={replacementColumns} getRowId={(row) => row.name}
-    search={{ column: "cohort", placeholder: "Search hardware" }} align={replacementAlign}
-    empty="No group has battery or SSD readings in this period." />;
+  return (
+    <Card className="@container/card flex flex-col gap-3 py-3.5" data-replacement-outlook="true">
+      <CardHeader className="items-center">
+        <CardTitle className="text-sm font-semibold">Replacement outlook</CardTitle>
+        {stackRows.length > 0 && (
+          <CardAction className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-status-bad" aria-hidden="true" />
+              Due now
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-status-warn" aria-hidden="true" />
+              &le; {horizonYears}y
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-status-good" aria-hidden="true" />
+              {horizonYears}y+
+            </span>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col justify-between gap-4">
+        {wear.length > 0 ? (
+          <>
+            {stackRows.length > 0 && (
+              <ChartContainer
+                config={outlookConfig}
+                className="aspect-auto w-full"
+                style={{ height: 32 + stackRows.length * 40 }}
+                aria-label="Replacement horizon distribution"
+              >
+                <BarChart accessibilityLayer data={stackRows} layout="vertical" margin={{ left: 0, right: 8, top: 2, bottom: 0 }}>
+                  <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={72} tickMargin={8} tick={{ fontSize: 12 }} />
+                  <XAxis type="number" domain={[0, 100]} hide />
+                  <ChartTooltip
+                    cursor={{ fill: "var(--muted)", opacity: 0.35 }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null;
+                      const row = payload[0]?.payload as (typeof stackRows)[number] | undefined;
+                      if (!row) return null;
+                      return (
+                        <div className="grid min-w-44 gap-1 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
+                          <div className="font-medium text-foreground">
+                            {row.label} ({formatCount(row.measured)} measured)
+                          </div>
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                              <span className="size-2 rounded-full bg-status-bad" />
+                              Due now
+                            </span>
+                            <span className="font-mono font-medium tabular-nums">
+                              {formatCount(row.past)} ({Math.round(row.pastPct)}%)
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                              <span className="size-2 rounded-full bg-status-warn" />
+                              Within {row.horizon} yrs
+                            </span>
+                            <span className="font-mono font-medium tabular-nums">
+                              {formatCount(row.within)} ({Math.round(row.withinPct)}%)
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-4">
+                            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                              <span className="size-2 rounded-full bg-status-good" />
+                              {row.horizon}+ yrs / stable
+                            </span>
+                            <span className="font-mono font-medium tabular-nums">
+                              {formatCount(row.beyond)} ({Math.round(row.beyondPct)}%)
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar dataKey="pastPct" stackId="horizon" fill="var(--color-pastPct)" radius={[4, 0, 0, 4]} barSize={20} isAnimationActive={false} />
+                  <Bar dataKey="withinPct" stackId="horizon" fill="var(--color-withinPct)" barSize={20} isAnimationActive={false} />
+                  <Bar dataKey="beyondPct" stackId="horizon" fill="var(--color-beyondPct)" radius={[0, 4, 4, 0]} barSize={20} isAnimationActive={false} />
+                </BarChart>
+              </ChartContainer>
+            )}
+            <div className="grid grid-cols-1 divide-y border-t pt-3 @md/card:grid-cols-2 @md/card:divide-x @md/card:divide-y-0">
+              {wear.map((item, index) => {
+                const meta = gaugeMeta[item.gauge];
+                return (
+                  <section
+                    key={item.gauge}
+                    aria-labelledby={`wear-${item.gauge}`}
+                    data-wear-gauge={item.gauge}
+                    className={cn(
+                      "grid content-start gap-2.5",
+                      index === 0 ? "pb-3 @md/card:pr-4 @md/card:pb-0" : "pt-3 @md/card:pt-0 @md/card:pl-4",
+                    )}
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 id={`wear-${item.gauge}`} className="text-sm font-semibold">
+                        {meta.title}
+                      </h3>
+                      <span className="text-xs text-muted-foreground">{meta.target}</span>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="text-xl font-semibold tracking-tight tabular-nums" data-wear-median>
+                        {wearHeadline(item)}
+                      </p>
+                      {item.past_threshold_devices > 0 ? (
+                        <StatusText tone="bad" className="text-xs">
+                          {formatCount(item.past_threshold_devices)} due now
+                        </StatusText>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">0 due now</span>
+                      )}
+                    </div>
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                      <dt className="text-muted-foreground">Soonest</dt>
+                      <dd className="text-right font-medium tabular-nums">
+                        {item.soonest_months_to_threshold != null ? formatMonths(item.soonest_months_to_threshold) : "—"}
+                      </dd>
+                      <dt className="text-muted-foreground">Wear rate</dt>
+                      <dd className="text-right font-medium tabular-nums">
+                        {item.median_wear_per_month != null ? `${item.median_wear_per_month.toFixed(1)}% / mo` : "—"}
+                      </dd>
+                      <dt className="text-muted-foreground">Median now</dt>
+                      <dd className="text-right font-medium tabular-nums">
+                        {item.median_reading != null ? `${item.median_reading.toFixed(0)}${meta.readingUnit}${meta.readingSuffix}` : "—"}
+                      </dd>
+                      <dt className="text-muted-foreground">Measured</dt>
+                      <dd className="text-right font-medium tabular-nums">
+                        {formatCount(item.measured_devices)} / {formatCount(item.reporting_devices)}
+                      </dd>
+                    </dl>
+                  </section>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <p className="py-8 text-center text-sm text-muted-foreground">No battery or SSD wear readings in this period.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
 }

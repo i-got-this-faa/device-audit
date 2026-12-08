@@ -27,6 +27,12 @@ export type DeviceRow = {
   ageSeconds: number;
   marker: string;
   condition: "critical" | "degraded" | "healthy" | "unknown" | "not-reported";
+  batteryHealth?: string;
+  ssdWear?: string;
+  topSignal?: string;
+  topSignalId?: string;
+  topSignalTier?: "S" | "A";
+  activeSignals?: string[];
   readings: Reading[];
 };
 
@@ -34,6 +40,25 @@ export type ReadingAverage = {
   short: string;
   avg: number;
   count: number;
+};
+
+export type SignalSummary = {
+  signal: string;
+  label: string;
+  tier: "S" | "A" | "B";
+  critical: number;
+  degraded: number;
+  devices: number;
+};
+
+export type SubsystemSummary = {
+  key: string;
+  label: string;
+  reporting: number;
+  flagged: number;
+  critical: number;
+  degraded: number;
+  average?: string;
 };
 
 export type Snapshot = {
@@ -44,6 +69,8 @@ export type Snapshot = {
   fixtureCount: number;
   attentionCount?: number;
   averages?: ReadingAverage[];
+  signals?: SignalSummary[];
+  subsystems?: SubsystemSummary[];
   staleSeconds: number;
   offlineSeconds: number;
   counts: { state: Freshness; label: string; count: number }[];

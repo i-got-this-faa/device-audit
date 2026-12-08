@@ -63,38 +63,160 @@ type ConditionSummary struct {
 	Status, StatusLabel string
 	Chip                string // roster label for a degraded or critical device
 	BatteryHealth       string // "78%" or empty
+	BatteryHealthVal    *float64
 	Wear                string // worst NVMe percentage used, or empty
+	WearVal             *float64
+	TopSignal           string // highest-severity active S/A/B-tier signal label
+	TopSignalID         string // signal key (e.g. "failure_predicted")
+	TopSignalTier       string // "S", "A", or "B"
+	ActiveSignals       []ConditionSignalHit
 }
 
-// SummarizeCondition grades a latest sample's condition block without CPU history.
+// ConditionSignalHit records one active hardware or operational signal on a device.
+type ConditionSignalHit struct {
+	Signal string
+	Label  string
+	Tier   string // "S", "A", or "B"
+	Status string // "critical" or "degraded"
+}
+
+var hardwareSignalMeta = map[string]struct {
+	label string
+	tier  string
+}{
+	"failure_predicted":            {"Failure predicted", "S"},
+	"reallocated_sectors":          {"Reallocated sectors", "S"},
+	"pending_sectors":              {"Pending sectors", "S"},
+	"percentage_used":              {"SSD endurance used", "S"},
+	"available_spare":              {"NVMe spare low", "S"},
+	"battery_health":               {"Battery capacity worn", "S"},
+	"media_errors":                 {"NVMe media errors", "A"},
+	"uncorrectable_sectors":        {"Uncorrectable sectors", "A"},
+	"critical_warning_flags":       {"NVMe critical warning", "A"},
+	"warning_temperature_minutes":  {"Drive warning temp", "A"},
+	"critical_temperature_minutes": {"Drive critical temp", "A"},
+	"error_log_entries":            {"NVMe error log", "A"},
+	"cpu_load":                     {"High CPU load", "A"},
+	"disk_used_percent":            {"Disk almost full", "B"},
+	"memory_pressure":              {"Memory pressure", "B"},
+	"acpi_temperature_c":           {"System running hot", "B"},
+	"gpu_temperature_c":            {"GPU running hot", "B"},
+	"gpu_utilization":              {"High GPU load", "B"},
+}
+
+func signalPriority(hit ConditionSignalHit) int {
+	p := 0
+	if hit.Status == health.ConditionCritical {
+		p += 10
+	}
+	switch hit.Tier {
+	case "S":
+		p += 3
+	case "A":
+		p += 2
+	case "B":
+		p += 1
+	}
+	return p
+}
+
+// SummarizeCondition grades a latest sample's condition block and checks
+// operational thresholds on CPU, RAM, disk space, system temperature, and GPU.
 func SummarizeCondition(latest *contracts.LatestSampleV1) ConditionSummary {
-	if latest == nil || latest.Condition == nil {
+	if latest == nil {
 		return ConditionSummary{Status: health.ConditionUnknown, StatusLabel: "Not reported"}
 	}
-	a := health.AssessCondition(health.ConditionInput{Latest: latest.Condition})
-	s := ConditionSummary{Reported: true, Status: a.Status, StatusLabel: conditionStatusLabels[a.Status]}
-	switch a.Status {
-	case health.ConditionCritical:
-		s.Chip = "Condition critical"
-	case health.ConditionDegraded:
-		s.Chip = "Condition degraded"
-	}
-	worstWear := -1.0
-	for _, f := range a.Findings {
-		if f.Value == nil {
-			continue
+	s := ConditionSummary{Status: health.ConditionUnknown, StatusLabel: "Not reported"}
+	seen := map[string]ConditionSignalHit{}
+	addHit := func(signal, status string) {
+		meta, ok := hardwareSignalMeta[signal]
+		if !ok {
+			return
 		}
-		switch f.Signal {
-		case "battery_health":
-			if s.BatteryHealth == "" {
-				s.BatteryHealth = compactNumber(*f.Value) + "%"
+		prev, exists := seen[signal]
+		if !exists || (prev.Status != health.ConditionCritical && status == health.ConditionCritical) {
+			seen[signal] = ConditionSignalHit{Signal: signal, Label: meta.label, Tier: meta.tier, Status: status}
+		}
+	}
+
+	if latest.Condition != nil {
+		a := health.AssessCondition(health.ConditionInput{Latest: latest.Condition})
+		s.Reported = true
+		s.Status = a.Status
+		s.StatusLabel = conditionStatusLabels[a.Status]
+		switch a.Status {
+		case health.ConditionCritical:
+			s.Chip = "Condition critical"
+		case health.ConditionDegraded:
+			s.Chip = "Condition degraded"
+		}
+		worstWear := -1.0
+		for _, f := range a.Findings {
+			if f.Value != nil {
+				switch f.Signal {
+				case "battery_health":
+					if s.BatteryHealth == "" {
+						v := *f.Value
+						s.BatteryHealth = compactNumber(v) + "%"
+						s.BatteryHealthVal = &v
+					}
+				case "percentage_used":
+					worstWear = max(worstWear, *f.Value)
+				}
 			}
-		case "percentage_used":
-			worstWear = max(worstWear, *f.Value)
+			if f.Status == health.ConditionCritical || f.Status == health.ConditionDegraded {
+				addHit(f.Signal, f.Status)
+			}
+		}
+		if worstWear >= 0 {
+			s.Wear = compactNumber(worstWear) + "%"
+			v := worstWear
+			s.WearVal = &v
 		}
 	}
-	if worstWear >= 0 {
-		s.Wear = compactNumber(worstWear) + "%"
+
+	// Operational thresholds on CPU, RAM, disk space, thermal, and GPU (when reported).
+	m := latest.Metrics
+	if m.CPUUtilization != nil && m.CPUUtilization.Value != nil && *m.CPUUtilization.Value >= 85 {
+		addHit("cpu_load", health.ConditionDegraded)
+	}
+	if m.MemoryPercent != nil && m.MemoryPercent.Value != nil && *m.MemoryPercent.Value >= 90 {
+		addHit("memory_pressure", health.ConditionDegraded)
+	}
+	if m.DiskUsedPercent != nil && m.DiskUsedPercent.Value != nil && *m.DiskUsedPercent.Value >= 85 {
+		status := health.ConditionDegraded
+		if *m.DiskUsedPercent.Value >= 95 {
+			status = health.ConditionCritical
+		}
+		addHit("disk_used_percent", status)
+	}
+	if m.TemperatureC != nil && m.TemperatureC.Value != nil && *m.TemperatureC.Value >= 85 {
+		status := health.ConditionDegraded
+		if *m.TemperatureC.Value >= 95 {
+			status = health.ConditionCritical
+		}
+		addHit("acpi_temperature_c", status)
+	}
+	if m.GPUTemperatureC != nil && m.GPUTemperatureC.Value != nil && *m.GPUTemperatureC.Value >= 85 {
+		status := health.ConditionDegraded
+		if *m.GPUTemperatureC.Value >= 95 {
+			status = health.ConditionCritical
+		}
+		addHit("gpu_temperature_c", status)
+	}
+	if m.GPUUtilization != nil && m.GPUUtilization.Value != nil && *m.GPUUtilization.Value >= 90 {
+		addHit("gpu_utilization", health.ConditionDegraded)
+	}
+
+	bestPrio := -1
+	for _, hit := range seen {
+		s.ActiveSignals = append(s.ActiveSignals, hit)
+		if p := signalPriority(hit); p > bestPrio || (p == bestPrio && hit.Label < s.TopSignal) {
+			bestPrio = p
+			s.TopSignal = hit.Label
+			s.TopSignalID = hit.Signal
+			s.TopSignalTier = hit.Tier
+		}
 	}
 	return s
 }

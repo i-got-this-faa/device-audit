@@ -67,16 +67,39 @@ var browserFleet = sync.OnceValue(func() []browserNode {
 var browserChassis = map[string]int{"laptop": 10, "desktop": 3, "Tower": 7, "SFF": 15, "Tiny": 35, "Micro": 35, "AIO": 13, "rack": 23}
 
 func (browserInsights) HardwareCatalog(context.Context, int) ([]webconsole.HardwareCatalogEntry, error) {
-	counts := make(map[contracts.ReliabilityCohortKeyV1]int)
+	type catalogKey struct {
+		manufacturer  string
+		model         string
+		hardwareClass string
+	}
+	counts := make(map[catalogKey]int)
 	for _, node := range browserFleet() {
-		counts[contracts.ReliabilityCohortKeyV1{Manufacturer: node.inventory.Manufacturer, Model: node.inventory.Model}]++
+		counts[catalogKey{
+			manufacturer:  node.inventory.Manufacturer,
+			model:         node.inventory.Model,
+			hardwareClass: node.inventory.HardwareClass,
+		}]++
 	}
 	catalog := make([]webconsole.HardwareCatalogEntry, 0, len(counts))
 	for key, devices := range counts {
-		catalog = append(catalog, webconsole.HardwareCatalogEntry{Manufacturer: key.Manufacturer, Model: key.Model, Devices: devices})
+		catalog = append(catalog, webconsole.HardwareCatalogEntry{
+			Manufacturer:  key.manufacturer,
+			Model:         key.model,
+			HardwareClass: key.hardwareClass,
+			Devices:       devices,
+		})
 	}
 	slices.SortFunc(catalog, func(a, b webconsole.HardwareCatalogEntry) int {
-		return (contracts.ReliabilityCohortKeyV1{Manufacturer: a.Manufacturer, Model: a.Model}).Compare(contracts.ReliabilityCohortKeyV1{Manufacturer: b.Manufacturer, Model: b.Model})
+		if cmp := (contracts.ReliabilityCohortKeyV1{Manufacturer: a.Manufacturer, Model: a.Model}).Compare(contracts.ReliabilityCohortKeyV1{Manufacturer: b.Manufacturer, Model: b.Model}); cmp != 0 {
+			return cmp
+		}
+		if a.HardwareClass < b.HardwareClass {
+			return -1
+		}
+		if a.HardwareClass > b.HardwareClass {
+			return 1
+		}
+		return 0
 	})
 	return catalog, nil
 }

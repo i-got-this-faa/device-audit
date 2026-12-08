@@ -21,7 +21,7 @@ export function ConsoleDashboard() {
   const { state, pending } = useConsoleData("/console/api/dashboard/overview", readSnapshot);
   const snapshot = state.kind === "data" ? state.value : undefined;
 
-  return <div className="relative z-10 flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending}>
+  return <div className="relative z-10 flex min-w-0 flex-1 flex-col" aria-busy={state.kind === "loading" || pending}>
     <ConsoleHeader title="Dashboard" />
     {snapshot?.state === "ready" ? <FleetOverview snapshot={snapshot} /> : state.kind === "loading" ?
       <div className="flex flex-col gap-4 py-4 md:gap-5 md:py-5" role="status" aria-label="Loading fleet status">

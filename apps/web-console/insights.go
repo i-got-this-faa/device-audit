@@ -39,12 +39,13 @@ func IsInsightsPath(target string) bool {
 	return target == "/console/insights"
 }
 
-// HardwareCatalogEntry is one maker, model and year combination with the number
-// of devices whose latest inventory revision records it.
+// HardwareCatalogEntry is one maker, model, year and hardware class combination
+// with the number of devices whose latest inventory revision records it.
 type HardwareCatalogEntry struct {
 	Manufacturer    string `json:"manufacturer"`
 	Model           string `json:"model"`
 	ManufactureYear int    `json:"manufacture_year"`
+	HardwareClass   string `json:"hardware_class,omitempty"`
 	Devices         int    `json:"devices"`
 }
 

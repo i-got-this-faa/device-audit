@@ -92,6 +92,28 @@ type OverviewAverage struct {
 	Count int
 }
 
+// OverviewSignal summarizes one active hardware or operational failure signal across the fleet.
+type OverviewSignal struct {
+	Signal   string
+	Label    string
+	Tier     string
+	Critical int
+	Degraded int
+	Devices  int
+}
+
+// OverviewSubsystem summarizes fleet-wide coverage, average value, and flagged
+// device count for one subsystem (battery, storage, disk, ram, cpu, thermal, gpu).
+type OverviewSubsystem struct {
+	Key       string
+	Label     string
+	Reporting int
+	Flagged   int
+	Critical  int
+	Degraded  int
+	Average   string
+}
+
 // OverviewView is the workspace dashboard. State is one of ready, empty,
 // not-configured or error.
 type OverviewView struct {
@@ -109,6 +131,8 @@ type OverviewView struct {
 	FixtureCount               int
 	AttentionCount             int
 	Averages                   []OverviewAverage
+	Signals                    []OverviewSignal
+	Subsystems                 []OverviewSubsystem
 	Headline                   string
 	Rows                       []OverviewRow
 	MoreRows                   int
@@ -176,10 +200,124 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 		"Mem":  {},
 		"Disk": {},
 	}
+	type subAcc struct {
+		label     string
+		unit      string
+		reporting int
+		flagged   int
+		critical  int
+		degraded  int
+		sum       float64
+		avgCount  int
+	}
+	subOrder := []string{"battery", "storage", "disk", "ram", "cpu", "thermal", "gpu"}
+	subs := map[string]*subAcc{
+		"battery": {label: "Battery", unit: "%"},
+		"storage": {label: "Storage", unit: "% wear"},
+		"disk":    {label: "Disk space", unit: "%"},
+		"ram":     {label: "RAM", unit: "%"},
+		"cpu":     {label: "CPU", unit: "%"},
+		"thermal": {label: "Thermal", unit: "°C"},
+		"gpu":     {label: "GPU", unit: "%"},
+	}
+	markSub := func(key, status string, seen map[string]string) {
+		if prev := seen[key]; prev == "critical" {
+			return
+		}
+		seen[key] = status
+	}
+
+	signalTotals := map[string]*OverviewSignal{}
 	rows := make([]OverviewRow, 0, len(states))
 	for _, state := range states {
 		row := overviewRow(state, now)
 		counts[row.Freshness]++
+		devSubFlag := map[string]string{}
+		for _, hit := range row.Condition.ActiveSignals {
+			agg, ok := signalTotals[hit.Signal]
+			if !ok {
+				agg = &OverviewSignal{Signal: hit.Signal, Label: hit.Label, Tier: hit.Tier}
+				signalTotals[hit.Signal] = agg
+			}
+			agg.Devices++
+			if hit.Status == "critical" {
+				agg.Critical++
+			} else {
+				agg.Degraded++
+			}
+			switch hit.Signal {
+			case "battery_health":
+				markSub("battery", hit.Status, devSubFlag)
+			case "failure_predicted", "reallocated_sectors", "pending_sectors", "percentage_used",
+				"available_spare", "media_errors", "uncorrectable_sectors", "critical_warning_flags",
+				"warning_temperature_minutes", "critical_temperature_minutes", "error_log_entries":
+				markSub("storage", hit.Status, devSubFlag)
+			case "disk_used_percent":
+				markSub("disk", hit.Status, devSubFlag)
+			case "memory_pressure":
+				markSub("ram", hit.Status, devSubFlag)
+			case "cpu_load":
+				markSub("cpu", hit.Status, devSubFlag)
+			case "acpi_temperature_c":
+				markSub("thermal", hit.Status, devSubFlag)
+			case "gpu_temperature_c", "gpu_utilization":
+				markSub("gpu", hit.Status, devSubFlag)
+			}
+		}
+		if row.Condition.BatteryHealthVal != nil {
+			subs["battery"].reporting++
+			subs["battery"].sum += *row.Condition.BatteryHealthVal
+			subs["battery"].avgCount++
+		}
+		if state.Latest != nil && state.Latest.Condition != nil && len(state.Latest.Condition.Storage) > 0 {
+			subs["storage"].reporting++
+			if row.Condition.WearVal != nil {
+				subs["storage"].sum += *row.Condition.WearVal
+				subs["storage"].avgCount++
+			}
+		}
+		if state.Latest != nil {
+			m := state.Latest.Metrics
+			if m.DiskUsedPercent != nil && m.DiskUsedPercent.Value != nil {
+				subs["disk"].reporting++
+				subs["disk"].sum += *m.DiskUsedPercent.Value
+				subs["disk"].avgCount++
+			}
+			if m.MemoryPercent != nil && m.MemoryPercent.Value != nil {
+				subs["ram"].reporting++
+				subs["ram"].sum += *m.MemoryPercent.Value
+				subs["ram"].avgCount++
+			}
+			if m.CPUUtilization != nil && m.CPUUtilization.Value != nil {
+				subs["cpu"].reporting++
+				subs["cpu"].sum += *m.CPUUtilization.Value
+				subs["cpu"].avgCount++
+			}
+			if m.TemperatureC != nil && m.TemperatureC.Value != nil {
+				subs["thermal"].reporting++
+				subs["thermal"].sum += *m.TemperatureC.Value
+				subs["thermal"].avgCount++
+			}
+			if (m.GPUUtilization != nil && m.GPUUtilization.Value != nil) || (m.GPUTemperatureC != nil && m.GPUTemperatureC.Value != nil) {
+				subs["gpu"].reporting++
+				if m.GPUUtilization != nil && m.GPUUtilization.Value != nil {
+					subs["gpu"].sum += *m.GPUUtilization.Value
+					subs["gpu"].avgCount++
+				} else if m.GPUTemperatureC != nil && m.GPUTemperatureC.Value != nil {
+					subs["gpu"].unit = "°C"
+					subs["gpu"].sum += *m.GPUTemperatureC.Value
+					subs["gpu"].avgCount++
+				}
+			}
+		}
+		for key, status := range devSubFlag {
+			subs[key].flagged++
+			if status == "critical" {
+				subs[key].critical++
+			} else {
+				subs[key].degraded++
+			}
+		}
 		switch c := &view.Condition; {
 		case !row.Condition.Reported:
 			c.NotReported++
@@ -226,13 +364,77 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 			})
 		}
 	}
+	for _, key := range subOrder {
+		acc := subs[key]
+		if acc.reporting == 0 {
+			continue
+		}
+		avgText := ""
+		if acc.avgCount > 0 {
+			avgText = fmt.Sprintf("%d%s", int(math.Round(acc.sum/float64(acc.avgCount))), acc.unit)
+		}
+		view.Subsystems = append(view.Subsystems, OverviewSubsystem{
+			Key:       key,
+			Label:     acc.label,
+			Reporting: acc.reporting,
+			Flagged:   acc.flagged,
+			Critical:  acc.critical,
+			Degraded:  acc.degraded,
+			Average:   avgText,
+		})
+	}
+	for _, agg := range signalTotals {
+		view.Signals = append(view.Signals, *agg)
+	}
+	tierRank := func(tier string) int {
+		switch tier {
+		case "S":
+			return 0
+		case "A":
+			return 1
+		default:
+			return 2
+		}
+	}
+	sort.Slice(view.Signals, func(i, j int) bool {
+		if view.Signals[i].Critical != view.Signals[j].Critical {
+			return view.Signals[i].Critical > view.Signals[j].Critical
+		}
+		if tierRank(view.Signals[i].Tier) != tierRank(view.Signals[j].Tier) {
+			return tierRank(view.Signals[i].Tier) < tierRank(view.Signals[j].Tier)
+		}
+		if view.Signals[i].Devices != view.Signals[j].Devices {
+			return view.Signals[i].Devices > view.Signals[j].Devices
+		}
+		return view.Signals[i].Label < view.Signals[j].Label
+	})
 	rank := map[Freshness]int{}
 	for i, state := range overviewOrder {
 		rank[state] = i
 	}
+	conditionRank := func(c ConditionSummary) int {
+		if !c.Reported {
+			return 4
+		}
+		switch c.Status {
+		case "critical":
+			return 0
+		case "degraded":
+			return 1
+		case "unknown":
+			return 2
+		case "healthy":
+			return 3
+		default:
+			return 4
+		}
+	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rank[rows[i].Freshness] != rank[rows[j].Freshness] {
 			return rank[rows[i].Freshness] < rank[rows[j].Freshness]
+		}
+		if ci, cj := conditionRank(rows[i].Condition), conditionRank(rows[j].Condition); ci != cj {
+			return ci < cj
 		}
 		if rows[i].AgeSeconds != rows[j].AgeSeconds {
 			return rows[i].AgeSeconds > rows[j].AgeSeconds
@@ -311,6 +513,8 @@ func overviewRow(state contracts.DeviceStateV1, now time.Time) OverviewRow {
 		{"Memory utilization", "Mem", true, metrics.MemoryPercent},
 		{"Disk space used", "Disk", true, metrics.DiskUsedPercent},
 		{"Temperature", "Temp", false, metrics.TemperatureC},
+		{"GPU utilization", "GPU", true, metrics.GPUUtilization},
+		{"GPU temperature", "GPUTemp", false, metrics.GPUTemperatureC},
 	} {
 		reading := OverviewReading{Name: item.name, Short: item.short, Value: "—", Percent: item.percent}
 		if item.metric != nil {

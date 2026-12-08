@@ -412,14 +412,26 @@ func TestConsoleBrowser(t *testing.T) {
 func TestConsolePreview(t *testing.T) {
 	path := os.Getenv("CONSOLE_PREVIEW_FILE")
 	if path == "" {
-		t.Skip("set CONSOLE_PREVIEW_FILE for a ten-minute synthetic preview")
+		t.Skip("set CONSOLE_PREVIEW_FILE for a synthetic preview")
 	}
-	app := consoleBrowserFixture(t)
+	app := consolePreviewFixture(t)
 	if err := os.WriteFile(path, []byte(app.URL), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("Synthetic console preview: %s", app.URL)
-	timer := time.NewTimer(10 * time.Minute)
+	duration := 10 * time.Minute
+	if raw := os.Getenv("CONSOLE_PREVIEW_DURATION"); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil {
+			t.Fatalf("invalid CONSOLE_PREVIEW_DURATION %q: %v", raw, err)
+		}
+		duration = parsed
+	}
+	if duration <= 0 {
+		<-t.Context().Done()
+		return
+	}
+	timer := time.NewTimer(duration)
 	defer timer.Stop()
 	select {
 	case <-t.Context().Done():
