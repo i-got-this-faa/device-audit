@@ -41,6 +41,34 @@ use independently gated calendar-month buckets clipped to the request window,
 including empty buckets. Top failure categories count issue device-days per
 layer and category, limited to five. A day can contribute to several categories.
 
+## Hardware breakdown and wear projections
+
+`fleet_breakdown` (for the filtered fleet) and each cohort's `breakdown` have
+`hardware` and `wear`. A `hardware` entry counts the device-days on which any
+layer reported an issue in one category, the distinct devices affected, and
+its `causes`. A cause is the condition-rules.v1 signal that raised a wear or
+load issue (for example `battery_health`, `percentage_used`, `memory_pressure`)
+or the layer for the other layers (`model_failure_forecasts` gives
+`model_forecast`, recurrent faults `recurrent_fault`, diagnostics
+`diagnostic_failure`). One device-day can carry several causes, so cause counts
+can sum to more than the category count. Entries are ordered by most issue
+days, then name.
+
+`wear` projects two gauges from each device's daily readings in the current
+window: `battery_health` (lowest full-charge share of design capacity) and
+`storage_endurance_used` (highest NVMe rated endurance used). The replacement
+thresholds are the condition-rules.v1 critical bounds, 60% and 100%. A device
+is measured when it has two readings at least 14 days apart. Its rate is the
+least-squares slope of its readings, and its time to the threshold assumes
+that rate continues. A device already past the threshold counts as 0 months.
+A device that is not wearing, or would take longer than the 60-month horizon,
+counts as beyond the horizon. Medians are over all measured devices with
+beyond-horizon devices sorted last, so `median_months_to_threshold` is null
+when at least half of them are beyond it. A gauge needs `min_cohort_devices`
+measured devices for `complete`; otherwise every median is null. These are
+straight-line extrapolations, not calibrated failure dates. Component cohorts
+carry no wear readings, because readings are device-level.
+
 Fleet and peer comparisons also require both samples to pass the same gates.
 Current references exclude all devices enrolled in the focal cohort during the
 window. Historical fleet references can include their earlier days. Peers pool

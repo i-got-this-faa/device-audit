@@ -110,6 +110,11 @@ type InventoryRow struct {
 	InventoryObservedAt         string
 	Components                  []InventoryComponentRow
 	MissingModelCount           int
+	Manufacturer                string
+	HardwareModel               string
+	ManufactureYear             int
+	HardwareClass               string
+	InsightsURL                 string
 	FleetDeviceURL              string
 	FleetGroupURL               string
 	FleetSegmentURL             string
@@ -165,6 +170,16 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 					row.InventoryObservedAt = utc(rev.ObservedAt)
 					row.GroupID = rev.Inventory.GroupID
 					row.NetworkSegmentID = rev.Inventory.NetworkSegmentID
+					row.Manufacturer, row.HardwareModel = rev.Inventory.Manufacturer, rev.Inventory.Model
+					row.ManufactureYear, row.HardwareClass = rev.Inventory.ManufactureYear, rev.Inventory.HardwareClass
+					if row.Manufacturer != "" {
+						insights := url.Values{"manufacturer": {row.Manufacturer}, "group_by": {InsightsGroupModel}}
+						if row.HardwareModel != "" {
+							insights.Set("model", row.HardwareModel)
+							insights.Set("group_by", InsightsGroupModelYear)
+						}
+						row.InsightsURL = "/console/insights?" + insights.Encode()
+					}
 					if row.GroupID != "" {
 						row.FleetGroupURL = "/console/fleet?scope=group&group_id=" + url.QueryEscape(row.GroupID)
 					}

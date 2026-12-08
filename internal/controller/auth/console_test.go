@@ -335,6 +335,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.UseLifecycle(newBrowserLifecycleFixture(t, s.now))
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
+	s.UseInsights(browserInsights{})
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {
 		case "expire":
@@ -400,6 +401,12 @@ func TestConsoleBrowser(t *testing.T) {
 		t.Fatalf("fleet browser acceptance: %v\n%s", err, fleetOut)
 	}
 	t.Log(string(fleetOut))
+	insightsCmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/insights_browser.mjs", app.URL)
+	insightsOut, err := insightsCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("insights browser acceptance: %v\n%s", err, insightsOut)
+	}
+	t.Log(string(insightsOut))
 }
 
 func TestConsolePreview(t *testing.T) {

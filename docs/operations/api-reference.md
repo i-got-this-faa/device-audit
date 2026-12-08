@@ -206,6 +206,7 @@ controller without a configured UI origin answers `503` for the shell.
 | GET | `/console/api/views/federated` | console | viewer | 200 JSON round list | 401, 503 | executed: 401 503 |
 | GET | `/console/api/views/federated/{round}` | console | viewer | 200 JSON round detail | 401, 404, 503 | executed: 401 503 |
 | GET | `/console/api/views/fleet` | console | viewer | 200 JSON fleet read model | 401 | executed: 200 401 |
+| GET | `/console/api/views/insights` | console | viewer | 200 JSON hardware insights read model | 400 bad filter; 401; 503 | executed: 200 400 401 |
 | GET | `/console/api/views/workflows` | console | viewer | 200 JSON workflow read model | 401 | executed: 200 401 |
 | GET | `/console/api/views/access` | console | admin | 200 JSON role bindings | 401, 403 | executed: 200 401 403 |
 | GET | `/console/api/views/audit-manifests` | console | admin | 200 JSON manifest list | 401, 403, 503 | executed: 200 401 403 |

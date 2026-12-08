@@ -95,6 +95,47 @@ func main() {
 	must(err)
 	vectors = append(vectors, map[string]any{"name": "altered-network-proof", "message": admission, "contract_valid": true, "schema_valid": true, "canonical_hex": hex.EncodeToString(message), "signature_valid": false})
 	vectors = append(vectors, map[string]any{"name": "identifier-final-newline", "message": c.BootstrapTokenRequestV1{SchemaVersion: c.BootstrapTokenRequestV1Version, DeviceID: "device:fixture\n"}, "contract_valid": false, "schema_valid": false})
+	// A device-reported hardware profile is signed with the admission.
+	admission.NetworkProof = strings.Repeat("cd", 32)
+	admission.Hardware = &c.HardwareProfileV1{Manufacturer: "dell", Model: "latitude 7440", ManufactureYear: 2023, HardwareClass: "laptop"}
+	message, err = admission.SigningBytes()
+	must(err)
+	admission.Signature = hex.EncodeToString(ed25519.Sign(key, message))
+	vectors = append(vectors, map[string]any{"name": "hardware/complete", "message": admission, "contract_valid": true, "schema_valid": true, "canonical_hex": hex.EncodeToString(message), "signature_valid": true})
+	signed := admission
+	admission.Hardware = &c.HardwareProfileV1{Manufacturer: "dell", Model: "latitude 7450", ManufactureYear: 2023, HardwareClass: "laptop"}
+	message, err = admission.SigningBytes()
+	must(err)
+	vectors = append(vectors, map[string]any{"name": "hardware/altered-after-signing", "message": admission, "contract_valid": true, "schema_valid": true, "canonical_hex": hex.EncodeToString(message), "signature_valid": false})
+	admission.Hardware = &c.HardwareProfileV1{Manufacturer: "lenovo"}
+	message, err = admission.SigningBytes()
+	must(err)
+	admission.Signature = hex.EncodeToString(ed25519.Sign(key, message))
+	vectors = append(vectors, map[string]any{"name": "hardware/maker-only", "message": admission, "contract_valid": true, "schema_valid": true, "canonical_hex": hex.EncodeToString(message), "signature_valid": true})
+	var object map[string]any
+	encoded, err := json.Marshal(signed)
+	must(err)
+	must(json.Unmarshal(encoded, &object))
+	for _, bad := range []struct {
+		name     string
+		hardware any
+		schema   bool
+	}{
+		{"hardware/null", nil, false},
+		{"hardware/empty", map[string]any{}, false},
+		{"hardware/uppercase-label", map[string]any{"manufacturer": "Dell"}, false},
+		{"hardware/serial-label", map[string]any{"manufacturer": "dell", "model": "serial number 42"}, false},
+		{"hardware/unknown-class", map[string]any{"hardware_class": "tablet"}, false},
+		{"hardware/year-out-of-range", map[string]any{"manufacture_year": 1949}, false},
+		{"hardware/acquisition-year", map[string]any{"manufacturer": "dell", "acquisition_year": 2024}, false},
+	} {
+		clone := map[string]any{}
+		for k, v := range object {
+			clone[k] = v
+		}
+		clone["hardware"] = bad.hardware
+		vectors = append(vectors, map[string]any{"name": bad.name, "message": clone, "contract_valid": false, "schema_valid": bad.schema})
+	}
 	write("packages/contracts/fixtures/bootstrap/v1-vectors.json", map[string]any{"schema_version": "device-audit.bootstrap-fixtures.v1", "vectors": vectors})
 }
 

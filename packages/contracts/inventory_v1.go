@@ -7,6 +7,10 @@ import (
 	"unicode/utf8"
 )
 
+// EndpointInventoryActorIssuer marks an inventory record whose hardware the
+// device reported at enrollment. Its actor subject is the device ID.
+const EndpointInventoryActorIssuer = "device-audit:endpoint"
+
 const (
 	InventoryUpdateV1Version        = "device-audit.inventory-update.v1"
 	InventoryRecordV1Version        = "device-audit.inventory-record.v1"

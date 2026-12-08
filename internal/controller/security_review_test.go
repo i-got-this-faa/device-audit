@@ -65,6 +65,7 @@ var reviewedRoutes = map[string]string{
 	"GET /console/api/views/federated":                                 classViewer,
 	"GET /console/api/views/federated/{round}":                         classViewer,
 	"GET /console/api/views/fleet":                                     classViewer,
+	"GET /console/api/views/insights":                                  classViewer,
 	"GET /console/api/views/audit-manifests":                           classViewer,
 	"GET /console/api/views/audit-manifests/{manifest}":                classViewer,
 	"GET /console/api/views/workflows":                                 classViewer,

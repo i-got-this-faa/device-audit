@@ -223,6 +223,22 @@ func (s *PostgresRepository) AdmitEnrollment(ctx context.Context, token string, 
 	if err != nil {
 		return result, repositoryUnavailable(err)
 	}
+	if request.Hardware != nil {
+		// The signed admission carries the device's own hardware report. It
+		// becomes the first inventory revision; an administrator corrects it
+		// with a later revision.
+		inner, _ := request.Enrollment.SigningBytes()
+		enrollmentDigest, _ := contracts.EnvelopeRequestSHA256V1(inner, request.Enrollment.Signature)
+		record := contracts.InventoryRecordV1{
+			SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: s.deploymentID, DeviceID: request.Enrollment.DeviceID,
+			Revision: 1, ObservedAt: now.Truncate(time.Microsecond), RecordedAt: now.Truncate(time.Microsecond),
+			SourceReference: "enrollment:" + fingerprint, ActorIssuer: contracts.EndpointInventoryActorIssuer,
+			ActorSubject: request.Enrollment.DeviceID, Inventory: request.Hardware.Inventory(),
+		}
+		if err := insertInventoryRevision(ctx, tx, record, decodeRepositoryDigest(enrollmentDigest)); err != nil {
+			return result, err
+		}
+	}
 	if err := repositoryCommit(tx); err != nil {
 		return result, err
 	}

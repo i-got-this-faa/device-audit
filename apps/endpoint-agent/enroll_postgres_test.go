@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 )
 
 // postgresEnrollment serves the actual controller enrollment handlers over TLS
@@ -101,9 +103,23 @@ func TestEndpointEnrollmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, path := testStore(t)
+	// Fixed SMBIOS values keep the result independent of the test host.
+	reported := telemetry.ProfileFromSMBIOS(telemetry.SMBIOSSystem{Manufacturer: "Dell Inc.", Product: "Latitude 7440", BIOSDate: "03/14/2023", Chassis: 10}, time.Now())
+	detectHardware = func(time.Time) *contracts.HardwareProfileV1 { return reported }
+	t.Cleanup(func() { detectHardware = telemetry.HardwareProfile })
 	accepted, err := enroll(ctx, s, client, origin, token)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var revision int
+	var actor, subject, source, inventory string
+	if err := db.QueryRow(`SELECT revision, actor_issuer, actor_subject, source_reference, inventory::text FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2`, token.DeploymentID, token.DeviceID).Scan(&revision, &actor, &subject, &source, &inventory); err != nil {
+		t.Fatal("read enrollment inventory")
+	}
+	var stored contracts.InventoryV2
+	if json.Unmarshal([]byte(inventory), &stored) != nil || revision != 1 || actor != contracts.EndpointInventoryActorIssuer || subject != token.DeviceID ||
+		!strings.HasPrefix(source, "enrollment:") || stored.Manufacturer != "dell" || stored.Model != "latitude 7440" || stored.ManufactureYear != 2023 || stored.HardwareClass != "laptop" {
+		t.Fatalf("enrollment inventory: revision=%d actor=%s source=%s inventory=%s", revision, actor, source, inventory)
 	}
 	var signingKey, networkKey string
 	if err := db.QueryRow(`SELECT e.signing_key_id, encode(n.network_public_key,'hex') FROM device_enrollments e JOIN device_network_bindings n USING (deployment_id,device_id) WHERE e.deployment_id=$1 AND e.device_id=$2`, token.DeploymentID, token.DeviceID).Scan(&signingKey, &networkKey); err != nil {

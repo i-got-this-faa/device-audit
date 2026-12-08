@@ -363,14 +363,16 @@ type ReliabilityCohortV1 struct {
 	FleetBaseline    *ReliabilityComparisonV1   `json:"fleet_baseline"`
 	Peers            *ReliabilityComparisonV1   `json:"peers"`
 	TopFailureModes  []ReliabilityFailureModeV1 `json:"top_failure_modes"`
+	Breakdown        ReliabilityBreakdownV1     `json:"breakdown"`
 	Trends           []ReliabilityTrendV1       `json:"trends"`
 }
 
 type FleetReliabilityV1 struct {
-	SchemaVersion string                    `json:"schema_version"`
-	Request       FleetReliabilityRequestV1 `json:"request"`
-	Fleet         ReliabilitySummaryV1      `json:"fleet"`
-	Cohorts       []ReliabilityCohortV1     `json:"cohorts"`
+	SchemaVersion  string                    `json:"schema_version"`
+	Request        FleetReliabilityRequestV1 `json:"request"`
+	Fleet          ReliabilitySummaryV1      `json:"fleet"`
+	FleetBreakdown ReliabilityBreakdownV1    `json:"fleet_breakdown"`
+	Cohorts        []ReliabilityCohortV1     `json:"cohorts"`
 }
 
 func (r FleetReliabilityV1) Validate() error {
@@ -382,6 +384,9 @@ func (r FleetReliabilityV1) Validate() error {
 	}
 	if err := r.Fleet.validate(r.Request, r.Request.ReliabilityWindowV1); err != nil {
 		return fmt.Errorf("fleet: %w", err)
+	}
+	if err := r.FleetBreakdown.validate(r.Request, r.Fleet); err != nil {
+		return fmt.Errorf("fleet breakdown: %w", err)
 	}
 	ranked := make([]ReliabilityCohortV1, 0, len(r.Cohorts))
 	for i, c := range r.Cohorts {
@@ -446,6 +451,9 @@ func (c ReliabilityCohortV1) validate(r FleetReliabilityRequestV1, fleet Reliabi
 	}
 	if c.TopFailureModes == nil || len(c.TopFailureModes) > 5 || c.Trends == nil {
 		return fmt.Errorf("invalid failure modes or trends")
+	}
+	if err := c.Breakdown.validate(r, c.Summary); err != nil {
+		return err
 	}
 	seen := make(map[[2]string]bool, len(c.TopFailureModes))
 	layers := ReliabilityLayers()
@@ -610,10 +618,10 @@ func (t *ReliabilityTrendV1) UnmarshalJSON(data []byte) error {
 func (c *ReliabilityCohortV1) UnmarshalJSON(data []byte) error {
 	type wire ReliabilityCohortV1
 	nullable := []string{"lowest_issue_rank", "highest_issue_rank", "fleet_baseline", "peers"}
-	return decodeEnvelopeJSON(data, (*wire)(c), append([]string{"key", "summary", "top_failure_modes", "trends"}, nullable...), nullable...)
+	return decodeEnvelopeJSON(data, (*wire)(c), append([]string{"key", "summary", "top_failure_modes", "breakdown", "trends"}, nullable...), nullable...)
 }
 
 func (r *FleetReliabilityV1) UnmarshalJSON(data []byte) error {
 	type wire FleetReliabilityV1
-	return decodeEnvelopeJSON(data, (*wire)(r), []string{"schema_version", "request", "fleet", "cohorts"})
+	return decodeEnvelopeJSON(data, (*wire)(r), []string{"schema_version", "request", "fleet", "fleet_breakdown", "cohorts"})
 }

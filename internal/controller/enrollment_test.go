@@ -10,11 +10,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -305,6 +307,47 @@ func TestEnrollmentTLSRoundTripAndRestart(t *testing.T) {
 	b.submit(t, token, request, http.StatusForbidden)
 	if strings.Contains(b.logs.String(), token.Token) || strings.Contains(b.logs.String(), request.NetworkProof) {
 		t.Fatal("credential or network proof entered logs")
+	}
+	if _, err := repo.Inventory(context.Background(), token.DeviceID, 0); !errors.Is(err, ErrRepositoryNotFound) {
+		t.Fatalf("admission without a hardware report created inventory: %v", err)
+	}
+}
+
+func TestEnrollmentRecordsDeviceReportedHardware(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	token := b.issue(t, "device:reported-hardware")
+	keys := newEnrollmentKeys(t)
+	request := admissionForChallenge(t, b.clock, b.challenge(t, token, keys), keys)
+	request.Hardware = &c.HardwareProfileV1{Manufacturer: "dell", Model: "latitude 7440", ManufactureYear: 2023, HardwareClass: "laptop"}
+
+	// The profile is covered by the device signature.
+	b.submit(t, token, request, http.StatusForbidden)
+	assertBootstrapUnconsumed(t, b, token.DeviceID)
+	signAdmission(t, &request, keys.signing)
+	b.submit(t, token, request, http.StatusCreated)
+
+	record, err := b.repo.Inventory(context.Background(), token.DeviceID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, _ := request.Enrollment.SigningBytes()
+	enrollmentDigest, _ := c.EnvelopeRequestSHA256V1(inner, request.Enrollment.Signature)
+	outer, _ := request.SigningBytes()
+	admissionDigest, _ := c.EnvelopeRequestSHA256V1(outer, request.Signature)
+	if record.Revision != 1 || !reflect.DeepEqual(record.Inventory, request.Hardware.Inventory()) {
+		t.Fatalf("reported inventory=%+v", record)
+	}
+	if record.ActorIssuer != c.EndpointInventoryActorIssuer || record.ActorSubject != token.DeviceID ||
+		record.SourceReference != "enrollment:"+admissionDigest || record.EnrollmentSHA256 != enrollmentDigest ||
+		!record.ObservedAt.Equal(b.clock.Now()) {
+		t.Fatalf("reported inventory provenance=%+v", record)
+	}
+	// An administrator correction is the next revision.
+	update := c.InventoryUpdateV1{SchemaVersion: c.InventoryUpdateV1Version, DeviceID: token.DeviceID, ExpectedRevision: 1,
+		ObservedAt: b.clock.Now(), SourceReference: "console:edit", Inventory: request.Hardware.Inventory()}
+	update.Inventory.Model = "latitude 7450"
+	if next, err := b.repo.UpdateInventory(context.Background(), update, "https://id.example.test", "admin:test"); err != nil || next.Revision != 2 {
+		t.Fatalf("administrator correction: %+v %v", next, err)
 	}
 }
 

@@ -6,7 +6,9 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"strconv"
 )
 
 const (
@@ -58,7 +60,18 @@ type EnrollmentAdmissionV1 struct {
 	Enrollment       EnrollmentEnvelopeV1 `json:"enrollment"`
 	NetworkPublicKey string               `json:"network_public_key"`
 	NetworkProof     string               `json:"network_proof"`
+	Hardware         *HardwareProfileV1   `json:"hardware,omitempty"`
 	Signature        string               `json:"signature"`
+}
+
+// HardwareProfileV1 is the system hardware an endpoint reads from its own
+// firmware tables while enrolling. ManufactureYear is the firmware release
+// year, the closest date SMBIOS records. Labels are canonical catalog labels.
+type HardwareProfileV1 struct {
+	Manufacturer    string `json:"manufacturer,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ManufactureYear int    `json:"manufacture_year,omitempty"`
+	HardwareClass   string `json:"hardware_class,omitempty"`
 }
 
 type EnrollmentAcceptedV1 struct {
@@ -93,7 +106,59 @@ func (v *EnrollmentChallengeV1) UnmarshalJSON(data []byte) error {
 }
 func (v *EnrollmentAdmissionV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentAdmissionV1
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "enrollment", "network_public_key", "network_proof", "signature"})
+	required := []string{"schema_version", "enrollment", "network_public_key", "network_proof", "signature"}
+	if err := rejectEnvelopeDuplicateKeys(data); err != nil {
+		return err
+	}
+	if err := requireJSONFieldNames(data, append(required, "hardware")...); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, name := range append(required, "hardware") {
+		value, ok := fields[name]
+		if !ok && name != "hardware" {
+			return fmt.Errorf("missing field %s", name)
+		}
+		if ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("null field %s", name)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*wire)(v))
+}
+
+func (h *HardwareProfileV1) UnmarshalJSON(data []byte) error {
+	if err := rejectEnvelopeDuplicateKeys(data); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if err := validatePresentHardwareFields(fields, []string{"manufacturer", "model", "hardware_class"}, []string{"manufacture_year"}); err != nil {
+		return err
+	}
+	type wire HardwareProfileV1
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*wire)(h))
+}
+
+func (h HardwareProfileV1) Validate() error {
+	if h == (HardwareProfileV1{}) {
+		return fmt.Errorf("hardware profile must report at least one field")
+	}
+	return validateHardwareMetadata(h.Manufacturer, h.Model, h.HardwareClass, h.ManufactureYear, 0)
+}
+
+// Inventory returns the profile as an inventory snapshot with no components.
+func (h HardwareProfileV1) Inventory() InventoryV2 {
+	return InventoryV2{Components: []ComponentV2{}, Manufacturer: h.Manufacturer, Model: h.Model,
+		ManufactureYear: h.ManufactureYear, HardwareClass: h.HardwareClass}
 }
 func (v *EnrollmentAcceptedV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentAcceptedV1
@@ -196,7 +261,20 @@ func (v EnrollmentAdmissionV1) SigningBytes() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return canonicalEnvelopeFields([]string{v.SchemaVersion, fingerprint, v.NetworkPublicKey, v.NetworkProof}), nil
+	fields := []string{v.SchemaVersion, fingerprint, v.NetworkPublicKey, v.NetworkProof}
+	if v.Hardware != nil {
+		if err := v.Hardware.Validate(); err != nil {
+			return nil, err
+		}
+		// A present profile adds a fixed label and four fields, so the framed
+		// message cannot match one without a profile. An absent year is "".
+		year := ""
+		if v.Hardware.ManufactureYear != 0 {
+			year = strconv.Itoa(v.Hardware.ManufactureYear)
+		}
+		fields = append(fields, "hardware", v.Hardware.Manufacturer, v.Hardware.Model, year, v.Hardware.HardwareClass)
+	}
+	return canonicalEnvelopeFields(fields), nil
 }
 
 func (v EnrollmentAdmissionV1) Validate() error {

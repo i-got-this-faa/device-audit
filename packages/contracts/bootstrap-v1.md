@@ -39,16 +39,30 @@ secrets delivered separately by an authorized operator.
 Outer signing bytes use the existing `device-audit/signature/v1` zero-terminated
 domain and four-byte big-endian length-prefixed ASCII fields, in order:
 `schema_version`, inner enrollment request SHA-256 fingerprint as defined in
-envelopes-v1.md, `network_public_key`, `network_proof`. The version separates
+envelopes-v1.md, `network_public_key`, `network_proof`. When the admission
+carries the optional `hardware` object, five more fields follow: the literal
+`hardware`, then `manufacturer`, `model`, `manufacture_year` (decimal, or empty
+when absent) and `hardware_class`. The version separates
 this signature from every existing request. Returning an arbitrary network
 public key with a valid Ed25519 signature alone cannot prove network possession.
 TLS authenticates the challenge issuer; anonymous boxes do not authenticate it.
 An endpoint must never decrypt challenges from an untrusted TLS origin.
 
+`hardware` is what the endpoint detected on itself (#358): catalog labels
+normalized from SMBIOS system strings, a hardware class from the SMBIOS
+chassis type, and `manufacture_year` as the earliest of the internal panel's
+EDID year, the battery manufacture date and the BIOS release date. A firmware
+update moves the BIOS date later, so the year is an estimate. Serial numbers,
+UUIDs, SKUs and asset tags are never read. The object needs at least one field,
+uses the inventory label, year and class rules, and may be absent but not null.
+An administrator cannot supply it; it is signed by the enrolling key.
+
 Admission verifies both signatures, deployment/device/key/challenge binding,
 network proof, receiver-clock expiry and one-use state. One PostgreSQL
 transaction consumes the token and challenge and inserts the signing identity,
-initial sequence and unique network binding. Any failure rolls back all of them.
+initial sequence and unique network binding. A signed `hardware` object is
+written in the same transaction as inventory revision 1 (see inventory-v1.md).
+Any failure rolls back all of them.
 Token rows are locked before challenge/device rows. A token or either key cannot
 admit multiple devices. Existing signed-only repository rows are never silently
 promoted to network admission. No external mesh operation occurs in this transaction.

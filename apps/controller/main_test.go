@@ -98,7 +98,7 @@ func TestRunReportsConfiguredSchema(t *testing.T) {
 	if health == nil {
 		t.Fatal("controller did not become healthy")
 	}
-	if health["database"] != "connected" || health["schema_version"] != float64(26) || health["auth"] != "not_configured" || health["sample_storage"] != "memory" {
+	if health["database"] != "connected" || health["schema_version"] != float64(27) || health["auth"] != "not_configured" || health["sample_storage"] != "memory" {
 		t.Fatalf("health=%v", health)
 	}
 	cancel()
@@ -151,7 +151,7 @@ func TestRunReportsConfiguredAuth(t *testing.T) {
 	if health == nil {
 		t.Fatal("controller did not become healthy")
 	}
-	if health["auth"] != "github" || health["schema_version"] != float64(26) {
+	if health["auth"] != "github" || health["schema_version"] != float64(27) {
 		t.Fatalf("health=%v", health)
 	}
 	response, err := client.Get(base + "/console/api/views")

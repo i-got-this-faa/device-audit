@@ -46,6 +46,11 @@ type EnrolledDevice = {
   InventoryObservedAt: string;
   Components: ComponentRecord[] | null;
   MissingModelCount: number;
+  Manufacturer: string;
+  HardwareModel: string;
+  ManufactureYear: number;
+  HardwareClass: string;
+  InsightsURL: string;
   FleetDeviceURL: string;
   FleetGroupURL: string;
   FleetSegmentURL: string;
@@ -173,6 +178,11 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         <h2 className="text-base font-medium">Component inventory</h2>
         {hasInventory && <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
           <span>Revision {device.InventoryRevision}, <time>{utc(device.InventoryObservedAt)}</time></span>
+          <span>Hardware {device.Manufacturer
+            ? <Link className="font-medium text-foreground hover:underline" href={device.InsightsURL} title="Compare issue rates for this hardware">
+              {[device.Manufacturer, device.HardwareModel, device.ManufactureYear ? `(${device.ManufactureYear})` : ""].filter(Boolean).join(" ")}
+            </Link>
+            : "not recorded"}{device.HardwareClass && `, ${device.HardwareClass}`}</span>
           <span>Group {device.GroupID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetGroupURL}>{device.GroupID}</Link> : "unassigned"}</span>
           <span>Segment {device.NetworkSegmentID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetSegmentURL}>{device.NetworkSegmentID}</Link> : "unassigned"}</span>
         </p>}
