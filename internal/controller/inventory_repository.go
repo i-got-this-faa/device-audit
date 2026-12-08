@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -53,25 +54,36 @@ func (s *PostgresRepository) UpdateInventory(ctx context.Context, update contrac
 		SourceReference: update.SourceReference, EnrollmentSHA256: hex.EncodeToString(digest),
 		ActorIssuer: issuer, ActorSubject: subject, Inventory: update.Inventory,
 	}
-	if err := record.Validate(); err != nil {
-		return contracts.InventoryRecordV1{}, ErrInventoryInvalid
-	}
-	encoded, err := json.Marshal(record.Inventory)
-	if err != nil {
-		return contracts.InventoryRecordV1{}, ErrInventoryInvalid
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO inventory_revisions
-		(deployment_id, device_id, revision, schema_version, observed_at, recorded_at, source_reference,
-		 enrollment_sha256, actor_issuer, actor_subject, inventory)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, record.DeploymentID, record.DeviceID, record.Revision,
-		record.SchemaVersion, record.ObservedAt, record.RecordedAt, record.SourceReference, digest, issuer, subject, string(encoded))
-	if err != nil {
-		return contracts.InventoryRecordV1{}, repositoryUnavailable(err)
+	if err := insertInventoryRevision(ctx, tx, record, digest); err != nil {
+		return contracts.InventoryRecordV1{}, err
 	}
 	if err := repositoryCommit(tx); err != nil {
 		return contracts.InventoryRecordV1{}, err
 	}
 	return record, nil
+}
+
+// insertInventoryRevision appends a validated record. The caller holds the
+// device enrollment row and has checked the expected revision.
+func insertInventoryRevision(ctx context.Context, tx *sql.Tx, record contracts.InventoryRecordV1, enrollmentDigest []byte) error {
+	record.EnrollmentSHA256 = hex.EncodeToString(enrollmentDigest)
+	if err := record.Validate(); err != nil {
+		return ErrInventoryInvalid
+	}
+	encoded, err := json.Marshal(record.Inventory)
+	if err != nil {
+		return ErrInventoryInvalid
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO inventory_revisions
+		(deployment_id, device_id, revision, schema_version, observed_at, recorded_at, source_reference,
+		 enrollment_sha256, actor_issuer, actor_subject, inventory)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, record.DeploymentID, record.DeviceID, record.Revision,
+		record.SchemaVersion, record.ObservedAt, record.RecordedAt, record.SourceReference, enrollmentDigest,
+		record.ActorIssuer, record.ActorSubject, string(encoded))
+	if err != nil {
+		return repositoryUnavailable(err)
+	}
+	return nil
 }
 
 // Inventory returns the latest revision when revision is zero, or an exact

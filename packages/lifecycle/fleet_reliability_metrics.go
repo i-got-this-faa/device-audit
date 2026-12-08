@@ -11,11 +11,13 @@ type reliabilityLayerEvidence struct {
 	observed bool
 	issue    bool
 	modes    []string
+	causes   map[string][]string // failure mode to condition signals
 }
 
 type reliabilityEvidence struct {
 	telemetryObserved bool
 	layers            [5]reliabilityLayerEvidence
+	wear              map[string]float64 // device-level gauge readings only
 }
 
 func (e *reliabilityEvidence) merge(day ReliabilityDayEvidence) {
@@ -30,6 +32,14 @@ func (e *reliabilityEvidence) merge(day ReliabilityDayEvidence) {
 			if !slices.Contains(e.layers[i].modes, mode) {
 				e.layers[i].modes = append(e.layers[i].modes, mode)
 			}
+		}
+		for mode, causes := range result.Causes {
+			if e.layers[i].causes == nil {
+				e.layers[i].causes = make(map[string][]string)
+			}
+			merged := slices.Concat(e.layers[i].causes[mode], causes)
+			slices.Sort(merged)
+			e.layers[i].causes[mode] = slices.Compact(merged)
 		}
 	}
 }

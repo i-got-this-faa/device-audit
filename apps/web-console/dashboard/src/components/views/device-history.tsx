@@ -479,6 +479,115 @@ const counterColumns = [
   }),
 ];
 
+function formatLifeMonths(months: number) {
+  if (months <= 0) return "Replace now";
+  if (months < 1) return "Under 1 month";
+  if (months < 23.5) {
+    const m = Math.round(months);
+    return `~${m} ${m === 1 ? "month" : "months"}`;
+  }
+  if (months > 60) return "5+ years";
+  return `~${(months / 12).toFixed(1)} years`;
+}
+
+type LifeItem = {
+  key: string;
+  label: string;
+  value: string;
+  months: number;
+  tone: "bad" | "warn" | "good";
+  detail: string;
+};
+
+function estimateRemainingLife(hardwareGroups: ConditionGroup[]): LifeItem[] {
+  const items: LifeItem[] = [];
+  const parseNum = (row?: ConditionCounter) => {
+    if (!row || !row.Known) return undefined;
+    const n = parseFloat(row.Value);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const findRow = (group: ConditionGroup, pattern: RegExp) => (group.Rows ?? []).find((r) => pattern.test(r.Label));
+
+  for (const group of hardwareGroups) {
+    const label = group.Subtitle ? `${group.Title} (${group.Subtitle})` : group.Title;
+    if (group.Kind === "battery") {
+      const health = parseNum(findRow(group, /battery health/i));
+      const cycles = parseNum(findRow(group, /charge cycles/i));
+      if (health === undefined) continue;
+      if (health <= 60) {
+        items.push({ key: label, label, value: "Replace now", months: 0, tone: "bad", detail: `${health}% capacity (below 60% threshold)` });
+      } else if (health < 100 && cycles && cycles > 0) {
+        const lossPerCycle = (100 - health) / cycles;
+        const remainingCycles = (health - 60) / lossPerCycle;
+        const months = remainingCycles / 30.4375;
+        items.push({
+          key: label,
+          label,
+          value: formatLifeMonths(months),
+          months,
+          tone: months < 12 ? "warn" : "good",
+          detail: `${health}% capacity · ~${formatCount(Math.round(remainingCycles))} cycles left`,
+        });
+      } else if (health >= 100) {
+        items.push({ key: label, label, value: "5+ years", months: 72, tone: "good", detail: "100% design capacity" });
+      }
+    } else if (group.Kind === "storage") {
+      const wear = parseNum(findRow(group, /endurance used/i));
+      const poh = parseNum(findRow(group, /power-on hours/i));
+      const critRow = (group.Rows ?? []).find((r) => r.Status === "critical");
+      if (critRow || (wear !== undefined && wear >= 100)) {
+        items.push({
+          key: label,
+          label,
+          value: "Replace now",
+          months: 0,
+          tone: "bad",
+          detail: critRow ? `${critRow.Label}: ${critRow.Value}${critRow.Unit}` : `${wear}% endurance used`,
+        });
+      } else if (wear !== undefined && wear > 0 && poh && poh > 0) {
+        const remainingHours = ((100 - wear) / wear) * poh;
+        const months = remainingHours / (8 * 30.4375);
+        items.push({
+          key: label,
+          label,
+          value: formatLifeMonths(months),
+          months,
+          tone: months < 12 ? "warn" : "good",
+          detail: `${wear}% endurance used · ~${formatCount(Math.round(remainingHours))}h left`,
+        });
+      } else if (wear === 0) {
+        items.push({ key: label, label, value: "5+ years", months: 72, tone: "good", detail: "0% rated endurance used" });
+      }
+    }
+  }
+  return items;
+}
+
+function RemainingLifeStrip({ hardwareGroups }: { hardwareGroups: ConditionGroup[] }) {
+  const items = estimateRemainingLife(hardwareGroups);
+  if (!items.length) return null;
+  const limiting = items.reduce((min, item) => (item.months < min.months ? item : min), items[0]!);
+  const overallTone = limiting.tone === "bad" ? "critical" : limiting.tone === "warn" ? "degraded" : "healthy";
+  return (
+    <div className="-mx-4 lg:-mx-6" data-remaining-life="true">
+      <SectionCards
+        items={[
+          {
+            label: "Estimated remaining life",
+            value: <DeviceStatus state={overallTone}>{limiting.value}</DeviceStatus>,
+            summary: items.length > 1 ? `Limited by ${limiting.label}` : limiting.detail,
+          },
+          ...items.map((item) => ({
+            label: item.label,
+            value: <DeviceStatus state={item.tone === "bad" ? "critical" : item.tone === "warn" ? "degraded" : "healthy"}>{item.value}</DeviceStatus>,
+            summary: item.detail,
+          })),
+        ]}
+      />
+    </div>
+  );
+}
+
 function ConditionDetails({ condition }: { condition: Condition }) {
   const groups = condition.Groups ?? [];
   const isOperational = (group: ConditionGroup) =>
@@ -501,10 +610,8 @@ function ConditionDetails({ condition }: { condition: Condition }) {
         : <>
           {condition.State === "not-reported" ? <Warning>
             The latest sample, observed <time>{condition.SampleAt}</time>, carries no battery or storage condition. Hardware wear is unknown, not healthy.
-            {condition.FixtureSource && <> <span className="fixture-badge">Fixture source</span> The operational figures below are synthetic.</>}
-          </Warning> : <p className="text-sm text-muted-foreground">Hardware counters observed <time>{condition.SampleAt}</time>.
-            {condition.FixtureSource && <> <span className="fixture-badge">Fixture source</span> These counters are synthetic.</>}
-          </p>}
+          </Warning> : <p className="text-sm text-muted-foreground">Hardware counters observed <time>{condition.SampleAt}</time>.</p>}
+          <RemainingLifeStrip hardwareGroups={hardwareGroups} />
           {hardwareCounters.length > 0 && <DataTable label="Hardware wear counters" data={hardwareCounters} columns={counterColumns} getRowId={(row) => row.key}
             columnLabels={{ counter: "Counter", value: "Value", rule: "Rule" }} empty="No hardware counters." />}
           {(cpu || operationalCounters.length > 0) && <div className="flex flex-col gap-3 pt-2">

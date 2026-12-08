@@ -25,7 +25,11 @@ A stored record uses `device-audit.inventory-record.v1`, replacing
 `expected_revision` with `revision` and adding server-controlled `deployment_id`,
 `recorded_at`, `enrollment_sha256`, `actor_issuer` and `actor_subject`. The digest
 references the device's original signed enrollment request. The actor comes from
-the authenticated console session, never from request fields. `source_reference`
+the authenticated console session, never from request fields. The exception is
+revision 1 written at admission from the endpoint's signed `hardware` report:
+its actor is `device-audit:endpoint` with the device ID as subject, its source
+reference is `enrollment:<admission SHA-256>`, and its observation time is the
+admission time. An administrator correction appends revision 2. `source_reference`
 is an opaque off-chain observation reference, not a credential or raw log.
 Observation time must not be in the future relative to record time; older
 observations may be explicitly recorded and remain distinguishable from order

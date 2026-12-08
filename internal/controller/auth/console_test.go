@@ -335,6 +335,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.UseLifecycle(newBrowserLifecycleFixture(t, s.now))
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
+	s.UseInsights(browserInsights{})
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {
 		case "expire":
@@ -400,19 +401,37 @@ func TestConsoleBrowser(t *testing.T) {
 		t.Fatalf("fleet browser acceptance: %v\n%s", err, fleetOut)
 	}
 	t.Log(string(fleetOut))
+	insightsCmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/insights_browser.mjs", app.URL)
+	insightsOut, err := insightsCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("insights browser acceptance: %v\n%s", err, insightsOut)
+	}
+	t.Log(string(insightsOut))
 }
 
 func TestConsolePreview(t *testing.T) {
 	path := os.Getenv("CONSOLE_PREVIEW_FILE")
 	if path == "" {
-		t.Skip("set CONSOLE_PREVIEW_FILE for a ten-minute synthetic preview")
+		t.Skip("set CONSOLE_PREVIEW_FILE for a synthetic preview")
 	}
-	app := consoleBrowserFixture(t)
+	app := consolePreviewFixture(t)
 	if err := os.WriteFile(path, []byte(app.URL), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("Synthetic console preview: %s", app.URL)
-	timer := time.NewTimer(10 * time.Minute)
+	duration := 10 * time.Minute
+	if raw := os.Getenv("CONSOLE_PREVIEW_DURATION"); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil {
+			t.Fatalf("invalid CONSOLE_PREVIEW_DURATION %q: %v", raw, err)
+		}
+		duration = parsed
+	}
+	if duration <= 0 {
+		<-t.Context().Done()
+		return
+	}
+	timer := time.NewTimer(duration)
 	defer timer.Stop()
 	select {
 	case <-t.Context().Done():

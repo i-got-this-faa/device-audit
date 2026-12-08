@@ -272,7 +272,7 @@ func TestChallengeScopeAndPossession(t *testing.T) {
 				raw[len(raw)-1] ^= 1
 				challenge.NetworkChallenge = base64.StdEncoding.EncodeToString(raw)
 			}
-			if _, err := i.admission(start, challenge, testToken().ExpiresAt, time.Now().UTC().Truncate(time.Second)); err == nil {
+			if _, err := i.admission(start, challenge, testToken().ExpiresAt, time.Now().UTC().Truncate(time.Second), nil); err == nil {
 				t.Fatal("invalid challenge signed")
 			}
 		})

@@ -81,6 +81,9 @@
         "fleet": {
           "$ref": "#/$defs/summary"
         },
+        "fleet_breakdown": {
+          "$ref": "#/$defs/breakdown"
+        },
         "cohorts": {
           "type": "array",
           "items": {
@@ -92,6 +95,7 @@
         "schema_version",
         "request",
         "fleet",
+        "fleet_breakdown",
         "cohorts"
       ]
     },
@@ -822,6 +826,9 @@
           "maxItems": 5,
           "uniqueItems": true
         },
+        "breakdown": {
+          "$ref": "#/$defs/breakdown"
+        },
         "trends": {
           "type": "array",
           "items": {
@@ -839,6 +846,7 @@
         "fleet_baseline",
         "peers",
         "top_failure_modes",
+        "breakdown",
         "trends"
       ],
       "if": {
@@ -882,6 +890,285 @@
           }
         }
       }
+    },
+    "cause": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cause": {
+          "enum": [
+            "acpi_temperature_c",
+            "available_spare",
+            "battery_health",
+            "cpu_load",
+            "critical_temperature_minutes",
+            "critical_warning_flags",
+            "cycle_count",
+            "disk_used_percent",
+            "error_log_entries",
+            "failure_predicted",
+            "gpu_temperature_c",
+            "media_errors",
+            "memory_pressure",
+            "pending_sectors",
+            "percentage_used",
+            "reallocated_sectors",
+            "temperature_c",
+            "uncorrectable_sectors",
+            "warning_temperature_minutes",
+            "model_forecast",
+            "recurrent_fault",
+            "diagnostic_failure"
+          ]
+        },
+        "issue_device_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "cause",
+        "issue_device_days"
+      ]
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "enum": [
+            "cpu",
+            "gpu",
+            "memory",
+            "storage",
+            "battery",
+            "thermal",
+            "network"
+          ]
+        },
+        "issue_device_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "affected_devices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "causes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cause"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "category",
+        "issue_device_days",
+        "affected_devices",
+        "causes"
+      ]
+    },
+    "wear": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gauge": {
+          "enum": [
+            "battery_health",
+            "storage_endurance_used"
+          ]
+        },
+        "unit": {
+          "const": "percent"
+        },
+        "replacement_threshold": {
+          "type": "number"
+        },
+        "horizon_months": {
+          "const": 60
+        },
+        "reporting_devices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "measured_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "past_threshold_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "projected_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "beyond_horizon_devices": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "insufficient_evidence"
+          ]
+        },
+        "median_reading": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "median_wear_per_month": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "median_months_to_threshold": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 60
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "soonest_months_to_threshold": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 60
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "gauge",
+        "unit",
+        "replacement_threshold",
+        "horizon_months",
+        "reporting_devices",
+        "measured_devices",
+        "past_threshold_devices",
+        "projected_devices",
+        "beyond_horizon_devices",
+        "status",
+        "median_reading",
+        "median_wear_per_month",
+        "median_months_to_threshold",
+        "soonest_months_to_threshold"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "gauge": {
+                "const": "battery_health"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "replacement_threshold": {
+                "const": 60
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "gauge": {
+                "const": "storage_endurance_used"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "replacement_threshold": {
+                "const": 100
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "insufficient_evidence"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "median_reading": {
+                "type": "null"
+              },
+              "median_wear_per_month": {
+                "type": "null"
+              },
+              "median_months_to_threshold": {
+                "type": "null"
+              },
+              "soonest_months_to_threshold": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "breakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hardware": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hardware"
+          },
+          "maxItems": 7
+        },
+        "wear": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/wear"
+          },
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "hardware",
+        "wear"
+      ]
     }
   }
 }

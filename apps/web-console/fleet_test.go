@@ -316,12 +316,17 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 					{ID: "disk:0", Type: "storage", Model: "PM9A3"},
 					{ID: "gpu:0", Type: "gpu"},
 				},
+				Manufacturer: "dell", Model: "latitude 7440", ManufactureYear: 2023,
 			},
 		},
 	}
 	view, status, err := EnrolledDevices(context.Background(), reader, url.Values{}, "device:inv-1", now)
 	if err != nil || status != http.StatusOK || view.Detail == nil || !view.Detail.InventoryAware || view.Detail.MissingModelCount != 1 {
 		t.Fatalf("device detail inventory = (%+v, %d, %v)", view.Detail, status, err)
+	}
+	if d := view.Detail; d.Manufacturer != "dell" || d.HardwareModel != "latitude 7440" || d.ManufactureYear != 2023 ||
+		d.InsightsURL != "/console/insights?group_by=model_year&manufacturer=dell&model=latitude+7440" {
+		t.Fatalf("device detail hardware = %+v", d)
 	}
 	rec := httptest.NewRecorder()
 	WritePage(rec, status, Page{Title: "device:inv-1", Section: "devices", Subject: "viewer@test", Role: "viewer", Inventory: view})

@@ -282,7 +282,7 @@ func (s *PostgresRepository) readFleetReliabilityDays(ctx context.Context, reque
 	// to sparse daily findings. A metadata assertion never rewrites findings.
 	// The latest observation before UTC midnight supplies that day's snapshot.
 	rows, err := tx.QueryContext(ctx, `SELECT e.device_id, days.day::date, inventory.inventory,
-		COALESCE(r.telemetry_observed, false), r.device_findings, r.component_findings `+fleetReliabilityDeviceDays+`
+		COALESCE(r.telemetry_observed, false), r.device_findings, r.component_findings, r.wear_readings `+fleetReliabilityDeviceDays+`
 	LEFT JOIN LATERAL (
 		SELECT i.inventory FROM inventory_revisions i
 		WHERE i.deployment_id=e.deployment_id AND i.device_id=e.device_id
@@ -301,8 +301,8 @@ func (s *PostgresRepository) readFleetReliabilityDays(ctx context.Context, reque
 	var decoded *contracts.InventoryV2
 	for rows.Next() {
 		day := lifecycle.ReliabilityDay{DeploymentID: s.deploymentID}
-		var inventory, findings, components []byte
-		if err := rows.Scan(&day.DeviceID, &day.Day, &inventory, &day.TelemetryObserved, &findings, &components); err != nil {
+		var inventory, findings, components, wear []byte
+		if err := rows.Scan(&day.DeviceID, &day.Day, &inventory, &day.TelemetryObserved, &findings, &components, &wear); err != nil {
 			return nil, repositoryUnavailable(err)
 		}
 		if inventory != nil {
@@ -321,6 +321,9 @@ func (s *PostgresRepository) readFleetReliabilityDays(ctx context.Context, reque
 			}
 			if err := attachReliabilityComponents(&day, components); err != nil {
 				return nil, err
+			}
+			if err := json.Unmarshal(wear, &day.Wear); err != nil {
+				return nil, repositoryUnavailable(fmt.Errorf("decode fleet reliability wear readings: %w", err))
 			}
 		}
 		days = append(days, day)

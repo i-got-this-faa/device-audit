@@ -6,7 +6,9 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -413,5 +415,45 @@ func TestFleetReliabilityRepairsDoNotHoldWatermark(t *testing.T) {
 	finishReliabilityRollups(t, b.repo)
 	if _, err := b.repo.AggregateFleetReliability(ctx, fleetReliabilityRequest(start, day(3))); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Two signed condition samples 28 days apart flow through ingestion, the
+// daily rollup and aggregation into a cause and a replacement projection.
+func TestFleetReliabilityBreakdownCausesAndWearProjection(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	const device = "device:synthetic-wear"
+	keys := enrollTestDevice(t, b, device)
+	start := reliabilityUTCDate(b.clock.Now())
+	writeReliabilityInventory(t, b.repo, device, start, 0, "synthetic wear")
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, start.Add(time.Hour), nil, reliabilityTestCondition(82))
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 3, start.AddDate(0, 0, 28).Add(time.Hour), nil, reliabilityTestCondition(96))
+	b.clock.Advance(start.AddDate(0, 0, 30).Add(time.Hour).Sub(b.clock.Now()))
+	finishReliabilityRollups(t, b.repo)
+
+	report, err := b.repo.AggregateFleetReliability(context.Background(), fleetReliabilityRequest(start, start.AddDate(0, 0, 30)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	breakdown := report.FleetBreakdown
+	storage := slices.IndexFunc(breakdown.Hardware, func(h contracts.ReliabilityHardwareV1) bool { return h.Category == "storage" })
+	if storage < 0 || breakdown.Hardware[storage].IssueDeviceDays != 2 || breakdown.Hardware[storage].AffectedDevices != 1 ||
+		!slices.Contains(breakdown.Hardware[storage].Causes, contracts.ReliabilityCauseV1{Cause: "percentage_used", IssueDeviceDays: 2}) {
+		t.Fatalf("hardware breakdown: %+v", breakdown.Hardware)
+	}
+	// 14 points in 28 days is 0.5 per day; 4 points of headroom remain.
+	wantMonths := 4 / (0.5 * contracts.ReliabilityDaysPerMonth)
+	if len(breakdown.Wear) != 1 {
+		t.Fatalf("wear: %+v", breakdown.Wear)
+	}
+	wear := breakdown.Wear[0]
+	if wear.Gauge != contracts.ReliabilityGaugeStorageEndurance || wear.MeasuredDevices != 1 || wear.ProjectedDevices != 1 ||
+		wear.Status != contracts.ReliabilityComplete || wear.MedianReading == nil || *wear.MedianReading != 96 ||
+		wear.MedianMonthsToThreshold == nil || math.Abs(*wear.MedianMonthsToThreshold-wantMonths) > 1e-9 ||
+		wear.SoonestMonthsToThreshold == nil || *wear.SoonestMonthsToThreshold != *wear.MedianMonthsToThreshold {
+		t.Fatalf("wear projection: %+v months=%v", wear, wear.MedianMonthsToThreshold)
+	}
+	if len(report.Cohorts) != 1 || !reflect.DeepEqual(report.Cohorts[0].Breakdown, breakdown) {
+		t.Fatalf("cohort breakdown differs from the single-device fleet: %+v", report.Cohorts)
 	}
 }

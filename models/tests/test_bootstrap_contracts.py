@@ -23,6 +23,11 @@ class BootstrapContractTests(unittest.TestCase):
                 inner = value["enrollment"]
                 fingerprint = hashlib.sha256(signing_bytes(inner) + bytes.fromhex(inner["signature"])).hexdigest()
                 fields = [value["schema_version"], fingerprint, value["network_public_key"], value["network_proof"]]
+                if "hardware" in value:
+                    hardware = value["hardware"]
+                    year = hardware.get("manufacture_year")
+                    fields += ["hardware", hardware.get("manufacturer", ""), hardware.get("model", ""),
+                               str(year) if year else "", hardware.get("hardware_class", "")]
                 framed = b"device-audit/signature/v1\0"
                 for field in fields:
                     encoded = field.encode("ascii")

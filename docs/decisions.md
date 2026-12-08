@@ -2675,3 +2675,43 @@ a compatible recurrent-fault finding. This records corroborated diagnostic
 associations using the signed receipt and independently stored findings.
 Probe execution status and evidence digests alone do not establish a
 hardware finding.
+
+## Endpoint-reported hardware and hardware insights page (#358)
+
+The endpoint reports its own maker, model, year and class at enrollment. An
+administrator-typed value was rejected: it drifts from the machine and adds
+an onboarding step. The agent reads SMBIOS types 0, 1 and 3 (Windows
+`GetSystemFirmwareTable('RSMB')`, Linux world-readable `/sys/class/dmi/id`)
+and never the serial, UUID, SKU or asset tag. Labels go through the inventory
+catalog rules, so a hostname-shaped or serial-shaped product string is dropped
+rather than recorded. Lenovo puts the model name in the version string, so it
+is used for Lenovo.
+
+The year is an estimate: the earliest of the internal panel's EDID year
+(Linux eDP, LVDS or DSI connectors), the battery's manufacture date (Windows
+battery IOCTL) and the BIOS release date. The BIOS date alone was wrong in
+practice: a 2024 laptop with a 2026 firmware update reported 2026. Windows
+panel EDID is not read, because mapping monitors to the internal panel without
+WMI needs display-configuration APIs that were not worth the risk here.
+
+The profile travels in the signed `enrollment-admission.v1` as an optional
+`hardware` object appended to the signing bytes, so the controller can trust
+it as the device's own report. Admission writes it as inventory revision 1 in
+the admission transaction with actor `device-audit:endpoint`; administrator
+corrections append later revisions.
+
+`/console/insights` reads the fleet reliability report. It exposes maker,
+model and year filters, three groupings and four fixed periods ending at the
+start of the current UTC day, with fixed gates of 3 observed devices and 30
+observed device-days.
+
+The report adds a hardware breakdown and wear projections to
+`fleet-reliability.v1`. Causes are the condition-rules.v1 signal names, so
+"why" is the same rule a device page shows, not a new classifier. Wear
+projections cover only battery capacity and NVMe endurance, the two gauges
+with a defined end of life; CPU, memory and cooling issues are load, not
+wear-out, and get causes but no projection. Each device's rate is a
+least-squares slope over the window, so "if the workload stays the same" means
+"at the rate this device showed". Migration 027 adds daily wear readings and
+clears the rollups so they rebuild with causes; reports stay pending until the
+rebuild reaches the window, rather than mixing days with and without causes.

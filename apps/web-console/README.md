@@ -21,8 +21,8 @@ Go read models are JSON under `/console/api/views/*`:
   enrolled devices and show one device.
 - The device `history`, `predictions`, `diagnostics` and `lifecycle` views are
   read from the matching subpath.
-- `/console/api/views/fleet`, `federated`, `federated/{round}`, `audit-manifests`
-  and `workflows` back the remaining pages.
+- `/console/api/views/fleet`, `insights`, `federated`, `federated/{round}`,
+  `audit-manifests` and `workflows` back the remaining pages.
 
 Every page is assembled from the official shadcn/ui `dashboard-01` block
 (`bunx shadcn add dashboard-01`, `radix-nova` style, stock neutral theme): its
@@ -421,3 +421,32 @@ viewer. Use a disposable browser profile that trusts the test certificate.
 - `/console/devices/{device}` inspects `DeviceInventoryReader` when wired to
   surface durable `inventory_revisions`, missing-model flags, and links into
   scoped fleet, diagnostic history, and lifecycle report pages.
+
+## Hardware insights (#358)
+
+- The endpoint detects its own maker, model, year and device type at
+  enrollment from SMBIOS, the internal panel's EDID and the battery date, and
+  signs them into the admission. Admission records them as inventory revision
+  1 with endpoint provenance. Nobody types them in.
+- `GET /console/insights` (viewer or admin) compares issue rates by maker,
+  model, or model and year. Filters are `manufacturer`, `model` (requires
+  `manufacturer`), `year`, `group_by` (`maker`, `model`, `model_year`) and
+  `days` (30, 90, 180 or 365). Filter options come from each device's latest
+  inventory revision. The report comes from the fleet reliability rollups and
+  shows a pending state until the rollups cover the period.
+- A group is ranked once it has 3 observed devices and 30 observed
+  device-days. Rates are issue days per 1,000 observed device-days with a 95%
+  interval. The fleet comparison flag is exploratory.
+- **Failing hardware** ranks parts (battery, storage, memory, CPU, GPU,
+  cooling, network) by issue days. **Why it fails** lists the checks behind
+  each part with the rule that fired. **Replacement outlook** and the
+  per-group table project months until batteries reach 60% of design capacity
+  and SSDs use all rated endurance, at each device's own wear rate in the
+  period. CPU, memory and cooling have no wear gauge, so they show causes only.
+- `/console/devices/{device}` shows the recorded hardware and links to the
+  insights page filtered to that maker and model.
+- The browser acceptance fixture `internal/controller/auth/testdata/fleet-100.json`
+  is derived from a synthetic 100-node dataset (`measured: false`). Each node is
+  one snapshot; the fixture backcasts its history from lifetime totals (one
+  charge cycle a day; 8 or, for rack servers, 24 power-on hours a day). It is
+  not device evidence.

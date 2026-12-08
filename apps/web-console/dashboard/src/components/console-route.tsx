@@ -18,6 +18,7 @@ import {
 } from "@/components/views/device-views";
 import { LifecycleView, type LifecycleData } from "@/components/views/lifecycle-view";
 import { FleetFilters, FleetScopeTabs, FleetView, type FleetData } from "@/components/views/fleet-view";
+import { InsightsView, type InsightsData } from "@/components/views/insights-view";
 import { AuditView, FederatedView, type AuditData, type FederatedListData, type FederatedRoundData } from "@/components/views/reports-view";
 import { consoleScreen, screenTitles, type ConsoleScreen } from "@/lib/console-routes";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
@@ -36,6 +37,7 @@ type ConsolePage = {
   Diagnostics?: DeviceDiagnostics;
   Lifecycle?: LifecycleData;
   Fleet?: FleetData;
+  Insights?: InsightsData;
   AuditManifests?: AuditData;
   FederatedRounds?: FederatedListData;
   FederatedRound?: FederatedRoundData;
@@ -143,6 +145,7 @@ function PageBody({ page, screen, onSubmit, saving }: {
   if (page.Diagnostics) return <DiagnosticsView diagnostics={page.Diagnostics} onSubmit={onSubmit} />;
   if (page.Lifecycle) return <LifecycleView lifecycle={page.Lifecycle} onSubmit={onSubmit} pending={saving} />;
   if (page.Fleet) return <FleetView fleet={page.Fleet} />;
+  if (page.Insights) return <InsightsView insights={page.Insights} />;
   if (page.AuditManifests) return <AuditView audit={page.AuditManifests} />;
   if (page.FederatedRounds || page.FederatedRound) return <FederatedView rounds={page.FederatedRounds} round={page.FederatedRound} />;
   if (screen === "access" && page.Section === "access") return <AccessList bindings={page.Bindings ?? []} />;
@@ -170,7 +173,7 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   const { session, requestRefresh, sessionExpired } = useConsoleWorkspace();
   const viewPath = device ? `/devices/${device}${screen === "device" ? "" : "/" + screen}` : pathname.slice("/console".length);
   const url = "/console/api/views" + viewPath + (query ? "?" + query : "");
-  const { state, pending } = useConsoleData(url, readPage, screen === "fleet");
+  const { state, pending } = useConsoleData(url, readPage, screen === "fleet" || screen === "insights");
   const request = useRef<AbortController | null>(null);
   const [submission, setSubmission] = useState<{ url: string; page?: ConsolePage; error?: string }>();
   const [saving, setSaving] = useState(false);
@@ -235,7 +238,7 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
     }
   }
 
-  return <div className="relative z-10 flex flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
+  return <div className="relative z-10 flex min-w-0 flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
     <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} summary={summary} navigation={navigation} actions={actions} />
     {applied?.error && <div className="px-4 pt-4 lg:px-6"><Alert role="alert" variant="destructive"><AlertDescription>{applied.error}</AlertDescription></Alert></div>}
     {page ? <PageBody page={page} screen={screen} onSubmit={submit} saving={saving} /> : state.kind === "loading" ?

@@ -24,16 +24,12 @@ type reliabilityComponentFindings map[string]map[string]lifecycle.ReliabilityDay
 type reliabilityFindings struct {
 	device     lifecycle.ReliabilityDayEvidence
 	components reliabilityComponentFindings
+	wear       map[string]float64
 }
 
+// addReliabilityFinding records a finding whose layer is its cause.
 func addReliabilityFinding(e lifecycle.ReliabilityDayEvidence, layer contracts.ReliabilityLayer, issue bool, mode string) {
-	result := e[layer]
-	result.Issue = result.Issue || issue
-	if issue && contracts.ValidReliabilityFailureMode(mode) && !slices.Contains(result.FailureModes, mode) {
-		result.FailureModes = append(result.FailureModes, mode)
-		slices.Sort(result.FailureModes)
-	}
-	e[layer] = result
+	lifecycle.AddReliabilityFinding(e, layer, issue, mode, "")
 }
 
 func (f reliabilityFindings) component(kind, id string) lifecycle.ReliabilityDayEvidence {
@@ -47,9 +43,10 @@ func (f reliabilityFindings) component(kind, id string) lifecycle.ReliabilityDay
 }
 
 func (s *PostgresRepository) rebuildReliabilityDay(ctx context.Context, tx *sql.Tx, day time.Time, device string) error {
-	findings := reliabilityFindings{device: make(lifecycle.ReliabilityDayEvidence), components: make(reliabilityComponentFindings)}
+	findings := reliabilityFindings{device: make(lifecycle.ReliabilityDayEvidence), components: make(reliabilityComponentFindings),
+		wear: map[string]float64{}}
 	end := day.AddDate(0, 0, 1)
-	observed, err := s.reliabilityTelemetry(ctx, tx, device, day, end, findings)
+	observed, err := s.reliabilityTelemetry(ctx, tx, device, day, end, &findings)
 	if err != nil {
 		return err
 	}
@@ -75,19 +72,23 @@ func (s *PostgresRepository) rebuildReliabilityDay(ctx context.Context, tx *sql.
 	if err != nil {
 		return err
 	}
+	wearJSON, err := json.Marshal(findings.wear)
+	if err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO fleet_reliability_days
-		(deployment_id, day, device_id, telemetry_observed, device_findings, component_findings)
-		VALUES ($1, $2::date, $3, $4, $5, $6)
+		(deployment_id, day, device_id, telemetry_observed, device_findings, component_findings, wear_readings)
+		VALUES ($1, $2::date, $3, $4, $5, $6, $7)
 		ON CONFLICT (deployment_id, day, device_id) DO UPDATE SET telemetry_observed=EXCLUDED.telemetry_observed,
-		device_findings=EXCLUDED.device_findings, component_findings=EXCLUDED.component_findings`,
-		s.deploymentID, day.Format(time.DateOnly), device, observed, deviceJSON, componentJSON)
+		device_findings=EXCLUDED.device_findings, component_findings=EXCLUDED.component_findings, wear_readings=EXCLUDED.wear_readings`,
+		s.deploymentID, day.Format(time.DateOnly), device, observed, deviceJSON, componentJSON, wearJSON)
 	if err != nil {
 		return repositoryUnavailable(err)
 	}
 	return nil
 }
 
-func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.Tx, device string, day, end time.Time, findings reliabilityFindings) (bool, error) {
+func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.Tx, device string, day, end time.Time, findings *reliabilityFindings) (bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT collected_at, payload_bytes FROM device_evidence
 		WHERE deployment_id=$1 AND device_id=$2 AND collected_at >= $3 AND collected_at < $4
 		ORDER BY collected_at, sequence`, s.deploymentID, device, day, end)
@@ -131,7 +132,9 @@ func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.T
 	if len(conditions) != 0 {
 		input.StorageDelta = health.StorageDeltasFrom(conditions)
 		input.Latest = withLastStorageReadings(conditions, input.StorageDelta)
-		findings.addCondition(health.AssessCondition(input), true)
+		assessment := health.AssessCondition(input)
+		findings.addCondition(assessment, true)
+		findings.wear = lifecycle.ReliabilityWearReadings(assessment)
 	}
 	operational := health.OperationalSummaryFrom(24*time.Hour, metrics)
 	findings.addCondition(health.AssessCondition(health.ConditionInput{Operational: &operational}), false)
@@ -177,21 +180,13 @@ var errReliabilitySourceScope = errors.New("fleet reliability source scope or ti
 
 func (f reliabilityFindings) addCondition(assessment health.ConditionAssessment, componentScoped bool) {
 	for _, finding := range assessment.Findings {
-		issue := finding.Status == health.ConditionDegraded || finding.Status == health.ConditionCritical
-		if !issue && finding.Status != health.ConditionHealthy {
+		layer, issue, mode, ok := lifecycle.ReliabilityConditionFinding(finding)
+		if !ok {
 			continue
 		}
-		layer := contracts.ReliabilityLoad
-		if finding.Domain == health.DomainHardwareWear {
-			layer = contracts.ReliabilityWear
-		}
-		mode := finding.Kind
-		if mode == "disk" {
-			mode = "storage"
-		}
-		addReliabilityFinding(f.device, layer, issue, mode)
+		lifecycle.AddReliabilityFinding(f.device, layer, issue, mode, finding.Signal)
 		if componentScoped {
-			addReliabilityFinding(f.component(finding.Kind, finding.Component), layer, issue, finding.Kind)
+			lifecycle.AddReliabilityFinding(f.component(finding.Kind, finding.Component), layer, issue, finding.Kind, finding.Signal)
 		}
 	}
 }

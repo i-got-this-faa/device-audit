@@ -360,6 +360,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		get("GET /console/api/views/federated", "/console/api/views/federated", "viewer", 503),
 		get("GET /console/api/views/federated/{round}", "/console/api/views/federated/round:sweep", "viewer", 503),
 		get("GET /console/api/views/fleet", "/console/api/views/fleet", "viewer", 200),
+		get("GET /console/api/views/insights", "/console/api/views/insights", "viewer", 200),
+		get("GET /console/api/views/insights", "/console/api/views/insights?model=latitude", "viewer", 400),
 		get("GET /console/api/views/workflows", "/console/api/views/workflows", "viewer", 200),
 		get("GET /console/api/views/access", "/console/api/views/access", "viewer", 403),
 		get("GET /console/api/views/access", "/console/api/views/access", "admin", 200),

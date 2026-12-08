@@ -22,6 +22,8 @@ type ReliabilityDay struct {
 	TelemetryObserved bool // a validated device sample, independent of layer evaluation
 	DeviceEvidence    ReliabilityDayEvidence
 	ComponentEvidence map[string]ReliabilityDayEvidence // keyed by inventory component ID
+	// Wear holds the day's last wear gauge readings, keyed by gauge name.
+	Wear map[string]float64
 }
 
 // ReliabilityDayEvidence has one entry per evaluated layer. An absent entry
@@ -29,9 +31,12 @@ type ReliabilityDay struct {
 // with no qualifying issue for that layer and day.
 type ReliabilityDayEvidence map[c.ReliabilityLayer]ReliabilityLayerDay
 
+// ReliabilityLayerDay is one layer's result. Causes maps a failure mode to
+// the condition signals that raised it; layers without signals leave it empty.
 type ReliabilityLayerDay struct {
 	Issue        bool
 	FailureModes []string
+	Causes       map[string][]string `json:",omitempty"`
 }
 
 type reliabilityStratum struct {
@@ -45,9 +50,10 @@ type reliabilityDayKey struct {
 }
 
 type reliabilityCohort struct {
-	total  reliabilityPopulation
-	months map[time.Time]*reliabilityPopulation
-	strata map[reliabilityStratum]*reliabilityTally
+	total     reliabilityPopulation
+	breakdown reliabilityBreakdown
+	months    map[time.Time]*reliabilityPopulation
+	strata    map[reliabilityStratum]*reliabilityTally
 }
 
 // AggregateFleetReliability computes a report for the trusted deployment scope.
@@ -63,6 +69,7 @@ func AggregateFleetReliability(deploymentID string, request c.FleetReliabilityRe
 	}
 
 	var fleet reliabilityPopulation
+	var fleetBreakdown reliabilityBreakdown
 	var historical reliabilityTally
 	cohorts := make(map[c.ReliabilityCohortKeyV1]*reliabilityCohort)
 	peerFleet := make(map[reliabilityStratum]*reliabilityTally)
@@ -90,6 +97,7 @@ func AggregateFleetReliability(deploymentID string, request c.FleetReliabilityRe
 			continue
 		}
 		fleet.add(day.DeviceID, scope.evidence, scope.missing, false)
+		fleetBreakdown.add(day.DeviceID, day.Day, scope.evidence)
 		if scope.stratum.year != 0 && scope.stratum.class != "" {
 			scope.evidence.addAny(reliabilityMapEntry(peerFleet, scope.stratum), day.DeviceID)
 		}
@@ -101,6 +109,7 @@ func AggregateFleetReliability(deploymentID string, request c.FleetReliabilityRe
 				cohort.strata = make(map[reliabilityStratum]*reliabilityTally)
 			}
 			cohort.total.add(day.DeviceID, evidence, false, true)
+			cohort.breakdown.add(day.DeviceID, day.Day, evidence)
 			reliabilityMapEntry(cohort.months, month).add(day.DeviceID, evidence, false, false)
 			if scope.stratum.year != 0 && scope.stratum.class != "" {
 				evidence.addAny(reliabilityMapEntry(cohort.strata, scope.stratum), day.DeviceID)
@@ -109,15 +118,16 @@ func AggregateFleetReliability(deploymentID string, request c.FleetReliabilityRe
 	}
 
 	report := c.FleetReliabilityV1{
-		SchemaVersion: c.FleetReliabilityV1Version,
-		Request:       request,
-		Fleet:         fleet.summary(request),
-		Cohorts:       make([]c.ReliabilityCohortV1, 0, len(cohorts)),
+		SchemaVersion:  c.FleetReliabilityV1Version,
+		Request:        request,
+		Fleet:          fleet.summary(request),
+		FleetBreakdown: fleetBreakdown.result(request),
+		Cohorts:        make([]c.ReliabilityCohortV1, 0, len(cohorts)),
 	}
 	for key, cohort := range cohorts {
 		result := c.ReliabilityCohortV1{
 			Key: key, Summary: cohort.total.summary(request), TopFailureModes: cohort.total.topModes(),
-			Trends: cohort.trends(request),
+			Breakdown: cohort.breakdown.result(request), Trends: cohort.trends(request),
 		}
 		if result.Summary.Status == c.ReliabilityComplete {
 			reference := historical.counts
@@ -152,6 +162,11 @@ func (d ReliabilityDay) validate(deploymentID string) error {
 	}
 	if err := d.DeviceEvidence.validate(); err != nil {
 		return err
+	}
+	for gauge, value := range d.Wear {
+		if !c.ValidReliabilityWearReading(gauge, value) {
+			return fmt.Errorf("invalid wear reading")
+		}
 	}
 	components := make(map[string]bool)
 	if d.Inventory != nil {
@@ -188,6 +203,12 @@ func (e ReliabilityDayEvidence) validate() error {
 				return fmt.Errorf("invalid or duplicate failure mode")
 			}
 			seen[mode] = true
+		}
+		for mode, causes := range result.Causes {
+			if !seen[mode] || len(causes) == 0 || !slices.IsSorted(causes) || len(slices.Compact(slices.Clone(causes))) != len(causes) ||
+				slices.ContainsFunc(causes, func(cause string) bool { return !c.ValidReliabilityCause(cause) }) {
+				return fmt.Errorf("invalid failure mode causes")
+			}
 		}
 	}
 	return nil
@@ -248,6 +269,7 @@ func attributeReliabilityDay(request c.FleetReliabilityRequestV1, day Reliabilit
 	}
 	result.evidence.telemetryObserved = day.TelemetryObserved
 	result.evidence.merge(day.DeviceEvidence)
+	result.evidence.wear = day.Wear
 	key := c.ReliabilityCohortKeyV1{Manufacturer: inventory.Manufacturer}
 	if request.GroupBy != c.ReliabilityByManufacturer {
 		key.Model = inventory.Model

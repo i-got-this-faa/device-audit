@@ -5,25 +5,46 @@ import "strconv"
 // DashboardSnapshot is the browser projection of the fleet overview. Its
 // readings preserve explicit units and distinguish unknown values from zero.
 type DashboardSnapshot struct {
-	State          string             `json:"state"`
-	EvaluatedAt    string             `json:"evaluatedAt"`
-	Total          int                `json:"total"`
-	Partial        bool               `json:"partial"`
-	FixtureCount   int                `json:"fixtureCount"`
-	AttentionCount int                `json:"attentionCount"`
-	Averages       []dashboardAverage `json:"averages,omitempty"`
-	StaleSeconds   int64              `json:"staleSeconds"`
-	OfflineSeconds int64              `json:"offlineSeconds"`
-	Counts         []dashboardCount   `json:"counts"`
-	Condition      dashboardCondition `json:"condition"`
-	Rows           []dashboardRow     `json:"rows"`
-	MoreRows       int                `json:"moreRows"`
+	State          string               `json:"state"`
+	EvaluatedAt    string               `json:"evaluatedAt"`
+	Total          int                  `json:"total"`
+	Partial        bool                 `json:"partial"`
+	FixtureCount   int                  `json:"fixtureCount"`
+	AttentionCount int                  `json:"attentionCount"`
+	Averages       []dashboardAverage   `json:"averages,omitempty"`
+	Signals        []dashboardSignal    `json:"signals,omitempty"`
+	Subsystems     []dashboardSubsystem `json:"subsystems,omitempty"`
+	StaleSeconds   int64                `json:"staleSeconds"`
+	OfflineSeconds int64                `json:"offlineSeconds"`
+	Counts         []dashboardCount     `json:"counts"`
+	Condition      dashboardCondition   `json:"condition"`
+	Rows           []dashboardRow       `json:"rows"`
+	MoreRows       int                  `json:"moreRows"`
 }
 
 type dashboardAverage struct {
 	Short string `json:"short"`
 	Avg   int    `json:"avg"`
 	Count int    `json:"count"`
+}
+
+type dashboardSignal struct {
+	Signal   string `json:"signal"`
+	Label    string `json:"label"`
+	Tier     string `json:"tier"`
+	Critical int    `json:"critical"`
+	Degraded int    `json:"degraded"`
+	Devices  int    `json:"devices"`
+}
+
+type dashboardSubsystem struct {
+	Key       string `json:"key"`
+	Label     string `json:"label"`
+	Reporting int    `json:"reporting"`
+	Flagged   int    `json:"flagged"`
+	Critical  int    `json:"critical"`
+	Degraded  int    `json:"degraded"`
+	Average   string `json:"average,omitempty"`
 }
 
 type dashboardCount struct {
@@ -52,6 +73,12 @@ type dashboardRow struct {
 	AgeSeconds     int64              `json:"ageSeconds"`
 	Marker         string             `json:"marker"`
 	Condition      string             `json:"condition"`
+	BatteryHealth  string             `json:"batteryHealth,omitempty"`
+	SSDWear        string             `json:"ssdWear,omitempty"`
+	TopSignal      string             `json:"topSignal,omitempty"`
+	TopSignalID    string             `json:"topSignalId,omitempty"`
+	TopSignalTier  string             `json:"topSignalTier,omitempty"`
+	ActiveSignals  []string           `json:"activeSignals,omitempty"`
 	Readings       []dashboardReading `json:"readings"`
 }
 
@@ -68,6 +95,8 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 		State: v.State, EvaluatedAt: v.EvaluatedAt, Total: v.Total, Partial: v.Partial,
 		FixtureCount: v.FixtureCount, AttentionCount: v.AttentionCount,
 		Averages:     make([]dashboardAverage, 0, len(v.Averages)),
+		Signals:      make([]dashboardSignal, 0, len(v.Signals)),
+		Subsystems:   make([]dashboardSubsystem, 0, len(v.Subsystems)),
 		StaleSeconds: v.StaleSeconds, OfflineSeconds: v.OfflineSeconds,
 		Counts: make([]dashboardCount, 0, len(v.Counts)), Rows: make([]dashboardRow, 0, len(v.Rows)), MoreRows: v.MoreRows,
 		Condition: dashboardCondition{Critical: condition.Critical, Degraded: condition.Degraded,
@@ -75,6 +104,18 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 	}
 	for _, avg := range v.Averages {
 		snapshot.Averages = append(snapshot.Averages, dashboardAverage{Short: avg.Short, Avg: avg.Avg, Count: avg.Count})
+	}
+	for _, sig := range v.Signals {
+		snapshot.Signals = append(snapshot.Signals, dashboardSignal{
+			Signal: sig.Signal, Label: sig.Label, Tier: sig.Tier,
+			Critical: sig.Critical, Degraded: sig.Degraded, Devices: sig.Devices,
+		})
+	}
+	for _, sub := range v.Subsystems {
+		snapshot.Subsystems = append(snapshot.Subsystems, dashboardSubsystem{
+			Key: sub.Key, Label: sub.Label, Reporting: sub.Reporting,
+			Flagged: sub.Flagged, Critical: sub.Critical, Degraded: sub.Degraded, Average: sub.Average,
+		})
 	}
 	for _, count := range v.Counts {
 		snapshot.Counts = append(snapshot.Counts, dashboardCount{State: count.State, Label: count.Label, Count: count.Count})
@@ -96,9 +137,16 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 			}
 			readings = append(readings, dashboardReading{Name: reading.Name, Short: reading.Short, Value: value, Unit: reading.Unit})
 		}
+		activeSignals := make([]string, 0, len(row.Condition.ActiveSignals))
+		for _, hit := range row.Condition.ActiveSignals {
+			activeSignals = append(activeSignals, hit.Signal)
+		}
 		snapshot.Rows = append(snapshot.Rows, dashboardRow{ID: row.ID, URL: row.URL, Freshness: row.Freshness,
 			FreshnessLabel: row.FreshnessLabel, FixtureSource: row.FixtureSource, HasSample: row.HasSample, Sequence: sequence,
-			AgeLabel: row.AgeLabel, AgeSeconds: row.AgeSeconds, Marker: row.Marker, Condition: status, Readings: readings})
+			AgeLabel: row.AgeLabel, AgeSeconds: row.AgeSeconds, Marker: row.Marker, Condition: status,
+			BatteryHealth: row.Condition.BatteryHealth, SSDWear: row.Condition.Wear,
+			TopSignal: row.Condition.TopSignal, TopSignalID: row.Condition.TopSignalID,
+			TopSignalTier: row.Condition.TopSignalTier, ActiveSignals: activeSignals, Readings: readings})
 	}
 	return snapshot
 }

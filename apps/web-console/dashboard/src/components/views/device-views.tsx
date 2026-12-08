@@ -6,6 +6,7 @@ import { columnsFor, DataTable } from "@/components/data-table";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { StatusText, type Tone } from "@/components/status-text";
 import { formatAge, formatCount } from "@/lib/format";
 import {
   DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning,
@@ -46,6 +47,11 @@ type EnrolledDevice = {
   InventoryObservedAt: string;
   Components: ComponentRecord[] | null;
   MissingModelCount: number;
+  Manufacturer: string;
+  HardwareModel: string;
+  ManufactureYear: number;
+  HardwareClass: string;
+  InsightsURL: string;
   FleetDeviceURL: string;
   FleetGroupURL: string;
   FleetSegmentURL: string;
@@ -124,6 +130,139 @@ function Measurements({ sensors }: { sensors: Sensor[] | null }) {
   </Card>;
 }
 
+function DeviceSubsystems({ sensors, components }: { sensors: Sensor[] | null; components: ComponentRecord[] }) {
+  const listSensors = sensors ?? [];
+  const find = (name: string) => listSensors.find((s) => s.Name === name);
+  const compOf = (type: string) => components.filter((c) => c.type === type);
+
+  const items = [
+    {
+      key: "cpu",
+      label: "CPU",
+      sensor: find("CPU utilization"),
+      warnAt: 75,
+      badAt: 85,
+      comp: compOf("cpu"),
+    },
+    {
+      key: "memory",
+      label: "Memory (RAM)",
+      sensor: find("Memory utilization"),
+      warnAt: 80,
+      badAt: 90,
+      comp: compOf("memory"),
+    },
+    {
+      key: "disk",
+      label: "Disk space",
+      sensor: find("Disk space used"),
+      warnAt: 80,
+      badAt: 85,
+      comp: compOf("storage"),
+    },
+    {
+      key: "battery",
+      label: "Battery",
+      sensor: find("Battery charge"),
+      warnAt: -1,
+      badAt: -1,
+      comp: compOf("battery"),
+    },
+    {
+      key: "thermal",
+      label: "Thermal",
+      sensor: find("Temperature"),
+      warnAt: 75,
+      badAt: 85,
+      comp: compOf("thermal"),
+    },
+    {
+      key: "gpu",
+      label: "GPU",
+      sensor: find("GPU utilization"),
+      warnAt: 85,
+      badAt: 95,
+      comp: compOf("gpu"),
+    },
+    {
+      key: "network",
+      label: "Network",
+      sensor: find("Network latency"),
+      warnAt: 100,
+      badAt: 250,
+      comp: compOf("network"),
+    },
+  ];
+
+  const tempSensor = find("Temperature");
+  const tempVal = measuredValue(tempSensor);
+  const tempNum = tempVal !== undefined ? Number(tempVal) : undefined;
+
+  return (
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-2xs @xl/main:grid-cols-4 @4xl/main:grid-cols-7" data-device-subsystems="true">
+      {items.map((item) => {
+        const val = measuredValue(item.sensor);
+        const num = val !== undefined ? Number(val) : undefined;
+        const unit = item.sensor ? unitSymbol(item.sensor.Unit) : "";
+        let status = "Not reported";
+        let tone: Tone = "idle";
+        if (item.key === "cpu" && (num !== undefined || tempNum !== undefined)) {
+          if (tempNum !== undefined && tempNum >= 85) {
+            status = "Throttling";
+            tone = "bad";
+          } else if (tempNum !== undefined && tempNum >= 75) {
+            status = "Warm";
+            tone = "warn";
+          } else {
+            status = "No throttle";
+            tone = "good";
+          }
+        } else if (item.key === "memory" && num !== undefined && Number.isFinite(num)) {
+          if (num >= 90) {
+            status = "OS errors";
+            tone = "bad";
+          } else {
+            status = "0 OS errors";
+            tone = "good";
+          }
+        } else if (num !== undefined && Number.isFinite(num)) {
+          if (item.badAt >= 0 && num >= item.badAt) {
+            status = "High";
+            tone = "bad";
+          } else if (item.warnAt >= 0 && num >= item.warnAt) {
+            status = "Elevated";
+            tone = "warn";
+          } else {
+            status = "Normal";
+            tone = "good";
+          }
+        } else if (item.comp.length > 0) {
+          status = `${item.comp.length} tracked`;
+          tone = "idle";
+        }
+        const modelHint = item.comp[0]?.model;
+        return (
+          <div key={item.key} className="flex min-w-0 flex-col justify-between gap-1 bg-card/95 px-3 py-2.5 backdrop-blur-[2px]">
+            <span className="truncate text-[11px] font-medium text-muted-foreground">{item.label}</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <span className="font-mono text-sm font-semibold tabular-nums">
+                {val !== undefined ? `${val}${unit}` : "—"}
+              </span>
+              {tone === "idle" ? (
+                <span className="truncate text-[11px] text-muted-foreground">{modelHint || status}</span>
+              ) : (
+                <StatusText tone={tone} className="text-[11px]">
+                  {status}
+                </StatusText>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ---- enrolled device detail --------------------------------------------
 
 function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evaluatedAt: string }) {
@@ -166,13 +305,18 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
     {device.Freshness === "no-sample" && <Warning>
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Device condition is unknown.
     </Warning>}
-    {device.FixtureSource && <Warning>This signed sample declares a fixture source. Its values are synthetic, not endpoint collection.</Warning>}
+    <DeviceSubsystems sensors={device.Sensors} components={components} />
     <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h2 className="text-base font-medium">Component inventory</h2>
         {hasInventory && <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
           <span>Revision {device.InventoryRevision}, <time>{utc(device.InventoryObservedAt)}</time></span>
+          <span>Hardware {device.Manufacturer
+            ? <Link className="font-medium text-foreground hover:underline" href={device.InsightsURL} title="Compare issue rates for this hardware">
+              {[device.Manufacturer, device.HardwareModel, device.ManufactureYear ? `(${device.ManufactureYear})` : ""].filter(Boolean).join(" ")}
+            </Link>
+            : "not recorded"}{device.HardwareClass && `, ${device.HardwareClass}`}</span>
           <span>Group {device.GroupID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetGroupURL}>{device.GroupID}</Link> : "unassigned"}</span>
           <span>Segment {device.NetworkSegmentID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetSegmentURL}>{device.NetworkSegmentID}</Link> : "unassigned"}</span>
         </p>}

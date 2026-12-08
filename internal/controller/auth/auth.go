@@ -125,6 +125,8 @@ type Config struct {
 	Fleet webconsole.FleetConsole
 	// Lifecycle reads/edits validated device lifecycle inputs and verifies audit manifests.
 	Lifecycle webconsole.LifecycleConsole
+	// Insights compares issue rates by maker, model and manufacture year.
+	Insights webconsole.InsightsConsole
 }
 
 type Service struct {
@@ -145,6 +147,7 @@ type Service struct {
 	federated       webconsole.FederatedReader
 	fleet           webconsole.FleetConsole
 	lifecycle       webconsole.LifecycleConsole
+	insights        webconsole.InsightsConsole
 }
 
 func NewService(cfg Config) (*Service, error) {
@@ -214,6 +217,7 @@ func NewService(cfg Config) (*Service, error) {
 		federated:       cfg.Federated,
 		fleet:           cfg.Fleet,
 		lifecycle:       cfg.Lifecycle,
+		insights:        cfg.Insights,
 	}, nil
 }
 
@@ -237,6 +241,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/views/federated", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/views/federated/{round}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/views/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
+	mux.Handle("GET /console/api/views/insights", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("POST /console/devices/{device}/diagnostics", s.RequireFreshAdmin(http.HandlerFunc(s.requestDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/diagnostics/{assignment}/cancel", s.RequireFreshAdmin(http.HandlerFunc(s.cancelDiagnostic)))
 	mux.Handle("POST /console/devices/{device}/lifecycle", s.RequireFreshAdmin(http.HandlerFunc(s.saveDeviceLifecycle)))
@@ -540,6 +545,13 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("console fleet hierarchy read failed", "error", err)
 		}
 		page.Fleet, status = view, fstatus
+	case "/console/insights":
+		page.Title, page.Section = "Hardware insights", "insights"
+		view, istatus, err := webconsole.Insights(r.Context(), s.insights, r.URL.RawQuery, s.now())
+		if err != nil {
+			s.logger.Error("console hardware insights read failed", "error", err)
+		}
+		page.Insights, status = view, istatus
 	case "/console/access":
 		page.Title, page.Section = "Console access", "access"
 		bindings, err := s.store.Bindings(r.Context(), s.issuer)
@@ -648,6 +660,11 @@ func (s *Service) UseDiagnostics(diagnostics webconsole.DiagnosticConsole) {
 // the repository, audit public key, and factor set are loaded.
 func (s *Service) UseLifecycle(lifecycle webconsole.LifecycleConsole) {
 	s.lifecycle = lifecycle
+}
+
+// UseInsights configures the hardware insights page.
+func (s *Service) UseInsights(insights webconsole.InsightsConsole) {
+	s.insights = insights
 }
 
 // UseFleet configures the fleet hierarchy and component trend views.
@@ -1078,7 +1095,7 @@ func allowedReturnTo(target string) bool {
 
 func isConsolePage(target string) bool {
 	switch target {
-	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/workflows", "/console/access", "/console/fleet":
+	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/workflows", "/console/access", "/console/fleet", "/console/insights":
 		return true
 	}
 	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target) || webconsole.IsFleetPath(target)

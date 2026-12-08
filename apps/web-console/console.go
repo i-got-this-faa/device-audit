@@ -29,6 +29,7 @@ type Page struct {
 	Lifecycle       *LifecycleView      `json:",omitempty"`
 	AuditManifests  *AuditManifestsView `json:",omitempty"`
 	Fleet           *FleetView          `json:",omitempty"`
+	Insights        *InsightsView       `json:",omitempty"`
 	FederatedRounds *FederatedListView  `json:",omitempty"`
 	FederatedRound  *FederatedRoundView `json:",omitempty"`
 }

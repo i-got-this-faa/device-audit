@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { SlidersHorizontal } from "lucide-react";
+import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, SlidersHorizontal } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { LinkTabs } from "@/components/link-tabs";
@@ -192,47 +192,6 @@ export function FleetFilters({ fleet }: { fleet: FleetData }) {
 
 // ---------- Charts ----------
 
-const componentConfig = {
-  withModel: { label: "Model recorded", color: colors.primary },
-  missingModel: { label: "Model missing", color: colors.warn },
-} satisfies ChartConfig;
-
-function ComponentTypeChart({ devices }: { devices: FleetDeviceViewRow[] }) {
-  const byType = new Map<string, { type: string; withModel: number; missingModel: number }>();
-  for (const device of devices) for (const component of list(device.Components)) {
-    const type = component.type || "unknown";
-    const entry = byType.get(type) ?? { type, withModel: 0, missingModel: 0 };
-    if (component.missing_model) entry.missingModel += 1; else entry.withModel += 1;
-    byType.set(type, entry);
-  }
-  const data = [...byType.values()].sort((a, b) => b.withModel + b.missingModel - (a.withModel + a.missingModel) || a.type.localeCompare(b.type));
-  if (!data.length) return null;
-  const total = data.reduce((sum, row) => sum + row.withModel + row.missingModel, 0);
-  return <Card className="flex flex-col gap-2 py-3.5">
-    <CardHeader className="items-center">
-      <CardTitle className="text-sm font-semibold">Components by type</CardTitle>
-      <CardAction className="text-xs text-muted-foreground tabular-nums">
-        {formatCount(total)} across {formatCount(devices.length)} devices on this page
-      </CardAction>
-    </CardHeader>
-    <CardContent className="flex-1">
-      <ChartContainer config={componentConfig} className="aspect-auto w-full" style={{ height: 56 + data.length * 32 }} aria-label="Components by type and model status">
-        <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 16 }}>
-          <CartesianGrid horizontal={false} strokeDasharray="3 3" />
-          <YAxis dataKey="type" type="category" tickLine={false} axisLine={false} width={96} tickMargin={8} tick={{ fontSize: 12 }} />
-          <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Bar dataKey="withModel" stackId="components" fill="var(--color-withModel)" barSize={16} radius={[4, 0, 0, 4]} isAnimationActive={false}>
-            <LabelList dataKey="withModel" position="insideLeft" offset={8} className="fill-white" fontSize={11} />
-          </Bar>
-          <Bar dataKey="missingModel" stackId="components" fill="var(--color-missingModel)" barSize={16} radius={[0, 4, 4, 0]} isAnimationActive={false} />
-        </BarChart>
-      </ChartContainer>
-    </CardContent>
-  </Card>;
-}
-
 const rateConfig = {
   current: { label: "Current window", color: colors.primary },
   baseline: { label: "Baseline window", color: colors.muted },
@@ -367,9 +326,6 @@ function Overview({ fleet }: { fleet: FleetData }) {
         summary: <span data-missing-segment>{formatCount(m.missing_network_segment_devices)} without a segment</span>,
       },
     ]} />
-    {list(fleet.Devices).some((device) => list(device.Components).length > 0) && (
-      <Padded><ComponentTypeChart devices={list(fleet.Devices)} /></Padded>
-    )}
   </>;
 }
 
@@ -712,6 +668,310 @@ function useHashTab() {
   return [tab, setTab] as const;
 }
 
+type FleetTip = {
+  id: string;
+  headline: string;
+  body: string;
+  href?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+};
+
+type InsightsSummaryPayload = {
+  Insights?: {
+    state: string;
+    report?: {
+      fleet: {
+        enrolled_devices: number;
+        any_issue: {
+          observed_devices: number;
+          observed_device_days: number;
+          affected_devices: number;
+          rate_per_1000_observed_device_days: number | null;
+        };
+      };
+      fleet_breakdown: {
+        hardware: List<{ category: string; issue_device_days: number; affected_devices: number; causes: List<{ cause: string; issue_device_days: number }> }>;
+        wear: List<{ gauge: string; past_threshold_devices: number; projected_devices: number; median_months_to_threshold: number | null; status: string }>;
+      };
+      cohorts: List<{
+        key: { manufacturer: string; model: string };
+        summary: {
+          status: string;
+          any_issue: {
+            observed_devices: number;
+            observed_device_days: number;
+            affected_devices: number;
+            rate_per_1000_observed_device_days: number | null;
+            affected_device_share: number | null;
+          };
+        };
+        highest_issue_rank: number | null;
+        lowest_issue_rank: number | null;
+        breakdown: {
+          hardware: List<{ category: string; issue_device_days: number; affected_devices: number }>;
+          wear: List<{ gauge: string; past_threshold_devices: number }>;
+        };
+      }>;
+    };
+  };
+};
+
+const brandNames: Record<string, string> = { hp: "HP", asus: "ASUS", acer: "Acer", dell: "Dell", lenovo: "Lenovo", ibm: "IBM", msi: "MSI" };
+const partNames: Record<string, string> = {
+  storage: "Storage", battery: "Battery", memory: "Memory (RAM)", cpu: "CPU", gpu: "GPU", thermal: "Cooling", network: "Network",
+};
+
+function niceName(maker: string, model?: string) {
+  const m = brandNames[maker.toLowerCase()] ?? (maker ? maker[0]!.toUpperCase() + maker.slice(1) : "");
+  if (!model) return m;
+  const formattedModel = model
+    .split(/\s+/)
+    .map((t) => (/^[a-z0-9-]+$/i.test(t) && /\d/.test(t) && /[a-z]/i.test(t) ? t.toUpperCase() : t ? t[0]!.toUpperCase() + t.slice(1) : ""))
+    .join(" ");
+  return [m, formattedModel].filter(Boolean).join(" ");
+}
+
+function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab: (tab: FleetTab) => void }) {
+  const [page, setPage] = useState(0);
+  const [insights, setInsights] = useState<InsightsSummaryPayload["Insights"] | null>(null);
+
+  const segmentMaker =
+    fleet.Scope === "network_segment" && fleet.NetworkSegmentID?.startsWith("seg:")
+      ? fleet.NetworkSegmentID.slice(4)
+      : "";
+  const insightsQuery = segmentMaker
+    ? `?manufacturer=${encodeURIComponent(segmentMaker)}&group_by=model`
+    : "";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/console/api/views/insights${insightsQuery}`, {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw: InsightsSummaryPayload | null) => {
+        if (!controller.signal.aborted && raw?.Insights?.state === "ready" && raw.Insights.report) {
+          setInsights(raw.Insights);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [insightsQuery]);
+
+  const tips = useMemo<FleetTip[]>(() => {
+    const report = insights?.report;
+    if (!report) return [];
+    const items: FleetTip[] = [];
+    const hardware = list(report.fleet_breakdown.hardware);
+    const wear = list(report.fleet_breakdown.wear);
+    const cohorts = list(report.cohorts);
+    const noun = segmentMaker ? "model" : "brand";
+    const pluralNoun = segmentMaker ? "models" : "brands";
+    const insightsHref = `/console/insights${insightsQuery}`;
+
+    // 1. X components failing across Y devices
+    const totalFailingParts = hardware.reduce((sum, h) => sum + h.affected_devices, 0);
+    if (totalFailingParts > 0) {
+      const breakdown = hardware
+        .slice(0, 3)
+        .map((h) => `${partNames[h.category] ?? humanize(h.category)} (${formatCount(h.affected_devices)})`)
+        .join(", ");
+      items.push({
+        id: "failing-components",
+        headline: `${formatCount(totalFailingParts)} failing components across ${formatCount(report.fleet.any_issue.affected_devices)} devices`,
+        body: `Breakdown by part: ${breakdown}. Out of ${formatCount(report.fleet.enrolled_devices)} devices in scope.`,
+        href: insightsHref,
+        actionLabel: "Inspect failing hardware",
+      });
+    }
+
+    // 2. Which brand/model has the most failing components
+    const byFailingParts = cohorts
+      .map((c) => ({
+        cohort: c,
+        name: niceName(segmentMaker ? "" : c.key.manufacturer, c.key.model),
+        parts: list(c.breakdown.hardware).reduce((sum, h) => sum + h.affected_devices, 0),
+        topPart: list(c.breakdown.hardware)[0],
+      }))
+      .filter((entry) => entry.parts > 0)
+      .sort((a, b) => b.parts - a.parts);
+
+    if (byFailingParts.length > 0) {
+      const top = byFailingParts[0]!;
+      const topPartName = top.topPart ? (partNames[top.topPart.category] ?? humanize(top.topPart.category)) : "hardware";
+      const rate = top.cohort.summary.any_issue.rate_per_1000_observed_device_days;
+      items.push({
+        id: "most-failing-brand",
+        headline: `${top.name} has the most failing components (${formatCount(top.parts)})`,
+        body: `${formatCount(top.cohort.summary.any_issue.affected_devices)} of ${formatCount(top.cohort.summary.any_issue.observed_devices)} devices affected${rate != null ? ` (${rate.toFixed(1)} / 1k issue rate)` : ""}. Most failures are in ${topPartName}.`,
+        href: segmentMaker
+          ? `/console/insights?manufacturer=${encodeURIComponent(segmentMaker)}&model=${encodeURIComponent(top.cohort.key.model)}&group_by=model`
+          : `/console/insights?manufacturer=${encodeURIComponent(top.cohort.key.manufacturer)}&group_by=model`,
+        actionLabel: `Inspect ${top.name}`,
+      });
+    }
+
+    // 3. Which brand/model is most reliable
+    const best = cohorts.find((c) => c.lowest_issue_rank === 1);
+    const worst = cohorts.find((c) => c.highest_issue_rank === 1);
+    if (best && (!worst || best !== worst)) {
+      const bestName = niceName(segmentMaker ? "" : best.key.manufacturer, best.key.model);
+      const bestRate = best.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
+      const worstRate = worst?.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
+      const healthyPct = Math.round((1 - (best.summary.any_issue.affected_device_share ?? 0)) * 100);
+      const compareText =
+        worst && bestRate > 0 && worstRate / bestRate >= 1.2
+          ? ` ${(worstRate / bestRate).toFixed(1)}× fewer issues than ${niceName(segmentMaker ? "" : worst.key.manufacturer, worst.key.model)}.`
+          : "";
+      items.push({
+        id: "most-reliable",
+        headline: `${bestName} is the most reliable ${noun}`,
+        body: `${healthyPct}% of ${formatCount(best.summary.any_issue.observed_devices)} devices had zero issues (${bestRate.toFixed(1)} / 1k rate).${compareText}`,
+        href: segmentMaker
+          ? `/console/insights?manufacturer=${encodeURIComponent(segmentMaker)}&model=${encodeURIComponent(best.key.model)}&group_by=model`
+          : `/console/insights?manufacturer=${encodeURIComponent(best.key.manufacturer)}&group_by=model`,
+        actionLabel: `View ${bestName}`,
+      });
+    }
+
+    // 4. Highest issue rate brand/model (if different from most-failing-count brand)
+    if (worst && (!byFailingParts[0] || worst !== byFailingParts[0].cohort)) {
+      const worstName = niceName(segmentMaker ? "" : worst.key.manufacturer, worst.key.model);
+      const worstRate = worst.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
+      const sharePct = Math.round((worst.summary.any_issue.affected_device_share ?? 0) * 100);
+      items.push({
+        id: "highest-rate",
+        headline: `${worstName} has the highest failure rate (${worstRate.toFixed(1)} / 1k)`,
+        body: `${sharePct}% of ${worstName} devices (${formatCount(worst.summary.any_issue.affected_devices)} of ${formatCount(worst.summary.any_issue.observed_devices)}) logged hardware or thermal issues vs. other ${pluralNoun}.`,
+        href: segmentMaker
+          ? `/console/insights?manufacturer=${encodeURIComponent(segmentMaker)}&model=${encodeURIComponent(worst.key.model)}&group_by=model`
+          : `/console/insights?manufacturer=${encodeURIComponent(worst.key.manufacturer)}&group_by=model`,
+        actionLabel: `Inspect ${worstName}`,
+      });
+    }
+
+    // 5. Parts past replacement threshold right now
+    const dueBatt = wear.find((w) => w.gauge === "battery_health")?.past_threshold_devices ?? 0;
+    const dueSSD = wear.find((w) => w.gauge === "storage_endurance_used")?.past_threshold_devices ?? 0;
+    const totalDue = dueBatt + dueSSD;
+    if (totalDue > 0) {
+      const parts = [
+        dueBatt > 0 ? `${formatCount(dueBatt)} ${dueBatt === 1 ? "battery" : "batteries"} under 60% capacity` : null,
+        dueSSD > 0 ? `${formatCount(dueSSD)} ${dueSSD === 1 ? "SSD" : "SSDs"} at 100% endurance` : null,
+      ]
+        .filter(Boolean)
+        .join(" and ");
+      items.push({
+        id: "due-now",
+        headline: `${formatCount(totalDue)} ${totalDue === 1 ? "part needs" : "parts need"} replacement now`,
+        body: `${parts}. Prioritize these swaps before unplanned downtime.`,
+        href: insightsHref,
+        actionLabel: "Open replacement outlook",
+      });
+    }
+
+    // 6. Batch recommendations if present
+    const batches = list(fleet.BatchRecommendations);
+    if (batches.length > 0) {
+      const top = batches[0]!;
+      items.push({
+        id: "batch-rec",
+        headline: `${formatCount(batches.length)} batch ${batches.length === 1 ? "recommendation" : "recommendations"} ready`,
+        body: `Top action: ${top.Action} for ${top.ComponentModel || top.ComponentType} (${formatCount(top.AffectedDeviceCount)} devices).`,
+        actionLabel: "View Components",
+        onAction: () => onSelectTab("components"),
+      });
+    }
+
+    return items;
+  }, [insights, fleet.BatchRecommendations, segmentMaker, insightsQuery, onSelectTab]);
+
+  if (!tips.length) return null;
+  const perPage = 3;
+  const totalPages = Math.max(1, Math.ceil(tips.length / perPage));
+  const safePage = Math.min(page, totalPages - 1);
+  const start = safePage * perPage;
+  const visible = tips.slice(start, start + perPage);
+
+  return (
+    <Padded>
+      <section aria-label="Insights and next steps" data-fleet-tips="true" className="grid gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2">
+            <h2 className="text-sm font-semibold">Insights &amp; next steps</h2>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {start + 1}–{Math.min(start + perPage, tips.length)} of {tips.length}
+            </span>
+          </div>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => setPage((c) => (c - 1 + totalPages) % totalPages)}
+                aria-label="Previous insights"
+              >
+                <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Prev</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => setPage((c) => (c + 1) % totalPages)}
+                aria-label="Next insights"
+              >
+                <span className="hidden sm:inline">Next</span>
+                <ChevronRightIcon className="size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-3 @3xl/main:grid-cols-3">
+          {visible.map((tip) => (
+            <Card key={tip.id} className="flex flex-col justify-between gap-2 py-3.5">
+              <CardContent className="flex flex-1 flex-col gap-1.5">
+                <p className="text-sm leading-snug font-semibold text-foreground">{tip.headline}</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">{tip.body}</p>
+                {(tip.href || tip.onAction) && (
+                  <div className="mt-auto pt-1.5">
+                    {tip.href ? (
+                      <Button asChild variant="ghost" size="sm" className="-ml-2 h-7 px-2 text-xs font-medium text-chart-1 hover:text-chart-1">
+                        <Link href={tip.href}>
+                          {tip.actionLabel}
+                          <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="-ml-2 h-7 px-2 text-xs font-medium text-chart-1 hover:text-chart-1"
+                        onClick={tip.onAction}
+                      >
+                        {tip.actionLabel}
+                        <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </section>
+    </Padded>
+  );
+}
+
 export function FleetView({ fleet: data }: { fleet: FleetData }) {
   const [tab, setTab] = useHashTab();
   switch (data.State) {
@@ -735,6 +995,7 @@ export function FleetView({ fleet: data }: { fleet: FleetData }) {
   const body = { devices: <Devices fleet={data} />, components: <Cohorts fleet={data} />, diagnostics: <Diagnostics fleet={data} /> };
   return <Page data-fleet-console="true" data-can-admin={data.CanAdmin ? "true" : "false"} data-scope={data.Scope}>
     <Overview fleet={data} />
+    <FleetNextSteps fleet={data} onSelectTab={setTab} />
     <Tabs value={tab} onValueChange={(value) => setTab(value as FleetTab)} className="gap-4">
       <Padded><TabsList variant="line" aria-label="Fleet views">
         {tabs.map((item) => <TabsTrigger key={item.value} value={item.value}>{item.label}</TabsTrigger>)}

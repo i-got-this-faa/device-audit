@@ -17,8 +17,13 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 	"golang.org/x/crypto/nacl/box"
 )
+
+// detectHardware reads the maker, model, firmware year and chassis class that
+// enrollment reports. Tests replace it; nil means nothing usable was found.
+var detectHardware = telemetry.HardwareProfile
 
 func enrollmentClient(origin, caFile string) (*http.Client, string, error) {
 	u, err := url.Parse(origin)
@@ -129,7 +134,8 @@ func enroll(ctx context.Context, s *identityStore, client *http.Client, origin s
 	if err := postEnrollment(ctx, client, origin+"/v1/enrollment/challenges", token.Token, http.StatusOK, start, &challenge); err != nil {
 		return accepted, err
 	}
-	admission, err := i.admission(start, challenge, token.ExpiresAt, time.Now().UTC().Truncate(time.Second))
+	now := time.Now().UTC().Truncate(time.Second)
+	admission, err := i.admission(start, challenge, token.ExpiresAt, now, detectHardware(now))
 	if err != nil {
 		return accepted, err
 	}
@@ -151,7 +157,9 @@ func enroll(ctx context.Context, s *identityStore, client *http.Client, origin s
 	return accepted, nil
 }
 
-func (i *identity) admission(start contracts.EnrollmentStartV1, challenge contracts.EnrollmentChallengeV1, tokenExpiry string, now time.Time) (contracts.EnrollmentAdmissionV1, error) {
+// admission signs the enrollment proof and, when present, the detected
+// hardware profile, so the controller records it as endpoint-reported.
+func (i *identity) admission(start contracts.EnrollmentStartV1, challenge contracts.EnrollmentChallengeV1, tokenExpiry string, now time.Time, hardware *contracts.HardwareProfileV1) (contracts.EnrollmentAdmissionV1, error) {
 	var result contracts.EnrollmentAdmissionV1
 	id, _ := contracts.SigningKeyIDV1(i.signing.Public().(ed25519.PublicKey))
 	expires, _ := time.Parse(time.RFC3339, challenge.ExpiresAt)
@@ -174,7 +182,7 @@ func (i *identity) admission(start contracts.EnrollmentStartV1, challenge contra
 		return result, errors.New("build enrollment proof")
 	}
 	inner.Signature = hex.EncodeToString(ed25519.Sign(i.signing, message))
-	result = contracts.EnrollmentAdmissionV1{SchemaVersion: contracts.EnrollmentAdmissionV1Version, Enrollment: inner, NetworkPublicKey: start.NetworkPublicKey, NetworkProof: hex.EncodeToString(proof)}
+	result = contracts.EnrollmentAdmissionV1{SchemaVersion: contracts.EnrollmentAdmissionV1Version, Enrollment: inner, NetworkPublicKey: start.NetworkPublicKey, NetworkProof: hex.EncodeToString(proof), Hardware: hardware}
 	message, err = result.SigningBytes()
 	if err != nil {
 		return result, errors.New("build network admission proof")
