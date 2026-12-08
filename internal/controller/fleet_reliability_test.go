@@ -112,24 +112,31 @@ func TestFleetReliabilityPointInTimeInventoryAndResume(t *testing.T) {
 		t.Fatalf("idempotent retry changed report: %+v err=%v", repeated, err)
 	}
 
-	// A corrupt synthetic source must leave its invalidation pending when the
-	// repair transaction fails, preserving the committed watermark and work.
+	// A corrupt synthetic source defers only its own device-day. The key stays
+	// dirty, so a window that includes it stays pending, but the worker drains
+	// the rest of its queue and an earlier window still reports.
 	if _, err := b.db.Exec(`INSERT INTO device_evidence
 		(deployment_id, device_id, sequence, envelope, payload_bytes, request_sha256, collected_at, received_at)
 		VALUES ($1,$2,999,'{}','{}',sha256('{}'::bytea),$3,$3)`,
 		repo.deploymentID, device, day(3).Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.AdvanceFleetReliability(ctx, 1); !errors.Is(err, ErrRepositoryUnavailable) {
-		t.Fatalf("corrupt sample did not fail closed: %v", err)
-	}
+	finishReliabilityRollups(t, repo)
 	if _, err := repo.AggregateFleetReliability(ctx, request); !errors.Is(err, ErrFleetReliabilityPending) {
 		t.Fatalf("failed repair lost its invalidation: %v", err)
+	}
+	if _, err := repo.AggregateFleetReliability(ctx, fleetReliabilityRequest(start, day(3))); err != nil {
+		t.Fatalf("deferred repair blocked an unrelated window: %v", err)
 	}
 	if _, err := b.db.Exec(`DELETE FROM device_evidence WHERE deployment_id=$1 AND device_id=$2 AND sequence=999`,
 		repo.deploymentID, device); err != nil {
 		t.Fatal(err)
 	}
+	finishReliabilityRollups(t, repo)
+	if _, err := repo.AggregateFleetReliability(ctx, request); !errors.Is(err, ErrFleetReliabilityPending) {
+		t.Fatalf("deferred repair retried before its delay: %v", err)
+	}
+	b.clock.Advance(fleetReliabilityRetryDelay)
 
 	// A fresh signature can carry an older collection. Its arrival dirties
 	// the already rolled day and changes only that day's observation count.
@@ -323,5 +330,88 @@ func TestFleetReliabilityLayersFromDurableSources(t *testing.T) {
 		if layer.IssueDeviceDays != 1 {
 			t.Errorf("missing %s finding: %+v", layer.Layer, layer)
 		}
+	}
+}
+
+func TestFleetReliabilityKeepsCounterFindingsForRemovedDrive(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	const device = "device:synthetic-removed-drive"
+	keys := enrollTestDevice(t, b, device)
+	start := reliabilityUTCDate(b.clock.Now()).AddDate(0, 0, 1)
+	b.clock.Advance(start.Sub(b.clock.Now()))
+	writeReliabilityInventory(t, b.repo, device, start, 0, "synthetic removed")
+	// Warning-temperature time rises from 5 to 6 minutes, then the drive is
+	// absent from the day's final condition snapshot.
+	for i, minutes := range []float64{5, 6} {
+		condition := reliabilityTestCondition(10)
+		condition.Storage[0].WarningTemperatureMinutes = &contracts.MetricV2{Value: &minutes, Unit: "minutes"}
+		acceptTelemetrySampleWithCondition(t, b, device, keys, uint64(2+i), start.Add(time.Duration(i+1)*time.Hour), nil, condition)
+	}
+	removed := reliabilityTestCondition(10)
+	removed.Storage = []contracts.StorageConditionV1{}
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 4, start.Add(3*time.Hour), nil, removed)
+	end := start.AddDate(0, 0, 1)
+	b.clock.Advance(end.Sub(b.clock.Now()))
+	finishReliabilityRollups(t, b.repo)
+	report, err := b.repo.AggregateFleetReliability(ctx, fleetReliabilityRequest(start, end))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, layer := range report.Fleet.Layers {
+		if layer.Layer == contracts.ReliabilityWear && layer.IssueDeviceDays != 1 {
+			t.Fatalf("removed drive lost its counter finding: %+v", layer)
+		}
+	}
+}
+
+func TestFleetReliabilityRejectsOversizedReport(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	enrollTestDevice(t, b, "device:synthetic-oversized")
+	start := reliabilityUTCDate(b.clock.Now())
+	end := start.AddDate(0, 0, 3)
+	b.clock.Advance(end.Sub(b.clock.Now()))
+	finishReliabilityRollups(t, b.repo)
+	request := fleetReliabilityRequest(start, end)
+	limit := fleetReliabilityMaxDeviceDays
+	t.Cleanup(func() { fleetReliabilityMaxDeviceDays = limit })
+	fleetReliabilityMaxDeviceDays = 3
+	if _, err := b.repo.AggregateFleetReliability(ctx, request); err != nil {
+		t.Fatalf("report at the device-day limit: %v", err)
+	}
+	fleetReliabilityMaxDeviceDays = 2
+	if _, err := b.repo.AggregateFleetReliability(ctx, request); !errors.Is(err, ErrFleetReliabilityTooLarge) {
+		t.Fatalf("oversized report returned %v", err)
+	}
+}
+
+func TestFleetReliabilityRepairsDoNotHoldWatermark(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	const device = "device:synthetic-watermark"
+	keys := enrollTestDevice(t, b, device)
+	start := reliabilityUTCDate(b.clock.Now())
+	day := func(offset int) time.Time { return start.AddDate(0, 0, offset) }
+	writeReliabilityInventory(t, b.repo, device, start, 0, "synthetic watermark")
+	acceptTelemetrySample(t, b, device, keys, 2, start.Add(time.Hour), nil)
+	b.clock.Advance(day(2).Sub(b.clock.Now()))
+	finishReliabilityRollups(t, b.repo)
+
+	// A late sample queues repairs behind the cursor, and day 2 closes.
+	acceptTelemetrySample(t, b, device, keys, 3, start.Add(2*time.Hour), nil)
+	b.clock.Advance(day(3).Sub(b.clock.Now()))
+	if more, err := b.repo.AdvanceFleetReliability(ctx, 1); err != nil || !more {
+		t.Fatalf("one batch: more=%v err=%v", more, err)
+	}
+	if _, err := b.repo.AggregateFleetReliability(ctx, fleetReliabilityRequest(day(2), day(3))); err != nil {
+		t.Fatalf("queued repairs held the watermark back: %v", err)
+	}
+	if _, err := b.repo.AggregateFleetReliability(ctx, fleetReliabilityRequest(start, day(3))); !errors.Is(err, ErrFleetReliabilityPending) {
+		t.Fatalf("unrepaired day reported: %v", err)
+	}
+	finishReliabilityRollups(t, b.repo)
+	if _, err := b.repo.AggregateFleetReliability(ctx, fleetReliabilityRequest(start, day(3))); err != nil {
+		t.Fatal(err)
 	}
 }

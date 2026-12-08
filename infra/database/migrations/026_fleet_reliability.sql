@@ -16,12 +16,20 @@ CREATE TABLE fleet_reliability_days (
     PRIMARY KEY (deployment_id, day, device_id)
 );
 
+-- queued_at orders repairs first in, first out, so a key that keeps being
+-- re-dirtied waits behind older keys. A failed rebuild sets retry_after: the
+-- key stays dirty, which keeps affected windows pending, but the worker skips
+-- it until then. Re-dirtying an existing key keeps both values.
 CREATE TABLE fleet_reliability_dirty_days (
     deployment_id text NOT NULL,
     day date NOT NULL,
     device_id text NOT NULL,
+    queued_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    retry_after timestamptz,
     PRIMARY KEY (deployment_id, day, device_id)
 );
+CREATE INDEX fleet_reliability_dirty_queue_idx
+    ON fleet_reliability_dirty_days (deployment_id, queued_at, day, device_id);
 
 CREATE INDEX fleet_reliability_inventory_idx
     ON inventory_revisions (deployment_id, device_id, observed_at DESC, revision DESC);

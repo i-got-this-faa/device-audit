@@ -129,8 +129,8 @@ func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.T
 	}
 	input := health.ConditionInput{}
 	if len(conditions) != 0 {
-		input.Latest = conditions[len(conditions)-1]
 		input.StorageDelta = health.StorageDeltasFrom(conditions)
+		input.Latest = withLastStorageReadings(conditions, input.StorageDelta)
 		findings.addCondition(health.AssessCondition(input), true)
 	}
 	operational := health.OperationalSummaryFrom(24*time.Hour, metrics)
@@ -143,6 +143,34 @@ func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.T
 		addReliabilityFaultHistory(findings.device, day, history.History)
 	}
 	return true, nil
+}
+
+// withLastStorageReadings returns the day's final condition plus the last
+// reading of each drive that has a counter delta but is absent from it.
+// AssessCondition visits only drives in Latest, so a drive removed before the
+// final sample would otherwise lose its delta-based findings for the day.
+func withLastStorageReadings(conditions []*contracts.ConditionV1, deltas map[string]health.StorageCounterDelta) *contracts.ConditionV1 {
+	final := conditions[len(conditions)-1]
+	missing := make(map[string]bool)
+	for id := range deltas {
+		if !slices.ContainsFunc(final.Storage, func(s contracts.StorageConditionV1) bool { return s.ID == id }) {
+			missing[id] = true
+		}
+	}
+	if len(missing) == 0 {
+		return final
+	}
+	latest := *final
+	latest.Storage = slices.Clone(final.Storage)
+	for i := len(conditions) - 2; i >= 0 && len(missing) != 0; i-- {
+		for _, drive := range conditions[i].Storage {
+			if missing[drive.ID] {
+				latest.Storage = append(latest.Storage, drive)
+				delete(missing, drive.ID)
+			}
+		}
+	}
+	return &latest
 }
 
 var errReliabilitySourceScope = errors.New("fleet reliability source scope or timestamp mismatch")

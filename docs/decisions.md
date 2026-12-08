@@ -2644,6 +2644,16 @@ invalidates subsequent days in the 28-day fault comparison window. Reports
 reject incomplete or dirty windows in the same snapshot they use to read the
 rollups.
 
+Each worker batch commits one repair day and one backfill step in separate
+transactions, so a stream of late evidence cannot hold the watermark back.
+Repairs run oldest-queued first; re-dirtying a queued key keeps its place, so
+one device that keeps re-dirtying a day cannot starve other keys. A device-day
+whose rebuild fails stays dirty, which keeps its windows pending, and is
+retried after 15 minutes while the worker continues with other keys. Ingest
+does not bound `collected_at` against `issued_at`, because the demo fleet and
+spooled delivery sign back-dated samples. A report counts its device-days in
+the read snapshot and rejects more than one million before decoding any row.
+
 The reporting join expands enrollment into UTC days and selects the latest
 administrator inventory observation before each day's close, with revision
 number breaking timestamp ties. Backdated inventory assertions take effect on
