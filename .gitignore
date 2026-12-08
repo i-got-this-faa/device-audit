@@ -14,3 +14,4 @@ node_modules/
 /tools/probes/results/
 /release-audit-report/
 /fleet-load-report*.json
+/playground/
