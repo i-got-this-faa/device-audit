@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestFleetReliabilityV1Vectors(t *testing.T) {
@@ -69,5 +70,37 @@ func TestNormalizeHardwareLabel(t *testing.T) {
 		if _, err := NormalizeHardwareLabel(unsafe); err == nil {
 			t.Errorf("accepted %q", unsafe)
 		}
+	}
+}
+
+// A telemetry-only day covers any_issue for device grouping. Component
+// grouping has no telemetry coverage, so the same summary is invalid there.
+func TestReliabilitySummaryTelemetryCoverageByGrouping(t *testing.T) {
+	zero, upper := 0.0, 0.5
+	request := FleetReliabilityRequestV1{
+		SchemaVersion: FleetReliabilityRequestV1Version,
+		ReliabilityWindowV1: ReliabilityWindowV1{
+			Start: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), End: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC),
+		},
+		MinCohortDevices: 1, MinObservedDeviceDays: 1,
+	}
+	summary := ReliabilitySummaryV1{
+		Status: ReliabilityComplete, EnrolledDevices: 1,
+		AnyIssue: ReliabilityMetricsV1{
+			ObservedDevices: 1, ObservedDeviceDays: 1,
+			RatePer1000DeviceDays: &zero, RateCI95: &ReliabilityIntervalV1{Lower: 0, Upper: upper},
+			AffectedDeviceShare: &zero, AffectedDeviceShareCI95: &ReliabilityIntervalV1{Lower: 0, Upper: upper},
+		},
+	}
+	for _, layer := range ReliabilityLayers() {
+		summary.Layers = append(summary.Layers, ReliabilityLayerMetricsV1{Layer: layer})
+	}
+	request.GroupBy = ReliabilityByManufacturerModelYear
+	if err := summary.validate(request, request.ReliabilityWindowV1); err != nil {
+		t.Fatalf("device grouping rejected telemetry coverage: %v", err)
+	}
+	request.GroupBy = ReliabilityByComponentMakerModel
+	if err := summary.validate(request, request.ReliabilityWindowV1); err == nil {
+		t.Fatal("component grouping accepted coverage beyond its layers")
 	}
 }

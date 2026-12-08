@@ -474,6 +474,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
 	}
+	if repository != nil {
+		rollupCtx, stopRollup := context.WithCancel(ctx)
+		defer stopRollup()
+		go repository.RunFleetReliability(rollupCtx)
+	}
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	if *transport == "mesh" {
 		if repository == nil {

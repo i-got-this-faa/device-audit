@@ -2633,3 +2633,45 @@ The computation receives effective inventory and already evaluated evidence
 layers for each enrollment day. See the
 [fleet reliability contract](../packages/contracts/fleet-reliability-v1.md)
 for attribution, ranking, and comparison rules.
+
+## Fleet reliability daily rollups (#358)
+
+Migration `026_fleet_reliability.sql` adds sparse device-day findings, a
+deployment watermark with a device cursor, and a transactional repair queue.
+The PostgreSQL controller advances closed UTC days in bounded batches. Source
+writes invalidate affected days in their own transactions. Telemetry also
+invalidates subsequent days in the 28-day fault comparison window. Reports
+reject incomplete or dirty windows in the same snapshot they use to read the
+rollups.
+
+Each worker batch commits one repair day and one backfill step in separate
+transactions, so a stream of late evidence cannot hold the watermark back.
+Repairs run oldest-queued first; re-dirtying a queued key keeps its place, so
+one device that keeps re-dirtying a day cannot starve other keys. A device-day
+whose rebuild fails stays dirty, which keeps its windows pending, and is
+retried after 15 minutes while the worker continues with other keys. Ingest
+does not bound `collected_at` against `issued_at`, because the demo fleet and
+spooled delivery sign back-dated samples. A report counts its device-days in
+the read snapshot and rejects more than one million before decoding any row.
+
+The reporting join expands enrollment into UTC days and selects the latest
+administrator inventory observation before each day's close, with revision
+number breaking timestamp ties. Backdated inventory assertions take effect on
+their observed date. Absent inventory and missing grouping fields contribute
+to the missing metadata count. The report uses daily findings and inventory
+revisions without reading raw telemetry or diagnostics. Unobserved enrollment
+days supply population counts. Valid telemetry supplies device-level
+observation coverage even when no individual layer can be evaluated.
+
+Rollups use the existing wear and operational condition rules, known model
+verdicts and explicit elevated forecast categories, and classified fault
+history with a structured report on the day being assessed. Component
+attribution requires a matching source component kind and ID. Predictions
+without a durable component binding feed device cohorts. The diagnostic layer
+requires a succeeded signed result with evidence references and a matching
+forecast trigger or verified audit snapshot. A storage result also requires
+a condition finding on the targeted disk, and a system-errors result requires
+a compatible recurrent-fault finding. This records corroborated diagnostic
+associations using the signed receipt and independently stored findings.
+Probe execution status and evidence digests alone do not establish a
+hardware finding.

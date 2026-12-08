@@ -271,6 +271,7 @@
           "maximum": 2147483647
         },
         "observed_device_days": {
+          "description": "Distinct device-days with evaluation coverage. Device-level any_issue also includes validated telemetry days without layer evaluations.",
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647

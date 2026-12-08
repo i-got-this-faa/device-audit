@@ -13,7 +13,10 @@ type reliabilityLayerEvidence struct {
 	modes    []string
 }
 
-type reliabilityEvidence [5]reliabilityLayerEvidence
+type reliabilityEvidence struct {
+	telemetryObserved bool
+	layers            [5]reliabilityLayerEvidence
+}
 
 func (e *reliabilityEvidence) merge(day ReliabilityDayEvidence) {
 	for i, layer := range c.ReliabilityLayers() {
@@ -21,19 +24,19 @@ func (e *reliabilityEvidence) merge(day ReliabilityDayEvidence) {
 		if !observed {
 			continue
 		}
-		e[i].observed = true
-		e[i].issue = e[i].issue || result.Issue
+		e.layers[i].observed = true
+		e.layers[i].issue = e.layers[i].issue || result.Issue
 		for _, mode := range result.FailureModes {
-			if !slices.Contains(e[i].modes, mode) {
-				e[i].modes = append(e[i].modes, mode)
+			if !slices.Contains(e.layers[i].modes, mode) {
+				e.layers[i].modes = append(e.layers[i].modes, mode)
 			}
 		}
 	}
 }
 
 func (e reliabilityEvidence) addAny(tally *reliabilityTally, device string) {
-	observed, issue := false, false
-	for _, evidence := range e {
+	observed, issue := e.telemetryObserved, false
+	for _, evidence := range e.layers {
 		observed = observed || evidence.observed
 		issue = issue || evidence.issue
 	}
@@ -132,7 +135,7 @@ func (p *reliabilityPopulation) add(device string, evidence reliabilityEvidence,
 	p.missing += intFromBool(missing && !priorMissing)
 	evidence.addAny(&p.anyIssue, device)
 	for i, layer := range c.ReliabilityLayers() {
-		result := evidence[i]
+		result := evidence.layers[i]
 		if !result.observed {
 			continue
 		}

@@ -256,9 +256,14 @@ func (s ReliabilitySummaryV1) validate(r FleetReliabilityRequestV1, window Relia
 		affectedDevices += int64(m.AffectedDevices)
 		issueDays += int64(m.IssueDeviceDays)
 	}
-	if int64(s.AnyIssue.ObservedDevices) > observedDevices || int64(s.AnyIssue.ObservedDeviceDays) > observedDays ||
-		int64(s.AnyIssue.AffectedDevices) > affectedDevices || int64(s.AnyIssue.IssueDeviceDays) > issueDays {
-		return fmt.Errorf("any-issue counts exceed summed layer counts")
+	if int64(s.AnyIssue.AffectedDevices) > affectedDevices || int64(s.AnyIssue.IssueDeviceDays) > issueDays {
+		return fmt.Errorf("any-issue findings exceed summed layer findings")
+	}
+	// Telemetry days add any-issue coverage only for device grouping. A
+	// component cohort observes only component-attributed layer evaluations.
+	if r.GroupBy == ReliabilityByComponentMakerModel &&
+		(int64(s.AnyIssue.ObservedDevices) > observedDevices || int64(s.AnyIssue.ObservedDeviceDays) > observedDays) {
+		return fmt.Errorf("component any-issue coverage exceeds summed layer coverage")
 	}
 	return nil
 }

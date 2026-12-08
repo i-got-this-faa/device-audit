@@ -17,8 +17,10 @@ can have both classified and unclassified days, or appear in several cohorts,
 so the fleet total counts distinct devices across cohorts.
 
 Each evidence layer uses the days on which that layer was evaluated. The
-`any_issue` metric uses the union of evaluated days and the union of issue
-days across layers. A component cohort uses component-attributed evaluations,
+`any_issue` metric uses the union of evaluated days and validated device telemetry days, and counts
+the union of issue days across layers. A telemetry day alone establishes
+observation coverage without establishing that any particular layer was
+evaluated. A component cohort uses only component-attributed evaluations,
 combined once per layer and day per device even if multiple components match.
 A device cohort uses device evaluations. An issue device-day records at least
 one qualifying finding, even when findings repeat. Affected-device share is
