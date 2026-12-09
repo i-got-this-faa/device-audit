@@ -23,11 +23,11 @@ function Copy-Input([string]$InputPath, [string]$OutputPath, [long]$Limit, [swit
             $acl = [IO.FileSystemAclExtensions]::GetAccessControl($stream)
             $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
             if ($descriptor.Owner.Value -notin $trustedAccounts -or $null -eq $descriptor.DiscretionaryAcl) {
-                throw 'The bootstrap file must have a private owner and DACL.'
+                throw 'The enrollment credential file must have a private owner and DACL.'
             }
             foreach ($ace in $descriptor.DiscretionaryAcl) {
                 if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.SecurityIdentifier.Value -notin $trustedAccounts) {
-                    throw 'Restrict the bootstrap file to SYSTEM, Administrators and the installing administrator.'
+                    throw 'Restrict the enrollment credential file to SYSTEM, Administrators and the installing administrator.'
                 }
             }
         }

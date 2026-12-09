@@ -30,6 +30,7 @@ func (s *EnrollmentService) Register(mux *http.ServeMux) {
 	mux.Handle("POST /admin/bootstrap-tokens", enrollmentTLS(s.admin.RequireFreshAdmin(http.HandlerFunc(s.issueToken))))
 	mux.Handle("POST /v1/enrollment/challenges", enrollmentTLS(http.HandlerFunc(s.start)))
 	mux.Handle("POST /v1/enrollment", enrollmentTLS(http.HandlerFunc(s.admit)))
+	s.registerInstallers(mux)
 }
 
 func enrollmentTLS(next http.Handler) http.Handler {

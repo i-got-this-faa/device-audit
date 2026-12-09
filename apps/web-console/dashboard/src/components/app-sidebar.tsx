@@ -5,6 +5,7 @@ import {
   ChartBarIcon,
   ChartLineIcon,
   FileCheck2Icon,
+  HardDriveDownloadIcon,
   KeyRoundIcon,
   LaptopIcon,
   LayoutDashboardIcon,
@@ -33,6 +34,7 @@ const operate: NavItem[] = [
   { section: "federated", title: "Federated rounds", url: "/console/federated", icon: NetworkIcon },
 ]
 const administer: NavItem[] = [
+  { section: "onboarding", title: "Onboarding", url: "/console/onboarding", icon: HardDriveDownloadIcon },
   { section: "audit_manifests", title: "Audit reports", url: "/console/audit-manifests", icon: FileCheck2Icon },
   { section: "access", title: "Console access", url: "/console/access", icon: KeyRoundIcon },
 ]

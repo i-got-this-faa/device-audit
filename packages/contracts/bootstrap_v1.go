@@ -308,7 +308,7 @@ func (v EnrollmentErrorV1) Validate() error {
 		return fmt.Errorf("invalid enrollment error version")
 	}
 	switch v.Reason {
-	case EnvelopeRejectionInvalidPayload, EnvelopeRejectionBootstrapInvalid, EnvelopeRejectionChallengeExpired, EnvelopeRejectionChallengeReused, EnvelopeRejectionEnrollmentConflict, EnvelopeRejectionInvalidSignature, EnvelopeRejectionKeyMismatch, EnvelopeRejectionDeploymentMismatch, EnvelopeRejectionExpired, EnvelopeRejectionFutureTimestamp, EnvelopeRejectionStorageUnavailable, "tls_required":
+	case EnvelopeRejectionInvalidPayload, EnvelopeRejectionBootstrapInvalid, EnvelopeRejectionChallengeExpired, EnvelopeRejectionChallengeReused, EnvelopeRejectionEnrollmentConflict, EnvelopeRejectionInvalidSignature, EnvelopeRejectionKeyMismatch, EnvelopeRejectionDeploymentMismatch, EnvelopeRejectionExpired, EnvelopeRejectionFutureTimestamp, EnvelopeRejectionStorageUnavailable, EnrollmentRejectionSettingsRequired, "tls_required":
 		return nil
 	default:
 		return fmt.Errorf("invalid enrollment error")

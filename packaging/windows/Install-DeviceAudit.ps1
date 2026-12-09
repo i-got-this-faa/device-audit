@@ -5,9 +5,13 @@ param(
     [Parameter(Mandatory)][string]$PackageDir,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{64}\z')][string]$SignerSHA256,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{40}\z')][string]$SourceCommit,
-    [Parameter(Mandatory)][string]$EnrollmentOrigin,
-    [Parameter(Mandatory)][string]$BootstrapFile,
-    [string]$CAFile,
+    [Parameter(Mandatory, ParameterSetName = 'Bootstrap')][string]$EnrollmentOrigin,
+    [Parameter(Mandatory, ParameterSetName = 'Bootstrap')][string]$BootstrapFile,
+    # An installer's enrollment-config.v1 from the console's Onboarding page.
+    # It names the controller origins and CA, and the service exchanges its
+    # installer key for a one-use bootstrap token on first start.
+    [Parameter(Mandatory, ParameterSetName = 'Installer')][string]$EnrollmentConfig,
+    [Parameter(ParameterSetName = 'Bootstrap')][string]$CAFile,
     [string]$SamplingConfig,
     [ValidatePattern('\A[0-9a-f]{64}\z')][string]$ModelPublisherSHA256,
     [string]$MeshServerKey,
@@ -57,16 +61,22 @@ try {
     New-PrivateDirectory $stage
     $stageOwned = $true
     $release = Read-Distribution
-    $credential = Join-Path $stage 'bootstrap.json'
-    Copy-Input $BootstrapFile $credential 16KB -Secret
     $arguments = @{
         AgentPath = (Join-Path $stage 'endpoint-agent.exe')
         Root = $root
         InstallDir = $installDir
         StartType = 'Manual'
         DeferRecovery = $true
-        EnrollmentOrigin = $EnrollmentOrigin
-        BootstrapFile = $credential
+    }
+    if ($EnrollmentConfig) {
+        $credential = Join-Path $stage 'installer.json'
+        Copy-Input $EnrollmentConfig $credential 32KB -Secret
+        $arguments['EnrollmentConfig'] = $credential
+    } else {
+        $credential = Join-Path $stage 'bootstrap.json'
+        Copy-Input $BootstrapFile $credential 16KB -Secret
+        $arguments['EnrollmentOrigin'] = $EnrollmentOrigin
+        $arguments['BootstrapFile'] = $credential
     }
     foreach ($inputFile in @{ CAFile = $CAFile; SamplingConfig = $SamplingConfig }.GetEnumerator()) {
         if ($inputFile.Value) {
@@ -123,13 +133,14 @@ try {
 
     try { Start-Service -Name $name } catch { throw 'The endpoint could not start under the service control manager.' }
     $log = Join-Path $root 'evidence/service.log'
+    $provisioned = if ($settings.enrollment.Contains('config_file')) { $settings.enrollment.config_file } else { $settings.enrollment.bootstrap_file }
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         $service = Get-Service -Name $name
         if ($service.Status -ne 'Running') { throw 'The endpoint stopped before confirming collection.' }
         if ((Test-Path -LiteralPath $log) -and
             (Select-String -LiteralPath $log -SimpleMatch 'first endpoint telemetry snapshot signed and queued' -Quiet) -and
-            -not (Test-Path -LiteralPath $settings.enrollment.bootstrap_file)) {
+            -not (Test-Path -LiteralPath $provisioned)) {
             break
         }
         if ($deadline.Elapsed.TotalSeconds -ge $StartupTimeoutSeconds) { throw 'First signed telemetry and bootstrap removal were not confirmed before timeout.' }
@@ -143,7 +154,7 @@ try {
     Invoke-Sc @('failureflag', $name, '1')
     Set-Service -Name $name -StartupType Automatic
     if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The endpoint stopped before install completed.' }
-    Write-Host "Installed $name from $($release.source_commit) and confirmed the first signed telemetry snapshot."
+    Write-Host "Installed $name from $($release.source_commit), enrolled and confirmed the first signed telemetry snapshot."
 } catch {
     if ($installOwned) {
         # Keep the registration disabled even if subsequent cleanup fails.
@@ -155,9 +166,10 @@ try {
         }
         # If stopping/removing the service failed, still delete the provisioned
         # credential independently. Its enclosing directory already has a private DACL.
-        $secret = Join-Path $root 'enrollment/bootstrap.json'
-        if (Test-Path -LiteralPath $secret) {
-            try { Remove-Item -LiteralPath $secret -Force } catch { Write-Warning 'Remove the private provisioned bootstrap file during recovery.' }
+        foreach ($secret in (Join-Path $root 'enrollment/bootstrap.json'), (Join-Path $root 'enrollment/installer.json')) {
+            if (Test-Path -LiteralPath $secret) {
+                try { Remove-Item -LiteralPath $secret -Force } catch { Write-Warning "Remove the private provisioned credential $secret during recovery." }
+            }
         }
         if (-not (Get-Service -Name $name -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $installDir -Recurse -Force }
     }

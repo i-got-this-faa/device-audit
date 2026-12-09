@@ -1,0 +1,360 @@
+"use client";
+
+import { useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { ArrowDownIcon, ArrowUpIcon, XIcon } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { columnsFor, DataTable } from "@/components/data-table";
+import { SectionCards } from "@/components/section-cards";
+import { StatusText, type Tone } from "@/components/status-text";
+import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
+import { formatCount } from "@/lib/format";
+import { signInTarget } from "@/lib/console-routes";
+import { download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
+import { isRecord, useConsoleData } from "@/lib/use-console-data";
+
+type Settings = { origins: string[]; ca_pem: string | null };
+type Installer = {
+  id: string; label: string; device_prefix: string; max_uses: number; uses: number;
+  created_by: string; created_at: string; expires_at: string; revoked_at: string | null;
+};
+type Issued = { installer: Installer; config: EnrollmentConfig };
+
+const maxOrigins = 8;
+const lifetimes = [{ hours: 24, label: "1 day" }, { hours: 72, label: "3 days" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
+
+function readSettings(raw: unknown): Settings | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.origins) || !raw.origins.every((o) => typeof o === "string")) return;
+  return { origins: raw.origins, ca_pem: typeof raw.ca_pem === "string" ? raw.ca_pem : null };
+}
+
+function isInstaller(value: unknown): value is Installer {
+  return isRecord(value) && typeof value.id === "string" && typeof value.label === "string" && typeof value.device_prefix === "string" &&
+    typeof value.max_uses === "number" && typeof value.uses === "number" && typeof value.expires_at === "string" &&
+    (value.revoked_at === null || typeof value.revoked_at === "string");
+}
+
+function readInstallers(raw: unknown): Installer[] | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.installers) || !raw.installers.every(isInstaller)) return;
+  return raw.installers;
+}
+
+function readIssued(raw: unknown): Issued | undefined {
+  if (!isRecord(raw) || !isInstaller(raw.installer) || !isRecord(raw.config) || raw.config.schema_version !== "device-audit.enrollment-config.v1") return;
+  return { installer: raw.installer, config: raw.config as EnrollmentConfig };
+}
+
+// canonicalOrigin returns https://host[:port] for an address, or undefined.
+function canonicalOrigin(value: string) {
+  try {
+    const url = new URL(value.trim().includes("://") ? value.trim() : "https://" + value.trim());
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) return;
+    return url.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+type Outcome = { ok: true; raw: unknown } | { ok: false; message: string };
+
+// adminRequest sends one administrator change and maps refusals to guidance.
+async function adminRequest(url: string, method: string, csrf: string, body: unknown, sessionExpired: () => void): Promise<Outcome> {
+  try {
+    const response = await fetch(url, {
+      method, credentials: "same-origin", cache: "no-store",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const raw: unknown = await response.json().catch(() => undefined);
+    if (response.ok) return { ok: true, raw };
+    if (response.status === 401) sessionExpired();
+    const reason = isRecord(raw) ? raw.reason : undefined;
+    return {
+      ok: false, message:
+        response.status === 401 ? "Your session has ended. Sign in again." :
+        reason === "tls_required" ? "Onboarding needs HTTPS." :
+        reason === "enrollment_settings_required" ? "Save the controller addresses first." :
+        response.status === 403 ? "Administrator changes need a sign-in from the last five minutes. Sign in again, then retry." :
+        response.status === 400 ? "The controller rejected these values. Check each field." :
+        `The change could not be saved (HTTP ${response.status}).`,
+    };
+  } catch {
+    return { ok: false, message: "The controller could not confirm the change. Reload to check its current state." };
+  }
+}
+
+function Problem({ message }: { message: string }) {
+  return <Alert role="alert" variant="destructive">
+    <AlertDescription className="grid gap-2">
+      <span>{message}</span>
+      {message.includes("Sign in again") && <Button asChild variant="outline" size="sm" className="w-fit">
+        <a href={signInTarget("/console/onboarding")}>Sign in again</a>
+      </Button>}
+    </AlertDescription>
+  </Alert>;
+}
+
+function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; saved: boolean; csrf: string; onSaved: () => void }) {
+  const { sessionExpired } = useConsoleWorkspace();
+  const [origins, setOrigins] = useState(initial.origins);
+  const [ca, setCA] = useState(initial.ca_pem ?? "");
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const [done, setDone] = useState(false);
+
+  function move(index: number, by: number) {
+    setOrigins((list) => {
+      const next = [...list];
+      [next[index], next[index + by]] = [next[index + by], next[index]];
+      return next;
+    });
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const canonical = origins.map(canonicalOrigin);
+    if (canonical.some((o) => !o) || new Set(canonical).size !== canonical.length || canonical.length === 0) {
+      setProblem("Each address must be a distinct HTTPS origin, such as https://audit.example.org or https://10.0.0.5:8443.");
+      return;
+    }
+    setPending(true);
+    setProblem(undefined);
+    setDone(false);
+    const outcome = await adminRequest("/admin/enrollment-settings", "PUT", csrf, {
+      schema_version: "device-audit.enrollment-settings.v1", origins: canonical, ca_pem: ca.trim() ? ca.trim() + "\n" : null,
+    }, sessionExpired);
+    setPending(false);
+    if (!outcome.ok) {
+      setProblem(outcome.message);
+      return;
+    }
+    setOrigins(canonical as string[]);
+    setDone(true);
+    onSaved();
+  }
+
+  return <Card>
+    <form onSubmit={submit} className="contents" aria-labelledby="onboarding-addresses-title">
+      <CardHeader>
+        <CardTitle id="onboarding-addresses-title">Controller addresses</CardTitle>
+        <CardDescription>Endpoints try these in order and use the first live controller. New installers copy this list.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        {!saved && <p className="text-sm text-muted-foreground">Not saved yet. This page&apos;s own address is filled in.</p>}
+        <ol className="grid gap-2" aria-label="Controller addresses in priority order">
+          {origins.map((origin, index) => <li key={index} className="flex items-center gap-2">
+            <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{index + 1}</span>
+            <Input value={origin} onChange={(event) => setOrigins((list) => list.map((o, i) => i === index ? event.target.value : o))}
+              aria-label={`Address ${index + 1}`} placeholder="https://audit.example.org" autoComplete="off" spellCheck={false}
+              className="font-mono text-[13px]" required />
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move address ${index + 1} up`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUpIcon /></Button>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move address ${index + 1} down`} disabled={index === origins.length - 1} onClick={() => move(index, 1)}><ArrowDownIcon /></Button>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove address ${index + 1}`} disabled={origins.length === 1} onClick={() => setOrigins((list) => list.filter((_, i) => i !== index))}><XIcon /></Button>
+          </li>)}
+        </ol>
+        <Button type="button" variant="outline" size="sm" className="w-fit" disabled={origins.length >= maxOrigins} onClick={() => setOrigins((list) => [...list, ""])}>Add address</Button>
+        <div className="grid gap-2">
+          <Label htmlFor="onboarding-ca">Controller CA certificate (optional)</Label>
+          <Textarea id="onboarding-ca" value={ca} onChange={(event) => setCA(event.target.value)} rows={4} spellCheck={false}
+            className="font-mono text-xs" placeholder="-----BEGIN CERTIFICATE-----" />
+          <p className="text-xs text-muted-foreground">Only for a private or self-signed controller certificate. When set, endpoints trust only this CA for every address.</p>
+        </div>
+        {problem && <Problem message={problem} />}
+        {done && <p role="status" className="text-sm text-muted-foreground">Saved. Existing installers keep the addresses they were created with.</p>}
+      </CardContent>
+      <CardFooter>
+        <Button type="submit" disabled={pending}>{pending ? "Saving…" : "Save addresses"}</Button>
+      </CardFooter>
+    </form>
+  </Card>;
+}
+
+function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boolean; onIssued: (issued: Issued) => void }) {
+  const { sessionExpired } = useConsoleWorkspace();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string>();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setPending(true);
+    setProblem(undefined);
+    const outcome = await adminRequest("/admin/enrollment-installers", "POST", csrf, {
+      schema_version: "device-audit.enrollment-installer-request.v1",
+      label: String(data.get("label") ?? "").trim(), device_prefix: String(data.get("device_prefix") ?? ""),
+      max_uses: Number(data.get("max_uses")), lifetime_hours: Number(data.get("lifetime_hours")),
+    }, sessionExpired);
+    setPending(false);
+    const issued = outcome.ok ? readIssued(outcome.raw) : undefined;
+    if (!issued) {
+      setProblem(outcome.ok ? "The controller returned an unexpected answer." : outcome.message);
+      return;
+    }
+    form.reset();
+    onIssued(issued);
+  }
+
+  return <Card>
+    <form onSubmit={submit} className="contents" aria-labelledby="onboarding-create-title">
+      <CardHeader>
+        <CardTitle id="onboarding-create-title">Create installer</CardTitle>
+        <CardDescription>An installer enrolls each machine it runs on, up to its device limit, until it expires or you revoke it.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4 @xl/main:grid-cols-2">
+        <div className="grid gap-2 @xl/main:col-span-2">
+          <Label htmlFor="installer-label">Name</Label>
+          <Input id="installer-label" name="label" required maxLength={64} placeholder="Lab A laptops" autoComplete="off" />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="installer-prefix">Device ID prefix</Label>
+          <Input id="installer-prefix" name="device_prefix" required maxLength={32} pattern="[a-z0-9][a-z0-9\-]*" defaultValue="device"
+            autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />
+          <p className="text-xs text-muted-foreground">Devices are named prefix-&lt;key fingerprint&gt;.</p>
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="installer-uses">Device limit</Label>
+          <Input id="installer-uses" name="max_uses" type="number" required min={1} max={10000} defaultValue={25} className="tabular-nums" />
+          <p className="text-xs text-muted-foreground">Each enrollment attempt counts once.</p>
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="installer-lifetime">Valid for</Label>
+          <NativeSelect id="installer-lifetime" name="lifetime_hours" defaultValue="168" className="w-full">
+            {lifetimes.map(({ hours, label }) => <option key={hours} value={hours}>{label}</option>)}
+          </NativeSelect>
+        </div>
+        {problem && <div className="@xl/main:col-span-2"><Problem message={problem} /></div>}
+        {!ready && <p className="text-sm text-muted-foreground @xl/main:col-span-2">Save the controller addresses before creating an installer.</p>}
+      </CardContent>
+      <CardFooter>
+        <Button type="submit" disabled={pending || !ready}>{pending ? "Creating…" : "Create installer"}</Button>
+      </CardFooter>
+    </form>
+  </Card>;
+}
+
+function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => void }) {
+  const { config, installer } = issued;
+  const script = linuxScriptName(config.device_prefix);
+  return <Alert role="status">
+    <AlertTitle>{installer.label} is ready to download</AlertTitle>
+    <AlertDescription className="grid gap-3">
+      <span>These files hold the installer key. The controller shows it only now, so download what you need before you close this.</span>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" onClick={() => download(script, linuxScript(config, installer.label), "text/x-shellscript")}>Download for Linux</Button>
+        <Button type="button" size="sm" onClick={() => download(windowsConfigName, windowsConfig(config), "application/json")}>Download for Windows</Button>
+        <Button type="button" size="sm" variant="outline" onClick={onDone}>Done</Button>
+      </div>
+      <dl className="grid gap-x-6 gap-y-2 text-sm @xl/main:grid-cols-[auto_1fr]">
+        <dt className="text-xs text-muted-foreground">Linux</dt>
+        <dd><code className="font-mono text-xs break-all text-foreground">sudo sh {script} /path/to/endpoint-agent</code></dd>
+        <dt className="text-xs text-muted-foreground">Windows</dt>
+        <dd>Put <code className="font-mono text-xs text-foreground">{windowsConfigName}</code> next to <code className="font-mono text-xs text-foreground">DeviceAuditSetup.exe</code> and run the setup.</dd>
+      </dl>
+    </AlertDescription>
+  </Alert>;
+}
+
+function installerState(installer: Installer, now: number): { label: string; tone: Tone; active: boolean } {
+  if (installer.revoked_at) return { label: "Revoked", tone: "revoked", active: false };
+  if (Date.parse(installer.expires_at) <= now) return { label: "Expired", tone: "bad", active: false };
+  if (installer.uses >= installer.max_uses) return { label: "Used up", tone: "idle", active: false };
+  return { label: "Active", tone: "good", active: true };
+}
+
+function InstallerTable({ installers, csrf, onChanged }: { installers: Installer[]; csrf: string; onChanged: () => void }) {
+  const { sessionExpired } = useConsoleWorkspace();
+  const [view, setView] = useState("active");
+  const [problem, setProblem] = useState<string>();
+  const [now] = useState(() => Date.now());
+  const active = installers.filter((installer) => installerState(installer, now).active);
+
+  const columns = useMemo(() => {
+    async function revoke(installer: Installer) {
+      if (!confirm(`Revoke ${installer.label}? Machines that have not finished enrolling with it will be refused.`)) return;
+      setProblem(undefined);
+      const outcome = await adminRequest(`/admin/enrollment-installers/${installer.id}/revocation`, "POST", csrf, undefined, sessionExpired);
+      if (!outcome.ok) setProblem(outcome.message);
+      else onChanged();
+    }
+    const column = columnsFor<Installer>();
+    return [
+      column.accessor("label", { header: "Installer", filterFn: "includesString", sortFn: "alphanumeric", enableHiding: false,
+        cell: ({ row }) => <span className="font-medium">{row.original.label}</span> }),
+      column.accessor("device_prefix", { header: "Prefix", sortFn: "alphanumeric",
+        cell: ({ row }) => <span className="font-mono text-[13px]">{row.original.device_prefix}</span> }),
+      column.accessor("uses", { header: "Used", cell: ({ row }) => <span className="tabular-nums">{formatCount(row.original.uses)} / {formatCount(row.original.max_uses)}</span> }),
+      column.accessor("expires_at", { header: "Expires", sortFn: "alphanumeric",
+        cell: ({ row }) => <span className="tabular-nums">{new Date(row.original.expires_at).toLocaleString()}</span> }),
+      column.display({ id: "status", header: "Status", cell: ({ row }) => {
+        const state = installerState(row.original, now);
+        return <StatusText tone={state.tone}>{state.label}</StatusText>;
+      } }),
+      column.display({ id: "actions", header: "", enableHiding: false, cell: ({ row }) => !row.original.revoked_at &&
+        <Button type="button" variant="outline" size="sm" onClick={() => void revoke(row.original)} aria-label={`Revoke ${row.original.label}`}>Revoke</Button> }),
+    ];
+  }, [csrf, now, onChanged, sessionExpired]);
+
+  return <div className="grid gap-2">
+    {problem && <Problem message={problem} />}
+    <DataTable label="Installers" data={view === "active" ? active : installers} columns={columns} getRowId={(row) => row.id}
+      search={{ column: "label", placeholder: "Search installers" }} align={{ uses: "right" }}
+      views={[{ value: "active", label: "Active", count: active.length }, { value: "all", label: "All", count: installers.length }]}
+      view={view} onViewChange={setView} empty={view === "active" ? "No active installers" : "No installers yet"} />
+  </div>;
+}
+
+export function OnboardingView() {
+  const { session, requestRefresh } = useConsoleWorkspace();
+  const settings = useConsoleData("/admin/enrollment-settings", readSettings);
+  const installers = useConsoleData("/admin/enrollment-installers", readInstallers);
+  const [issued, setIssued] = useState<Issued>();
+  const header = <ConsoleHeader title="Onboarding" />;
+
+  if (session.role !== "admin") {
+    return <>{header}<div className="px-4 py-4 lg:px-6 md:py-6"><Alert role="alert"><AlertTitle>Administrators only</AlertTitle>
+      <AlertDescription>Ask an administrator to create an installer for your machines.</AlertDescription></Alert></div></>;
+  }
+  const saved = settings.state.kind === "data";
+  const missing = settings.state.kind === "error" && settings.state.status === 404;
+  const failed = (settings.state.kind === "error" && !missing) || installers.state.kind === "error";
+  const list = installers.state.kind === "data" ? installers.state.value : undefined;
+  const initial = settings.state.kind === "data" ? settings.state.value :
+    { origins: [typeof location === "undefined" ? "" : location.origin], ca_pem: null };
+
+  return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" aria-busy={settings.pending || installers.pending}>
+    {header}
+    {list && <SectionCards items={[
+      { label: "Active installers", value: formatCount(list.filter((i) => installerState(i, Date.now()).active).length) },
+      { label: "Enrollment tokens issued", value: formatCount(list.reduce((sum, i) => sum + i.uses, 0)) },
+      { label: "Controller addresses", value: saved ? formatCount(initial.origins.length) : "Not set" },
+    ]} />}
+    {failed ? <div className="px-4 lg:px-6"><Alert role="alert" variant="destructive">
+      <AlertTitle>Onboarding settings could not be loaded</AlertTitle>
+      <AlertDescription className="grid gap-2">
+        <span>The controller may not have enrollment configured, or the session needs a fresh sign-in.</span>
+        <Button variant="outline" size="sm" className="w-fit" onClick={requestRefresh}>Try again</Button>
+      </AlertDescription>
+    </Alert></div> : settings.state.kind === "loading" && !missing ? <div className="px-4 lg:px-6"><Skeleton className="h-72 w-full rounded-xl" /></div> :
+      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">
+        <SettingsForm initial={initial} saved={saved} csrf={session.csrf_token} onSaved={requestRefresh} />
+        <div className="grid content-start gap-4">
+          <CreateInstaller csrf={session.csrf_token} ready={saved} onIssued={(value) => { setIssued(value); requestRefresh(); }} />
+          {issued && <IssuedInstaller issued={issued} onDone={() => setIssued(undefined)} />}
+        </div>
+      </div>}
+    {list && <div className="px-4 lg:px-6"><InstallerTable installers={list} csrf={session.csrf_token} onChanged={requestRefresh} /></div>}
+    <p className="px-4 text-sm text-muted-foreground lg:px-6">
+      One-off enrollment with a single token is still available from <Link className="underline underline-offset-4" href="/console/devices">Devices</Link>.
+    </p>
+  </div>;
+}

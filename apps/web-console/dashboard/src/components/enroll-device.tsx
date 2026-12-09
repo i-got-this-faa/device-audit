@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
@@ -16,7 +17,7 @@ export function EnrollDevice({ csrf }: { csrf: string }) {
     <SheetContent className="overflow-y-auto data-[side=right]:sm:max-w-md">
       <SheetHeader>
         <SheetTitle>Enroll a device</SheetTitle>
-        <SheetDescription>Issue a one-use credential for the endpoint installer. It appears once.</SheetDescription>
+        <SheetDescription>Issue a one-use credential for one endpoint. It appears once. To enroll many machines without copying credentials, create an installer on the <Link className="underline underline-offset-4" href="/console/onboarding">Onboarding</Link> page.</SheetDescription>
       </SheetHeader>
       <EnrollmentForm csrf={csrf} />
     </SheetContent>

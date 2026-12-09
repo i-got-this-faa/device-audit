@@ -39,12 +39,23 @@ const (
 	firstSampleLogged  = "first endpoint telemetry snapshot signed and queued"
 )
 
-// serviceEnrollment is the one-time first-start enrollment. The bootstrap file
-// holds a one-use bootstrap-token.v1 document and is deleted once read.
+// serviceEnrollment is the one-time first-start enrollment. It names either a
+// bootstrap file, holding a one-use bootstrap-token.v1 for Origin, or a config
+// file, holding an installer's enrollment-config.v1 with its own origins and
+// CA. Either credential file is deleted once admission is confirmed.
 type serviceEnrollment struct {
-	Origin        string  `json:"origin"`
+	Origin        string  `json:"origin,omitempty"`
 	CAFile        *string `json:"ca_file"`
-	BootstrapFile string  `json:"bootstrap_file"`
+	BootstrapFile string  `json:"bootstrap_file,omitempty"`
+	ConfigFile    string  `json:"config_file,omitempty"`
+}
+
+// credentialFile is the secret file the service deletes after admission.
+func (e serviceEnrollment) credentialFile() string {
+	if e.ConfigFile != "" {
+		return e.ConfigFile
+	}
+	return e.BootstrapFile
 }
 
 // serviceConfig is device-audit.endpoint-service.v1. Every path is absolute.
@@ -97,7 +108,10 @@ func (c serviceConfig) validate() error {
 		paths = append(paths, *c.SamplingConfig)
 	}
 	if e := c.Enrollment; e != nil {
-		paths = append(paths, e.BootstrapFile)
+		if (e.ConfigFile == "") == (e.BootstrapFile == "") || (e.ConfigFile != "" && (e.Origin != "" || e.CAFile != nil)) {
+			return errors.New("enrollment needs origin and bootstrap_file, or config_file alone")
+		}
+		paths = append(paths, e.credentialFile())
 		if e.CAFile != nil {
 			paths = append(paths, *e.CAFile)
 		}
@@ -163,12 +177,31 @@ func preflightServiceConfig(path string) error {
 			return fmt.Errorf("invalid sampling config: %w", err)
 		}
 	}
-	if cfg.Enrollment != nil {
-		var ca string
-		if cfg.Enrollment.CAFile != nil {
-			ca = *cfg.Enrollment.CAFile
+	if e := cfg.Enrollment; e != nil && e.ConfigFile != "" {
+		installer, err := readEnrollmentConfig(e.ConfigFile)
+		if err != nil {
+			return err
 		}
-		client, _, err := enrollmentClient(cfg.Enrollment.Origin, ca)
+		if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
+			return errors.New("installer has expired; download a new one from the console")
+		}
+		var ca []byte
+		if installer.CAPEM != nil {
+			ca = []byte(*installer.CAPEM)
+		}
+		for _, origin := range installer.Origins {
+			client, _, err := enrollmentClientPEM(origin, ca)
+			if err != nil {
+				return err
+			}
+			client.CloseIdleConnections()
+		}
+	} else if e != nil {
+		var ca string
+		if e.CAFile != nil {
+			ca = *e.CAFile
+		}
+		client, _, err := enrollmentClient(e.Origin, ca)
 		if err != nil {
 			return err
 		}
@@ -402,7 +435,7 @@ func admitService(ctx context.Context, store *identityStore, cfg serviceConfig, 
 	if statErr == nil {
 		receipt, err := store.status()
 		if err == nil && cfg.Enrollment != nil {
-			removeBootstrap(cfg.Enrollment.BootstrapFile, cfg.StateDir, logf, "identity is already admitted")
+			removeBootstrap(cfg.Enrollment.credentialFile(), cfg.StateDir, logf, "identity is already admitted")
 		}
 		return receipt, err
 	}
@@ -411,6 +444,9 @@ func admitService(ctx context.Context, store *identityStore, cfg serviceConfig, 
 	}
 	if cfg.Enrollment == nil {
 		return contracts.EnrollmentAcceptedV1{}, errors.New("no admitted identity and no enrollment configured")
+	}
+	if cfg.Enrollment.ConfigFile != "" {
+		return admitWithInstaller(ctx, store, cfg, logf)
 	}
 	// Validate the local TLS configuration first, so a configuration mistake
 	// does not consume the one-use credential.
@@ -447,7 +483,32 @@ func admitService(ctx context.Context, store *identityStore, cfg serviceConfig, 
 	return receipt, nil
 }
 
-// removeBootstrap deletes the bootstrap file unless its directory is identity
+// admitWithInstaller enrolls from an installer config. The config holds a
+// multi-use installer key, so it is deleted once admission is confirmed or
+// once it can never succeed; after a failure it stays for the SCM retry.
+func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceConfig, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, error) {
+	path := cfg.Enrollment.ConfigFile
+	installer, err := readEnrollmentConfig(path)
+	if err == nil {
+		if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
+			err = errors.New("installer has expired; download a new one from the console")
+		}
+	}
+	if err != nil {
+		removeBootstrap(path, cfg.StateDir, logf, "installer config unusable")
+		return contracts.EnrollmentAcceptedV1{}, err
+	}
+	logf("enrolling with the provisioned installer config")
+	receipt, err := installerEnroll(ctx, store, installer, logf)
+	if err != nil {
+		logf("installer config kept for retry after a failed enrollment")
+		return receipt, err
+	}
+	removeBootstrap(path, cfg.StateDir, logf, "identity admitted")
+	return receipt, nil
+}
+
+// removeBootstrap deletes a bootstrap or installer config file unless its directory is identity
 // storage under another name, such as a junction to state_dir. Identity
 // storage has no subdirectories, so comparing the parent directory by file
 // identity covers every alias.
@@ -455,15 +516,15 @@ func removeBootstrap(path, stateDir string, logf func(string, ...any), why strin
 	parent, perr := os.Stat(filepath.Dir(path))
 	state, serr := os.Stat(stateDir)
 	if perr != nil || serr != nil || os.SameFile(parent, state) {
-		logf("bootstrap file not removed (%s): its directory is identity storage or unreadable", why)
+		logf("enrollment credential file not removed (%s): its directory is identity storage or unreadable", why)
 		return
 	}
 	err := os.Remove(path)
 	switch {
 	case err == nil:
-		logf("bootstrap file removed (%s)", why)
+		logf("enrollment credential file removed (%s)", why)
 	case !errors.Is(err, os.ErrNotExist):
-		logf("bootstrap file could not be removed (%s); remove it manually", why)
+		logf("enrollment credential file could not be removed (%s); remove it manually", why)
 	}
 }
 

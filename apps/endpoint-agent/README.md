@@ -32,6 +32,29 @@ bootstrap credentials, private keys or decrypted network proofs. Status prints
 only the public receipt. It proves local retained admission, not current remote
 authorization, revocation status or connectivity.
 
+### Enroll with an installer
+
+An administrator can create an installer on the console's Onboarding page
+instead of issuing one token per device. Its `enrollment-config.v1` file names
+the controller origins in priority order, an optional CA and a reusable
+installer key. See [installer onboarding](../../packages/contracts/enrollment-installer-v1.md).
+
+```sh
+endpoint-agent --enroll --state-dir /private/parent/endpoint-identity \
+  --enrollment-config /private/installer.json
+```
+
+`--enrollment-config` replaces `--enrollment-origin`, `--ca-file` and the token
+on standard input. The agent probes each origin's discovery route for up to 5
+seconds, in order. It uses the first controller that passes TLS verification
+and serves the configured deployment. Then it exchanges the installer key for
+a one-use bootstrap token and enrolls as `<prefix>-<key fingerprint>`. It pins
+its keys and device ID before it uses the network, so rerunning after an
+outage or after success is safe. A rerun after success prints the stored
+receipt and spends no installer use. The Linux script from the console runs
+this command as root with `/var/lib/device-audit/identity` as the state
+directory. Linux has no service host yet, so the script only enrolls.
+
 The parent directory must already exist and be protected against replacement
 by unrelated users. The endpoint creates only its own final directory. The
 state directory is exclusive to this installation and process account. Files
@@ -320,6 +343,12 @@ tools/service/Install-EndpointService.ps1 -AgentPath bin/endpoint-agent.exe `
   -EnrollmentOrigin https://controller.example.org -CAFile ca.pem -BootstrapFile bootstrap.json
 Start-Service DeviceAuditEndpoint
 ```
+
+With an installer config, pass `-EnrollmentConfig installer.json` instead of
+`-EnrollmentOrigin`, `-CAFile` and `-BootstrapFile`. The service config then
+names `enrollment.config_file`. The service deletes that file once admission is
+confirmed, or at once when it is invalid or expired. After a failure such as an
+unreachable controller, it keeps the file for the SCM restart.
 
 `--service --service-config <file>` runs only under the service control
 manager. The installer creates `DeviceAuditEndpoint` as

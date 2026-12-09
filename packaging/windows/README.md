@@ -70,6 +70,43 @@ deletes that copy after enrollment.
     -BootstrapFile C:\Private\bootstrap.json
 ```
 
+### Install with an installer config
+
+An installer from the console's Onboarding page replaces the bootstrap file
+and origin. Download `device-audit-enrollment.json` for Windows and keep it in
+an administrator-only directory. The default ACL of your Downloads folder
+passes the installer's ownership check. Then run:
+
+```powershell
+./packaging/windows/Install-DeviceAudit.ps1 `
+    -PackageDir C:\Downloads\device-audit-release `
+    -SignerSHA256 $releaseCertificatePin -SourceCommit $reviewedCommit `
+    -EnrollmentConfig C:\Private\device-audit-enrollment.json
+```
+
+The service probes the configured origins in order, exchanges the installer key
+for a one-use token and enrolls. It deletes its private copy of the config
+after admission. The same config enrolls each machine it runs on, up to the
+installer's device limit.
+
+### One-click setup program
+
+`DeviceAuditSetup.iss` builds `DeviceAuditSetup.exe` with Inno Setup 6 on a
+Windows build host. The EXE bundles the signed release ZIP, its provenance and
+CMS signature, `Install-DeviceAudit.ps1` and `Distribution.ps1`. It also bakes
+in the release certificate pin and source commit. The EXE holds no secret.
+
+```powershell
+iscc /DPackageDir=C:\release\dist /DSignerSHA256=$releaseCertificatePin `
+     /DSourceCommit=$reviewedCommit /DAppVersion=1.2.3 packaging\windows\DeviceAuditSetup.iss
+```
+
+Sign the EXE with the publisher's Authenticode certificate. To install, put
+`device-audit-enrollment.json` next to `DeviceAuditSetup.exe` and run it, or
+pass `/CONFIG="path"`. The setup needs x64 PowerShell 7.4 or later and runs
+`Install-DeviceAudit.ps1 -EnrollmentConfig` elevated. A per-download EXE is
+not built: it would carry the installer key and void the signature.
+
 For a model package, add `-ModelPublisherSHA256` with the independently
 trusted SHA-256 of the exact publisher PEM. For mesh delivery, supply
 `-MeshServerKey` (controller X25519 public key), `-DERPRegionFile` (approved

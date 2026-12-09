@@ -30,6 +30,7 @@ func main() {
 	stateDir := flag.String("state-dir", "", "private identity directory, required for enrollment/status")
 	enrollmentOrigin := flag.String("enrollment-origin", "", "trusted HTTPS controller origin")
 	caFile := flag.String("ca-file", "", "optional enrollment CA PEM file")
+	enrollmentConfig := flag.String("enrollment-config", "", "enroll with an installer's enrollment-config.v1 file instead of a bootstrap token on stdin")
 	signEvidence := flag.Bool("sign-evidence", false, "sign a telemetry v2 payload from stdin with the admitted identity")
 	meshServerKey := flag.String("mesh-server-key", "", "trusted controller X25519 public key hex")
 	controllerAckKeyFile := flag.String("controller-ack-key-file", "", "pinned controller Ed25519 acknowledgement public key PEM")
@@ -328,7 +329,16 @@ func main() {
 		var origin string
 		var token contracts.BootstrapTokenV1
 		var err error
-		if *enrollMode {
+		var installer contracts.EnrollmentConfigV1
+		if *enrollmentConfig != "" && (!*enrollMode || *enrollmentOrigin != "" || *caFile != "") {
+			fail(fmt.Errorf("--enrollment-config works only with --enroll and carries its own origins and CA"))
+		}
+		if *enrollMode && *enrollmentConfig != "" {
+			installer, err = readEnrollmentConfig(*enrollmentConfig)
+			if err != nil {
+				fail(err)
+			}
+		} else if *enrollMode {
 			client, origin, err = enrollmentClient(*enrollmentOrigin, *caFile)
 			if err != nil {
 				fail(err)
@@ -344,7 +354,10 @@ func main() {
 			fail(err)
 		}
 		var receipt contracts.EnrollmentAcceptedV1
-		if *enrollMode {
+		if *enrollMode && *enrollmentConfig != "" {
+			logf := func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
+			receipt, err = installerEnroll(context.Background(), store, installer, logf)
+		} else if *enrollMode {
 			receipt, err = enroll(context.Background(), store, client, origin, token)
 		} else {
 			receipt, err = store.status()

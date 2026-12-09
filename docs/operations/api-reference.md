@@ -52,11 +52,12 @@ signer, metrics token) are absent otherwise and answer `404` from the mux.
 
 | Name | Used by | How it is presented | Rules |
 | --- | --- | --- | --- |
-| None | `/healthz`, `/readyz`, fixture API, `/auth/login`, `/auth/callback`, `/signed-out`, dashboard shell and console assets | — | Loopback only for the fixture API. |
+| None | `/healthz`, `/readyz`, `/v1/enrollment/discovery`, fixture API, `/auth/login`, `/auth/callback`, `/signed-out`, dashboard shell and console assets | — | Loopback only for the fixture API. |
 | Session | `/auth/session`, `/console/*`, `/console/api/*`, `/admin/role-bindings` | Cookie `__Host-device-audit-session` set by GitHub sign-in | Idle and absolute expiry. The stored role must still match; a revoked or changed role ends the session. Roles are `viewer` and `admin`; `admin` also satisfies `viewer`. GitHub sign-in grants `admin` to active members of the configured team and denies everyone else. |
 | CSRF and Origin | Every `POST`, `PUT` | Header `Origin` equal to the configured public origin, and `X-CSRF-Token` equal to the `csrf_token` from `GET /auth/session` (form posts may send `_csrf`) | A mismatch is `403 forbidden`. |
 | Fresh administrator | Every state-changing console route and the evidence and assessment reads that create records | Session role `admin` authenticated within the last 5 minutes | An older session is `403 forbidden`; sign in again. |
-| Bootstrap bearer | `POST /v1/enrollment/challenges`, `POST /v1/enrollment` | `Authorization: Bearer <64 hex digits>`, issued once by `POST /admin/bootstrap-tokens` | Expiring and one use. Always over TLS. |
+| Bootstrap bearer | `POST /v1/enrollment/challenges`, `POST /v1/enrollment` | `Authorization: Bearer <64 hex digits>`, issued once by `POST /admin/bootstrap-tokens` or `POST /v1/enrollment/installer-tokens` | Expiring and one use. Always over TLS. |
+| Installer bearer | `POST /v1/enrollment/installer-tokens` | `Authorization: Bearer <64 hex digits>`, the `installer_key` of an installer config | Expires within 30 days, has a use limit and can be revoked. The controller stores only its SHA-256. Always over TLS. |
 | Mesh peer | Every `mesh` route | The tunnel's WireGuard peer key, resolved to an enrolled device and deployment | Unknown or revoked peers are refused and disconnected. A body's `device_id`, key or deployment is a claim checked against the peer, never the credential. |
 | Metrics bearer | `/metrics` | `Authorization: Bearer <metrics token>` | Route exists only when a token is configured. |
 
@@ -311,13 +312,22 @@ see [chain evidence limits](../requirements.md#chain-lifecycle-and-service).
 
 ### Enrollment
 
-All three routes need TLS and refuse query strings.
+Every enrollment and installer route needs TLS and refuses query strings.
+Installer onboarding is described in the
+[installer contract](../../packages/contracts/enrollment-installer-v1.md).
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | POST | `/admin/bootstrap-tokens` | console | fresh admin | 201 token | 400 `invalid_payload`; 403 other rejections including `tls_required`; 409 `enrollment_conflict`; 503 | executed: 400 401 403 |
-| POST | `/v1/enrollment/challenges` | console | bootstrap bearer | 200 challenge | 400 `invalid_payload`; 403 `bootstrap_invalid` and other rejections; 409; 503 | executed: 403 |
+| POST | `/v1/enrollment/challenges` | console | bootstrap bearer | 200 challenge | 400 `invalid_payload`; 403 `bootstrap_invalid` and other rejections, including a device ID that does not match an installer token's key; 409; 503 | executed: 403 |
 | POST | `/v1/enrollment` | console | bootstrap bearer | 201 accepted | 400 `invalid_payload`; 403 including `challenge_expired` and signature failures; 409 `challenge_reused` or `enrollment_conflict`; 503 | executed: 403 |
+| GET | `/v1/enrollment/discovery` | console | none | 200 `enrollment-discovery.v1` with the deployment's SHA-256 | 400 query string; 403 `tls_required` | executed: 200 |
+| POST | `/v1/enrollment/installer-tokens` | console | installer bearer | 201 one-use `bootstrap-token.v1` | 400 `invalid_payload`, including a device ID that does not match the installer prefix; 403 `bootstrap_invalid` for an unknown, revoked, expired or used-up key; 409 `enrollment_conflict` for an enrolled device; 503 | executed: 403 |
+| GET | `/admin/enrollment-settings` | console | admin | 200 `enrollment-settings.v1` | 404 `enrollment_settings_required` until saved | executed: 401 403 404 |
+| PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload`; 503 | executed: 400 401 403 |
+| GET | `/admin/enrollment-installers` | console | admin | 200 `enrollment-installer-list.v1`, newest first, without keys | 503 | executed: 200 401 403 |
+| POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key | 400 `invalid_payload`; 409 `enrollment_settings_required`; 503 | executed: 400 401 403 |
+| POST | `/admin/enrollment-installers/{id}/revocation` | console | fresh admin | 200 revoked installer; repeating keeps the first revocation | 400 malformed ID; 404; 503 | executed: 401 403 404 |
 
 ### Device mesh routes
 
