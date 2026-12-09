@@ -41,9 +41,13 @@ function isInstaller(value: unknown): value is Installer {
     (value.revoked_at === null || typeof value.revoked_at === "string");
 }
 
-function readInstallers(raw: unknown): Installer[] | undefined {
+// readAt is when the list arrived; it classifies expiry for the cards and the
+// table alike, and every refresh advances it.
+type InstallerList = { installers: Installer[]; readAt: number };
+
+function readInstallers(raw: unknown): InstallerList | undefined {
   if (!isRecord(raw) || !Array.isArray(raw.installers) || !raw.installers.every(isInstaller)) return;
-  return raw.installers;
+  return { installers: raw.installers, readAt: Date.now() };
 }
 
 function readIssued(raw: unknown): Issued | undefined {
@@ -101,6 +105,12 @@ function Problem({ message }: { message: string }) {
   </Alert>;
 }
 
+// snapshot compares form contents with saved settings, ignoring the
+// normalization a save applies.
+function snapshot(origins: string[], ca: string) {
+  return JSON.stringify([origins.map((o) => canonicalOrigin(o) ?? o), ca.trim()]);
+}
+
 function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; saved: boolean; csrf: string; onSaved: () => void }) {
   const { sessionExpired } = useConsoleWorkspace();
   const [origins, setOrigins] = useState(initial.origins);
@@ -108,6 +118,23 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState(false);
+  // When a refresh brings other saved settings, an unedited form takes them;
+  // an edited one keeps its edits and says that the saved settings changed.
+  const incoming = snapshot(initial.origins, initial.ca_pem ?? "");
+  const [baseline, setBaseline] = useState(incoming);
+  const [stale, setStale] = useState(false);
+  if (incoming !== baseline) {
+    setBaseline(incoming);
+    const current = snapshot(origins, ca);
+    if (current === baseline || current === incoming) {
+      setOrigins(initial.origins);
+      setCA(initial.ca_pem ?? "");
+      setStale(false);
+    } else {
+      setStale(true);
+      setDone(false);
+    }
+  }
 
   function move(index: number, by: number) {
     setOrigins((list) => {
@@ -137,6 +164,7 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
       return;
     }
     setOrigins(canonical as string[]);
+    setStale(false);
     setDone(true);
     onSaved();
   }
@@ -167,6 +195,14 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
             className="font-mono text-xs" placeholder="-----BEGIN CERTIFICATE-----" />
           <p className="text-xs text-muted-foreground">Only for a private or self-signed controller certificate. When set, endpoints trust only this CA for every address.</p>
         </div>
+        {stale && <Alert role="status">
+          <AlertTitle>Saved addresses changed</AlertTitle>
+          <AlertDescription className="grid gap-2">
+            <span>Another administrator saved different settings. Saving this form replaces them.</span>
+            <Button type="button" variant="outline" size="sm" className="w-fit"
+              onClick={() => { setOrigins(initial.origins); setCA(initial.ca_pem ?? ""); setStale(false); }}>Load saved settings</Button>
+          </AlertDescription>
+        </Alert>}
         {problem && <Problem message={problem} />}
         {done && <p role="status" className="text-sm text-muted-foreground">Saved. Existing installers keep the addresses they were created with.</p>}
       </CardContent>
@@ -271,11 +307,10 @@ function installerState(installer: Installer, now: number): { label: string; ton
   return { label: "Active", tone: "good", active: true };
 }
 
-function InstallerTable({ installers, csrf, onChanged }: { installers: Installer[]; csrf: string; onChanged: () => void }) {
+function InstallerTable({ installers, now, csrf, onChanged }: { installers: Installer[]; now: number; csrf: string; onChanged: () => void }) {
   const { sessionExpired } = useConsoleWorkspace();
   const [view, setView] = useState("active");
   const [problem, setProblem] = useState<string>();
-  const [now] = useState(() => Date.now());
   const active = installers.filter((installer) => installerState(installer, now).active);
 
   const columns = useMemo(() => {
@@ -334,8 +369,8 @@ export function OnboardingView() {
   return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" aria-busy={settings.pending || installers.pending}>
     {header}
     {list && <SectionCards items={[
-      { label: "Active installers", value: formatCount(list.filter((i) => installerState(i, Date.now()).active).length) },
-      { label: "Enrollment tokens issued", value: formatCount(list.reduce((sum, i) => sum + i.uses, 0)) },
+      { label: "Active installers", value: formatCount(list.installers.filter((i) => installerState(i, list.readAt).active).length) },
+      { label: "Enrollment tokens issued", value: formatCount(list.installers.reduce((sum, i) => sum + i.uses, 0)) },
       { label: "Controller addresses", value: saved ? formatCount(initial.origins.length) : "Not set" },
     ]} />}
     {failed ? <div className="px-4 lg:px-6"><Alert role="alert" variant="destructive">
@@ -352,7 +387,7 @@ export function OnboardingView() {
           {issued && <IssuedInstaller issued={issued} onDone={() => setIssued(undefined)} />}
         </div>
       </div>}
-    {list && <div className="px-4 lg:px-6"><InstallerTable installers={list} csrf={session.csrf_token} onChanged={requestRefresh} /></div>}
+    {list && <div className="px-4 lg:px-6"><InstallerTable installers={list.installers} now={list.readAt} csrf={session.csrf_token} onChanged={requestRefresh} /></div>}
     <p className="px-4 text-sm text-muted-foreground lg:px-6">
       One-off enrollment with a single token is still available from <Link className="underline underline-offset-4" href="/console/devices">Devices</Link>.
     </p>

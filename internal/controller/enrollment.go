@@ -49,13 +49,13 @@ func enrollmentTLS(next http.Handler) http.Handler {
 	})
 }
 
-func decodeEnrollmentBody(w http.ResponseWriter, r *http.Request, value interface{ Validate() error }) bool {
+func decodeEnrollmentBody(w http.ResponseWriter, r *http.Request, value interface{ Validate() error }, limit int64) bool {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxEnrollmentBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	defer r.Body.Close()
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(value); err != nil {
@@ -84,7 +84,7 @@ func bootstrapBearer(r *http.Request) (string, bool) {
 
 func (s *EnrollmentService) issueToken(w http.ResponseWriter, r *http.Request) {
 	var request contracts.BootstrapTokenRequestV1
-	if !decodeEnrollmentBody(w, r, &request) {
+	if !decodeEnrollmentBody(w, r, &request, maxEnrollmentBodyBytes) {
 		return
 	}
 	issuer, subject, ok := auth.SessionIdentity(r.Context())
@@ -107,7 +107,7 @@ func (s *EnrollmentService) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request contracts.EnrollmentStartV1
-	if !decodeEnrollmentBody(w, r, &request) {
+	if !decodeEnrollmentBody(w, r, &request, maxEnrollmentBodyBytes) {
 		return
 	}
 	result, err := s.repository.StartEnrollment(r.Context(), token, request)
@@ -125,7 +125,7 @@ func (s *EnrollmentService) admit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request contracts.EnrollmentAdmissionV1
-	if !decodeEnrollmentBody(w, r, &request) {
+	if !decodeEnrollmentBody(w, r, &request, maxEnrollmentBodyBytes) {
 		return
 	}
 	result, err := s.repository.AdmitEnrollment(r.Context(), token, request)

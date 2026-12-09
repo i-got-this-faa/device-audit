@@ -117,7 +117,7 @@ try {
         Set-PrivateAcl $existing.FullName "(A;;0x1301bf;;;$sid)"
     }
 
-    $enrollmentConfig = $null
+    $enrollmentSection = $null
     if ($EnrollmentOrigin) {
         $caPath = $null
         if ($CAFile) {
@@ -126,10 +126,10 @@ try {
             Set-PrivateAcl $caPath "(A;;FR;;;$sid)"
         }
         $credentialPath = Join-Path $enrollment 'bootstrap.json'
-        $enrollmentConfig = [ordered]@{ origin = $EnrollmentOrigin; ca_file = $caPath; bootstrap_file = $credentialPath }
+        $enrollmentSection = [ordered]@{ origin = $EnrollmentOrigin; ca_file = $caPath; bootstrap_file = $credentialPath }
     } elseif ($EnrollmentConfig) {
         $credentialPath = Join-Path $enrollment 'installer.json'
-        $enrollmentConfig = [ordered]@{ ca_file = $null; config_file = $credentialPath }
+        $enrollmentSection = [ordered]@{ ca_file = $null; config_file = $credentialPath }
     }
     $samplingPath = $null
     if ($SamplingConfig) {
@@ -144,7 +144,7 @@ try {
         max_evidence_bytes = $MaxEvidenceBytes
         max_evidence_records = $MaxEvidenceRecords
         sampling_config    = $samplingPath
-        enrollment         = $enrollmentConfig
+        enrollment         = $enrollmentSection
     } | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8NoBOM
     Set-PrivateAcl $config "(A;;FR;;;$sid)"
     # Identity keys are DPAPI-protected under the service account's profile.

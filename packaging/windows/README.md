@@ -104,8 +104,11 @@ iscc /DPackageDir=C:\release\dist /DSignerSHA256=$releaseCertificatePin `
 Sign the EXE with the publisher's Authenticode certificate. To install, put
 `device-audit-enrollment.json` next to `DeviceAuditSetup.exe` and run it, or
 pass `/CONFIG="path"`. The setup needs x64 PowerShell 7.4 or later and runs
-`Install-DeviceAudit.ps1 -EnrollmentConfig` elevated. A per-download EXE is
-not built: it would carry the installer key and void the signature.
+`Install-DeviceAudit.ps1 -EnrollmentConfig` elevated before it copies
+anything. If the release check or enrollment fails, setup stops with exit code
+7 and does not report success. A per-download EXE is not built: it would carry
+the installer key and void the signature. For a package that bundles a model,
+also pass `/DModelPublisherSHA256=<64 hex>` to `iscc`.
 
 For a model package, add `-ModelPublisherSHA256` with the independently
 trusted SHA-256 of the exact publisher PEM. For mesh delivery, supply

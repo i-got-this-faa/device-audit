@@ -32,6 +32,10 @@ func enrollmentClient(origin, caFile string) (*http.Client, string, error) {
 		if pem, err = os.ReadFile(caFile); err != nil {
 			return nil, "", errors.New("read enrollment CA")
 		}
+		// An empty file must not fall back to the system roots.
+		if len(pem) == 0 {
+			return nil, "", errors.New("invalid enrollment CA")
+		}
 	}
 	return enrollmentClientPEM(origin, pem)
 }

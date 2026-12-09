@@ -9,6 +9,10 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
+// maxEnrollmentSettingsBodyBytes holds the largest valid settings document:
+// a 16 KiB CA PEM grown by JSON escaping, eight origins and the envelope.
+const maxEnrollmentSettingsBodyBytes = 64 << 10
+
 // registerInstallers adds installer onboarding to the enrollment routes. The
 // discovery and token routes are public and TLS-only, like bootstrap
 // admission; the administrator routes manage settings and installer keys.
@@ -33,7 +37,7 @@ func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var request contracts.InstallerTokenRequestV1
-	if !decodeEnrollmentBody(w, r, &request) {
+	if !decodeEnrollmentBody(w, r, &request, maxEnrollmentBodyBytes) {
 		return
 	}
 	result, err := s.repository.RedeemInstaller(r.Context(), key, request)
@@ -59,7 +63,7 @@ func (s *EnrollmentService) readSettings(w http.ResponseWriter, r *http.Request)
 
 func (s *EnrollmentService) saveSettings(w http.ResponseWriter, r *http.Request) {
 	var settings contracts.EnrollmentSettingsV1
-	if !decodeEnrollmentBody(w, r, &settings) {
+	if !decodeEnrollmentBody(w, r, &settings, maxEnrollmentSettingsBodyBytes) {
 		return
 	}
 	issuer, subject, ok := auth.SessionIdentity(r.Context())
@@ -85,7 +89,7 @@ func (s *EnrollmentService) listInstallers(w http.ResponseWriter, r *http.Reques
 
 func (s *EnrollmentService) createInstaller(w http.ResponseWriter, r *http.Request) {
 	var request contracts.EnrollmentInstallerRequestV1
-	if !decodeEnrollmentBody(w, r, &request) {
+	if !decodeEnrollmentBody(w, r, &request, maxEnrollmentBodyBytes) {
 		return
 	}
 	issuer, subject, ok := auth.SessionIdentity(r.Context())
@@ -116,12 +120,12 @@ func (s *EnrollmentService) revokeInstaller(w http.ResponseWriter, r *http.Reque
 		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return
 	}
-	_, subject, ok := auth.SessionIdentity(r.Context())
+	issuer, subject, ok := auth.SessionIdentity(r.Context())
 	if !ok {
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
 		return
 	}
-	installer, err := s.repository.RevokeInstaller(r.Context(), id, subject)
+	installer, _, err := s.repository.RevokeInstaller(r.Context(), id, issuer, subject)
 	if errors.Is(err, ErrRepositoryNotFound) {
 		http.NotFound(w, r)
 		return

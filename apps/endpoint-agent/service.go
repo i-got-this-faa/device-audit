@@ -178,23 +178,8 @@ func preflightServiceConfig(path string) error {
 		}
 	}
 	if e := cfg.Enrollment; e != nil && e.ConfigFile != "" {
-		installer, err := readEnrollmentConfig(e.ConfigFile)
-		if err != nil {
+		if err := preflightInstallerConfig(e.ConfigFile); err != nil {
 			return err
-		}
-		if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
-			return errors.New("installer has expired; download a new one from the console")
-		}
-		var ca []byte
-		if installer.CAPEM != nil {
-			ca = []byte(*installer.CAPEM)
-		}
-		for _, origin := range installer.Origins {
-			client, _, err := enrollmentClientPEM(origin, ca)
-			if err != nil {
-				return err
-			}
-			client.CloseIdleConnections()
 		}
 	} else if e != nil {
 		var ca string
@@ -228,6 +213,34 @@ func preflightServiceConfig(path string) error {
 				return fmt.Errorf("validate extra model %s: %w", fv, err)
 			}
 		}
+	}
+	return nil
+}
+
+// preflightInstallerConfig checks an installer config that is still waiting to
+// be used. The service deletes it once the identity is admitted, so a missing
+// file passes, as a consumed bootstrap file does.
+func preflightInstallerConfig(path string) error {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	installer, err := readEnrollmentConfig(path)
+	if err != nil {
+		return err
+	}
+	if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
+		return errors.New("installer has expired; download a new one from the console")
+	}
+	var ca []byte
+	if installer.CAPEM != nil {
+		ca = []byte(*installer.CAPEM)
+	}
+	for _, origin := range installer.Origins {
+		client, _, err := enrollmentClientPEM(origin, ca)
+		if err != nil {
+			return err
+		}
+		client.CloseIdleConnections()
 	}
 	return nil
 }

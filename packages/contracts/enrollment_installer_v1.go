@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -189,13 +190,19 @@ func ValidEnrollmentCAPEMV1(value string) error {
 	if value == "" || len(value) > MaxEnrollmentCAPEMBytesV1 {
 		return fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
 	}
-	rest := []byte(value)
+	begin := []byte("-----BEGIN ")
+	rest := bytes.TrimLeft([]byte(value), " \t\r\n")
 	count := 0
-	for {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			break
+	for len(rest) > 0 {
+		// pem.Decode silently skips text and unterminated blocks before the
+		// block it returns, so each block must start here and consume only
+		// its own BEGIN line. Otherwise a pasted key could ride along.
+		if !bytes.HasPrefix(rest, []byte("-----BEGIN CERTIFICATE-----")) {
+			return fmt.Errorf("CA PEM must contain only certificate blocks")
+		}
+		block, next := pem.Decode(rest)
+		if block == nil || bytes.Count(rest[:len(rest)-len(next)], begin) != 1 {
+			return fmt.Errorf("CA PEM must contain only certificate blocks")
 		}
 		if block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
 			return fmt.Errorf("CA PEM may contain only certificates")
@@ -204,8 +211,9 @@ func ValidEnrollmentCAPEMV1(value string) error {
 			return fmt.Errorf("CA PEM contains an invalid certificate")
 		}
 		count++
+		rest = bytes.TrimLeft(next, " \t\r\n")
 	}
-	if count == 0 || strings.TrimSpace(string(rest)) != "" {
+	if count == 0 {
 		return fmt.Errorf("CA PEM must contain only certificate blocks")
 	}
 	return nil

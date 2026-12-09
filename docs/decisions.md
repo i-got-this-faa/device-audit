@@ -2743,8 +2743,9 @@ Considered and rejected:
 
 An installer key is a multi-use bearer secret. Its exposure is bounded by a use
 limit of at most 10000, a lifetime of at most 30 days and immediate
-revocation. Revocation expires unredeemed tokens. Only the key's SHA-256 is
-stored. Creating installers and changing origins need fresh administrator
+revocation. Revocation expires unredeemed tokens and is written to the
+revocation journal before it commits, so a restore cannot revive a revoked key.
+Only the key's SHA-256 is stored. Creating installers and changing origins need fresh administrator
 authentication. Both endpoint routes share the enrollment admission limiter.
 One `CA PEM` applies to every origin, because a controller normally presents
 one certificate. A mixed public and private PKI needs two installers.
@@ -2754,6 +2755,9 @@ handlers for issue, redeem, the key binding, the use limit, revocation, expiry
 and the authorization matrix; agent tests against the real handlers with a dead
 first origin, a wrong deployment and an untrusted certificate; the generated
 Linux script run against the real handlers; and the console page in headless
-Chromium against a real controller and database. The Windows service path,
-`Install-DeviceAudit.ps1 -EnrollmentConfig` and the Inno Setup build were not
-run on Windows. The scripts were only parsed with PowerShell 7.6 on Linux.
+Chromium against a real controller and database; and a restore that
+re-applies an installer revocation from the journal. The Windows release
+clean-install test in CI covers `Install-EndpointService.ps1` on the bootstrap
+path. The installer path of the Windows service, `Install-DeviceAudit.ps1
+-EnrollmentConfig` and the Inno Setup build were not run on Windows. The Inno
+script was not compiled.

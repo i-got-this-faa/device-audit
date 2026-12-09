@@ -16,7 +16,8 @@ checks and a sign-in from the last five minutes.
 1. `PUT /admin/enrollment-settings` saves `enrollment-settings.v1`: an ordered
    list of 1 to 8 distinct controller origins and a nullable `ca_pem`. Each
    origin is exactly `https://host[:port]` in lowercase. `ca_pem` holds only PEM
-   `CERTIFICATE` blocks, up to 16 KiB. When it is set, the endpoint trusts only
+   `CERTIFICATE` blocks separated by whitespace, up to 16 KiB; any other text,
+   including an unterminated block, is refused. When it is set, the endpoint trusts only
    that CA for every origin. `GET` returns the saved settings, or 404
    `enrollment_settings_required` before the first save.
 2. `POST /admin/enrollment-installers` takes
@@ -33,7 +34,9 @@ checks and a sign-in from the last five minutes.
 4. `POST /admin/enrollment-installers/{id}/revocation` revokes the installer.
    Unconsumed bootstrap tokens it issued expire at the same moment, so
    revocation takes effect before those tokens would have expired. Revoking
-   again keeps the first revocation time.
+   again keeps the first revocation time. The revocation is written to the
+   revocation journal before it commits, so restoring an older backup cannot
+   make the key usable again.
 
 ## Endpoint routes
 

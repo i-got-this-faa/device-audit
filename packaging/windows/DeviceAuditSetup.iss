@@ -13,6 +13,9 @@
 ;   iscc /DPackageDir=C:\release\dist /DSignerSHA256=<64 hex> ^
 ;        /DSourceCommit=<40 hex> /DAppVersion=<version> packaging\windows\DeviceAuditSetup.iss
 ;
+; Add /DModelPublisherSHA256=<64 hex> when the package bundles a model;
+; Install-DeviceAudit.ps1 refuses a model-bearing package without that pin.
+;
 ; Sign the output with the publisher's Authenticode certificate before
 ; distribution, for example by adding /S"signtool=signtool sign /fd sha256 /tr <tsa> /td sha256 $f"
 ; and the SignTool directive below.
@@ -51,16 +54,19 @@ WizardStyle=modern
 ; SignTool=signtool
 
 [Files]
-Source: "{#PackageDir}\device-audit-windows-amd64.zip"; DestDir: "{tmp}\package"; Flags: deleteafterinstall
-Source: "{#PackageDir}\provenance.json"; DestDir: "{tmp}\package"; Flags: deleteafterinstall
-Source: "{#PackageDir}\provenance.p7s"; DestDir: "{tmp}\package"; Flags: deleteafterinstall
-Source: "Install-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "Distribution.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
+; dontcopy: PrepareToInstall extracts these and runs the installer before Setup
+; copies anything, so a failure stops Setup instead of reaching Finished.
+Source: "{#PackageDir}\device-audit-windows-amd64.zip"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "{#PackageDir}\provenance.json"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "{#PackageDir}\provenance.p7s"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "Install-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "Distribution.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 
 [Code]
 var
   ConfigPath: String;
   PwshPath: String;
+  Progress: TOutputProgressWizardPage;
 
 function FindPwsh(): String;
 var
@@ -78,6 +84,8 @@ begin
   ConfigPath := ExpandConstant('{param:CONFIG|}');
   if ConfigPath = '' then
     ConfigPath := ExpandConstant('{src}\device-audit-enrollment.json');
+  { PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here. }
+  ConfigPath := ExpandFileName(ConfigPath);
   if not FileExists(ConfigPath) then begin
     SuppressibleMsgBox('No installer config was found at ' + ConfigPath + '.' + #13#10 +
       'Download device-audit-enrollment.json from the console''s Onboarding page and put it next to this setup program, or run it with /CONFIG="path".',
@@ -92,20 +100,47 @@ begin
   Result := True;
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+procedure InitializeWizard();
+begin
+  Progress := CreateOutputProgressPage('Installing Device Audit', 'Verifying the release, enrolling this device and starting the service.');
+end;
+
+function PackageFile(Name: String): Boolean;
+begin
+  ExtractTemporaryFile(Name);
+  Result := RenameFile(ExpandConstant('{tmp}\' + Name), ExpandConstant('{tmp}\package\' + Name));
+end;
+
+{ A non-empty result stops Setup with exit code 7 and no Finished page, so a
+  rejected release or enrollment is never reported as a success.
+  Install-DeviceAudit.ps1 rolls back its own changes. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Params: String;
   ResultCode: Integer;
 begin
-  if CurStep <> ssPostInstall then
+  Result := '';
+  ExtractTemporaryFile('Install-DeviceAudit.ps1');
+  ExtractTemporaryFile('Distribution.ps1');
+  if not ForceDirectories(ExpandConstant('{tmp}\package')) or not PackageFile('device-audit-windows-amd64.zip') or
+     not PackageFile('provenance.json') or not PackageFile('provenance.p7s') then begin
+    Result := 'Setup could not unpack the release package.';
     Exit;
-  WizardForm.StatusLabel.Caption := 'Verifying the release, enrolling this device and starting the service...';
+  end;
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Install-DeviceAudit.ps1') + '"' +
     ' -PackageDir "' + ExpandConstant('{tmp}\package') + '"' +
     ' -SignerSHA256 {#SignerSHA256} -SourceCommit {#SourceCommit}' +
+#ifdef ModelPublisherSHA256
+    ' -ModelPublisherSHA256 {#ModelPublisherSHA256}' +
+#endif
     ' -EnrollmentConfig "' + ConfigPath + '"';
-  if not Exec(PwshPath, Params, ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
-    RaiseException('Device Audit could not install or enroll (exit code ' + IntToStr(ResultCode) + '). ' +
-      'Check the controller addresses in the console and that the installer is not revoked, expired or used up. ' +
-      'Run Install-DeviceAudit.ps1 -EnrollmentConfig from an elevated PowerShell 7 session to see the full error.');
+  Progress.Show;
+  try
+    if not Exec(PwshPath, Params, ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      Result := 'Device Audit could not install or enroll (exit code ' + IntToStr(ResultCode) + '). ' +
+        'Check the controller addresses in the console and that the installer is not revoked, expired or used up. ' +
+        'Run Install-DeviceAudit.ps1 -EnrollmentConfig from an elevated PowerShell 7 session to see the full error.';
+  finally
+    Progress.Hide;
+  end;
 end;

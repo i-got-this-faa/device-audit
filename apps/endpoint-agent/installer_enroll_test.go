@@ -189,3 +189,37 @@ func TestServiceEnrollmentModes(t *testing.T) {
 		}
 	}
 }
+
+// The service deletes the installer config once admitted, so an upgrade
+// preflight must pass without it. A config that is present is still checked.
+func TestServicePreflightInstallerConfig(t *testing.T) {
+	_, stateDir := testStore(t)
+	cfg := testServiceConfig(t, stateDir)
+	configFile := filepath.Join(t.TempDir(), "installer.json")
+	cfg.Enrollment = &serviceEnrollment{ConfigFile: configFile}
+	path := filepath.Join(t.TempDir(), "service.json")
+	writeJSON(t, path, cfg)
+	if err := os.WriteFile(configFile, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if preflightServiceConfig(path) == nil {
+		t.Fatal("an invalid installer config passed preflight")
+	}
+	if err := os.Remove(configFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := preflightServiceConfig(path); err != nil {
+		t.Fatalf("preflight after admission deleted the config: %v", err)
+	}
+}
+
+// An empty --ca-file must not fall back to the system roots.
+func TestEnrollmentClientRefusesEmptyCAFile(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(empty, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := enrollmentClient("https://a.test", empty); err == nil {
+		t.Fatal("an empty CA file was accepted")
+	}
+}

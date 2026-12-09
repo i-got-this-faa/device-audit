@@ -51,7 +51,7 @@ func TestCanonicalEnrollmentOriginV1(t *testing.T) {
 
 func TestEnrollmentCAPEMV1(t *testing.T) {
 	certificate := testCertificatePEM(t)
-	if err := ValidEnrollmentCAPEMV1(certificate + certificate); err != nil {
+	if err := ValidEnrollmentCAPEMV1("\n" + certificate + "\r\n" + certificate + "\n\n"); err != nil {
 		t.Fatalf("certificate chain refused: %v", err)
 	}
 	key := "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
@@ -60,8 +60,13 @@ func TestEnrollmentCAPEMV1(t *testing.T) {
 		"private key":      key,
 		"certificate+key":  certificate + key,
 		"trailing garbage": certificate + "garbage",
-		"bad certificate":  "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
-		"too large":        strings.Repeat(certificate, MaxEnrollmentCAPEMBytesV1/len(certificate)+1),
+		// pem.Decode skips a block without an END line, so these hid a key.
+		"unterminated key":         "-----BEGIN PRIVATE KEY-----\nAAAA\n" + certificate,
+		"unterminated certificate": "-----BEGIN CERTIFICATE-----\nAAAA\n" + certificate,
+		"text between":             certificate + "note\n" + certificate,
+		"whitespace only":          " \n",
+		"bad certificate":          "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+		"too large":                strings.Repeat(certificate, MaxEnrollmentCAPEMBytesV1/len(certificate)+1),
 	} {
 		if ValidEnrollmentCAPEMV1(value) == nil {
 			t.Errorf("%s: accepted", name)

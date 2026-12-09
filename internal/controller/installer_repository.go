@@ -148,37 +148,46 @@ func (s *PostgresRepository) ListInstallers(ctx context.Context) ([]contracts.En
 }
 
 // RevokeInstaller stops the installer key and expires every unused token it
-// issued, so revocation takes effect before those tokens would expire.
-// Revoking twice keeps the first revocation.
-func (s *PostgresRepository) RevokeInstaller(ctx context.Context, id, subject string) (contracts.EnrollmentInstallerV1, error) {
-	if subject == "" {
-		return contracts.EnrollmentInstallerV1{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
+// issued, so revocation takes effect before those tokens would expire. The
+// revocation is journaled before commit, so restoring an older backup cannot
+// revive the key. Revoking again returns the first revocation, not created.
+func (s *PostgresRepository) RevokeInstaller(ctx context.Context, id, issuer, subject string) (contracts.EnrollmentInstallerV1, bool, error) {
+	var installer contracts.EnrollmentInstallerV1
+	if issuer == "" || subject == "" {
+		return installer, false, &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
 	}
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return contracts.EnrollmentInstallerV1{}, err
+		return installer, false, err
 	}
 	defer tx.Rollback()
-	now := s.now().UTC()
-	installer, err := scanInstaller(tx.QueryRowContext(ctx, `UPDATE enrollment_installers
-		SET revoked_at=COALESCE(revoked_at,$3), revoked_by_subject=COALESCE(revoked_by_subject,$4)
+	installer, err = scanInstaller(tx.QueryRowContext(ctx, `SELECT `+installerColumns+` FROM enrollment_installers
+		WHERE deployment_id=$1 AND id=$2 FOR UPDATE`, s.deploymentID, id))
+	if err != nil {
+		return installer, false, repositoryReadError(err)
+	}
+	if installer.RevokedAt != nil {
+		return installer, false, nil
+	}
+	// Read the clock after locking: a redemption that held the lock is ordered first.
+	now := s.now().UTC().Truncate(time.Microsecond)
+	installer, err = scanInstaller(tx.QueryRowContext(ctx, `UPDATE enrollment_installers SET revoked_at=$3, revoked_by_subject=$4
 		WHERE deployment_id=$1 AND id=$2 RETURNING `+installerColumns, s.deploymentID, id, now, subject))
-	if errors.Is(err, sql.ErrNoRows) {
-		return installer, ErrRepositoryNotFound
-	}
 	if err != nil {
-		return installer, repositoryUnavailable(err)
+		return installer, false, repositoryUnavailable(err)
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE bootstrap_tokens SET expires_at=GREATEST($4, created_at + interval '1 microsecond')
+	if _, err := tx.ExecContext(ctx, `UPDATE bootstrap_tokens SET expires_at=GREATEST($4, created_at + interval '1 microsecond')
 		WHERE deployment_id=$1 AND issued_by_issuer=$2 AND issued_by_subject=$3 AND consumed_at IS NULL AND expires_at > $4`,
-		s.deploymentID, contracts.InstallerTokenIssuerV1, id, now)
-	if err != nil {
-		return contracts.EnrollmentInstallerV1{}, repositoryUnavailable(err)
+		s.deploymentID, contracts.InstallerTokenIssuerV1, id, now); err != nil {
+		return installer, false, repositoryUnavailable(err)
+	}
+	if err := s.journalInstaller(id, now, issuer, subject); err != nil {
+		return installer, false, err
 	}
 	if err := repositoryCommit(tx); err != nil {
-		return contracts.EnrollmentInstallerV1{}, err
+		return installer, false, err
 	}
-	return installer, nil
+	return installer, true, nil
 }
 
 // RedeemInstaller exchanges a live installer key for a one-use bootstrap token

@@ -49,16 +49,17 @@ objects in another schema is refused.
 ## The revocation journal
 
 A restore returns the database to the backup's snapshot. A device revoked,
-retired or removed, or a console role changed, after the snapshot would be
-forgotten, and a revoked device would be admitted again. The controller
+retired or removed, an enrollment installer revoked, or a console role changed,
+after the snapshot would be forgotten: a revoked device would be admitted again
+and a leaked installer key would enroll devices again. The controller
 therefore keeps an append-only **revocation journal** outside the database
 (`--revocation-journal-dir`, `DEVICE_AUDIT_JOURNAL_DIR` in Compose, mounted at
 `/journal`).
 
-- **What is written.** One line per revocation, retirement, removal and console
-  role change (a grant or a demotion), plus a checkpoint line every 15 minutes
-  (`--revocation-journal-checkpoint`). It holds device IDs, actor subjects and
-  reason references. No key, no evidence, no raw log, nothing on-chain.
+- **What is written.** One line per revocation, retirement, removal, installer
+  revocation and console role change (a grant or a demotion), plus a checkpoint
+  line every 15 minutes (`--revocation-journal-checkpoint`). It holds device IDs,
+  installer IDs, actor subjects and reason references. No key, no evidence, no raw log, nothing on-chain.
 - **Write-ahead.** The line is written and fsynced before the database commit.
   If it cannot be written the request fails with 503 and nothing commits, so a
   revocation is never reported that the journal lacks. A write failure stops the
@@ -82,8 +83,9 @@ therefore keeps an append-only **revocation journal** outside the database
   counted, not repeated; a device enrolled after the backup is counted
   `not_in_backup` (it is not admitted). The report lists
   `device_revocations_applied`, `device_retirements_applied`,
-  `device_removals_applied`, `console_role_changes_applied` and the matching
-  `_already_present` counts. A journal that contradicts the database (another
+  `device_removals_applied`, `installer_revocations_applied`,
+  `console_role_changes_applied` and the matching `_already_present` counts. An
+  installer created after the backup is counted `not_in_backup`. A journal that contradicts the database (another
   enrollment digest for a device, or a role history with no administrator) fails
   the restore and empties the database again.
 - **Limits.** A journal lost together with the host cannot be recovered; restore
