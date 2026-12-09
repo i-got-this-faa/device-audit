@@ -106,9 +106,18 @@ begin
 end;
 
 function PackageFile(Name: String): Boolean;
+var
+  Target: String;
 begin
+  Target := ExpandConstant('{tmp}\package\' + Name);
+  { Back then Install after a failure runs PrepareToInstall again; replace
+    the earlier copy, which RenameFile would not overwrite. }
+  if FileExists(Target) and not DeleteFile(Target) then begin
+    Result := False;
+    Exit;
+  end;
   ExtractTemporaryFile(Name);
-  Result := RenameFile(ExpandConstant('{tmp}\' + Name), ExpandConstant('{tmp}\package\' + Name));
+  Result := RenameFile(ExpandConstant('{tmp}\' + Name), Target);
 end;
 
 { A non-empty result stops Setup with exit code 7 and no Finished page, so a

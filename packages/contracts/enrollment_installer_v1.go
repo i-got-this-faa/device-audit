@@ -187,9 +187,19 @@ func validEnrollmentOrigins(origins []string) error {
 // ValidEnrollmentCAPEMV1 accepts one or more PEM CERTIFICATE blocks and
 // nothing else, so a private key pasted by mistake is never distributed.
 func ValidEnrollmentCAPEMV1(value string) error {
+	_, err := CanonicalEnrollmentCAPEMV1(value)
+	return err
+}
+
+// CanonicalEnrollmentCAPEMV1 validates value as ValidEnrollmentCAPEMV1 does and
+// returns its certificates re-encoded without surrounding whitespace. Stored
+// settings use this form, so padding cannot push an installer config past
+// MaxEnrollmentConfigBytesV1.
+func CanonicalEnrollmentCAPEMV1(value string) (string, error) {
 	if value == "" || len(value) > MaxEnrollmentCAPEMBytesV1 {
-		return fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
+		return "", fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
 	}
+	var canonical []byte
 	begin := []byte("-----BEGIN ")
 	rest := bytes.TrimLeft([]byte(value), " \t\r\n")
 	count := 0
@@ -198,25 +208,30 @@ func ValidEnrollmentCAPEMV1(value string) error {
 		// block it returns, so each block must start here and consume only
 		// its own BEGIN line. Otherwise a pasted key could ride along.
 		if !bytes.HasPrefix(rest, []byte("-----BEGIN CERTIFICATE-----")) {
-			return fmt.Errorf("CA PEM must contain only certificate blocks")
+			return "", fmt.Errorf("CA PEM must contain only certificate blocks")
 		}
 		block, next := pem.Decode(rest)
 		if block == nil || bytes.Count(rest[:len(rest)-len(next)], begin) != 1 {
-			return fmt.Errorf("CA PEM must contain only certificate blocks")
+			return "", fmt.Errorf("CA PEM must contain only certificate blocks")
 		}
 		if block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
-			return fmt.Errorf("CA PEM may contain only certificates")
+			return "", fmt.Errorf("CA PEM may contain only certificates")
 		}
 		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return fmt.Errorf("CA PEM contains an invalid certificate")
+			return "", fmt.Errorf("CA PEM contains an invalid certificate")
 		}
+		canonical = append(canonical, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes})...)
 		count++
 		rest = bytes.TrimLeft(next, " \t\r\n")
 	}
 	if count == 0 {
-		return fmt.Errorf("CA PEM must contain only certificate blocks")
+		return "", fmt.Errorf("CA PEM must contain only certificate blocks")
 	}
-	return nil
+	// Re-encoding can lengthen unusually long input lines.
+	if len(canonical) > MaxEnrollmentCAPEMBytesV1 {
+		return "", fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
+	}
+	return string(canonical), nil
 }
 
 func validInstallerLabel(label string) bool {

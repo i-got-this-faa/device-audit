@@ -17,7 +17,9 @@ checks and a sign-in from the last five minutes.
    list of 1 to 8 distinct controller origins and a nullable `ca_pem`. Each
    origin is exactly `https://host[:port]` in lowercase. `ca_pem` holds only PEM
    `CERTIFICATE` blocks separated by whitespace, up to 16 KiB; any other text,
-   including an unterminated block, is refused. When it is set, the endpoint trusts only
+   including an unterminated block, is refused. The controller stores and
+   returns the certificates re-encoded without surrounding whitespace, so every
+   installer config stays within the endpoint's 32 KiB limit. When it is set, the endpoint trusts only
    that CA for every origin. `GET` returns the saved settings, or 404
    `enrollment_settings_required` before the first save.
 2. `POST /admin/enrollment-installers` takes

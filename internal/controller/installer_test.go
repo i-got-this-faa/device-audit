@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -276,5 +278,27 @@ func TestInstallerAdministration(t *testing.T) {
 	var count int
 	if err := b.db.QueryRow(`SELECT (SELECT count(*) FROM enrollment_settings) + (SELECT count(*) FROM enrollment_installers)`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("refused requests stored rows=%d err=%v", count, err)
+	}
+}
+
+// Padding the CA cannot push an installer config past the size the endpoint
+// reads: settings store the certificates in canonical form.
+func TestInstallerConfigFitsTheEndpointLimit(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	certificate := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b.server.Certificate().Raw}))
+	padded := certificate + strings.Repeat("\t", c.MaxEnrollmentCAPEMBytesV1-len(certificate))
+	origins := make([]string, c.MaxEnrollmentOriginsV1)
+	for i := range origins {
+		origins[i] = fmt.Sprintf("https://%sh%d.example.org:8443", strings.Repeat("abcdefghij.", 18), i)
+	}
+	status, data := b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: origins, CAPEM: &padded}, b.adminHeaders())
+	var saved c.EnrollmentSettingsV1
+	if status != http.StatusOK || json.Unmarshal(data, &saved) != nil || saved.CAPEM == nil || *saved.CAPEM != certificate {
+		t.Fatalf("save padded settings status=%d body=%.200s", status, data)
+	}
+	issued := b.createInstaller(t, "lab", 1, 1)
+	encoded, err := json.MarshalIndent(issued.Config, "", "  ")
+	if err != nil || len(encoded) > c.MaxEnrollmentConfigBytesV1 {
+		t.Fatalf("installer config is %d bytes, over the endpoint limit %d", len(encoded), c.MaxEnrollmentConfigBytesV1)
 	}
 }

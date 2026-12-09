@@ -137,6 +137,16 @@ func (JournalReplayer) Replay(ctx context.Context, db *sql.DB, deploymentID stri
 				return counts, fmt.Errorf("journal entry %d (%s %s): %w", entry.Seq, strings.TrimPrefix(string(entry.Kind), "device_"), entry.DeviceID, err)
 			}
 		case revocationjournal.KindInstallerRevoked:
+			// Restore replays before migrations run. A backup from before
+			// migration 028 has no installer table, so no key to revive.
+			var installers bool
+			if err := db.QueryRowContext(ctx, `SELECT to_regclass('enrollment_installers') IS NOT NULL`).Scan(&installers); err != nil {
+				return counts, fmt.Errorf("journal entry %d (revoke installer %s): %w", entry.Seq, entry.InstallerID, err)
+			}
+			if !installers {
+				counts["installer_revocations_not_in_backup"]++
+				continue
+			}
 			_, created, err := repository(entry.At).RevokeInstaller(ctx, entry.InstallerID, entry.ActorIssuer, entry.ActorSubject)
 			switch {
 			case err == nil && created:

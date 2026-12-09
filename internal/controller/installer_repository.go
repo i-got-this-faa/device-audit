@@ -35,14 +35,19 @@ func (s *PostgresRepository) EnrollmentSettings(ctx context.Context) (contracts.
 	return settings, nil
 }
 
-func (s *PostgresRepository) SaveEnrollmentSettings(ctx context.Context, settings contracts.EnrollmentSettingsV1, issuer, subject string) error {
+func (s *PostgresRepository) SaveEnrollmentSettings(ctx context.Context, settings contracts.EnrollmentSettingsV1, issuer, subject string) (contracts.EnrollmentSettingsV1, error) {
 	if err := settings.Validate(); err != nil || issuer == "" || subject == "" {
-		return &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
+		return settings, &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
+	}
+	if settings.CAPEM != nil {
+		// Store the canonical form; Validate has already accepted it.
+		canonical, _ := contracts.CanonicalEnrollmentCAPEMV1(*settings.CAPEM)
+		settings.CAPEM = &canonical
 	}
 	origins, _ := json.Marshal(settings.Origins)
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return err
+		return settings, err
 	}
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, `INSERT INTO enrollment_settings
@@ -51,9 +56,9 @@ func (s *PostgresRepository) SaveEnrollmentSettings(ctx context.Context, setting
 		updated_by_issuer=EXCLUDED.updated_by_issuer, updated_by_subject=EXCLUDED.updated_by_subject, updated_at=EXCLUDED.updated_at`,
 		s.deploymentID, origins, settings.CAPEM, issuer, subject, s.now().UTC())
 	if err != nil {
-		return repositoryUnavailable(err)
+		return settings, repositoryUnavailable(err)
 	}
-	return repositoryCommit(tx)
+	return settings, repositoryCommit(tx)
 }
 
 // CreateInstaller stores a new installer and returns its key once, inside the

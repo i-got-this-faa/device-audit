@@ -459,6 +459,27 @@ func TestReplayCountsDevicesEnrolledAfterTheBackup(t *testing.T) {
 	}
 }
 
+// A backup taken before migration 028 has no installer table, so it holds no
+// installer key to revive. A journaled installer revocation is then counted,
+// not an error that fails the restore.
+func TestReplayCountsInstallersAbsentFromAnOlderSchema(t *testing.T) {
+	base, _ := proofEnvironment(t)
+	db := openDB(t, scratchDatabase(t, base))
+	if _, err := database.Migrate(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	seedDeployment(t, db)
+	if _, err := db.Exec(`DROP TABLE enrollment_installers CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	entries := []revocationjournal.Entry{{Kind: revocationjournal.KindInstallerRevoked, Seq: 1, At: time.Now().UTC(), DeploymentID: "deployment:restore",
+		InstallerID: strings.Repeat("ab", 16), ActorIssuer: "https://issuer.example", ActorSubject: "admin-1"}}
+	counts, err := controller.JournalReplayer{}.Replay(context.Background(), db, "deployment:restore", entries)
+	if err != nil || counts["installer_revocations_not_in_backup"] != 1 {
+		t.Fatalf("replay on a schema without installers: counts=%v err=%v", counts, err)
+	}
+}
+
 func TestBackupRefusesAJournalThatIsNotTheDeployments(t *testing.T) {
 	base, binDir := proofEnvironment(t)
 	sourceURL := scratchDatabase(t, base)

@@ -85,9 +85,11 @@ therefore keeps an append-only **revocation journal** outside the database
   `device_revocations_applied`, `device_retirements_applied`,
   `device_removals_applied`, `installer_revocations_applied`,
   `console_role_changes_applied` and the matching `_already_present` counts. An
-  installer created after the backup is counted `not_in_backup`. A journal that contradicts the database (another
-  enrollment digest for a device, or a role history with no administrator) fails
-  the restore and empties the database again.
+  installer revocation is counted `not_in_backup` when the installer was created
+  after the backup or the backup predates installers (schema 27 or older). A
+  journal that contradicts the database (another enrollment digest for a
+  device, or a role history with no administrator) fails the restore and
+  empties the database again.
 - **Limits.** A journal lost together with the host cannot be recovered; restore
   with `--accept-missing-journal` and repeat the revocations by hand. Cutting the
   journal's end at a line boundary after the last backup cannot be detected by a

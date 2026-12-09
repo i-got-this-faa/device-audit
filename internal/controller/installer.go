@@ -71,11 +71,12 @@ func (s *EnrollmentService) saveSettings(w http.ResponseWriter, r *http.Request)
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
 		return
 	}
-	if err := s.repository.SaveEnrollmentSettings(r.Context(), settings, issuer, subject); err != nil {
+	saved, err := s.repository.SaveEnrollmentSettings(r.Context(), settings, issuer, subject)
+	if err != nil {
 		enrollmentRepositoryError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, settings)
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (s *EnrollmentService) listInstallers(w http.ResponseWriter, r *http.Request) {
