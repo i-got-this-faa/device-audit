@@ -215,7 +215,10 @@ func New(cfg Config) (*Relay, error) {
 	d.SetVerifyClientURLFailOpen(false)
 
 	mux := http.NewServeMux()
-	mux.Handle("/derp", derpserver.Handler(d))
+	// Accept both native Upgrade: DERP and WebSocket-DERP (Upgrade: websocket,
+	// Sec-WebSocket-Protocol: derp) so relays behind HTTP/WebSocket-only proxies
+	// such as Cloudflare Tunnel work alongside direct DERP clients.
+	mux.Handle("/derp", derpserver.AddWebSocketSupport(d, derpserver.Handler(d)))
 	mux.HandleFunc("/derp/probe", derpserver.ProbeHandler)
 	mux.HandleFunc("/derp/latency-check", derpserver.ProbeHandler)
 	mux.HandleFunc("/generate_204", derpserver.ServeNoContent)
