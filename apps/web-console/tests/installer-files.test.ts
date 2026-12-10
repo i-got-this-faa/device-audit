@@ -27,7 +27,7 @@ function fixture(run: (root: string, script: string, archive: string, sha: strin
     writeFileSync(join(root, "endpoint-agent"), `#!/bin/sh
 state="$3"
 mkdir -p "$state"
-for f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done
+echo fixture > "$state/admission.json"
 echo '{"device_id":"test-device"}'
 `, { mode: 0o755 });
     const asset = "device-audit-endpoint-agent-v1.0.3-darwin-arm64.tar.gz";
@@ -37,12 +37,12 @@ echo '{"device_id":"test-device"}'
     writeFileSync(sha, `${createHash("sha256").update(readFileSync(archive)).digest("hex")}  ${asset}\n`);
     const script = join(root, "onboard.sh");
     writeFileSync(script, linuxScript(config, "Test")
-      .replace('bin_dir="/usr/local/bin"', `bin_dir="${root}/installed"`)
-      .replace('state_dir="/var/lib/device-audit/identity"', `state_dir="${root}/state/identity"`));
+      .replace('bin_dir="/usr/local/bin"', `bin_dir="${root}/installed"`));
     run(root, script, archive, sha, {
       PATH: `${bin}:${process.env.PATH}`,
       MOCK_DOWNLOADS: join(root, "downloads"),
       TMPDIR: root,
+      DEVICE_AUDIT_STATE_ROOT: join(root, "state"),
     });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -55,6 +55,8 @@ test("installs and enrolls from a verified local archive without a GitHub reques
     expect(result.stderr.toString()).toContain("enrolled as test-device");
     expect(result.exitCode).toBe(0);
     expect(existsSync(join(root, "installed/endpoint-agent"))).toBe(true);
+    expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
+    expect(existsSync(join(root, "state/identity/derp-region.json"))).toBe(false);
     expect(existsSync(env.MOCK_DOWNLOADS)).toBe(false);
   });
 });
