@@ -82,6 +82,7 @@ try {
   await page.getByText("The fixture fleet has 3 devices.", { exact: true }).waitFor();
   await page.getByRole("link", { name: "Check the device list", exact: true }).waitFor();
   console.log("PASS fleet assistant submits a CSRF-protected question and shows a source link");
+  assert.equal(await page.getByLabel("Send recent aggregate peripheral survey trends to the provider").count(), 0);
   const assistantQuestion = page.getByLabel("Question", { exact: true });
   const askAssistant = page.getByRole("button", { name: "Ask assistant", exact: true });
   async function assistantPayload(question) {
@@ -502,6 +503,14 @@ try {
   await page.reload();
   await ready();
   assert.equal(await page.locator("tr[data-row-id]").count(), 1);
+  assert.equal((await page.goto(origin + "/console/assistant")).status(), 200);
+  const attachSurveys = page.getByLabel("Send recent aggregate peripheral survey trends to the provider");
+  assert.equal(await attachSurveys.isChecked(), false);
+  await attachSurveys.check();
+  assert.equal((await assistantPayload("Which peripherals are people reporting problems with?")).include_surveys, true);
+  await page.getByRole("link", { name: "Peripheral survey trends", exact: true }).waitFor();
+  await openView(diagnostics);
+  console.log("PASS administrator explicitly attaches survey trends and receives the report link");
   const adminSession = await (await context.request.get(origin + "/auth/session")).json();
   const replay = await context.request.post(diagnostics, { headers: { Origin: origin, Accept: "text/html" }, maxRedirects: 0,
     form: { _csrf: adminSession.csrf_token, assignment_id: first, probe_id: "system_errors.v1", lookback_seconds: "3600", max_entries: "64" } });

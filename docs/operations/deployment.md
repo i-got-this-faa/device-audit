@@ -205,8 +205,11 @@ the user submits a question. An optional previous question helps interpret
 a follow-up. For a selected device, the provider can receive summaries of recent
 readings, hardware category counts, recorded diagnostic states, sampled-day
 fault counts and, for admins, a lifecycle recommendation label. Operators can
-also opt into aggregate reliability for the default Insights window. The console looks up that device on the controller,
-not with the model. Requests require a valid console session. The provider request sets
+also opt into aggregate reliability for the default Insights window. Administrators
+can explicitly attach aggregate trends from up to eight recent peripheral surveys
+with at least five responses. These trends contain no survey IDs or individual
+answers and are self-reports, not detected failures. The console looks up a
+selected device on the controller, not with the model. Requests require a valid console session. The provider request sets
 `store: false`; this is not a promise about provider retention. The console
 warns users not to enter sensitive information. The provider cannot execute
 controller actions. Device identifiers and raw evidence are not included in

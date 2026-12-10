@@ -11,6 +11,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/health"
+	"github.com/i-got-this-faa/device-audit/packages/peripherals"
 	"github.com/i-got-this-faa/device-audit/packages/workflows"
 )
 
@@ -133,4 +134,72 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 		t.Fatal("fleet reliability source link was not included")
 	}
 
+}
+
+type assistantSurveyRepo struct {
+	SurveyAdmin
+	campaigns []peripherals.Campaign
+	reads     atomic.Int32
+}
+
+func (repo *assistantSurveyRepo) ListPeripheralSurveys(context.Context) ([]peripherals.Campaign, error) {
+	repo.reads.Add(1)
+	return repo.campaigns, nil
+}
+
+func TestFleetAssistantPeripheralSurveyOptIn(t *testing.T) {
+	s, store, clock, _ := newMiddlewareService(t)
+	s.UseDevices(assistantTestDevices{&browserDevices{observed: map[string]time.Duration{}}})
+	a := peripherals.Assignment{SurveyID: "private-campaign-id", OpensAt: clock.Now().AddDate(0, 0, -10), ClosesAt: clock.Now().AddDate(0, 0, -3)}
+	repo := &assistantSurveyRepo{campaigns: []peripherals.Campaign{
+		{Assignment: a, Trend: peripherals.CycleTrend{EligibleDevices: 9, RespondedDevices: 5, Monitor: peripherals.Breakdown{Intermittent: 1, NotWorking: 2}}},
+		{Assignment: a, Trend: peripherals.CycleTrend{EligibleDevices: 9, RespondedDevices: 4, Monitor: peripherals.Breakdown{NotWorking: 4}}},
+	}}
+	s.surveys = repo
+	var calls atomic.Int32
+	s.assistant = fleetAssistantFunc(func(_ context.Context, q string, summary assistant.FleetSummary) (assistant.Explanation, error) {
+		calls.Add(1)
+		if q == "Do not attach reports." && summary.PeripheralSurveys != nil {
+			t.Error("survey data sent without opt-in")
+		}
+		if q == "What are the survey trends?" {
+			surveys := summary.PeripheralSurveys
+			if surveys == nil || surveys.State != "ready" || len(surveys.Cycles) != 1 ||
+				surveys.Cycles[0].MonitorIssues != 3 || surveys.Cycles[0].Responded != 5 {
+				t.Errorf("incorrect survey projection: %+v", surveys)
+			}
+			raw, err := json.Marshal(summary)
+			if err != nil || strings.Contains(string(raw), "private-campaign-id") {
+				t.Error("private campaign metadata left the controller")
+			}
+		}
+		return assistant.Explanation{Text: "See the peripheral survey trends.", EvidenceAsOf: summary.EvaluatedAt}, nil
+	})
+	testServer := newTestServer(t, s)
+	admin, adminCSRF := addSession(t, store, clock, "admin:assistant-surveys", RoleAdmin)
+	viewer, viewerCSRF := addSession(t, store, clock, "viewer:assistant-surveys", RoleViewer)
+	client := noRedirectClient()
+	call := func(sessionID, csrf, body string, want int) string {
+		t.Helper()
+		res := request(t, client, testServer.URL+"/console/api/assistant", "POST", body, map[string]string{
+			"Origin": "https://console.example.test", "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf,
+		}, sessionID)
+		defer res.Body.Close()
+		got := readBody(res)
+		if res.StatusCode != want {
+			t.Fatalf("got %d (%s), want %d", res.StatusCode, got, want)
+		}
+		return got
+	}
+	const surveyQuestion = `{"question":"What are the survey trends?","include_surveys":true}`
+	call(viewer, viewerCSRF, surveyQuestion, 403)
+	call(admin, adminCSRF, `{"question":"Do not attach reports."}`, 200)
+	call(admin, adminCSRF, `{"question":"What are the survey trends?","include_surveys":true,"device_id":"endpoint:browser-a"}`, 400)
+	if repo.reads.Load() != 0 || calls.Load() != 1 {
+		t.Fatal("unexpected survey lookup or provider call")
+	}
+	reply := call(admin, adminCSRF, surveyQuestion, 200)
+	if repo.reads.Load() != 1 || calls.Load() != 2 || !strings.Contains(reply, `"path":"/console/peripheral-surveys"`) {
+		t.Fatal("opted-in administrator did not receive a survey evidence link")
+	}
 }

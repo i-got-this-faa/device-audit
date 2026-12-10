@@ -51,6 +51,7 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		PreviousQuestion   string `json:"previous_question,omitempty"`
 		DeviceID           string `json:"device_id,omitempty"`
 		IncludeReliability bool   `json:"include_reliability,omitempty"`
+		IncludeSurveys     bool   `json:"include_surveys,omitempty"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
@@ -58,6 +59,15 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		(input.DeviceID != "" && !assistantDeviceID.MatchString(input.DeviceID)) ||
 		strings.TrimSpace(input.Question) == "" || len(strings.TrimSpace(input.Question)) > 2000 || len(strings.TrimSpace(input.PreviousQuestion)) > 2000 {
 		http.Error(w, "invalid question", http.StatusBadRequest)
+		return
+	}
+	current, hasSession := sessionFrom(r.Context())
+	if input.IncludeSurveys && (!hasSession || current.Role != RoleAdmin) {
+		http.Error(w, "survey evidence requires an administrator", http.StatusForbidden)
+		return
+	}
+	if input.IncludeSurveys && input.DeviceID != "" {
+		http.Error(w, "survey evidence is fleet-level only", http.StatusBadRequest)
 		return
 	}
 	// The controller's write timeout is 10s. Bound the combined lookup and
@@ -96,6 +106,13 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		summary.Reliability = &report
 		if report.State != "unavailable" {
 			sources = append(sources, assistant.Source{Label: "Fleet reliability report", Path: "/console/insights"})
+		}
+	}
+	if input.IncludeSurveys {
+		report := s.assistantPeripheralSurveySummary(ctx)
+		summary.PeripheralSurveys = &report
+		if report.State != "unavailable" {
+			sources = append(sources, assistant.Source{Label: "Peripheral survey trends", Path: "/console/peripheral-surveys"})
 		}
 	}
 	if input.DeviceID != "" {

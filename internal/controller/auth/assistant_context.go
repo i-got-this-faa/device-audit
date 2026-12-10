@@ -161,3 +161,42 @@ func (s *Service) assistantReliability(ctx context.Context, now time.Time) assis
 	}
 	return out
 }
+
+// Only opted-in administrators request this projection. Exclude campaign IDs,
+// individual answers and small or sparsely answered campaigns.
+func (s *Service) assistantPeripheralSurveySummary(ctx context.Context) assistant.PeripheralSurveySummary {
+	out := assistant.PeripheralSurveySummary{State: "unavailable"}
+	if s.surveys == nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	campaigns, err := s.surveys.ListPeripheralSurveys(ctx)
+	if err != nil {
+		return out
+	}
+	out.State = "no_reportable_cycles"
+	if len(campaigns) > 32 {
+		campaigns = campaigns[:32]
+	}
+	for _, c := range campaigns {
+		t := c.Trend
+		if t.RespondedDevices < 5 || t.RespondedDevices > t.EligibleDevices || c.OpensAt.IsZero() || !c.ClosesAt.After(c.OpensAt) {
+			continue
+		}
+		out.Cycles = append(out.Cycles, assistant.SurveyCycleSummary{
+			OpensOn: c.OpensAt.UTC().Format(time.DateOnly), ClosesOn: c.ClosesAt.UTC().Format(time.DateOnly),
+			Eligible: t.EligibleDevices, Responded: t.RespondedDevices,
+			MonitorIssues:  t.Monitor.Intermittent + t.Monitor.NotWorking,
+			KeyboardIssues: t.Keyboard.Intermittent + t.Keyboard.NotWorking,
+			MouseIssues:    t.Mouse.Intermittent + t.Mouse.NotWorking,
+		})
+		if len(out.Cycles) == 8 {
+			break
+		}
+	}
+	if len(out.Cycles) != 0 {
+		out.State = "ready"
+	}
+	return out
+}

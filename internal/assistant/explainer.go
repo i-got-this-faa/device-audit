@@ -25,6 +25,9 @@ the included device snapshot and do not infer an exact vendor or part model. A d
 is not proof of a hardware failure. A peak describes only the returned endpoint samples;
 never claim this is a full-day trend. A reported fault is not proof that a part failed.
 Fleet reliability is an observed population rate, not a prediction for one device.
+Peripheral survey counts are self-reports by campaign, not device telemetry or verified failures.
+Do not add counts across campaigns as if each response were from a different device.
+Do not compare participation as if all eligible devices had responded.
 Previous questions are limited context, not evidence.
 If the summary lacks the evidence
 needed, say what is missing and point the person to the Fleet or Devices view.
@@ -109,22 +112,38 @@ type DeviceSummary struct {
 	LifecycleRecommendation string             `json:"lifecycle_recommendation,omitempty"`
 }
 
+type SurveyCycleSummary struct {
+	OpensOn        string `json:"opens_on_utc"`
+	ClosesOn       string `json:"closes_on_utc"`
+	Eligible       int    `json:"eligible_devices"`
+	Responded      int    `json:"responded_devices"`
+	MonitorIssues  int    `json:"monitor_intermittent_or_not_working"`
+	KeyboardIssues int    `json:"keyboard_intermittent_or_not_working"`
+	MouseIssues    int    `json:"mouse_intermittent_or_not_working"`
+}
+
+type PeripheralSurveySummary struct {
+	State  string               `json:"state"`
+	Cycles []SurveyCycleSummary `json:"cycles,omitempty"`
+}
+
 type FleetSummary struct {
-	Reliability      *FleetReliability `json:"all_fleet_reliability,omitempty"`
-	PreviousQuestion string            `json:"-"`
-	Device           *DeviceSummary    `json:"selected_device,omitempty"`
-	EvaluatedAt      time.Time         `json:"evaluated_at"`
-	Total            int               `json:"total"`
-	Current          int               `json:"current"`
-	Stale            int               `json:"stale"`
-	Offline          int               `json:"offline"`
-	NoSample         int               `json:"no_sample"`
-	Revoked          int               `json:"revoked"`
-	FixtureDevices   int               `json:"fixture_devices"`
-	Critical         int               `json:"critical"`
-	Degraded         int               `json:"degraded"`
-	ConditionUnknown int               `json:"condition_unknown"`
-	Partial          bool              `json:"partial"`
+	PeripheralSurveys *PeripheralSurveySummary `json:"peripheral_surveys,omitempty"`
+	Reliability       *FleetReliability        `json:"all_fleet_reliability,omitempty"`
+	PreviousQuestion  string                   `json:"-"`
+	Device            *DeviceSummary           `json:"selected_device,omitempty"`
+	EvaluatedAt       time.Time                `json:"evaluated_at"`
+	Total             int                      `json:"total"`
+	Current           int                      `json:"current"`
+	Stale             int                      `json:"stale"`
+	Offline           int                      `json:"offline"`
+	NoSample          int                      `json:"no_sample"`
+	Revoked           int                      `json:"revoked"`
+	FixtureDevices    int                      `json:"fixture_devices"`
+	Critical          int                      `json:"critical"`
+	Degraded          int                      `json:"degraded"`
+	ConditionUnknown  int                      `json:"condition_unknown"`
+	Partial           bool                     `json:"partial"`
 }
 
 type Explanation struct {
