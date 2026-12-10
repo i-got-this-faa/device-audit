@@ -3,7 +3,7 @@
 The read-only Go calculator in `packages/lifecycle` compares whole-fleet
 replacement with a plan based on existing device lifecycle actions.
 It does not run any action, forecast failure, collect retail offers or
-perform currency conversion. It is not yet connected to a console page.
+perform currency conversion. The console connection is described below.
 
 - All device amounts must be normalized to the chosen currency's minor
   units before entering the calculator; a quote can provide a low/high range.
@@ -23,3 +23,16 @@ perform currency conversion. It is not yet connected to a console page.
 Run `go test ./packages/lifecycle -run ReplacementBudget` for the focused
 coverage. The fixture covers partial quotes, different decisions,
 deduplication, currency mismatches, zero costs and overflow.
+
+The administrator console at `/console/replacement-budget` reads the
+selected devices' saved lifecycle inputs and reruns the existing deterministic
+recommendation. It excludes revoked devices and devices reporting fixture data.
+Use up to 100 active device IDs on larger deployments; the planner does not
+silently truncate. Configure replacement assumptions for the cycle, or keep
+the saved per-device costs when they use the selected currency. If both
+disposal and resale estimates are supplied, the report also estimates net
+outlay. Device-level recommendations link back to Lifecycle. The CSV
+documents the estimate in minor currency units.
+
+This does not automatically use unverified shopping listings or convert
+currencies. Use vetted supplier quotes in the Lifecycle cost fields.

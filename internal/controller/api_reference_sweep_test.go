@@ -355,6 +355,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		// fixture has no device, fleet or federated store, so a readable view is
 		// still 200 with an explicit not-configured state, while a missing store
 		// that the view cannot describe answers 503.
+		get("GET /console/api/replacement-budget", "/console/api/replacement-budget?currency=INR", "admin", 503),
 		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview", "viewer", 200),
 		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview?extra=1", "viewer", 400),
 		get("GET /console/api/views", "/console/api/views", "viewer", 200),

@@ -54,6 +54,7 @@ var reviewedRoutes = map[string]string{
 	"GET /console/{path...}":                                           classPublic,
 	"GET /_next/{path...}":                                             classPublic,
 	"GET /favicon.ico":                                                 classPublic,
+	"GET /console/api/replacement-budget":                              classAdmin,
 	"GET /console/api/dashboard/overview":                              classViewer,
 	"GET /console/api/views":                                           classViewer,
 	"GET /console/api/views/devices":                                   classViewer,

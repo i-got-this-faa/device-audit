@@ -33,7 +33,11 @@ type BudgetDevice struct {
 	Action          string
 	Currency        string
 	ReplacementCost *BudgetRange
-	Parts           []BudgetPart
+	// ServiceCost is a saved all-in repair/upgrade estimate, used only
+	// when individual parts are not quoted. It is never added to Parts.
+	ServiceCost       *BudgetRange
+	ComponentCategory string
+	Parts             []BudgetPart
 }
 
 // BudgetScenario keeps the known subtotal distinct from a complete total.
@@ -48,10 +52,11 @@ type BudgetScenario struct {
 // are only shown for repair/upgrade so a whole-device replacement does not
 // also count its component work.
 type BudgetDeviceDecision struct {
-	DeviceID      string
-	Action        string
-	ComponentIDs  []string
-	PlannedOutlay *BudgetRange
+	DeviceID          string
+	Action            string
+	ComponentIDs      []string
+	ComponentCategory string
+	PlannedOutlay     *BudgetRange
 }
 
 // ReplacementBudget compares gross outlay within a single currency and fleet
@@ -112,7 +117,14 @@ func EstimateReplacementBudget(currency string, devices []BudgetDevice) (Replace
 			} else {
 				out.Upgrade++
 			}
+			row.ComponentCategory = device.ComponentCategory
 			priced = len(device.Parts) > 0
+			if !priced && device.ServiceCost != nil {
+				if err := addBudgetQuote(&known, device.ServiceCost); err != nil {
+					return ReplacementBudget{}, fmt.Errorf("saved repair/upgrade cost for %q: %w", device.DeviceID, err)
+				}
+				priced = true
+			}
 			partIDs := make(map[string]bool, len(device.Parts))
 			for _, part := range device.Parts {
 				if part.ComponentID == "" || partIDs[part.ComponentID] {
