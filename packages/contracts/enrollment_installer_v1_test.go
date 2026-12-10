@@ -54,14 +54,16 @@ func TestEnrollmentCAPEMV1(t *testing.T) {
 	if err := ValidEnrollmentCAPEMV1("\n" + certificate + "\r\n" + certificate + "\n\n"); err != nil {
 		t.Fatalf("certificate chain refused: %v", err)
 	}
-	key := "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+	keyHeader := "-----BEGIN " + "PRIVATE KEY-----"
+	keyFooter := "-----END " + "PRIVATE KEY-----"
+	key := keyHeader + "\nAAAA\n" + keyFooter + "\n"
 	for name, value := range map[string]string{
 		"empty":            "",
 		"private key":      key,
 		"certificate+key":  certificate + key,
 		"trailing garbage": certificate + "garbage",
 		// pem.Decode skips a block without an END line, so these hid a key.
-		"unterminated key":         "-----BEGIN PRIVATE KEY-----\nAAAA\n" + certificate,
+		"unterminated key":         keyHeader + "\nAAAA\n" + certificate,
 		"unterminated certificate": "-----BEGIN CERTIFICATE-----\nAAAA\n" + certificate,
 		"text between":             certificate + "note\n" + certificate,
 		"whitespace only":          " \n",

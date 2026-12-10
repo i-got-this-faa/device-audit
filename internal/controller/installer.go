@@ -13,7 +13,7 @@ import (
 
 // defaultWindowsSetupURL is used when the operator has not configured a local
 // DeviceAuditSetup.exe file or a custom HTTPS download URL.
-const defaultWindowsSetupURL = "https://github.com/i-got-this-faa/device-audit/releases/latest"
+const defaultWindowsSetupURL = "https://github.com/i-got-this-faa/device-audit/releases/latest/download/DeviceAuditSetup.exe"
 
 // SetWindowsSetup configures where GET /admin/enrollment-setup/windows serves
 // DeviceAuditSetup.exe from: either a local file path (streamed directly) or an
