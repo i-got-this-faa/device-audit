@@ -3,6 +3,7 @@
 import Link from "next/link"
 import {
   ChartBarIcon,
+  CalculatorIcon,
   ClipboardListIcon,
   ChartLineIcon,
   FileCheck2Icon,
@@ -35,6 +36,7 @@ const operate: NavItem[] = [
   { section: "federated", title: "Federated rounds", url: "/console/federated", icon: NetworkIcon },
 ]
 const administer: NavItem[] = [
+  { section: "replacement-budget", title: "Replacement budget", url: "/console/replacement-budget", icon: CalculatorIcon },
   { section: "peripheral-surveys", title: "Peripheral surveys", url: "/console/peripheral-surveys", icon: ClipboardListIcon },
   { section: "onboarding", title: "Onboarding", url: "/console/onboarding", icon: HardDriveDownloadIcon },
   { section: "audit_manifests", title: "Audit reports", url: "/console/audit-manifests", icon: FileCheck2Icon },

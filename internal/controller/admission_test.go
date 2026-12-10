@@ -235,3 +235,21 @@ func TestAdmissionCoversGetAndHeadForEnrollmentReads(t *testing.T) {
 		t.Fatalf("expected every enrollment read to use the limiter; got %d", stats.Admitted)
 	}
 }
+
+func TestAdmissionCoversOnlyReadOnlyBudgetPost(t *testing.T) {
+	limiter := newTestLimiter(t, AdmissionQuery, 1, 0, 0)
+	api := &API{queryAdmit: limiter}
+	handler := api.admission(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, route := range []string{"/console/api/replacement-budget", "/console/api/peripheral-surveys", "/console/api/replacement-budget/other"} {
+		r := httptest.NewRecorder()
+		handler.ServeHTTP(r, httptest.NewRequest(http.MethodPost, route, nil))
+		if r.Code != http.StatusNoContent {
+			t.Fatalf("%s: got %d", route, r.Code)
+		}
+	}
+	if stats, _ := limiter.Stats(); stats.Admitted != 1 {
+		t.Fatalf("only the exact budget POST should use query admission: %+v", stats)
+	}
+}

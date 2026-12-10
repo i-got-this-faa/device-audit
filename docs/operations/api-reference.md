@@ -230,6 +230,8 @@ The other device reads require `deployment_id`.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
+| GET | `/console/api/replacement-budget` | console | admin | 200 lifecycle budget estimate | 400 inputs; 401; 403; 422 select cohort; 503 unavailable | executed: 401 403 503 |
+| POST | `/console/api/replacement-budget` | console | admin + same-origin CSRF | 200 estimate with admin-reviewed quotes | 400 invalid quote; 401; 403; 422 out of scope; 503 unavailable | executed: 400 401 403 |
 | GET | `/console/api/peripheral-surveys` | console | admin | 200 survey response counts and condition trends | 400 query; 401; 403; 503 unavailable | executed: 401 403 503 |
 | POST | `/console/api/peripheral-surveys` | console | fresh admin + same-origin CSRF | 201 survey campaign | 400 inputs; 401; 403; 422 unavailable device; 503 unavailable | executed: 401 403 503 |
 | GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401; 503 read unavailable | executed: 200 400 401 |
