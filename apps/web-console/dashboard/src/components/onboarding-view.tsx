@@ -17,7 +17,7 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
-import { download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
+import { agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
 
 type Settings = { origins: string[]; ca_pem: string | null };
@@ -372,7 +372,9 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
       </div>
       <dl className="grid gap-x-6 gap-y-2 text-sm @xl/main:grid-cols-[auto_1fr]">
         <dt className="text-xs text-muted-foreground">Linux / macOS</dt>
-        <dd><code className="font-mono text-xs break-all text-foreground">{unixCommand}</code> <span className="text-xs text-muted-foreground">(downloads the latest endpoint-agent if not installed, or pass a local path)</span></dd>
+        <dd><code className="font-mono text-xs break-all text-foreground">{unixCommand}</code> <span className="text-xs text-muted-foreground">Installs the latest endpoint-agent, enrolls, and starts the reporting service. On macOS it enrolls only.</span>
+          <span className="mt-1 block text-xs text-muted-foreground">GitHub downloads blocked? On a network that can reach <a className="underline" href={agentReleasesURL} target="_blank" rel="noreferrer">GitHub Releases</a>, get the matching endpoint-agent archive and its SHA256SUMS. Copy both to the endpoint and run <code className="font-mono break-all text-foreground">{unixCommand} --archive &lt;archive&gt; &lt;SHA256SUMS&gt;</code>. The endpoint still needs to reach the controller.</span>
+        </dd>
         <dt className="text-xs text-muted-foreground">Windows</dt>
         <dd>Put <code className="font-mono text-xs text-foreground">{windowsConfigName}</code> next to <code className="font-mono text-xs text-foreground">DeviceAuditSetup.exe</code> and run the setup, or browse to the file in the wizard.</dd>
       </dl>

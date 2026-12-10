@@ -527,6 +527,9 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		} else {
 			slog.Info("self-hosted DERP relay check passed", "region_id", int(region.RegionID))
 		}
+		// Read the public key before NewServer: the running server holds the
+		// state lock, so reading it afterwards always fails.
+		serverPub, serverPubErr := mesh.ServerPublicKey(*meshState)
 		node, err := mesh.NewServer(mesh.ServerConfig{Context: ctx, StateDir: *meshState, DERP: mesh.DERPConfig{Region: region}, Allow: func(peer string) bool {
 			lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
@@ -543,21 +546,22 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return err
 		}
 		if enrollment != nil {
-			if serverPub, err := mesh.ServerPublicKey(*meshState); err == nil {
-				if pubDER, err := x509.MarshalPKIXPublicKey(ackKey.Public()); err == nil {
-					if rawRegion, err := json.Marshal(region); err == nil {
-						ackPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
-						if err := enrollment.SetMeshDelivery(&contracts.MeshDeliveryConfigV1{
-							MeshServerKey:       serverPub,
-							MeshAddress:         node.Addr(),
-							ControllerAckKeyPEM: ackPEM,
-							DERPRegion:          rawRegion,
-						}); err != nil {
-							listener.Close()
-							return err
-						}
-					}
-				}
+			// Enrollment hands these to endpoints. Without them a new endpoint
+			// is admitted but cannot deliver, so a failure is logged loudly.
+			pubDER, derErr := x509.MarshalPKIXPublicKey(ackKey.Public())
+			rawRegion, regionErr := json.Marshal(region)
+			if err := errors.Join(serverPubErr, derErr, regionErr); err != nil {
+				slog.Error("mesh delivery for enrollment is not configured; new endpoints cannot deliver telemetry", "error", err)
+			} else if err := enrollment.SetMeshDelivery(&contracts.MeshDeliveryConfigV1{
+				MeshServerKey:       serverPub,
+				MeshAddress:         node.Addr(),
+				ControllerAckKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})),
+				DERPRegion:          rawRegion,
+			}); err != nil {
+				listener.Close()
+				return err
+			} else {
+				slog.Info("mesh delivery for enrollment configured")
 			}
 		}
 		meshListener, err := node.Listen(ctx, "tcp", ":8080")

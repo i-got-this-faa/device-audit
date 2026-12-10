@@ -303,6 +303,8 @@ func TestPayloadDriveReaderSkipsSamplesWithoutAnEligibleDrive(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := read(evidenceRef{Sequence: 2, CollectedAt: morning})
+	// The reader groups by drive and day; membership is stable, not map order.
+	slices.SortFunc(got, func(a, b health.DriveObservation) int { return cmp.Compare(a.Drive.ID, b.Drive.ID) })
 	if len(got) != 2 || got[0].Drive.ID != "disk-0" || got[1].Drive.ID != "disk-1" || !got[0].Reading.ObservedAt.Equal(morning) {
 		t.Fatalf("drive readings = %+v", got)
 	}

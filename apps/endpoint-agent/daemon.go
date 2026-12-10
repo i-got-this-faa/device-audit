@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -30,9 +31,19 @@ func loadProvisionedDelivery(stateDir string) *deliveryConfig {
 	ackPath := filepath.Join(stateDir, provisionedAckKeyFile)
 	addrPath := filepath.Join(stateDir, "mesh-address")
 	for _, p := range []string{regionPath, ackPath, addrPath} {
-		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return nil
 		}
+	}
+	region, err := os.ReadFile(regionPath)
+	if err != nil {
+		return nil
+	}
+	if _, err := mesh.DecodeRegion(region); err != nil {
+		return nil
+	}
+	if _, err := loadControllerPublicKey(ackPath); err != nil {
+		return nil
 	}
 	return &deliveryConfig{
 		MeshServerKey:        meshKey,
@@ -50,7 +61,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	}
 	delivery := loadProvisionedDelivery(stateDir)
 	if delivery == nil {
-		return errors.New("no provisioned mesh delivery config in --state-dir; re-enroll with a mesh-enabled controller")
+		return errors.New("mesh delivery files are missing from --state-dir; rerun --enroll with the installer config to fetch them from the controller")
 	}
 	ackKey, err := loadControllerPublicKey(delivery.ControllerAckKeyFile)
 	if err != nil {

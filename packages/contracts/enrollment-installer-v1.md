@@ -54,6 +54,13 @@ checks and a sign-in from the last five minutes.
    Each answer spends one use. An unknown, revoked, expired or used-up key gets
    the same 403 `bootstrap_invalid`. A device ID with the wrong shape gets 400.
    A device that is already enrolled gets 409 `enrollment_conflict`.
+3. `GET /v1/enrollment/mesh-delivery` takes the same installer bearer. It
+   returns the `mesh_delivery` object that admission returns: the controller's
+   mesh key and address, acknowledgement key and DERP region. The address holds
+   the mesh PSK, which is why a key is required. A revoked or expired key gets
+   403 `bootstrap_invalid`. The request spends no use, so an installer that is
+   used up can still serve the devices it enrolled. A controller without a mesh
+   server answers 404 `mesh_delivery_unavailable`.
 
 `POST /v1/enrollment/challenges` adds one check for installer tokens. The
 proposed signing key must produce the token's device ID. A leaked installer
@@ -68,7 +75,7 @@ The endpoint reads `enrollment-config.v1` and then:
 
 1. Loads or creates its keys, derives its device ID and pins the scope before
    it uses the network. A retry after an outage resumes with the same keys and
-   ID. An existing matching receipt ends the procedure.
+   ID. An existing matching receipt skips to step 5.
 2. Probes the origins in order, for up to 5 seconds each. It uses the first one
    that passes TLS 1.3 verification and answers discovery with the configured
    deployment's digest. It sends the installer key only to that origin.
@@ -76,7 +83,12 @@ The endpoint reads `enrollment-config.v1` and then:
    device ID and expiry.
 4. Runs bootstrap admission v1 against the same origin, with the hardware
    profile it reads from firmware.
+5. Saves the `mesh_delivery` files beside the identity. If admission returned
+   none, or an earlier run ended with a receipt but without those files, it
+   fetches them from `GET /v1/enrollment/mesh-delivery`. A file that already
+   exists with other content is an error, never replaced. Failing to get them
+   leaves the identity admitted; `--daemon` then refuses to start.
 
 The config file contains a secret. The Windows service deletes it once
 admission is confirmed, or at once if it is invalid or expired. The Linux
-script writes it to a private temporary file and removes that file on exit.
+script writes it to a private temporary directory and removes it on exit.
