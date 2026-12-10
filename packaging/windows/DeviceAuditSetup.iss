@@ -145,7 +145,7 @@ begin
 
   ConfigPath := ExpandConstant('{param:CONFIG|}');
   if ConfigPath <> '' then begin
-    { PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here. }
+    // PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here.
     ConfigPath := ExpandFileName(ConfigPath);
     if not FileExists(ConfigPath) then begin
       SuppressibleMsgBox('No installer config was found at ' + ConfigPath + '.', mbCriticalError, MB_OK, IDOK);
