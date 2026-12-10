@@ -115,10 +115,15 @@ $layout.Controls.Add($later, 0, $row)
 $layout.Controls.Add($send, 1, $row)
 $form.CancelButton = $later
 $form.Controls.Add($layout)
+# Let an unattended prompt time out without preventing the next scheduled check.
+$timer = New-Object Windows.Forms.Timer
+$timer.Interval = 240000
+$timer.Add_Tick({ $form.DialogResult = 'Cancel'; $form.Close() })
 try {
+    $timer.Start()
     $choice = $form.ShowDialog()
     $picked = @{ monitor = $conditions[$boxes.Monitor.SelectedIndex]; keyboard = $conditions[$boxes.Keyboard.SelectedIndex]; mouse = $conditions[$boxes.Mouse.SelectedIndex] }
-} finally { $form.Dispose() }
+} finally { $timer.Dispose(); $form.Dispose() }
 New-Item -ItemType Directory -Path $cache -Force | Out-Null
 if ($choice -ne 'OK') {
     @{ survey_id = $campaign.survey_id; until = [datetimeoffset]::UtcNow.AddHours(12).ToString('o') } |

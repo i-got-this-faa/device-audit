@@ -23,8 +23,22 @@ if ((Test-Path -LiteralPath $prompt) -and ((Get-Item -LiteralPath $prompt -Force
 }
 Copy-Item -LiteralPath $source -Destination $prompt -Force
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$action = New-ScheduledTaskAction -Execute $powerShell -Argument ('-NoProfile -STA -WindowStyle Hidden -File "' + $prompt + '"')
-$trigger = New-ScheduledTaskTrigger -AtLogOn
-$principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-4' -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Opt-in Device Audit peripheral condition prompt for interactive users.' -Force | Out-Null
+# A logon trigger supports repetition in the Task Scheduler schema. No
+# repetition duration means keep checking for the signed-in session.
+$commandXml = [Security.SecurityElement]::Escape($powerShell)
+$argumentsXml = [Security.SecurityElement]::Escape(('-NoProfile -STA -WindowStyle Hidden -File "' + $prompt + '"'))
+$taskXml = @"
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Opt-in Device Audit peripheral condition prompt for interactive users.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Repetition><Interval>PT15M</Interval></Repetition><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="Interactive"><GroupId>S-1-5-4</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT6M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Interactive"><Exec><Command>$commandXml</Command><Arguments>$argumentsXml</Arguments></Exec></Actions>
+</Task>
+"@
+Register-ScheduledTask -TaskName $task -Xml $taskXml -Force | Out-Null

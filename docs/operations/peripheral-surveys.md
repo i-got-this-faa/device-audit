@@ -6,7 +6,7 @@ Session 0. The prompt asks about monitor, keyboard and mouse, sends short
 structured answers without a person's name, and lets the user defer for
 12 hours. The logon task honors local quiet hours (20:00–08:00 by default);
 a deferred survey or offline answer is retried at a subsequent eligible
-logon. The controller accepts one answer per device and cycle. On shared
+check. The controller accepts one answer per device and cycle. On shared
 workstations the first accepted response counts. Identical retries are safe.
 
 ## Windows
@@ -20,13 +20,14 @@ workstations the first accepted response counts. Identical retries are safe.
 3. As an administrator on the endpoint, run `Install-PeripheralSurveyPrompt.ps1`
    from the same verified source distribution as
    `Show-PeripheralSurvey.ps1`. It registers a limited user-session logon task
-   and uses Windows PowerShell/WinForms. Follow organizational script signing
+   that checks every 15 minutes during the signed-in session and uses
+   Windows PowerShell/WinForms. Follow organizational script signing
    policy; the installer does not weaken it. To remove the task and helper,
    rerun the installer with `-Remove`, then remove the service setting if
    survey IPC should also be disabled.
 4. In the console, open **Peripheral surveys**, enter enrolled desktop
    device IDs, and choose the campaign duration. The task checks for a
-   survey on the next eligible sign-in. Only an admitted endpoint assigned
+   survey on the next eligible sign-in or periodic check. Only an admitted endpoint assigned
    to the campaign may submit. A survey is not proof of a physical defect.
 
 The console shows response and nonresponse counts and each condition across
@@ -60,13 +61,20 @@ keys readable by desktop users.
    install a long-running daemon. Configure that separately for the pilot.
 3. Linux: install the supplied XDG autostart entry from `tools/service/desktop-survey`
    into a selected user's autostart directory (or managed desktop autostart).
+   For desktops that start the systemd user `graphical-session.target`, also
+   install `device-audit-peripheral-survey.{service,timer}` into
+   `~/.config/systemd/user/` and run
+   `systemctl --user daemon-reload` then
+   `systemctl --user enable --now device-audit-peripheral-survey.timer`
+   from the intended graphical session. These checks end with the graphical session.
+   Remove the autostart entry and disable the user timer to opt out.
    macOS: install the supplied plist as a LaunchAgent (not LaunchDaemon).
    Set its first program argument to the absolute path to the supported Python
    interpreter if that path is different. Test one assignment before enabling
    more desktops; remove the autostart entry or LaunchAgent to disable the prompt.
 4. Open a controller campaign containing these desktop devices. The Linux
-   template checks at desktop login; the macOS template checks at login and
-   periodically in the signed-in Aqua session. Closing the prompt defers for
+   template checks at desktop login, and the optional Linux user timer and
+   macOS LaunchAgent also check periodically in the signed-in Aqua session. Closing the prompt defers for
    12 hours. An answer saved while disconnected is retried on the next check
    while its campaign remains open.
 
