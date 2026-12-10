@@ -41,17 +41,20 @@ type PublicPart struct {
 }
 
 type Lead struct {
-	Title      string `json:"title"`
-	Seller     string `json:"seller"`
-	URL        string `json:"url"`
-	Currency   string `json:"currency"`
-	PriceMinor int64  `json:"price_minor"`
+	Match        string `json:"match"`
+	Availability string `json:"availability"`
+	Title        string `json:"title"`
+	Seller       string `json:"seller"`
+	URL          string `json:"url"`
+	Currency     string `json:"currency"`
+	PriceMinor   int64  `json:"price_minor"`
 }
 
 // SearchResult is a point-in-time collection of title-matched leads, not a
 // confirmed quote. Buyers still need to check condition, stock, compatibility,
 // shipping, labour, and taxes. A zero-length Leads means nothing usable.
 type SearchResult struct {
+	Provider  string    `json:"provider"`
 	Market    string    `json:"market"`
 	Currency  string    `json:"currency"`
 	CheckedAt time.Time `json:"checked_at"`
@@ -139,7 +142,7 @@ func (s *Shopping) Lookup(ctx context.Context, part PublicPart, market string) (
 	if json.Unmarshal(body, &payload) != nil || payload.Error != "" {
 		return SearchResult{}, ErrUnavailable
 	}
-	result := SearchResult{Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
+	result := SearchResult{Provider: "serpapi", Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
 	seen := map[string]bool{}
 	for _, row := range payload.Results {
 		if len(result.Leads) >= 20 {
@@ -162,7 +165,7 @@ func (s *Shopping) Lookup(ctx context.Context, part PublicPart, market string) (
 			continue
 		}
 		seen[link] = true
-		result.Leads = append(result.Leads, Lead{row.Title, row.Source, link, spec.currency, minor})
+		result.Leads = append(result.Leads, Lead{Title: row.Title, Seller: row.Source, URL: link, Currency: spec.currency, PriceMinor: minor, Match: "title_mentions_part_number", Availability: "unknown"})
 	}
 	sort.Slice(result.Leads, func(i, j int) bool {
 		if result.Leads[i].PriceMinor != result.Leads[j].PriceMinor {

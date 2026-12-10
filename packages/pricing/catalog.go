@@ -10,10 +10,29 @@ import (
 
 var ErrBusy = errors.New("part price lookup limit reached")
 
+// Provider reports public price leads only, never a procurement approval.
+type Provider interface {
+	Lookup(context.Context, PublicPart, string) (SearchResult, error)
+}
+
+func NewProvider(name, key string) (Provider, error) {
+	if strings.TrimSpace(key) == "" {
+		return nil, errors.New("part-price enablement requires a server-side API key")
+	}
+	switch strings.TrimSpace(name) {
+	case "", "serpapi":
+		return NewShopping(key), nil
+	case "firecrawl":
+		return NewFirecrawl(key), nil
+	default:
+		return nil, errors.New("invalid part-price provider: choose serpapi or firecrawl")
+	}
+}
+
 // Catalogue caches successful market lookups for six hours. Refreshes are
 // explicit, and a failed refresh does not erase a previously checked result.
 type Catalogue struct {
-	provider *Shopping
+	provider Provider
 	mu       sync.Mutex
 	entries  map[lookupKey]SearchResult
 	flight   map[lookupKey]bool
@@ -24,7 +43,7 @@ type Catalogue struct {
 
 type lookupKey struct{ maker, part, market string }
 
-func NewCatalogue(p *Shopping) *Catalogue {
+func NewCatalogue(p Provider) *Catalogue {
 	return &Catalogue{provider: p, entries: make(map[lookupKey]SearchResult), flight: make(map[lookupKey]bool), now: time.Now}
 }
 

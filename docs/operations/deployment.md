@@ -194,11 +194,19 @@ listed in the validation record. It removes everything it creates.
 
 The console's part-price lookup is off unless the controller has
 `DEVICE_AUDIT_PART_PRICES_ENABLED=true` and a server-side
-`DEVICE_AUDIT_PART_PRICES_API_KEY` for SerpApi. Configure the key using
-the deployment's secret storage. The provider receives only the selected
+`DEVICE_AUDIT_PART_PRICES_API_KEY`. Set `DEVICE_AUDIT_PART_PRICES_PROVIDER`
+to `serpapi` (default, Google Shopping) or `firecrawl` (public retailer pages).
+Use the selected provider's key in the deployment's secret storage; search
+requests are sent only to that provider. The provider receives only the selected
 market and the operator-confirmed public manufacturer/part number, not
 device identifiers or measured telemetry. The confirmation does not verify
 the operator entered a public part number; do not enter a serial number.
 
-Listings are leads, not verified stock, compatibility, or installed cost.
+[Firecrawl Search](https://docs.firecrawl.dev/api-reference/endpoint/search)
+loads up to four public pages per lookup in the selected country. Device Audit
+reads publisher-provided Product/Offer structured data, and only returns exact
+manufacturer and part-number matches with a numeric price in the market currency.
+Pages without matching structured data do not produce an offer. Seller-reported
+stock does not verify current checkout availability. SerpApi reports a
+title match only. Neither provider verifies compatibility or installed cost.
 Results are cached in memory for six hours and refresh is explicit.

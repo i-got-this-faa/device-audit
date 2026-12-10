@@ -713,11 +713,11 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		Provider:     provider,
 	}
 	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") == "true" {
-		key := strings.TrimSpace(os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
-		if key == "" {
-			return nil, errors.New("part-price enablement requires a server-side API key")
+		provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
+		if err != nil {
+			return nil, err
 		}
-		authConfig.Pricing = pricing.NewCatalogue(pricing.NewShopping(key))
+		authConfig.Pricing = pricing.NewCatalogue(provider)
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"

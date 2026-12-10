@@ -75,6 +75,20 @@ try {
   await page.screenshot({ path: resolve(artifacts, "devices-desktop.png"), fullPage: true });
   console.log("PASS real TLS OIDC/PKCE callback returns to requested protected page");
 
+  await page.getByRole("link", { name: "Part prices", exact: true }).click();
+  await page.getByText("Find a replacement part price", { exact: true }).waitFor();
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByLabel("Market", { exact: true }).selectOption("IN");
+  const findPrices = page.getByRole("button", { name: "Find prices", exact: true });
+  assert.equal(await findPrices.isDisabled(), true);
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await findPrices.click();
+  await page.getByText(/Retailer pages via Firecrawl.*INR/).waitFor();
+  await page.getByText(/Seller lists in stock/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Dell ABC-123 fan", exact: true }).getAttribute("href"), "https://seller.example/offer");
+  console.log("PASS part price lookup requires opt-in and displays retailer provenance");
+
   await openView(origin + "/console");
   await heading("Dashboard");
   assert.match(await page.getByRole("table", { name: "Devices" }).innerText(), /Current/);

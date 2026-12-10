@@ -11,8 +11,10 @@ import { isRecord, useConsoleData } from "@/lib/use-console-data";
 
 const api = "/console/api/part-prices";
 const markets = [["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["DE", "Germany"]];
-type Lead = { title: string; seller: string; url: string; price_minor: number; currency: string };
-type Result = { checked_at: string; market: string; currency: string; leads: Lead[]; stale: boolean };
+const providers = { serpapi: "Google Shopping via SerpApi", firecrawl: "Retailer pages via Firecrawl" } as const;
+const stockLabels: Record<string, string> = { reported_in_stock: "Seller lists in stock", reported_out_of_stock: "Seller lists out of stock", reported_backorder: "Seller lists preorder or backorder", unknown: "Stock not checked" };
+type Lead = { title: string; seller: string; url: string; price_minor: number; currency: string; match: string; availability: string };
+type Result = { provider: keyof typeof providers; checked_at: string; market: string; currency: string; leads: Lead[]; stale: boolean };
 type Values = { manufacturer: string; part_number: string; market: string };
 
 function readStatus(value: unknown) {
@@ -22,7 +24,7 @@ function readStatus(value: unknown) {
 function isLead(value: unknown): value is Lead {
   if (!isRecord(value) || typeof value.title !== "string" || typeof value.seller !== "string" ||
       typeof value.url !== "string" || typeof value.price_minor !== "number" || !Number.isSafeInteger(value.price_minor) ||
-      value.price_minor < 1 || typeof value.currency !== "string" || !/^(INR|USD|GBP|EUR)$/.test(value.currency)) return false;
+      value.price_minor < 1 || typeof value.match !== "string" || typeof value.availability !== "string" || !Object.hasOwn(stockLabels, value.availability) || typeof value.currency !== "string" || !/^(INR|USD|GBP|EUR)$/.test(value.currency)) return false;
   try {
     const url = new URL(value.url);
     return url.protocol === "https:" && !url.username && !url.password;
@@ -32,7 +34,7 @@ function isLead(value: unknown): value is Lead {
 }
 
 function isResult(value: unknown): value is Result {
-  return isRecord(value) && typeof value.checked_at === "string" && Number.isFinite(Date.parse(value.checked_at)) &&
+  return isRecord(value) && typeof value.provider === "string" && Object.hasOwn(providers, value.provider) && typeof value.checked_at === "string" && Number.isFinite(Date.parse(value.checked_at)) &&
     typeof value.market === "string" && typeof value.currency === "string" && /^(INR|USD|GBP|EUR)$/.test(value.currency) &&
     typeof value.stale === "boolean" && Array.isArray(value.leads) && value.leads.every(isLead);
 }
@@ -104,7 +106,7 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
               </NativeSelect></div>
             </div>
             <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
-              This is a public part number. Send it and the manufacturer to the configured shopping provider.</label>
+              This is a public part number. Send it and the manufacturer to the configured price provider.</label>
             <Button type="submit" disabled={working || !confirmed} className="justify-self-start">{working ? "Checking prices…" : "Find prices"}</Button>
           </form>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -113,14 +115,15 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
     {result && <Card aria-live="polite">
       <CardHeader>
         <CardTitle>{result.values.manufacturer} {result.values.part_number}</CardTitle>
-        <CardDescription>{result.reply.market} · {result.reply.currency} · Checked {new Date(result.reply.checked_at).toLocaleString()}</CardDescription>
+        <CardDescription>{providers[result.reply.provider]} · {result.reply.market} · {result.reply.currency} · Checked {new Date(result.reply.checked_at).toLocaleString()}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {result.reply.stale && <p role="status">Refresh failed. Showing previously checked prices.</p>}
-        <p className="text-sm text-muted-foreground">These listings mention the part number. Verify that it fits and check condition, stock, tax, shipping, and installation cost before use.</p>
+        <p className="text-sm text-muted-foreground">These are listings, not checkout quotes. Confirm compatibility, condition, stock, tax, shipping, and installation cost before using a price.</p>
         {result.reply.leads.length === 0 ? <p>No matching listings were found. Use a supplier quote instead.</p> :
           <ul className="divide-y">{result.reply.leads.map(lead => <li key={lead.url} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
-            <span className="min-w-0 [overflow-wrap:anywhere]"><a className="underline" href={lead.url} target="_blank" rel="noreferrer">{lead.title}</a> · {lead.seller}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]"><a className="underline" href={lead.url} target="_blank" rel="noreferrer">{lead.title}</a> · {lead.seller}
+              <span className="block text-xs text-muted-foreground">{lead.match === "retailer_part_number" ? "Manufacturer and part number match the retailer’s product data" : "Part number appears in listing title"} · {stockLabels[lead.availability]}</span></span>
             <span>{new Intl.NumberFormat(undefined, { style: "currency", currency: lead.currency }).format(lead.price_minor / 100)}</span>
           </li>)}</ul>}
         <Button type="button" variant="outline" disabled={working || !confirmed} onClick={() => void lookup(result.values, true)}>Refresh these prices</Button>
