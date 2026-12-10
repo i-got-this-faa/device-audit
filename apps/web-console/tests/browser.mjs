@@ -420,6 +420,28 @@ try {
   await openView(origin + "/console/federated/round:browser:rejected");
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
+  assert.equal((await page.goto(origin + "/console/replacement-budget")).status(), 200);
+  await page.getByRole("button", { name: "Add reviewed quote", exact: true }).click();
+  await page.getByLabel("Device IDs (optional)", { exact: true }).fill("endpoint:browser-a");
+  await page.getByLabel("Quote device ID", { exact: true }).fill("endpoint:browser-a");
+  await page.getByLabel("Component ID", { exact: true }).fill("storage:disk-0");
+  await page.getByLabel("Manufacturer part number", { exact: true }).fill("ABC-123");
+  await page.getByLabel("Quote source link", { exact: true }).fill("https://supplier.example/quote/1");
+  await page.getByLabel("Total installed price for this line", { exact: true }).fill("35");
+  const date = new Date().toISOString().slice(0, 10);
+  await page.getByLabel("Quote date", { exact: true }).fill(date);
+  await page.getByLabel("Valid through", { exact: true }).fill(date);
+  await page.getByRole("checkbox", { name: /I checked that this part fits/ }).check();
+  const compare = page.getByRole("button", { name: "Compare scenarios", exact: true });
+  await compare.click();
+  await page.getByText(/devices unresolved/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Quote source" }).getAttribute("href"), "https://supplier.example/quote/1");
+  await page.getByRole("checkbox", { name: /cover the entire recommended job/ }).check();
+  await compare.click();
+  await page.getByText(/Gross cost avoided by following recommendations: .*465/).waitFor();
+  assert.equal(await page.getByText(/devices unresolved/).count(), 0);
+  console.log("PASS budget quote provenance, explicit complete-job approval and savings without double counting");
+
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.
   const diagnostics = origin + "/console/devices/endpoint:browser-a/diagnostics";

@@ -64,3 +64,79 @@ func TestReplacementBudgetAdminScenarios(t *testing.T) {
 		t.Fatalf("unexpected report %s", raw)
 	}
 }
+
+func TestReplacementBudgetReviewedQuotesAreScopedAndNeverDoubleCounted(t *testing.T) {
+	s, store, clock, _ := newMiddlewareService(t)
+	s.UseDevices(&browserDevices{})
+	s.UseLifecycle(testBudgetLifecycle{})
+	server := newTestServer(t, s)
+	admin, csrf := addSession(t, store, clock, "admin:budget-quotes", RoleAdmin)
+	viewer, viewerCSRF := addSession(t, store, clock, "viewer:budget-quotes", RoleViewer)
+	const origin = "https://console.example.test"
+	amount := int64(3500)
+	sample := budgetPartQuote{
+		DeviceID: "endpoint:browser-a", ComponentID: "storage:disk-0", PartNumber: "ABC-123",
+		SourceURL: "https://supplier.example/quote/1", Currency: "INR", QuotedOn: "2026-10-21", ValidThrough: "2026-10-22",
+		InstalledMinor: &amount, Compatible: true,
+	}
+	call := func(session, token, origin, query string, want int, quotes ...budgetPartQuote) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"quotes": quotes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := request(t, noRedirectClient(), server.URL+"/console/api/replacement-budget?currency=INR"+query, "POST", string(body),
+			map[string]string{"Accept": "application/json", "Content-Type": "application/json", "Origin": origin, "X-CSRF-Token": token}, session)
+		defer r.Body.Close()
+		b := readBody(r)
+		if r.StatusCode != want || r.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("status=%d body=%s want=%d", r.StatusCode, b, want)
+		}
+		return b
+	}
+	call("", "", origin, "", 401, sample)
+	call(viewer, viewerCSRF, origin, "", 403, sample)
+	call(admin, "", origin, "", 403, sample)
+	call(admin, csrf, "https://other.example", "", 403, sample)
+	call(admin, csrf, origin, "&device=endpoint:browser-b", 422, sample)
+	call(admin, csrf, origin, "", 400, sample, sample)
+	type reply struct {
+		Plan     lifecycle.ReplacementBudget `json:"plan"`
+		Reviewed []budgetPartQuote           `json:"reviewed_quotes"`
+	}
+	read := func(raw string) reply {
+		t.Helper()
+		var result reply
+		if err := json.Unmarshal([]byte(raw), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	const device = "&device=endpoint:browser-a"
+	partial := read(call(admin, csrf, origin, device, 200, sample))
+	if partial.Plan.EvidenceLed.KnownSubtotal.Low != amount || partial.Plan.EvidenceLed.Total != nil ||
+		len(partial.Plan.EvidenceLed.UnpricedDeviceIDs) != 1 || partial.Plan.CostAvoided != nil {
+		t.Fatalf("partial quote became a complete budget: %+v", partial.Plan)
+	}
+	sample.CompletePlan = true
+	full := read(call(admin, csrf, origin, device, 200, sample))
+	if full.Plan.EvidenceLed.Total == nil || full.Plan.EvidenceLed.Total.Low != amount ||
+		full.Plan.CostAvoided == nil || full.Plan.CostAvoided.Low != 50000-amount ||
+		len(full.Reviewed) != 1 || full.Reviewed[0].SourceURL != sample.SourceURL {
+		t.Fatalf("reviewed part was double counted or provenance missing: %+v", full)
+	}
+	for _, edit := range []func(*budgetPartQuote){
+		func(q *budgetPartQuote) { q.ValidThrough = "2026-10-20" },
+		func(q *budgetPartQuote) { q.QuotedOn = "2026-09-20" },
+		func(q *budgetPartQuote) { q.Compatible = false },
+		func(q *budgetPartQuote) { q.Currency = "USD" },
+		func(q *budgetPartQuote) { q.SourceURL = "http://supplier.example/" },
+		func(q *budgetPartQuote) { q.InstalledMinor = nil },
+	} {
+		bad := sample
+		edit(&bad)
+		call(admin, csrf, origin, device, 400, bad)
+	}
+	sample.DeviceID = "endpoint:browser-b"
+	call(admin, csrf, origin, "&device=endpoint:browser-b", 422, sample)
+}

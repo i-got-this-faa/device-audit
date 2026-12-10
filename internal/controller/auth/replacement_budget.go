@@ -81,6 +81,12 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid currency, budget or cohort", 400)
 		return
 	}
+	now := s.now().UTC()
+	quotes, quoteErr := readBudgetQuotes(w, r, scope.Currency, now)
+	if quoteErr != nil {
+		http.Error(w, quoteErr.Error(), http.StatusBadRequest)
+		return
+	}
 	reader, ok := s.lifecycle.(lifecycleBudgetReader)
 	if !ok || s.devices == nil {
 		http.Error(w, "lifecycle planning unavailable", 503)
@@ -119,6 +125,14 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	byDevice := make(map[string][]budgetPartQuote)
+	for _, quote := range quotes {
+		if !slices.Contains(active, quote.DeviceID) {
+			http.Error(w, "quote device is not in the active cohort", http.StatusUnprocessableEntity)
+			return
+		}
+		byDevice[quote.DeviceID] = append(byDevice[quote.DeviceID], quote)
+	}
 	items := make([]lifecycle.BudgetDevice, 0, len(active))
 	for _, id := range active {
 		saved, action, err := reader.ReplacementBudgetDevice(ctx, id)
@@ -126,7 +140,12 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "lifecycle data unavailable", 503)
 			return
 		}
-		items = append(items, budgetInput(id, scope, saved, action))
+		item := budgetInput(id, scope, saved, action)
+		if !addBudgetQuotes(&item, byDevice[id]) {
+			http.Error(w, "quotes require a current repair or upgrade recommendation", http.StatusUnprocessableEntity)
+			return
+		}
+		items = append(items, item)
 	}
 	budget, err := lifecycle.EstimateReplacementBudget(scope.Currency, items)
 	if err != nil {
@@ -139,7 +158,8 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		Plan           lifecycle.ReplacementBudget `json:"plan"`
 		ReplaceAllNet  *lifecycle.BudgetRange      `json:"replace_all_net"`
 		EvidenceLedNet *lifecycle.BudgetRange      `json:"evidence_led_net"`
-	}{s.now().UTC(), budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope)})
+		ReviewedQuotes []budgetPartQuote           `json:"reviewed_quotes"`
+	}{now, budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes})
 }
 
 func budgetInput(id string, scope replacementBudgetScope, saved webconsole.SavedLifecycleInputs, action string) lifecycle.BudgetDevice {

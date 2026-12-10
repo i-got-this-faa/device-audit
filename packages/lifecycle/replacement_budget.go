@@ -38,6 +38,8 @@ type BudgetDevice struct {
 	ServiceCost       *BudgetRange
 	ComponentCategory string
 	Parts             []BudgetPart
+	// Reviewed lines are a known subtotal until an operator confirms the entire job is covered.
+	PartPlanIncomplete bool
 }
 
 // BudgetScenario keeps the known subtotal distinct from a complete total.
@@ -118,8 +120,8 @@ func EstimateReplacementBudget(currency string, devices []BudgetDevice) (Replace
 				out.Upgrade++
 			}
 			row.ComponentCategory = device.ComponentCategory
-			priced = len(device.Parts) > 0
-			if !priced && device.ServiceCost != nil {
+			priced = len(device.Parts) > 0 && !device.PartPlanIncomplete
+			if len(device.Parts) == 0 && !device.PartPlanIncomplete && device.ServiceCost != nil {
 				if err := addBudgetQuote(&known, device.ServiceCost); err != nil {
 					return ReplacementBudget{}, fmt.Errorf("saved repair/upgrade cost for %q: %w", device.DeviceID, err)
 				}

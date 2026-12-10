@@ -232,6 +232,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("POST /auth/logout", s.RequireSession(http.HandlerFunc(s.logout)))
 	mux.Handle("GET /console/api/views", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/replacement-budget", s.RequireRole(RoleAdmin, http.HandlerFunc(s.replacementBudget)))
+	mux.Handle("POST /console/api/replacement-budget", s.RequireRole(RoleAdmin, http.HandlerFunc(s.replacementBudget)))
 	mux.Handle("GET /console/api/dashboard/overview", s.RequireRole(RoleViewer, http.HandlerFunc(s.dashboardOverview)))
 	mux.Handle("GET /console/api/views/devices", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/views/devices/{device}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))

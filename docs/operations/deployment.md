@@ -189,3 +189,20 @@ steps, are in [operator runbooks](runbooks.md).
 `sh tools/deploy-smoke.sh` builds the images, generates throwaway secrets, starts
 the stack on ports 18443 and 18444, and checks health and each failure path
 listed in the validation record. It removes everything it creates.
+
+### Replacement planning with reviewed part quotes
+
+In the administrator console, run **Replacement budget** to select the cohort
+and compare replacing all devices with their current lifecycle recommendations.
+Under **Reviewed part quotes**, add a verified installed price, exact replacement
+part number, component ID, public supplier link and quote validity dates. Use
+the same currency as the plan and verify fit using the device documentation or
+supplier. A retail listing is not a verified compatibility check or an installed
+price. Leave the full-job checkbox clear if any costs remain unknown.
+
+A reviewed line applies only to a repair or upgrade within the active cohort.
+It replaces, rather than adds to, the saved all-in repair or upgrade estimate.
+Incomplete quotes contribute to the known subtotal but do not resolve the
+device’s total. Links are shown and exported but never fetched by the controller.
+The comparison does not store quotes or change device records. Export the CSV
+to retain the inputs and result together.

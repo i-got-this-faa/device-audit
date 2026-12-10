@@ -14,7 +14,12 @@ import { download } from "@/lib/installer-files";
 type Range = { Low: number; High: number };
 type Scenario = { KnownSubtotal: Range; Total: Range | null; UnpricedDeviceIDs: string[] | null };
 type Decision = { DeviceID: string; Action: string; ComponentCategory: string; PlannedOutlay: Range | null };
+type Quote = {
+  device_id: string; component_id: string; part_number: string; source_url: string; currency: string;
+  quoted_on: string; valid_through: string; installed_minor: number; compatible: boolean; complete_plan: boolean;
+};
 type Result = {
+  reviewed_quotes: Quote[];
   generated_at: string;
   replace_all_net: Range | null;
   evidence_led_net: Range | null;
@@ -51,6 +56,10 @@ function exportPlan(result: Result) {
     ["Evidence led net", "", result.evidence_led_net?.Low],
     ["Device", "Recommendation", "Component category", "Planned outlay (minor units)"]];
   for (const d of p.Devices) rows.push([d.DeviceID, actions[d.Action] ?? "Needs review", d.ComponentCategory, d.PlannedOutlay?.Low]);
+  if (result.reviewed_quotes.length) {
+    rows.push(["Reviewed quote device", "Component", "Manufacturer part number", "Source", "Quoted on", "Valid through", "Installed cost (minor units)", "Full job reviewed"]);
+    for (const q of result.reviewed_quotes) rows.push([q.device_id, q.component_id, q.part_number, q.source_url, q.quoted_on, q.valid_through, q.installed_minor, q.complete_plan ? "Yes" : ""]);
+  }
   // Numeric cells keep their numeric value, including a net credit.
   download("device-audit-replacement-budget.csv", rows.map(row => row.map(v => typeof v === "number" ? String(v) : csvCell(v)).join(",")).join("\r\n") + "\r\n", "text/csv");
 }
@@ -60,6 +69,8 @@ export function ReplacementBudget() {
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [quoteRows, setQuoteRows] = useState<number[]>([]);
+  const quoteCounter = useRef(0);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
@@ -69,6 +80,7 @@ export function ReplacementBudget() {
     setError("");
     setResult(undefined);
     const form = new FormData(event.currentTarget);
+    let quotes: Quote[];
     const params = new URLSearchParams({ currency: String(form.get("currency")) });
     try {
       const disposal = minor(form.get("disposal_minor"));
@@ -81,6 +93,17 @@ export function ReplacementBudget() {
       if (new Set(devices).size !== devices.length) throw new Error("Each device ID should appear only once.");
       if (devices.length > 100) throw new Error("Select up to 100 devices.");
       for (const id of devices) params.append("device", id);
+      quotes = quoteRows.map(id => {
+        const get = (name: string) => String(form.get(`quote-${id}-${name}`) ?? "").trim();
+        const installed = minor(get("installed"));
+        if (!installed || get("compatible") !== "on") throw new Error("Confirm fit and enter the installed amount for each quote.");
+        return {
+          device_id: get("device"), component_id: get("component"), part_number: get("part"), source_url: get("source"),
+          currency: get("currency"), quoted_on: get("date"), valid_through: get("expiry"),
+          installed_minor: Number(installed), compatible: true, complete_plan: get("complete") === "on",
+        };
+      });
+      if (quotes.some(q => q.currency !== params.get("currency"))) throw new Error("Every quote must use the plan currency.");
     } catch (err) { setError(err instanceof Error ? err.message : "Check the budget inputs."); return; }
 
     const controller = new AbortController();
@@ -88,12 +111,16 @@ export function ReplacementBudget() {
     setPending(true);
     try {
       const response = await fetch("/console/api/replacement-budget?" + params.toString(), {
-        cache: "no-store", credentials: "same-origin", signal: controller.signal, headers: { Accept: "application/json" },
+        cache: "no-store", credentials: "same-origin", signal: controller.signal,
+        ...(quotes.length ? {
+          method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", "X-CSRF-Token": session.csrf_token },
+          body: JSON.stringify({ quotes }),
+        } : { headers: { Accept: "application/json" } }),
       });
       if (response.status === 401) { sessionExpired(); return; }
       if (!response.ok) {
-        setError(response.status === 422 ? "Select an active cohort of at most 100 devices. Revoked and fixture devices cannot be included." :
-          response.status === 400 ? "Check the currency, cost assumptions, or device IDs." : "The lifecycle planner couldn’t load the fleet. Try again.");
+        setError(response.status === 422 ? (quotes.length ? "Each quote must target a selected active device with a current repair or upgrade recommendation." : "Select an active cohort of at most 100 devices. Revoked and fixture devices cannot be included.") :
+          response.status === 400 ? (quotes.length ? "Check for duplicate components, expired quotes, invalid links, or amounts outside the allowed range." : "Check the currency, cost assumptions, or device IDs.") : "The lifecycle planner couldn’t load the fleet. Try again.");
         return;
       }
       const report: Result = await response.json();
@@ -132,6 +159,30 @@ export function ReplacementBudget() {
           <Textarea id="budget-devices" name="devices" rows={3} placeholder="Separate IDs with commas or new lines." />
           <p className="text-sm text-muted-foreground">Leave blank to use the active fleet if it fits in one page. For larger fleets, choose up to 100 devices from <Link href="/console/devices" className="underline">Devices</Link>.</p>
         </div>
+        <section className="space-y-3" aria-labelledby="reviewed-quote-inputs">
+          <h3 className="font-semibold" id="reviewed-quote-inputs">Reviewed part quotes</h3>
+          <p className="text-sm text-muted-foreground">Use a written quote or verified retailer price, including tax, delivery and installation. Quotes are used for this calculation only. Check the manufacturer or service manual for fit. Don’t paste a private link or serial number.</p>
+          {quoteRows.map((id, index) => {
+            const field = (name: string) => `quote-${id}-${name}`;
+            return <fieldset key={id} className="grid min-w-0 gap-3 rounded-md border p-3">
+              <legend className="px-1 text-sm font-medium">Quote {index + 1}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1"><Label htmlFor={field("device")}>Quote device ID</Label><Input id={field("device")} name={field("device")} maxLength={128} required /></div>
+                <div className="space-y-1"><Label htmlFor={field("component")}>Component ID</Label><Input id={field("component")} name={field("component")} maxLength={128} placeholder="For example: storage:disk-0" required /></div>
+                <div className="space-y-1"><Label htmlFor={field("part")}>Manufacturer part number</Label><Input id={field("part")} name={field("part")} maxLength={80} required /></div>
+                <div className="space-y-1"><Label htmlFor={field("source")}>Quote source link</Label><Input type="url" id={field("source")} name={field("source")} maxLength={1024} placeholder="https://…" required /></div>
+                <div className="space-y-1"><Label htmlFor={field("currency")}>Quote currency</Label><NativeSelect id={field("currency")} name={field("currency")}>{["INR","USD","GBP","EUR"].map(c => <option key={c}>{c}</option>)}</NativeSelect></div>
+                <div className="space-y-1"><Label htmlFor={field("installed")}>Total installed price for this line</Label><Input inputMode="decimal" id={field("installed")} name={field("installed")} required /></div>
+                <div className="space-y-1"><Label htmlFor={field("date")}>Quote date</Label><Input type="date" id={field("date")} name={field("date")} required /></div>
+                <div className="space-y-1"><Label htmlFor={field("expiry")}>Valid through</Label><Input type="date" id={field("expiry")} name={field("expiry")} required /></div>
+              </div>
+              <label className="flex items-start gap-2 text-sm"><input type="checkbox" name={field("compatible")} required /> I checked that this part fits this device and verified the price.</label>
+              <label className="flex items-start gap-2 text-sm"><input type="checkbox" name={field("complete")} /> The quotes entered for this device cover the entire recommended job.</label>
+              <Button type="button" variant="outline" className="justify-self-start" disabled={pending} onClick={() => setQuoteRows(current => current.filter(row => row !== id))}>Remove quote {index + 1}</Button>
+            </fieldset>;
+          })}
+          <Button type="button" variant="outline" disabled={pending || quoteRows.length >= 100} onClick={() => { const id = ++quoteCounter.current; setQuoteRows(current => [...current, id]); }}>Add reviewed quote</Button>
+        </section>
         <Button type="submit" disabled={pending}>{pending ? "Reading lifecycle records…" : "Compare scenarios"}</Button>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </form>}
@@ -155,6 +206,15 @@ export function ReplacementBudget() {
         <span>{actions[d.Action] ?? "Review"}{d.ComponentCategory ? " · " + d.ComponentCategory : ""}</span>
         <span>{show(d.PlannedOutlay)}</span>
       </li>)}</ul>
+      {result.reviewed_quotes.length > 0 && <section aria-labelledby="reviewed-quote-results" className="space-y-2">
+        <h3 id="reviewed-quote-results" className="font-semibold">Quotes used in this comparison</h3>
+        <ul className="divide-y">{result.reviewed_quotes.map(q => <li key={q.device_id + "/" + q.component_id} className="py-2 text-sm [overflow-wrap:anywhere]">
+          <strong>{q.device_id} · {q.component_id}</strong>
+          <p>{q.part_number} · {money(q.installed_minor)} installed</p>
+          <p className="text-muted-foreground">Quoted {q.quoted_on} · Valid through {q.valid_through} · <a href={q.source_url} target="_blank" rel="noreferrer" className="underline">Quote source</a></p>
+        </li>)}</ul>
+        <p className="text-xs text-muted-foreground">For devices with reviewed quotes, these lines replace the saved repair cost. A device remains unresolved unless you confirm the whole job is covered.</p>
+      </section>}
       <Button type="button" variant="outline" onClick={() => exportPlan(result)}>Export CSV</Button>
     </CardContent></Card>}
   </div>;

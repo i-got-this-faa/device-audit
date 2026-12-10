@@ -54,6 +54,7 @@ var reviewedRoutes = map[string]string{
 	"GET /console/{path...}":                                           classPublic,
 	"GET /_next/{path...}":                                             classPublic,
 	"GET /favicon.ico":                                                 classPublic,
+	"POST /console/api/replacement-budget":                             classAdmin, // read-only calculation with same-origin CSRF
 	"GET /console/api/replacement-budget":                              classAdmin,
 	"GET /console/api/dashboard/overview":                              classViewer,
 	"GET /console/api/views":                                           classViewer,
@@ -262,6 +263,11 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 		case classSession:
 			if !sessionMutations[route] {
 				problems = append(problems, "state-changing route needs a fresh administrator: "+route)
+			}
+		case classAdmin:
+			// Quotes in this POST are transient calculation inputs; no records are written.
+			if route != "POST /console/api/replacement-budget" {
+				problems = append(problems, "state-changing route has class "+class+": "+route)
 			}
 		default:
 			problems = append(problems, "state-changing route has class "+class+": "+route)
