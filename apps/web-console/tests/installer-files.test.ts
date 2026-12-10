@@ -1,0 +1,141 @@
+import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
+
+const config: EnrollmentConfig = {
+  schema_version: "device-audit.enrollment-config.v1",
+  deployment_id: "test",
+  installer_id: "test",
+  origins: ["https://controller.example"],
+  ca_pem: null,
+  device_prefix: "test",
+  installer_key: "fixture",
+  expires_at: "2027-01-01T00:00:00Z",
+};
+
+function fixture(run: (root: string, script: string, archive: string, sha: string, env: Record<string, string>) => void) {
+  const root = mkdtempSync(join(tmpdir(), "device-audit-installer-test-"));
+  try {
+    const bin = join(root, "commands");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "id"), "#!/bin/sh\necho 0\n", { mode: 0o755 });
+    writeFileSync(join(bin, "uname"), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n', { mode: 0o755 });
+    writeFileSync(join(bin, "curl"), '#!/bin/sh\necho attempted >> "$MOCK_DOWNLOADS"\nexit 22\n', { mode: 0o755 });
+    writeFileSync(join(root, "endpoint-agent"), `#!/bin/sh
+state="$3"
+mkdir -p "$state"
+echo fixture > "$state/admission.json"
+echo '{"device_id":"test-device"}'
+`, { mode: 0o755 });
+    const asset = "device-audit-endpoint-agent-v1.0.3-darwin-arm64.tar.gz";
+    const archive = join(root, asset);
+    expect(Bun.spawnSync(["tar", "-czf", archive, "-C", root, "endpoint-agent"]).exitCode).toBe(0);
+    const sha = join(root, "SHA256SUMS");
+    writeFileSync(sha, `${createHash("sha256").update(readFileSync(archive)).digest("hex")}  ${asset}\n`);
+    const script = join(root, "onboard.sh");
+    writeFileSync(script, linuxScript(config, "Test")
+      .replace('bin_dir="/usr/local/bin"', `bin_dir="${root}/installed"`));
+    run(root, script, archive, sha, {
+      PATH: `${bin}:${process.env.PATH}`,
+      MOCK_DOWNLOADS: join(root, "downloads"),
+      TMPDIR: root,
+      DEVICE_AUDIT_STATE_ROOT: join(root, "state"),
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("installs and enrolls from a verified local archive without a GitHub request", () => {
+  fixture((root, script, archive, sha, env) => {
+    const result = Bun.spawnSync(["sh", script, "--archive", archive, sha], { env });
+    expect(result.stderr.toString()).toContain("enrolled as test-device");
+    expect(result.exitCode).toBe(0);
+    expect(existsSync(join(root, "installed/endpoint-agent"))).toBe(true);
+    expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
+    expect(existsSync(join(root, "state/identity/derp-region.json"))).toBe(false);
+    expect(existsSync(env.MOCK_DOWNLOADS)).toBe(false);
+  });
+});
+
+test("rejects a checksum mismatch before installing or enrolling", () => {
+  fixture((root, script, archive, sha, env) => {
+    writeFileSync(archive, "corrupt");
+    const result = Bun.spawnSync(["sh", script, "--archive", archive, sha], { env });
+    expect(result.stderr.toString()).toContain("checksum mismatch");
+    expect(result.exitCode).not.toBe(0);
+    expect(existsSync(join(root, "installed"))).toBe(false);
+    expect(existsSync(join(root, "state"))).toBe(false);
+    expect(existsSync(env.MOCK_DOWNLOADS)).toBe(false);
+  });
+});
+
+test("explains the local archive option when release downloads are unavailable", () => {
+  fixture((root, script, _archive, _sha, env) => {
+    const result = Bun.spawnSync(["sh", script], { env: { ...env, DEVICE_AUDIT_RELEASE_TAG: "v1.0.3" } });
+    expect(result.stderr.toString()).toContain("--archive <archive> <SHA256SUMS>");
+    expect(result.exitCode).not.toBe(0);
+    expect(existsSync(env.MOCK_DOWNLOADS)).toBe(true);
+    expect(existsSync(join(root, "installed"))).toBe(false);
+  });
+});
+
+test("piped download failures tell the operator to save a script and run that file", () => {
+  fixture((root, script, _archive, _sha, env) => {
+    const result = Bun.spawnSync(["sh"], { stdin: readFileSync(script), env: { ...env, DEVICE_AUDIT_RELEASE_TAG: "v1.0.3" } });
+    const message = result.stderr.toString();
+    expect(result.exitCode).not.toBe(0);
+    expect(message).toContain("save this onboarding script first");
+    expect(message).toContain("sudo sh device-audit-onboard-test.sh --archive");
+    expect(message).not.toContain("sudo sh sh --archive");
+    expect(existsSync(join(root, "installed"))).toBe(false);
+  });
+});
+
+test("uses a persistent fallback, keeps custom state permissions and accepts a restarted invocation", () => {
+  fixture((root, script, _archive, _sha, env) => {
+    const put = (name: string, content: string) =>
+      writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
+    put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
+    put("systemd-analyze", 'printf "%s\\n" "$MOCK_ROOT/fallback/units"');
+    put("systemctl", [
+      'case "$1" in',
+      'restart) : > "$MOCK_ROOT/restarted";;',
+      'show) if [ ! -f "$MOCK_ROOT/restarted" ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;',
+      'elif [ -f "$MOCK_ROOT/slept" ] && [ "$(wc -l < "$MOCK_ROOT/slept")" -ge 2 ]; then echo cccccccccccccccccccccccccccccccc;',
+      'else echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; fi;;',
+      'esac',
+    ].join("\n"));
+    put("sleep", 'echo sleep >> "$MOCK_ROOT/slept"');
+    put("journalctl", [
+      'printf "%s\\n" "$1" >> "$MOCK_ROOT/journal-queries"',
+      'case "$1" in',
+      '_SYSTEMD_INVOCATION_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|_SYSTEMD_INVOCATION_ID=cccccccccccccccccccccccccccccccc)',
+      'echo "telemetry delivered: status=accepted";;',
+      'esac',
+    ].join("\n"));
+    const state = env.DEVICE_AUDIT_STATE_ROOT;
+    mkdirSync(state, { mode: 0o751 });
+    mkdirSync(join(root, "systemd-running"));
+    const agent = join(root, "endpoint-agent");
+    const contents = readFileSync(agent, "utf8").replace('echo fixture > "$state/admission.json"',
+      'for f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done');
+    writeFileSync(agent, contents);
+    writeFileSync(script, readFileSync(script, "utf8")
+      .replaceAll("/run/systemd/system", join(root, "systemd-running"))
+      .replaceAll("/etc/systemd/system", join(root, "missing-system"))
+      .replaceAll("/usr/local/lib/systemd/system", join(root, "fallback/units"))
+      .replaceAll("/usr/lib/systemd/system", join(root, "other-units")));
+    const result = Bun.spawnSync(["sh", script, agent], { env: { ...env, MOCK_ROOT: root } });
+    expect(result.stderr.toString()).toContain("reports every minute");
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(join(root, "fallback/units/device-audit-endpoint.service"), "utf8"))
+      .toContain(`ReadWritePaths=${state}/identity`);
+    expect(statSync(state).mode & 0o777).toBe(0o751);
+    expect(readFileSync(join(root, "journal-queries"), "utf8")).not.toContain("aaaaaaaa");
+    expect(readFileSync(join(root, "journal-queries"), "utf8")).toContain("cccccccc");
+  });
+});

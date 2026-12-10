@@ -70,6 +70,7 @@ type serviceConfig struct {
 	Enrollment         *serviceEnrollment `json:"enrollment"`
 	Delivery           *deliveryConfig    `json:"delivery,omitempty"`
 	Inference          *inferenceConfig   `json:"inference,omitempty"`
+	PeripheralSurveys  bool               `json:"peripheral_surveys,omitempty"`
 	RotateIdentity     *rotateRequest     `json:"rotate_identity,omitempty"`
 }
 
@@ -263,6 +264,10 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 }
 
 func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+	return runServicePipelineWithCollectors(ctx, cfg, newScheduler, telemetry.NewConditionReader(), errorCollector, logf, runInference)
+}
+
+func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
 	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
 		return err
 	}
@@ -346,6 +351,14 @@ func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newSc
 		if err != nil {
 			return fmt.Errorf("configure spool delivery: %w", err)
 		}
+		if cfg.PeripheralSurveys && cfg.upgradeToken == "" {
+			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender)
+			if err != nil {
+				logf("peripheral survey prompt unavailable: %s", err)
+			} else {
+				defer stopSurvey()
+			}
+		}
 		wake = make(chan struct{}, 1)
 		deliveryDone = make(chan error, 1)
 		go func() {
@@ -373,7 +386,6 @@ func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newSc
 	firstSample := true
 	// Condition counters change slowly: read them at most once per
 	// telemetry.ConditionInterval and sign the last block with each sample.
-	condition := telemetry.NewConditionReader()
 	conditionFailed := false
 	errorPoller := newServiceErrorPoller(store, errorCollector)
 	report, err := newScheduler(sampling).Run(ctx, func(sample telemetry.SensorSample) error {

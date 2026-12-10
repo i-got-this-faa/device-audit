@@ -35,6 +35,9 @@ const (
 	// EnrollmentRejectionSettingsRequired answers an installer request made
 	// before an administrator saved the controller origins.
 	EnrollmentRejectionSettingsRequired = "enrollment_settings_required"
+	// EnrollmentRejectionMeshDeliveryUnavailable answers a mesh delivery
+	// request to a controller that runs without a mesh server.
+	EnrollmentRejectionMeshDeliveryUnavailable = "mesh_delivery_unavailable"
 
 	MaxEnrollmentOriginsV1      = 8
 	MaxEnrollmentCAPEMBytesV1   = 16 << 10

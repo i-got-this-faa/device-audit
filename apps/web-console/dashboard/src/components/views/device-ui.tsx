@@ -58,6 +58,20 @@ export function measuredValue(sensor: Sensor | undefined) {
   return Number.isFinite(value) ? value : undefined;
 }
 
+const compactPercent = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 2,
+  useGrouping: false,
+});
+
+// Round only at render time. Thresholds, utilization bars and history
+// evidence still use the measured value from the controller.
+export function sensorDisplayValue(sensor: Sensor) {
+  const numeric = measuredValue(sensor);
+  return sensor.Unit === "percent" && numeric !== undefined
+    ? compactPercent.format(numeric === 0 ? 0 : numeric)
+    : sensor.Value;
+}
+
 const stateTone: Record<string, Tone> = { live: "good", unknown: "idle", "no-sample": "idle", info: "idle", cancel_requested: "warn" };
 
 export function DeviceStatus({ state, children, className = "" }: {
@@ -139,9 +153,9 @@ export function SensorList({ sensors, className }: { sensors: Sensor[] | null; c
             ? "bg-status-warn"
             : "bg-chart-1";
       return (
-        <div key={sensor.Name} className="flex min-w-0 items-center justify-between gap-3 border-b border-border/60 py-2 text-sm last:border-b-0">
-          <dt className="shrink-0 text-xs font-medium text-muted-foreground">{sensor.Name}</dt>
-          <dd className="flex min-w-0 items-center justify-end gap-2.5 tabular-nums">
+        <div key={sensor.Name} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-border/60 py-2 text-sm last:border-b-0">
+          <dt className="min-w-0 text-xs font-medium break-words text-muted-foreground">{sensor.Name}</dt>
+          <dd className="ml-auto flex min-w-0 items-center justify-end gap-2.5 tabular-nums">
             {sensor.Measured ? (
               <>
                 {clamped !== undefined && (
@@ -149,13 +163,13 @@ export function SensorList({ sensors, className }: { sensors: Sensor[] | null; c
                     <span className={cn("block h-full rounded-full", barTone)} style={{ width: `${clamped}%` }} />
                   </span>
                 )}
-                <span className={cn("shrink-0 text-right font-mono text-[13px] font-semibold", clamped !== undefined && "w-11")}>
-                  <span className="sensor-value">{sensor.Value}</span>
+                <span className={cn("min-w-0 text-right font-mono text-[13px] font-semibold [overflow-wrap:anywhere]", clamped !== undefined && "min-w-[7ch] whitespace-nowrap")}>
+                  <span className="sensor-value" title={sensor.Value}>{sensorDisplayValue(sensor)}</span>
                   <span className="sensor-unit text-xs font-normal text-muted-foreground">{unitSymbol(sensor.Unit)}</span>
                 </span>
               </>
             ) : (
-              <span className="truncate text-right text-xs text-muted-foreground" title={sensor.Explanation}>
+              <span className="text-right text-xs [overflow-wrap:anywhere] text-muted-foreground" title={sensor.Explanation}>
                 <span className="sensor-value font-medium">Unknown</span>
                 {sensor.Explanation && <span className="text-muted-foreground/80"> · {sensor.Explanation}</span>}
               </span>

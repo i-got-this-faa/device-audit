@@ -40,6 +40,14 @@ try {
     $env:GOARCH = 'arm64'
     Invoke-Checked go @('build', '-o', 'bin/endpoint-agent-darwin', './apps/endpoint-agent')
     & "$PSScriptRoot/probes/Test-WindowsProbe.ps1"
+    # Validate opt-in desktop scripts without registering a task or showing UI.
+    foreach ($script in 'Install-PeripheralSurveyPrompt.ps1', 'Show-PeripheralSurvey.ps1') {
+        $tokens = $null
+        $parseErrors = $null
+        $path = Join-Path "$PSScriptRoot/service" $script
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors) { throw ('Invalid survey helper syntax: ' + $script) }
+    }
     # The Darwin cross-build above changes GOOS. Restore the native Windows
     # toolchain before timing the synthetic sampler. This is not a physical
     # target or LocalService measurement.

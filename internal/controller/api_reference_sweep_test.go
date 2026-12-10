@@ -342,6 +342,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		post("POST /admin/bootstrap-tokens", "/admin/bootstrap-tokens", "admin", `{}`, 400),
 		get("GET /v1/enrollment/discovery", "/v1/enrollment/discovery", "anon", 200),
 		post("POST /v1/enrollment/installer-tokens", "/v1/enrollment/installer-tokens", "anon", `{}`, 403),
+		get("GET /v1/enrollment/mesh-delivery", "/v1/enrollment/mesh-delivery", "anon", 403),
 		get("GET /admin/enrollment-settings", "/admin/enrollment-settings", "admin", 404),
 		{route: "PUT /admin/enrollment-settings", as: "admin", method: "PUT", target: "/admin/enrollment-settings", body: `{}`, ctype: "application/json", want: 400},
 		get("GET /admin/enrollment-installers", "/admin/enrollment-installers", "admin", 200),
@@ -357,6 +358,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		// that the view cannot describe answers 503.
 		get("GET /console/api/replacement-budget", "/console/api/replacement-budget?currency=INR", "admin", 503),
 		post("POST /console/api/replacement-budget", "/console/api/replacement-budget?currency=INR", "admin", `{"quotes":[]}`, 400),
+		get("GET /console/api/peripheral-surveys", "/console/api/peripheral-surveys", "admin", 503),
+		post("POST /console/api/peripheral-surveys", "/console/api/peripheral-surveys", "admin", `{}`, 503),
 		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview", "viewer", 200),
 		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview?extra=1", "viewer", 400),
 		get("GET /console/api/views", "/console/api/views", "viewer", 200),
@@ -400,6 +403,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		{"POST /v1/identity/network-rotation/challenges", "POST", "/v1/identity/network-rotation/challenges"},
 		{"POST /v1/identity/network-rotation", "POST", "/v1/identity/network-rotation"},
 		{"POST /v1/federated/updates", "POST", "/v1/federated/updates"},
+		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey"},
+		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey"},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll"},
 		{"POST /v1/diagnostics/results", "POST", "/v1/diagnostics/results"},
 		{"GET " + contracts.ModelDownloadMetadataPathV1, "GET", contracts.ModelDownloadMetadataPathV1},
@@ -418,6 +423,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		want                        int
 	}{
 		{"POST /v1/evidence", "POST", "/v1/evidence", `not json`, 400},
+		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey", ``, 204},
+		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey", `not json`, 400},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll", `not json`, 400},
 		{"POST /v1/federated/updates", "POST", "/v1/federated/updates", `not json`, 400},
 		{"POST /v1/diagnostics/results", "POST", "/v1/diagnostics/results", `not json`, 400},

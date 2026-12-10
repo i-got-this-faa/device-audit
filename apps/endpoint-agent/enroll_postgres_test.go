@@ -27,7 +27,7 @@ import (
 // postgresEnrollment serves the actual controller enrollment handlers over TLS
 // from a disposable, migrated PostgreSQL database that is dropped at cleanup.
 // It returns the server, a CA file trusting it, the repository and database.
-func postgresEnrollment(t *testing.T, configured, deploymentID string) (*httptest.Server, string, *controller.PostgresRepository, *sql.DB) {
+func postgresEnrollment(t *testing.T, configured, deploymentID string) (*httptest.Server, string, *controller.PostgresRepository, *sql.DB, *controller.EnrollmentService) {
 	t.Helper()
 	parsed, err := url.Parse(configured)
 	if err != nil {
@@ -81,7 +81,7 @@ func postgresEnrollment(t *testing.T, configured, deploymentID string) (*httptes
 	if os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600) != nil {
 		t.Fatal("write test CA")
 	}
-	return server, ca, repo, db
+	return server, ca, repo, db, service
 }
 
 // Uses the actual TLS handlers and a disposable PostgreSQL database. Issuance
@@ -92,7 +92,7 @@ func TestEndpointEnrollmentPostgres(t *testing.T) {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	server, ca, repo, db := postgresEnrollment(t, configured, "deployment:endpoint-test")
+	server, ca, repo, db, _ := postgresEnrollment(t, configured, "deployment:endpoint-test")
 	client, origin, err := enrollmentClient(server.URL, ca)
 	if err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -62,6 +63,8 @@ var (
 // The sender owns a single Tailcat session. A failed request drops that
 // session so retry can rediscover the peer after a controller restart.
 type meshEvidenceSender struct {
+	mu            sync.Mutex
+	closed        bool
 	config        mesh.ClientConfig
 	controllerKey ed25519.PublicKey
 	client        mesh.Client
@@ -114,8 +117,12 @@ func admittedMeshConfig(store *identityStore, id *identity, serverKey, regionFil
 }
 
 func (s *meshEvidenceSender) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
 	if s.client != nil {
 		s.client.Close()
+		s.client = nil
 	}
 	clear(s.config.NetworkPrivateKey)
 	for _, key := range s.keys {
@@ -124,6 +131,8 @@ func (s *meshEvidenceSender) close() {
 }
 
 func (s *meshEvidenceSender) send(ctx context.Context, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	ack, err := s.sendOnce(ctx, data, envelope)
 	if err == nil || s.keyIndex+1 >= len(s.keys) || !meshAdmissionDenied(err) {
 		return ack, err
@@ -156,6 +165,9 @@ func (s *meshEvidenceSender) sendOnce(ctx context.Context, data []byte, envelope
 }
 
 func (s *meshEvidenceSender) connect(ctx context.Context) error {
+	if s.closed {
+		return errDeliveryBlocked
+	}
 	if s.preflight {
 		if err := mesh.CheckRelay(ctx, s.config.DERP, s.config.NetworkPrivateKey); err != nil {
 			return fmt.Errorf("%w: %v", errDeliveryRetry, err)
