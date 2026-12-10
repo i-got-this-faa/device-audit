@@ -14,6 +14,29 @@ import { download } from "@/lib/installer-files";
 type Range = { Low: number; High: number };
 type Scenario = { KnownSubtotal: Range; Total: Range | null; UnpricedDeviceIDs: string[] | null };
 type Decision = { DeviceID: string; Action: string; ComponentCategory: string; PlannedOutlay: Range | null };
+type ListingDraft = {
+  version: 1; manufacturer: string; part_number: string; source_url: string;
+  currency: string; listed_minor: number; checked_at: string;
+};
+type QuoteRow = { id: number; listing?: ListingDraft };
+const listingDraftKey = "device-audit:part-listing:v1";
+function readListingDraft(raw: string): ListingDraft {
+  if (raw.length > 4096) throw new Error("The listing is too large to import.");
+  const v = JSON.parse(raw) as Partial<ListingDraft> | null;
+  if (!v || v.version !== 1 || typeof v.manufacturer !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 .&()-]{1,63}$/.test(v.manufacturer) ||
+      typeof v.part_number !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]{2,63}$/.test(v.part_number) ||
+      typeof v.source_url !== "string" || v.source_url.length > 1024 || !["INR", "USD", "GBP", "EUR"].includes(v.currency ?? "") ||
+      typeof v.listed_minor !== "number" || !Number.isSafeInteger(v.listed_minor) || v.listed_minor < 1 || v.listed_minor > 100_000_000_000 ||
+      typeof v.checked_at !== "string") throw new Error("The saved draft does not contain a usable listing.");
+  const source = new URL(v.source_url);
+  const checked = Date.parse(v.checked_at);
+  if (source.protocol !== "https:" || source.username || source.password || source.port || !source.hostname.includes(".") ||
+      !Number.isFinite(checked) || checked > Date.now() + 60_000 || Date.now() - checked > 24 * 60 * 60 * 1000) {
+    throw new Error("The listing is stale or doesn’t have a usable source. Run a new price lookup.");
+  }
+  return v as ListingDraft;
+}
+
 type Quote = {
   device_id: string; component_id: string; part_number: string; source_url: string; currency: string;
   quoted_on: string; valid_through: string; installed_minor: number; compatible: boolean; complete_plan: boolean;
@@ -69,7 +92,7 @@ export function ReplacementBudget() {
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [quoteRows, setQuoteRows] = useState<number[]>([]);
+  const [quoteRows, setQuoteRows] = useState<QuoteRow[]>([]);
   const quoteCounter = useRef(0);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -93,7 +116,7 @@ export function ReplacementBudget() {
       if (new Set(devices).size !== devices.length) throw new Error("Each device ID should appear only once.");
       if (devices.length > 100) throw new Error("Select up to 100 devices.");
       for (const id of devices) params.append("device", id);
-      quotes = quoteRows.map(id => {
+      quotes = quoteRows.map(({ id }) => {
         const get = (name: string) => String(form.get(`quote-${id}-${name}`) ?? "").trim();
         const installed = minor(get("installed"));
         if (!installed || get("compatible") !== "on") throw new Error("Confirm fit and enter the installed amount for each quote.");
@@ -137,6 +160,20 @@ export function ReplacementBudget() {
     }
   }
 
+  function importListing() {
+    setError("");
+    try {
+      const raw = sessionStorage.getItem(listingDraftKey);
+      if (!raw) throw new Error("No listing to import. Use Send to budget review on a part price first.");
+      const listing = readListingDraft(raw);
+      sessionStorage.removeItem(listingDraftKey);
+      const id = ++quoteCounter.current;
+      setQuoteRows(current => [...current, { id, listing }]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The listing could not be imported.");
+    }
+  }
+
   const p = result?.plan;
   const money = (value: number) => new Intl.NumberFormat(undefined, { style: "currency", currency: p?.Currency ?? "INR" }).format(value / 100);
   function show(range: Range | null) {
@@ -162,26 +199,30 @@ export function ReplacementBudget() {
         <section className="space-y-3" aria-labelledby="reviewed-quote-inputs">
           <h3 className="font-semibold" id="reviewed-quote-inputs">Reviewed part quotes</h3>
           <p className="text-sm text-muted-foreground">Use a written quote or verified retailer price, including tax, delivery and installation. Quotes are used for this calculation only. Check the manufacturer or service manual for fit. Don’t paste a private link or serial number.</p>
-          {quoteRows.map((id, index) => {
+          {quoteRows.map(({ id, listing }, index) => {
             const field = (name: string) => `quote-${id}-${name}`;
             return <fieldset key={id} className="grid min-w-0 gap-3 rounded-md border p-3">
               <legend className="px-1 text-sm font-medium">Quote {index + 1}</legend>
+              {listing && <p className="text-sm text-muted-foreground">Listing for {listing.manufacturer}: {new Intl.NumberFormat(undefined, { style: "currency", currency: listing.currency }).format(listing.listed_minor / 100)} before installation. Check the source and enter the verified installed price below.</p>}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1"><Label htmlFor={field("device")}>Quote device ID</Label><Input id={field("device")} name={field("device")} maxLength={128} required /></div>
                 <div className="space-y-1"><Label htmlFor={field("component")}>Component ID</Label><Input id={field("component")} name={field("component")} maxLength={128} placeholder="For example: storage:disk-0" required /></div>
-                <div className="space-y-1"><Label htmlFor={field("part")}>Manufacturer part number</Label><Input id={field("part")} name={field("part")} maxLength={80} required /></div>
-                <div className="space-y-1"><Label htmlFor={field("source")}>Quote source link</Label><Input type="url" id={field("source")} name={field("source")} maxLength={1024} placeholder="https://…" required /></div>
-                <div className="space-y-1"><Label htmlFor={field("currency")}>Quote currency</Label><NativeSelect id={field("currency")} name={field("currency")}>{["INR","USD","GBP","EUR"].map(c => <option key={c}>{c}</option>)}</NativeSelect></div>
+                <div className="space-y-1"><Label htmlFor={field("part")}>Manufacturer part number</Label><Input id={field("part")} name={field("part")} maxLength={80} defaultValue={listing?.part_number} required /></div>
+                <div className="space-y-1"><Label htmlFor={field("source")}>Quote source link</Label><Input type="url" id={field("source")} name={field("source")} maxLength={1024} defaultValue={listing?.source_url} placeholder="https://…" required /></div>
+                <div className="space-y-1"><Label htmlFor={field("currency")}>Quote currency</Label><NativeSelect id={field("currency")} name={field("currency")} defaultValue={listing?.currency}>{["INR","USD","GBP","EUR"].map(c => <option key={c}>{c}</option>)}</NativeSelect></div>
                 <div className="space-y-1"><Label htmlFor={field("installed")}>Total installed price for this line</Label><Input inputMode="decimal" id={field("installed")} name={field("installed")} required /></div>
                 <div className="space-y-1"><Label htmlFor={field("date")}>Quote date</Label><Input type="date" id={field("date")} name={field("date")} required /></div>
                 <div className="space-y-1"><Label htmlFor={field("expiry")}>Valid through</Label><Input type="date" id={field("expiry")} name={field("expiry")} required /></div>
               </div>
               <label className="flex items-start gap-2 text-sm"><input type="checkbox" name={field("compatible")} required /> I checked that this part fits this device and verified the price.</label>
               <label className="flex items-start gap-2 text-sm"><input type="checkbox" name={field("complete")} /> The quotes entered for this device cover the entire recommended job.</label>
-              <Button type="button" variant="outline" className="justify-self-start" disabled={pending} onClick={() => setQuoteRows(current => current.filter(row => row !== id))}>Remove quote {index + 1}</Button>
+              <Button type="button" variant="outline" className="justify-self-start" disabled={pending} onClick={() => setQuoteRows(current => current.filter(row => row.id !== id))}>Remove quote {index + 1}</Button>
             </fieldset>;
           })}
-          <Button type="button" variant="outline" disabled={pending || quoteRows.length >= 100} onClick={() => { const id = ++quoteCounter.current; setQuoteRows(current => [...current, id]); }}>Add reviewed quote</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={pending || quoteRows.length >= 100} onClick={() => { const id = ++quoteCounter.current; setQuoteRows(current => [...current, { id }]); }}>Add reviewed quote</Button>
+            <Button type="button" variant="outline" disabled={pending || quoteRows.length >= 100} onClick={importListing}>Import pricing listing</Button>
+          </div>
         </section>
         <Button type="submit" disabled={pending}>{pending ? "Reading lifecycle records…" : "Compare scenarios"}</Button>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

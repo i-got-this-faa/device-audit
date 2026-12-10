@@ -421,12 +421,19 @@ try {
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
   assert.equal((await page.goto(origin + "/console/replacement-budget")).status(), 200);
-  await page.getByRole("button", { name: "Add reviewed quote", exact: true }).click();
+  await page.evaluate(() => sessionStorage.setItem("device-audit:part-listing:v1", JSON.stringify({
+    version: 1, manufacturer: "Dell", part_number: "ABC-123", source_url: "https://supplier.example/quote/1",
+    currency: "INR", listed_minor: 2500, checked_at: new Date().toISOString(),
+  })));
+  await page.getByRole("button", { name: "Import pricing listing", exact: true }).click();
+  assert.equal(await page.getByLabel("Manufacturer part number", { exact: true }).inputValue(), "ABC-123");
+  assert.equal(await page.getByLabel("Quote source link", { exact: true }).inputValue(), "https://supplier.example/quote/1");
+  assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "");
+  assert.equal(await page.getByRole("checkbox", { name: /I checked that this part fits/ }).isChecked(), false);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("device-audit:part-listing:v1")), null);
   await page.getByLabel("Device IDs (optional)", { exact: true }).fill("endpoint:browser-a");
   await page.getByLabel("Quote device ID", { exact: true }).fill("endpoint:browser-a");
   await page.getByLabel("Component ID", { exact: true }).fill("storage:disk-0");
-  await page.getByLabel("Manufacturer part number", { exact: true }).fill("ABC-123");
-  await page.getByLabel("Quote source link", { exact: true }).fill("https://supplier.example/quote/1");
   await page.getByLabel("Total installed price for this line", { exact: true }).fill("35");
   const date = new Date().toISOString().slice(0, 10);
   await page.getByLabel("Quote date", { exact: true }).fill(date);
