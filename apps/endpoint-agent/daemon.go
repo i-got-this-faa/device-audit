@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -66,6 +67,41 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	}
 	logf("endpoint daemon started for %s (interval %s)", receipt.DeviceID, interval)
 
+	var meshTransport sync.Mutex
+	if os.Getenv("DEVICE_AUDIT_SURVEY_GROUP") != "" {
+		stop, err := startDaemonSurveyBridge(ctx, func(query context.Context, in surveyBridgeRequest) surveyBridgeReply {
+			if !meshTransport.TryLock() {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			defer meshTransport.Unlock()
+			if query.Err() != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			st, err := openIdentityStore(stateDir, false)
+			if err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			defer st.close()
+			if err := st.requireNoDiagnosticJob(); err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			id, _, err := st.admitted()
+			if err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			sender, err := newMeshEvidenceSender(st, id, delivery.MeshServerKey, delivery.DERPRegionFile, ackKey)
+			if err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			defer sender.close()
+			return sender.peripheralSurvey(query, in)
+		})
+		if err != nil {
+			logf("peripheral survey prompt unavailable: %s", err)
+		} else {
+			defer stop()
+		}
+	}
 	reportOnce := func() {
 		sampleCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -95,7 +131,9 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			logf("encode signed evidence failed: %v", err)
 			return
 		}
+		meshTransport.Lock()
 		ack, err := sendMeshEvidence(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
+		meshTransport.Unlock()
 		if err != nil {
 			logf("mesh delivery failed: %v", err)
 			return
