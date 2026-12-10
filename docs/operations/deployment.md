@@ -204,5 +204,7 @@ A reviewed line applies only to a repair or upgrade within the active cohort.
 It replaces, rather than adds to, the saved all-in repair or upgrade estimate.
 Incomplete quotes contribute to the known subtotal but do not resolve the
 device’s total. Links are shown and exported but never fetched by the controller.
-The comparison does not store quotes or change device records. Export the CSV
-to retain the inputs and result together.
+The comparison does not store quotes or change device records. Export the CSV to
+retain the result, entered system-cost override, disposal and resale assumptions,
+and reviewed quote details. Saved per-device lifecycle records are maintained
+separately.

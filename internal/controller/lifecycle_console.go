@@ -730,11 +730,19 @@ func (a *LifecycleConsoleAdapter) ReplacementBudgetDevice(ctx context.Context, d
 		DiagnosticEvidenceIDs: nonNilStrings(saved.DiagnosticEvidenceIDs),
 	})
 	if err != nil {
-		var rejection contracts.LifecycleRecommendationRejection
-		if errors.As(err, &rejection) {
+		if unresolvedBudgetEvidence(err) {
 			return saved, "insufficient_evidence", nil
 		}
 		return saved, "", err
 	}
 	return saved, rec.Recommendation.Action, nil
+}
+
+func unresolvedBudgetEvidence(err error) bool {
+	var rejection contracts.LifecycleRecommendationRejection
+	return errors.As(err, &rejection) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionExpired) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionNotFound) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionSourceNotFound) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionWrongScope)
 }

@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -372,6 +374,22 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 		t.Fatalf("rejected POST mutated previously saved DB values")
 	}
 
+	// An expired saved reference must leave one device unresolved, not
+	// make the entire budget unavailable. Use a later clock on the same DB.
+	expiredRepo, err := NewPostgresRepository(ctx, reopenedDB, RepositoryConfig{
+		DeploymentID: b.repo.deploymentID, Now: func() time.Time { return retention.Add(time.Second) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := expiredRepo.AuditEvidenceContent(ctx, "ev:life:tel", "device:life-full"); !errors.Is(err, contracts.AuditEvidenceRejectionExpired) {
+		t.Fatalf("expected expired evidence, got %v", err)
+	}
+	saved, action, err := (&LifecycleConsoleAdapter{repo: expiredRepo}).ReplacementBudgetDevice(ctx, "device:life-full")
+	if err != nil || !saved.Saved || action != "insufficient_evidence" {
+		t.Fatalf("expired budget device: saved=%t action=%q err=%v", saved.Saved, action, err)
+	}
+
 	// 5. Inspect audit manifest detail page, then tamper evidence digest -> live verification surfaces digest_mismatch.
 	wMan := reqPage(handler2, http.MethodGet, "/console/api/views/audit-manifests/man:life:1", nil, admin, "")
 	if wMan.Code != http.StatusOK || !strings.Contains(wMan.Body.String(), "verified") || !strings.Contains(wMan.Body.String(), "ev:life:pred") {
@@ -420,5 +438,18 @@ func TestSaveLifecycleClearInputsReturnsNullSafely(t *testing.T) {
 	_ = json.Unmarshal(encoded, &raw)
 	if !snap.Saved.Saved {
 		t.Fatal("expected Saved=true after explicit save")
+	}
+}
+
+func TestBudgetEvidenceRejectionsKeepCohortUsable(t *testing.T) {
+	for _, err := range []error{contracts.AuditEvidenceRejectionExpired, contracts.AuditEvidenceRejectionNotFound,
+		contracts.AuditEvidenceRejectionSourceNotFound, contracts.AuditEvidenceRejectionWrongScope} {
+		if !unresolvedBudgetEvidence(fmt.Errorf("lifecycle: %w", err)) {
+			t.Errorf("%v should leave the device unresolved", err)
+		}
+	}
+	if unresolvedBudgetEvidence(contracts.AuditEvidenceRejectionUnavailable) ||
+		unresolvedBudgetEvidence(fmt.Errorf("database failure")) {
+		t.Fatal("infrastructure failures must remain visible")
 	}
 }

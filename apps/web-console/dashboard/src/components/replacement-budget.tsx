@@ -44,6 +44,9 @@ type Quote = {
 type Result = {
   reviewed_quotes: Quote[];
   generated_at: string;
+  system_cost_override: Range | null;
+  disposal_minor_per_replaced_system: number | null;
+  resale_minor_per_replaced_system: number | null;
   replace_all_net: Range | null;
   evidence_led_net: Range | null;
   plan: {
@@ -70,6 +73,9 @@ function csvCell(value: unknown) {
 function exportPlan(result: Result) {
   const p = result.plan;
   const rows: unknown[][] = [["Currency", p.Currency], ["Calculated at", result.generated_at],
+    ["Replacement cost override per system (minor units)", result.system_cost_override?.Low],
+    ["Disposal per replaced system (minor units)", result.disposal_minor_per_replaced_system],
+    ["Resale per replaced system (minor units)", result.resale_minor_per_replaced_system],
     ["All selected devices", p.FleetSize], ["Replace devices", p.Replace],
     ["Replacement percent", p.ReplacePercent], ["Unknown recommendations", p.Unknown],
     ["Scenario", "Known subtotal (minor units)", "Complete total (minor units)", "Unpriced devices"],
@@ -88,14 +94,27 @@ function exportPlan(result: Result) {
 }
 
 export function ReplacementBudget() {
-  const { session, sessionExpired } = useConsoleWorkspace();
+  const { session, sessionExpired, revision } = useConsoleWorkspace();
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [quoteRows, setQuoteRows] = useState<QuoteRow[]>([]);
+  const [hasListingDraft, setHasListingDraft] = useState(false);
   const quoteCounter = useRef(0);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    request.current?.abort();
+    request.current = null;
+    setResult(undefined);
+    setError("");
+    setPending(false);
+    try {
+      setHasListingDraft(session.role === "admin" && Boolean(sessionStorage.getItem(listingDraftKey)));
+    } catch {
+      setHasListingDraft(false);
+    }
+    return () => request.current?.abort();
+  }, [revision, session.role]);
 
   async function calculate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -165,8 +184,9 @@ export function ReplacementBudget() {
     try {
       const raw = sessionStorage.getItem(listingDraftKey);
       if (!raw) throw new Error("No listing to import. Use Send to budget review on a part price first.");
-      const listing = readListingDraft(raw);
       sessionStorage.removeItem(listingDraftKey);
+      setHasListingDraft(false);
+      const listing = readListingDraft(raw);
       const id = ++quoteCounter.current;
       setQuoteRows(current => [...current, { id, listing }]);
     } catch (err) {
@@ -221,7 +241,7 @@ export function ReplacementBudget() {
           })}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" disabled={pending || quoteRows.length >= 100} onClick={() => { const id = ++quoteCounter.current; setQuoteRows(current => [...current, { id }]); }}>Add reviewed quote</Button>
-            <Button type="button" variant="outline" disabled={pending || quoteRows.length >= 100} onClick={importListing}>Import pricing listing</Button>
+            {hasListingDraft && <Button type="button" variant="outline" disabled={pending || quoteRows.length >= 100} onClick={importListing}>Import pricing listing</Button>}
           </div>
         </section>
         <Button type="submit" disabled={pending}>{pending ? "Reading lifecycle records…" : "Compare scenarios"}</Button>

@@ -435,10 +435,13 @@ try {
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
   assert.equal((await page.goto(origin + "/console/replacement-budget")).status(), 200);
+  await page.getByRole("button", { name: "Add reviewed quote", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Import pricing listing", exact: true }).count(), 0);
   await page.evaluate(() => sessionStorage.setItem("device-audit:part-listing:v1", JSON.stringify({
     version: 1, manufacturer: "Dell", part_number: "ABC-123", source_url: "https://supplier.example/quote/1",
     currency: "INR", listed_minor: 2500, checked_at: new Date().toISOString(),
   })));
+  await page.reload();
   await page.getByRole("button", { name: "Import pricing listing", exact: true }).click();
   assert.equal(await page.getByLabel("Manufacturer part number", { exact: true }).inputValue(), "ABC-123");
   assert.equal(await page.getByLabel("Quote source link", { exact: true }).inputValue(), "https://supplier.example/quote/1");
@@ -453,6 +456,8 @@ try {
   await page.getByLabel("Quote date", { exact: true }).fill(date);
   await page.getByLabel("Valid through", { exact: true }).fill(date);
   await page.getByRole("checkbox", { name: /I checked that this part fits/ }).check();
+  await page.getByLabel("Disposal per replaced system (optional)", { exact: true }).fill("12");
+  await page.getByLabel("Resale per replaced system (optional)", { exact: true }).fill("5");
   const compare = page.getByRole("button", { name: "Compare scenarios", exact: true });
   await compare.click();
   await page.getByText(/devices unresolved/).waitFor();
@@ -461,7 +466,15 @@ try {
   await compare.click();
   await page.getByText(/Gross cost avoided by following recommendations: .*465/).waitFor();
   assert.equal(await page.getByText(/devices unresolved/).count(), 0);
-  console.log("PASS budget quote provenance, explicit complete-job approval and savings without double counting");
+  const csvReady = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV", exact: true }).click();
+  const csv = await readFile(await (await csvReady).path(), "utf8");
+  assert.match(csv, /"Disposal per replaced system \(minor units\)",1200/);
+  assert.match(csv, /"Resale per replaced system \(minor units\)",500/);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", { name: "Export CSV", exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "35");
+  console.log("PASS budget quotes, savings, export assumptions, and refresh without losing inputs");
 
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.

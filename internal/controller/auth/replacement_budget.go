@@ -76,7 +76,12 @@ func parseBudgetScope(q url.Values) (replacementBudgetScope, bool) {
 }
 
 func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
-	scope, ok := parseBudgetScope(r.URL.Query())
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "invalid currency, budget or cohort", http.StatusBadRequest)
+		return
+	}
+	scope, ok := parseBudgetScope(query)
 	if !ok {
 		http.Error(w, "invalid currency, budget or cohort", 400)
 		return
@@ -159,7 +164,10 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		ReplaceAllNet  *lifecycle.BudgetRange      `json:"replace_all_net"`
 		EvidenceLedNet *lifecycle.BudgetRange      `json:"evidence_led_net"`
 		ReviewedQuotes []budgetPartQuote           `json:"reviewed_quotes"`
-	}{now, budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes})
+		SystemCost     *lifecycle.BudgetRange      `json:"system_cost_override"`
+		DisposalMinor  *int64                      `json:"disposal_minor_per_replaced_system"`
+		ResaleMinor    *int64                      `json:"resale_minor_per_replaced_system"`
+	}{now, budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes, scope.SystemCost, scope.DisposalMinor, scope.ResaleMinor})
 }
 
 func budgetInput(id string, scope replacementBudgetScope, saved webconsole.SavedLifecycleInputs, action string) lifecycle.BudgetDevice {

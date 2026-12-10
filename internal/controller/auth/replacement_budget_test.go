@@ -44,6 +44,9 @@ func TestReplacementBudgetAdminScenarios(t *testing.T) {
 	call("", "currency=INR", 401)
 	call(viewer, "currency=INR", 403)
 	call(admin, "currency=INR&disposal_minor=500", 400)
+	call(admin, "currency=INR&device=%ZZ", 400)
+	call(admin, "currency=INR&device=endpoint:browser-a&device=%ZZ", 400)
+	call(admin, "currency=INR&device=bad;selector", 400)
 	call(admin, "currency=INR&device=endpoint:browser-fixture", 422)
 	raw := call(admin, "currency=INR&system_cost_minor=45000&disposal_minor=500&resale_minor=1000", 200)
 	if strings.Contains(raw, "endpoint:browser-fixture") {
@@ -53,6 +56,9 @@ func TestReplacementBudgetAdminScenarios(t *testing.T) {
 		Plan           lifecycle.ReplacementBudget `json:"plan"`
 		ReplaceAllNet  *lifecycle.BudgetRange      `json:"replace_all_net"`
 		EvidenceLedNet *lifecycle.BudgetRange      `json:"evidence_led_net"`
+		SystemOverride *lifecycle.BudgetRange      `json:"system_cost_override"`
+		Disposal       int64                       `json:"disposal_minor_per_replaced_system"`
+		Resale         int64                       `json:"resale_minor_per_replaced_system"`
 	}
 	if err := json.Unmarshal([]byte(raw), &answer); err != nil {
 		t.Fatal(err)
@@ -60,7 +66,8 @@ func TestReplacementBudgetAdminScenarios(t *testing.T) {
 	if answer.Plan.FleetSize != 2 || answer.Plan.Repair != 1 || answer.Plan.ReplacePercent == nil || *answer.Plan.ReplacePercent != 50 ||
 		answer.Plan.CostAvoided == nil || answer.Plan.CostAvoided.Low != 37000 ||
 		answer.ReplaceAllNet == nil || answer.ReplaceAllNet.Low != 89000 ||
-		answer.EvidenceLedNet == nil || answer.EvidenceLedNet.Low != 52500 {
+		answer.EvidenceLedNet == nil || answer.EvidenceLedNet.Low != 52500 ||
+		answer.SystemOverride == nil || answer.SystemOverride.Low != 45000 || answer.Disposal != 500 || answer.Resale != 1000 {
 		t.Fatalf("unexpected report %s", raw)
 	}
 }
