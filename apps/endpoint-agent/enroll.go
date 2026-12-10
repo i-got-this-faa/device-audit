@@ -185,6 +185,13 @@ func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *
 	if err := verifyAcceptance(accepted, start); err != nil {
 		return accepted, err
 	}
+	if accepted.MeshDelivery != nil {
+		if err := s.saveMeshDelivery(*accepted.MeshDelivery); err != nil {
+			return accepted, errors.New("admission committed but mesh delivery files were not saved; keep identity and reconcile with operator")
+		}
+		// Never persist or print the mesh PSK in the public receipt.
+		accepted.MeshDelivery = nil
+	}
 	// Sequence state precedes the receipt: an admitted identity can never
 	// sign evidence from a silently reset high-water mark.
 	if err := s.initSequence(accepted); err != nil {
@@ -195,6 +202,25 @@ func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *
 		return accepted, errors.New("admission may have committed but local receipt was not saved; keep identity and reconcile with operator")
 	}
 	return accepted, nil
+}
+
+const (
+	provisionedMeshKeyFile    = "controller-mesh.pub"
+	provisionedAckKeyFile     = "controller-ack.pub"
+	provisionedDERPRegionFile = "derp-region.json"
+)
+
+func (s *identityStore) saveMeshDelivery(cfg contracts.MeshDeliveryConfigV1) error {
+	if err := s.write("mesh-address", []byte(cfg.MeshAddress+"\n")); err != nil {
+		return err
+	}
+	if err := s.write(provisionedMeshKeyFile, []byte(cfg.MeshServerKey+"\n")); err != nil {
+		return err
+	}
+	if err := s.write(provisionedAckKeyFile, []byte(cfg.ControllerAckKeyPEM)); err != nil {
+		return err
+	}
+	return s.write(provisionedDERPRegionFile, append(bytes.TrimSpace(cfg.DERPRegion), '\n'))
 }
 
 // admission signs the enrollment proof and, when present, the detected

@@ -201,6 +201,36 @@
         },
         "last_sequence": {
           "const": 1
+        },
+        "mesh_delivery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mesh_server_key",
+            "mesh_address",
+            "controller_ack_key_pem",
+            "derp_region"
+          ],
+          "properties": {
+            "mesh_server_key": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+            },
+            "mesh_address": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "controller_ack_key_pem": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "derp_region": {
+              "type": "object",
+              "minProperties": 1
+            }
+          }
         }
       }
     },

@@ -281,6 +281,12 @@ func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newSc
 		return err
 	}
 	logf("identity admitted: signing key %s, last receipt sequence %d", receipt.SigningKeyID, receipt.LastSequence)
+	if cfg.Delivery == nil {
+		if auto := loadProvisionedDelivery(cfg.StateDir); auto != nil {
+			cfg.Delivery = auto
+			logf("mesh delivery configured from enrollment")
+		}
+	}
 	samplingPath := ""
 	if cfg.SamplingConfig != nil {
 		samplingPath = *cfg.SamplingConfig

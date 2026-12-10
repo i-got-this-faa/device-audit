@@ -19,6 +19,20 @@ type EnrollmentService struct {
 	admin            *auth.Service
 	windowsSetupFile string
 	windowsSetupURL  string
+	meshDelivery     *contracts.MeshDeliveryConfigV1
+}
+
+// SetMeshDelivery configures the admitted mesh delivery parameters returned in
+// EnrollmentAcceptedV1 so newly enrolled endpoints can immediately deliver
+// signed telemetry without manual file provisioning.
+func (s *EnrollmentService) SetMeshDelivery(cfg *contracts.MeshDeliveryConfigV1) error {
+	if cfg != nil {
+		if err := cfg.Validate(); err != nil {
+			return err
+		}
+	}
+	s.meshDelivery = cfg
+	return nil
 }
 
 func NewEnrollmentService(repository *PostgresRepository, admin *auth.Service) (*EnrollmentService, error) {
@@ -134,6 +148,9 @@ func (s *EnrollmentService) admit(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		enrollmentRepositoryError(w, err)
 		return
+	}
+	if s.meshDelivery != nil {
+		result.MeshDelivery = s.meshDelivery
 	}
 	writeJSON(w, http.StatusCreated, result)
 }

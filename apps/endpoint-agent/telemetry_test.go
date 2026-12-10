@@ -11,16 +11,16 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
-// On Windows the real collector's payload is accepted by the admitted signer.
-// Other platforms have no selected provider, so the payload has no known
-// metric and is refused instead of carrying fabricated values.
+// On Windows and Linux the real collector's payload is accepted by the admitted
+// signer. Other platforms have no selected provider, so the payload has no
+// known metric and is refused instead of carrying fabricated values.
 func TestCollectedTelemetrySignsAsEvidence(t *testing.T) {
 	s, _, i, receipt := admittedStore(t)
 	defer s.close()
 	payload, err := collectEndpointTelemetry(context.Background(), receipt.DeviceID)
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		if err == nil {
-			t.Fatal("non-Windows platform produced endpoint telemetry")
+			t.Fatal("unsupported platform produced endpoint telemetry")
 		}
 		return
 	}
