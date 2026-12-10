@@ -111,7 +111,8 @@ latest_tag() {
 download_help() {
   say "If GitHub or release-assets.githubusercontent.com is blocked, download the matching agent archive and SHA256SUMS on an allowed network:"
   say "  ${agentReleasesURL}"
-  say "Then copy both files here and run: sudo sh $0 --archive <archive> <SHA256SUMS>"
+  say "Then copy both files here. If running via a pipe, save this onboarding script first as ${linuxScriptName(config.device_prefix)}."
+  say "Run: sudo sh ${linuxScriptName(config.device_prefix)} --archive <archive> <SHA256SUMS> (substitute your saved script filename if different)."
 }
 
 sha256() {
@@ -139,6 +140,9 @@ if [ "$os" = "Linux" ]; then
     unit_paths="$(systemd-analyze unit-paths 2>/dev/null || true)"
     for candidate in /usr/local/lib/systemd/system /usr/lib/systemd/system; do
       printf '%s\n' "$unit_paths" | grep -Fxq "$candidate" || continue
+      if [ ! -d "$candidate" ]; then
+        install -d -m 0755 "$candidate" 2>/dev/null || continue
+      fi
       unit_stage="$(mktemp "$candidate/.$unit.XXXXXX" 2>/dev/null)" || unit_stage=""
       if [ -n "$unit_stage" ]; then
         unit_dir="$candidate"
@@ -226,7 +230,9 @@ say "installed $agent"
 
 # 2. Enroll. A rerun keeps the admitted identity and fetches any mesh
 # delivery files it is missing.
-install -d -m 0700 "$(dirname "$state_dir")"
+if [ ! -d "$state_root" ]; then
+  install -d -m 0700 "$state_root"
+fi
 config="$tmpdir/enrollment.json"
 cat > "$config" <<'DEVICE_AUDIT_ENROLLMENT_CONFIG'
 ${JSON.stringify(config)}
@@ -258,6 +264,7 @@ RestartSec=10
 NoNewPrivileges=yes
 ProtectSystem=full
 ProtectHome=read-only
+ReadWritePaths=$state_dir
 PrivateTmp=yes
 
 [Install]
@@ -277,19 +284,26 @@ else
   ln -sf "../$unit" "$unit_dir/multi-user.target.wants/$unit"
   systemctl daemon-reload
 fi
+previous_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
 systemctl restart "$unit"
-invocation="$(systemctl show --value --property=InvocationID "$unit")"
-case "$invocation" in
-  ""|*[!0-9a-f]*) die "could not identify the started service invocation" ;;
-esac
-[ "$(printf %s "$invocation" | wc -c)" -eq 32 ] || die "invalid service invocation"
 
-# 4. Confirm the restarted service's first accepted report, including after
-# the final sleep; never accept a message from the old process.
+# 4. Confirm a new service invocation's first accepted report. Follow
+# automatic restarts (for example after briefly waiting for an identity lock)
+# and still check after the final sleep without accepting an older report.
 say "waiting for the first accepted report"
+invocation=
 tries=0
 while :; do
-  if journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | grep -q 'telemetry delivered: status=accepted'; then
+  current_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
+  case "$current_invocation" in
+    ""|00000000000000000000000000000000|*[!0-9a-f]*) ;;
+    *)
+      if [ "$current_invocation" != "$previous_invocation" ] && [ "$(printf %s "$current_invocation" | wc -c)" -eq 32 ]; then
+        invocation="$current_invocation"
+      fi
+      ;;
+  esac
+  if [ -n "$invocation" ] && journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | grep -q 'telemetry delivered: status=accepted'; then
     say "done: $device_id reports every minute. Check it with: systemctl status $unit"
     exit 0
   fi
@@ -297,7 +311,9 @@ while :; do
   sleep 5
   tries=$((tries + 1))
 done
-journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | tail -n 20 >&2 || true
+if [ -n "$invocation" ]; then
+  journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | tail -n 20 >&2 || true
+fi
 die "no accepted report within 2 minutes. The service keeps retrying; follow it with: journalctl -fu $unit"
 }
 

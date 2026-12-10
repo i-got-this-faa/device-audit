@@ -445,3 +445,19 @@ func TestFetchMeshDeliveryAllowsFullSizedRegion(t *testing.T) {
 		t.Fatalf("did not read the full configuration: %v", err)
 	}
 }
+
+func TestSaveMaximumSizeProvisionedRelayIsIdempotent(t *testing.T) {
+	store, _ := testStore(t)
+	cfg := testMeshDelivery(t)
+	region := strings.TrimSuffix(string(cfg.DERPRegion), "}") + `,"RegionName":"`
+	tail := `"}`
+	cfg.DERPRegion = json.RawMessage(region + strings.Repeat("r", 16384-len(region)-len(tail)) + tail)
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := store.saveMeshDelivery(cfg); err != nil {
+			t.Fatalf("save %d: %v", i, err)
+		}
+	}
+}

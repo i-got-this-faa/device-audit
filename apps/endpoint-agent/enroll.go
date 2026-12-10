@@ -233,7 +233,12 @@ func (s *identityStore) saveMeshDelivery(cfg contracts.MeshDeliveryConfigV1) err
 		{provisionedDERPRegionFile, append(bytes.TrimSpace(cfg.DERPRegion), '\n')},
 	}
 	for _, f := range files {
-		existing, err := s.read(f.name)
+		limit := int64(16 << 10)
+		if f.name == provisionedDERPRegionFile {
+			// The normalized file includes one trailing newline after the region.
+			limit++
+		}
+		existing, err := s.readBounded(f.name, limit)
 		if err == nil && len(existing) != 0 {
 			if !bytes.Equal(existing, f.data) {
 				return fmt.Errorf("%s differs from the controller's mesh delivery; remove it to accept the controller's", f.name)

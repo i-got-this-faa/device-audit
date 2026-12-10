@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
@@ -80,5 +80,62 @@ test("explains the local archive option when release downloads are unavailable",
     expect(result.exitCode).not.toBe(0);
     expect(existsSync(env.MOCK_DOWNLOADS)).toBe(true);
     expect(existsSync(join(root, "installed"))).toBe(false);
+  });
+});
+
+test("piped download failures tell the operator to save a script and run that file", () => {
+  fixture((root, script, _archive, _sha, env) => {
+    const result = Bun.spawnSync(["sh"], { stdin: readFileSync(script), env: { ...env, DEVICE_AUDIT_RELEASE_TAG: "v1.0.3" } });
+    const message = result.stderr.toString();
+    expect(result.exitCode).not.toBe(0);
+    expect(message).toContain("save this onboarding script first");
+    expect(message).toContain("sudo sh device-audit-onboard-test.sh --archive");
+    expect(message).not.toContain("sudo sh sh --archive");
+    expect(existsSync(join(root, "installed"))).toBe(false);
+  });
+});
+
+test("uses a persistent fallback, keeps custom state permissions and accepts a restarted invocation", () => {
+  fixture((root, script, _archive, _sha, env) => {
+    const put = (name: string, content: string) =>
+      writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
+    put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
+    put("systemd-analyze", 'printf "%s\\n" "$MOCK_ROOT/fallback/units"');
+    put("systemctl", [
+      'case "$1" in',
+      'restart) : > "$MOCK_ROOT/restarted";;',
+      'show) if [ ! -f "$MOCK_ROOT/restarted" ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;',
+      'elif [ -f "$MOCK_ROOT/slept" ] && [ "$(wc -l < "$MOCK_ROOT/slept")" -ge 2 ]; then echo cccccccccccccccccccccccccccccccc;',
+      'else echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; fi;;',
+      'esac',
+    ].join("\n"));
+    put("sleep", 'echo sleep >> "$MOCK_ROOT/slept"');
+    put("journalctl", [
+      'printf "%s\\n" "$1" >> "$MOCK_ROOT/journal-queries"',
+      'case "$1" in',
+      '_SYSTEMD_INVOCATION_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|_SYSTEMD_INVOCATION_ID=cccccccccccccccccccccccccccccccc)',
+      'echo "telemetry delivered: status=accepted";;',
+      'esac',
+    ].join("\n"));
+    const state = env.DEVICE_AUDIT_STATE_ROOT;
+    mkdirSync(state, { mode: 0o751 });
+    mkdirSync(join(root, "systemd-running"));
+    const agent = join(root, "endpoint-agent");
+    const contents = readFileSync(agent, "utf8").replace('echo fixture > "$state/admission.json"',
+      'for f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done');
+    writeFileSync(agent, contents);
+    writeFileSync(script, readFileSync(script, "utf8")
+      .replaceAll("/run/systemd/system", join(root, "systemd-running"))
+      .replaceAll("/etc/systemd/system", join(root, "missing-system"))
+      .replaceAll("/usr/local/lib/systemd/system", join(root, "fallback/units"))
+      .replaceAll("/usr/lib/systemd/system", join(root, "other-units")));
+    const result = Bun.spawnSync(["sh", script, agent], { env: { ...env, MOCK_ROOT: root } });
+    expect(result.stderr.toString()).toContain("reports every minute");
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(join(root, "fallback/units/device-audit-endpoint.service"), "utf8"))
+      .toContain(`ReadWritePaths=${state}/identity`);
+    expect(statSync(state).mode & 0o777).toBe(0o751);
+    expect(readFileSync(join(root, "journal-queries"), "utf8")).not.toContain("aaaaaaaa");
+    expect(readFileSync(join(root, "journal-queries"), "utf8")).toContain("cccccccc");
   });
 });
