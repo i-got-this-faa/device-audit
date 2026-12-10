@@ -230,6 +230,8 @@ The other device reads require `deployment_id`.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
+| GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
+| POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
 | GET | `/console/api/part-prices` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled | executed: 401 503 |
 | GET | `/console/api/replacement-budget` | console | admin | 200 lifecycle budget estimate | 400 inputs; 401; 403; 422 select cohort; 503 unavailable | executed: 401 403 503 |
@@ -821,3 +823,12 @@ mesh envelopes, updates, results and rotations, admission-limiter overload
 bodies, browser downloads and the byte limits named in prose. The success
 statuses of the mesh rows and of the `POST` routes that the sweep only drove to
 `400` are read from the code and can drift without a test failing.
+
+The read-only assistant accepts a `question`, optional `device_id` and optional
+`previous_question` (each question max 2,000 UTF-8 bytes). For a selected
+device it can summarize its latest readings, up to 50 samples from the last
+30 minutes, hardware category counts, and up to 50 recorded diagnostic statuses.
+Partial pages are marked. The response links back to the permitted console
+views. The provider never receives source URLs, device IDs from the selector,
+raw logs, inventory model strings or diagnostic arguments. Free-text questions
+are sent to the provider, so do not enter sensitive data.

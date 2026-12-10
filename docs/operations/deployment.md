@@ -190,6 +190,32 @@ steps, are in [operator runbooks](runbooks.md).
 the stack on ports 18443 and 18444, and checks health and each failure path
 listed in the validation record. It removes everything it creates.
 
+### Optional fleet assistant
+
+The console's fleet assistant is off by default. To enable the read-only fleet and device view, a deployment administrator must set these variables on the
+**controller**, using the deployment's secret storage for the API key:
+
+- `DEVICE_AUDIT_ASSISTANT_ENABLED=true`
+- `DEVICE_AUDIT_ASSISTANT_API_KEY`: an OpenAI API key
+- `DEVICE_AUDIT_ASSISTANT_MODEL`: a model supported by the Responses API
+
+Review the provider's data processing terms before enabling. A user-submitted
+question and the console's aggregate fleet counts are transmitted only when
+the user submits a question. An optional previous question helps interpret
+a follow-up. For a selected device, the provider can receive summaries of recent
+readings, hardware category counts, recorded diagnostic states, sampled-day
+fault counts and, for admins, a lifecycle recommendation label. Operators can
+also opt into aggregate reliability for the default Insights window. Administrators
+can explicitly attach aggregate trends from up to eight recent peripheral surveys
+with at least five responses. These trends contain no survey IDs or individual
+answers and are self-reports, not detected failures. The console looks up a
+selected device on the controller, not with the model. Requests require a valid console session. The provider request sets
+`store: false`; this is not a promise about provider retention. The console
+warns users not to enter sensitive information. The provider cannot execute
+controller actions. Device identifiers and raw evidence are not included in
+the provider payload. The feature must stay off if that transfer isn't
+permitted by your deployment's policy.
+
 ### Optional online part prices
 
 The console's part-price lookup is off unless the controller has

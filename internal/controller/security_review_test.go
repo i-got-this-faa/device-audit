@@ -54,6 +54,8 @@ var reviewedRoutes = map[string]string{
 	"GET /console/{path...}":                                           classPublic,
 	"GET /_next/{path...}":                                             classPublic,
 	"GET /favicon.ico":                                                 classPublic,
+	"GET /console/api/assistant":                                       classViewer,
+	"POST /console/api/assistant":                                      classViewer,
 	"GET /console/api/part-prices":                                     classViewer,
 	"POST /console/api/part-prices":                                    classViewer,
 	"POST /console/api/replacement-budget":                             classAdmin, // read-only calculation with same-origin CSRF
@@ -268,9 +270,9 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 		switch class {
 		case classFreshAdmin, classEnrollment, classFixture:
 		case classViewer:
-			// Part lookup creates no asset or controller records. Same-origin
-			// CSRF, explicit opt-in and request limits protect external spend.
-			if route != "POST /console/api/part-prices" {
+			// These endpoints only read data and may request bounded external work.
+			// Role, same-origin CSRF and operator opt-in still apply.
+			if route != "POST /console/api/assistant" && route != "POST /console/api/part-prices" {
 				problems = append(problems, "state-changing route has class "+class+": "+route)
 			}
 		case classSession:

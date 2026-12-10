@@ -75,6 +75,48 @@ try {
   await page.screenshot({ path: resolve(artifacts, "devices-desktop.png"), fullPage: true });
   console.log("PASS real TLS OIDC/PKCE callback returns to requested protected page");
 
+  await page.getByRole("link", { name: "Fleet assistant", exact: true }).click();
+  await page.getByRole("heading", { name: "Fleet assistant", exact: true }).waitFor();
+  await page.getByRole("button", { name: "How many devices are offline?", exact: true }).click();
+  await page.getByRole("button", { name: "Ask assistant", exact: true }).click();
+  await page.getByText("The fixture fleet has 3 devices.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Check the device list", exact: true }).waitFor();
+  console.log("PASS fleet assistant submits a CSRF-protected question and shows a source link");
+  assert.equal(await page.getByLabel("Send recent aggregate peripheral survey trends to the provider").count(), 0);
+  const assistantQuestion = page.getByLabel("Question", { exact: true });
+  const askAssistant = page.getByRole("button", { name: "Ask assistant", exact: true });
+  async function assistantPayload(question) {
+    await assistantQuestion.fill(question);
+    const sent = page.waitForRequest(req => req.method() === "POST" && req.url() === origin + "/console/api/assistant");
+    await askAssistant.click();
+    const data = (await sent).postDataJSON();
+    await page.getByText(question, { exact: true }).waitFor();
+    await askAssistant.waitFor();
+    return data;
+  }
+  const followUp = await assistantPayload("Which ones?");
+  assert.equal(followUp.previous_question, "How many devices are offline?");
+  const deviceSelector = page.getByLabel("Device ID (optional)", { exact: true });
+  await deviceSelector.fill("endpoint:not-enrolled");
+  await assistantQuestion.fill("What is this device?");
+  await askAssistant.click();
+  await page.getByText(/That device wasn’t found/).waitFor();
+  await deviceSelector.fill("endpoint:browser-a");
+  await page.getByText(/That device wasn’t found/).waitFor({ state: "hidden" });
+  const selected = await assistantPayload("What were its diagnostic results?");
+  assert.equal(selected.device_id, "endpoint:browser-a");
+  assert.equal(selected.previous_question, undefined);
+  await page.getByRole("link", { name: "Diagnostic status", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: "Use my previous question for follow-ups" }).uncheck();
+  assert.equal((await assistantPayload("What about its history?")).previous_question, undefined);
+  console.log("PASS fleet assistant scopes follow-ups, offers opt-out and links to device diagnostics");
+  await page.getByLabel("Device ID (optional)", { exact: true }).fill("");
+  await page.getByRole("checkbox", { name: "Include the fleet reliability report" }).check();
+  assert.equal((await assistantPayload("What’s the observed fleet reliability?")).include_reliability, true);
+  await page.getByRole("link", { name: "Fleet reliability report", exact: true }).waitFor();
+  console.log("PASS fleet assistant attaches an authorized reliability aggregate");
+
+
   await page.getByRole("link", { name: "Part prices", exact: true }).click();
   await page.getByText("Find a replacement part price", { exact: true }).waitFor();
   await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
@@ -529,6 +571,14 @@ try {
   await page.reload();
   await ready();
   assert.equal(await page.locator("tr[data-row-id]").count(), 1);
+  assert.equal((await page.goto(origin + "/console/assistant")).status(), 200);
+  const attachSurveys = page.getByLabel("Send recent aggregate peripheral survey trends to the provider");
+  assert.equal(await attachSurveys.isChecked(), false);
+  await attachSurveys.check();
+  assert.equal((await assistantPayload("Which peripherals are people reporting problems with?")).include_surveys, true);
+  await page.getByRole("link", { name: "Peripheral survey trends", exact: true }).waitFor();
+  await openView(diagnostics);
+  console.log("PASS administrator explicitly attaches survey trends and receives the report link");
   const adminSession = await (await context.request.get(origin + "/auth/session")).json();
   const replay = await context.request.post(diagnostics, { headers: { Origin: origin, Accept: "text/html" }, maxRedirects: 0,
     form: { _csrf: adminSession.csrf_token, assignment_id: first, probe_id: "system_errors.v1", lookback_seconds: "3600", max_entries: "64" } });

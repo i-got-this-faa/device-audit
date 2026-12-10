@@ -24,6 +24,7 @@ import (
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/infra/database"
+	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
@@ -715,6 +716,14 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		PublicOrigin: cfg.publicOrigin,
 		Store:        store,
 		Provider:     provider,
+	}
+	if os.Getenv("DEVICE_AUDIT_ASSISTANT_ENABLED") == "true" {
+		key := strings.TrimSpace(os.Getenv("DEVICE_AUDIT_ASSISTANT_API_KEY"))
+		model := strings.TrimSpace(os.Getenv("DEVICE_AUDIT_ASSISTANT_MODEL"))
+		if key == "" || model == "" {
+			return nil, errors.New("assistant enablement requires a server-side API key and model")
+		}
+		authConfig.Assistant = assistant.NewOpenAI(key, model)
 	}
 	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") == "true" {
 		provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))

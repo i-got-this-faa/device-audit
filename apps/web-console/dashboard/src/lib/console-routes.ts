@@ -7,13 +7,13 @@ export const deviceViews = [
 ] as const;
 
 export type ConsoleScreen = "devices" | "device" | "history" | "predictions" | "diagnostics" | "lifecycle" |
-  "fleet" | "insights" | "federated" | "round" | "audit" | "manifest" | "access" | "workflows" | "onboarding" | "part-prices" | "replacement-budget" | "peripheral-surveys";
+  "fleet" | "insights" | "federated" | "round" | "audit" | "manifest" | "access" | "workflows" | "onboarding" | "part-prices" | "replacement-budget" | "assistant" | "peripheral-surveys";
 
 export const screenTitles: Record<ConsoleScreen, string> = {
   devices: "Devices", device: "Device detail", history: "Device history", predictions: "Device predictions",
   diagnostics: "Device diagnostics", lifecycle: "Device lifecycle", fleet: "Fleet hierarchy", insights: "Hardware insights",
   federated: "Federated rounds", round: "Federated round", audit: "Audit reports",
-  manifest: "Audit report", access: "Console access", workflows: "Workflows", onboarding: "Onboarding", "part-prices": "Part prices", "replacement-budget": "Replacement budget", "peripheral-surveys": "Peripheral surveys",
+  manifest: "Audit report", access: "Console access", workflows: "Workflows", onboarding: "Onboarding", "part-prices": "Part prices", "replacement-budget": "Replacement budget", assistant: "Fleet assistant", "peripheral-surveys": "Peripheral surveys",
 };
 
 export function consoleIdentifier(segment: string): string | undefined {
@@ -32,7 +32,7 @@ export function consoleScreen(path: readonly string[]): ConsoleScreen | undefine
     if (path.length === 2) return "device";
     if (path.length === 3 && (tab === "history" || tab === "predictions" || tab === "diagnostics" || tab === "lifecycle")) return tab;
   }
-  if (path.length === 1 && (section === "fleet" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "peripheral-surveys")) return section;
+  if (path.length === 1 && (section === "fleet" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "assistant" || section === "peripheral-surveys")) return section;
   if (section === "federated" && path.length <= 2) return id ? "round" : "federated";
   if (section === "audit-manifests" && path.length <= 2) return id ? "manifest" : "audit";
 }

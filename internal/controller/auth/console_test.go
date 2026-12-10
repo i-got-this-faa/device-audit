@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,7 +17,9 @@ import (
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
+	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/peripherals"
 	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
@@ -346,7 +349,16 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	t.Cleanup(app.Close)
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
 	provider.use("viewer:browser", RoleViewer)
-	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa", Pricing: browserPartPrices{}})
+	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa",
+		Pricing: browserPartPrices{},
+		Surveys: &assistantSurveyRepo{campaigns: []peripherals.Campaign{
+			{Assignment: peripherals.Assignment{OpensAt: time.Now().AddDate(0, 0, -8), ClosesAt: time.Now().AddDate(0, 0, -1)},
+				Trend: peripherals.CycleTrend{EligibleDevices: 8, RespondedDevices: 5, Monitor: peripherals.Breakdown{NotWorking: 2}}},
+		}},
+		Assistant: fleetAssistantFunc(func(_ context.Context, question string, snapshot assistant.FleetSummary) (assistant.Explanation, error) {
+			return assistant.Explanation{Text: fmt.Sprintf("The fixture fleet has %d devices.", snapshot.Total), EvidencePath: "/console/devices", EvidenceAsOf: snapshot.EvaluatedAt}, nil
+		}),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
