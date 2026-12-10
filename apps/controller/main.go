@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -540,6 +541,24 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if err := mesh.WriteAddress(*meshState, node.Addr()); err != nil {
 			listener.Close()
 			return err
+		}
+		if enrollment != nil {
+			if serverPub, err := mesh.ServerPublicKey(*meshState); err == nil {
+				if pubDER, err := x509.MarshalPKIXPublicKey(ackKey.Public()); err == nil {
+					if rawRegion, err := json.Marshal(region); err == nil {
+						ackPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
+						if err := enrollment.SetMeshDelivery(&contracts.MeshDeliveryConfigV1{
+							MeshServerKey:       serverPub,
+							MeshAddress:         node.Addr(),
+							ControllerAckKeyPEM: ackPEM,
+							DERPRegion:          rawRegion,
+						}); err != nil {
+							listener.Close()
+							return err
+						}
+					}
+				}
+			}
 		}
 		meshListener, err := node.Listen(ctx, "tcp", ":8080")
 		if err != nil {

@@ -67,6 +67,33 @@ DEVICE_AUDIT_ENROLLMENT_CONFIG
 
 "$agent" --enroll --state-dir "$state_root/identity" --enrollment-config "$config"
 echo "Enrolled. The identity is in $state_root/identity." >&2
+
+if [ "\${DEVICE_AUDIT_NO_SERVICE:-0}" != "1" ] && [ "$state_root" = "/var/lib/device-audit" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  if [ "$agent" != "/usr/local/bin/endpoint-agent" ]; then
+    install -d -m 0755 /usr/local/bin
+    install -m 0755 "$agent" /usr/local/bin/endpoint-agent
+    agent="/usr/local/bin/endpoint-agent"
+  fi
+  cat > /etc/systemd/system/device-audit-endpoint.service <<UNIT
+[Unit]
+Description=Device Audit endpoint telemetry agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$agent --daemon --state-dir $state_root/identity
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  chmod 0644 /etc/systemd/system/device-audit-endpoint.service
+  systemctl daemon-reload
+  systemctl enable --now device-audit-endpoint.service
+  echo "Service device-audit-endpoint.service enabled and started." >&2
+fi
 `;
 }
 

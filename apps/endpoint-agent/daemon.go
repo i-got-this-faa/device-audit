@@ -1,0 +1,117 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
+)
+
+// loadProvisionedDelivery reads the mesh delivery files that enrollment saved
+// inside stateDir. It returns nil if any file is absent or invalid.
+func loadProvisionedDelivery(stateDir string) *deliveryConfig {
+	meshKeyBytes, err := os.ReadFile(filepath.Join(stateDir, provisionedMeshKeyFile))
+	if err != nil {
+		return nil
+	}
+	meshKey := strings.TrimSpace(string(meshKeyBytes))
+	if _, err := contracts.NetworkPublicKeyV1(meshKey); err != nil {
+		return nil
+	}
+	regionPath := filepath.Join(stateDir, provisionedDERPRegionFile)
+	ackPath := filepath.Join(stateDir, provisionedAckKeyFile)
+	addrPath := filepath.Join(stateDir, "mesh-address")
+	for _, p := range []string{regionPath, ackPath, addrPath} {
+		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+	}
+	return &deliveryConfig{
+		MeshServerKey:        meshKey,
+		DERPRegionFile:       regionPath,
+		ControllerAckKeyFile: ackPath,
+	}
+}
+
+// runDaemon collects live endpoint telemetry on interval, signs each snapshot
+// with the admitted identity in stateDir, and delivers it over the provisioned
+// mesh until ctx is canceled.
+func runDaemon(ctx context.Context, stateDir string, interval time.Duration, logf func(string, ...any)) error {
+	if interval < 10*time.Second || interval > 24*time.Hour {
+		return errors.New("--daemon-interval must be between 10s and 24h")
+	}
+	delivery := loadProvisionedDelivery(stateDir)
+	if delivery == nil {
+		return errors.New("no provisioned mesh delivery config in --state-dir; re-enroll with a mesh-enabled controller")
+	}
+	ackKey, err := loadControllerPublicKey(delivery.ControllerAckKeyFile)
+	if err != nil {
+		return fmt.Errorf("load provisioned controller acknowledgement key: %w", err)
+	}
+	store, err := openIdentityStore(stateDir, false)
+	if err != nil {
+		return err
+	}
+	receipt, err := store.status()
+	store.close()
+	if err != nil {
+		return err
+	}
+	logf("endpoint daemon started for %s (interval %s)", receipt.DeviceID, interval)
+
+	reportOnce := func() {
+		sampleCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		payload, err := collectEndpointTelemetry(sampleCtx, receipt.DeviceID)
+		if err != nil {
+			logf("telemetry collection failed: %v", err)
+			return
+		}
+		rawPayload, err := json.Marshal(payload)
+		if err != nil {
+			logf("encode telemetry payload failed: %v", err)
+			return
+		}
+		s, err := openIdentityStore(stateDir, false)
+		if err != nil {
+			logf("open identity store failed: %v", err)
+			return
+		}
+		envelope, err := s.signEvidence(rawPayload, time.Now())
+		s.close()
+		if err != nil {
+			logf("sign evidence failed: %v", err)
+			return
+		}
+		encoded, err := json.Marshal(envelope)
+		if err != nil {
+			logf("encode signed evidence failed: %v", err)
+			return
+		}
+		ack, err := sendMeshEvidence(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
+		if err != nil {
+			logf("mesh delivery failed: %v", err)
+			return
+		}
+		logf("telemetry delivered: status=%s sequence=%d", ack.Status, ack.LastSequence)
+	}
+
+	reportOnce()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			reportOnce()
+		}
+	}
+}

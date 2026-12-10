@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"strconv"
 )
@@ -74,13 +76,57 @@ type HardwareProfileV1 struct {
 	HardwareClass   string `json:"hardware_class,omitempty"`
 }
 
+type MeshDeliveryConfigV1 struct {
+	MeshServerKey       string          `json:"mesh_server_key"`
+	MeshAddress         string          `json:"mesh_address"`
+	ControllerAckKeyPEM string          `json:"controller_ack_key_pem"`
+	DERPRegion          json.RawMessage `json:"derp_region"`
+}
+
+func (m *MeshDeliveryConfigV1) UnmarshalJSON(data []byte) error {
+	type wire MeshDeliveryConfigV1
+	return decodeEnvelopeJSON(data, (*wire)(m), []string{"mesh_server_key", "mesh_address", "controller_ack_key_pem", "derp_region"})
+}
+
+func (m MeshDeliveryConfigV1) Validate() error {
+	if _, err := NetworkPublicKeyV1(m.MeshServerKey); err != nil {
+		return err
+	}
+	if len(m.MeshAddress) == 0 || len(m.MeshAddress) > 4096 {
+		return fmt.Errorf("invalid mesh_address")
+	}
+	if len(m.ControllerAckKeyPEM) == 0 || len(m.ControllerAckKeyPEM) > 4096 {
+		return fmt.Errorf("invalid controller_ack_key_pem")
+	}
+	block, rest := pem.Decode([]byte(m.ControllerAckKeyPEM))
+	if block == nil || len(bytes.TrimSpace(rest)) != 0 || block.Type != "PUBLIC KEY" {
+		return fmt.Errorf("controller_ack_key_pem must be a single PUBLIC KEY PEM block")
+	}
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("invalid controller_ack_key_pem")
+	}
+	if _, ok := pub.(ed25519.PublicKey); !ok {
+		return fmt.Errorf("controller_ack_key_pem must be Ed25519")
+	}
+	if len(m.DERPRegion) == 0 || len(m.DERPRegion) > 16384 {
+		return fmt.Errorf("invalid derp_region")
+	}
+	var obj map[string]any
+	if json.Unmarshal(m.DERPRegion, &obj) != nil || len(obj) == 0 {
+		return fmt.Errorf("derp_region must be a JSON object")
+	}
+	return nil
+}
+
 type EnrollmentAcceptedV1 struct {
-	SchemaVersion    string `json:"schema_version"`
-	DeploymentID     string `json:"deployment_id"`
-	DeviceID         string `json:"device_id"`
-	SigningKeyID     string `json:"signing_key_id"`
-	NetworkPublicKey string `json:"network_public_key"`
-	LastSequence     uint64 `json:"last_sequence"`
+	SchemaVersion    string                `json:"schema_version"`
+	DeploymentID     string                `json:"deployment_id"`
+	DeviceID         string                `json:"device_id"`
+	SigningKeyID     string                `json:"signing_key_id"`
+	NetworkPublicKey string                `json:"network_public_key"`
+	LastSequence     uint64                `json:"last_sequence"`
+	MeshDelivery     *MeshDeliveryConfigV1 `json:"mesh_delivery,omitempty"`
 }
 
 type EnrollmentErrorV1 struct {
@@ -162,7 +208,29 @@ func (h HardwareProfileV1) Inventory() InventoryV2 {
 }
 func (v *EnrollmentAcceptedV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentAcceptedV1
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "deployment_id", "device_id", "signing_key_id", "network_public_key", "last_sequence"})
+	required := []string{"schema_version", "deployment_id", "device_id", "signing_key_id", "network_public_key", "last_sequence"}
+	if err := rejectEnvelopeDuplicateKeys(data); err != nil {
+		return err
+	}
+	if err := requireJSONFieldNames(data, append(required, "mesh_delivery")...); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, name := range append(required, "mesh_delivery") {
+		value, ok := fields[name]
+		if !ok && name != "mesh_delivery" {
+			return fmt.Errorf("missing field %s", name)
+		}
+		if ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("null field %s", name)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*wire)(v))
 }
 func (v *EnrollmentErrorV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentErrorV1
@@ -299,8 +367,13 @@ func (v EnrollmentAcceptedV1) Validate() error {
 	if v.SchemaVersion != EnrollmentAcceptedV1Version || !opaqueIDPattern.MatchString(v.DeploymentID) || !opaqueIDPattern.MatchString(v.DeviceID) || !validEnvelopeKeyID(v.SigningKeyID) || v.LastSequence != EnrollmentSequenceV1 {
 		return fmt.Errorf("invalid enrollment acceptance")
 	}
-	_, err := NetworkPublicKeyV1(v.NetworkPublicKey)
-	return err
+	if _, err := NetworkPublicKeyV1(v.NetworkPublicKey); err != nil {
+		return err
+	}
+	if v.MeshDelivery != nil {
+		return v.MeshDelivery.Validate()
+	}
+	return nil
 }
 
 func (v EnrollmentErrorV1) Validate() error {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -45,6 +46,8 @@ func main() {
 	runProbe := flag.Bool("run-probe", false, "run one allowlisted read-only diagnostic probe from a JSON request on stdin")
 	service := flag.Bool("service", false, "run the signed sampling pipeline as the installed Windows service")
 	serviceConfigPath := flag.String("service-config", "", "service configuration JSON")
+	daemonMode := flag.Bool("daemon", false, "run continuous signed telemetry collection and mesh delivery using provisioned files in --state-dir")
+	daemonInterval := flag.Duration("daemon-interval", time.Minute, "reporting interval for --daemon (10s to 24h)")
 	checkServiceConfig := flag.Bool("check-service-config", false, "validate the service configuration and bundled model without starting")
 	spoolNext := flag.Bool("spool-next", false, "write the oldest queued envelope without dequeuing it")
 	spoolAck := flag.Bool("spool-ack", false, "retire the oldest queued envelope after verifying the accepted acknowledgement on stdin")
@@ -223,6 +226,19 @@ func main() {
 			fail(fmt.Errorf("--check-service-config runs alone and requires --service-config"))
 		}
 		if err := preflightServiceConfig(*serviceConfigPath); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if *daemonMode {
+		if *stateDir == "" || flag.NArg() != 0 {
+			fail(fmt.Errorf("--daemon requires --state-dir"))
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		logf := func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
+		err := runDaemon(ctx, *stateDir, *daemonInterval, logf)
+		stop()
+		if err != nil {
 			fail(err)
 		}
 		return

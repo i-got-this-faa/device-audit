@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -322,5 +323,41 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 	if client, _, err := discoverController(context.Background(), cfg, privateCAPEM, log.logf); err == nil {
 		client.CloseIdleConnections()
 		t.Fatal("untrusted origin was accepted")
+	}
+}
+
+func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
+	store, stateDir := testStore(t)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ackPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
+	meshKey := "cc2ab42449b9b4d9c6a6b7bc4c652ddc44cac2527d336427f379d30e74f6d660"
+	cfg := contracts.MeshDeliveryConfigV1{
+		MeshServerKey:       meshKey,
+		MeshAddress:         "tc:synthetic-mesh-address-with-psk",
+		ControllerAckKeyPEM: ackPEM,
+		DERPRegion:          json.RawMessage(`{"RegionID":900,"Nodes":[{"Name":"900a","RegionID":900,"HostName":"da-relay.faaa.me","DERPPort":443,"STUNPort":-1}]}`),
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("MeshDeliveryConfigV1.Validate: %v", err)
+	}
+	if err := store.saveMeshDelivery(cfg); err != nil {
+		t.Fatalf("saveMeshDelivery: %v", err)
+	}
+	loaded := loadProvisionedDelivery(stateDir)
+	if loaded == nil {
+		t.Fatal("loadProvisionedDelivery returned nil")
+	}
+	if loaded.MeshServerKey != meshKey {
+		t.Fatalf("meshKey=%q want %q", loaded.MeshServerKey, meshKey)
+	}
+	if _, err := loadControllerPublicKey(loaded.ControllerAckKeyFile); err != nil {
+		t.Fatalf("loadControllerPublicKey: %v", err)
 	}
 }
