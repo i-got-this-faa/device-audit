@@ -9,6 +9,7 @@ import {
   KeyRoundIcon,
   LaptopIcon,
   LayoutDashboardIcon,
+  MessageCircleIcon,
   NetworkIcon,
   WorkflowIcon,
 } from "lucide-react"
@@ -27,6 +28,7 @@ import { dashboardPath, type Session } from "@/lib/dashboard"
 
 const operate: NavItem[] = [
   { section: "overview", title: "Dashboard", url: dashboardPath, icon: LayoutDashboardIcon },
+  { section: "assistant", title: "Fleet assistant", url: "/console/assistant", icon: MessageCircleIcon },
   { section: "devices", title: "Devices", url: "/console/devices", icon: LaptopIcon },
   { section: "fleet", title: "Fleet trends", url: "/console/fleet", icon: ChartLineIcon },
   { section: "insights", title: "Hardware insights", url: "/console/insights", icon: ChartBarIcon },

@@ -75,6 +75,14 @@ try {
   await page.screenshot({ path: resolve(artifacts, "devices-desktop.png"), fullPage: true });
   console.log("PASS real TLS OIDC/PKCE callback returns to requested protected page");
 
+  await page.getByRole("link", { name: "Fleet assistant", exact: true }).click();
+  await page.getByRole("heading", { name: "Fleet assistant", exact: true }).waitFor();
+  await page.getByRole("button", { name: "How many devices are offline?", exact: true }).click();
+  await page.getByRole("button", { name: "Ask assistant", exact: true }).click();
+  await page.getByText("The fixture fleet has 3 devices.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Check the device list", exact: true }).waitFor();
+  console.log("PASS fleet assistant submits a CSRF-protected question and shows a source link");
+
   await openView(origin + "/console");
   await heading("Dashboard");
   assert.match(await page.getByRole("table", { name: "Devices" }).innerText(), /Current/);

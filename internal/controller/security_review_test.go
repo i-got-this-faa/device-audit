@@ -54,6 +54,8 @@ var reviewedRoutes = map[string]string{
 	"GET /console/{path...}":                                           classPublic,
 	"GET /_next/{path...}":                                             classPublic,
 	"GET /favicon.ico":                                                 classPublic,
+	"GET /console/api/assistant":                                       classViewer,
+	"POST /console/api/assistant":                                      classViewer,
 	"GET /console/api/dashboard/overview":                              classViewer,
 	"GET /console/api/views":                                           classViewer,
 	"GET /console/api/views/devices":                                   classViewer,
@@ -258,6 +260,13 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 		}
 		switch class {
 		case classFreshAdmin, classEnrollment, classFixture:
+		case classViewer:
+			// This endpoint consumes a bounded external inference request,
+			// but cannot change controller or endpoint state. It requires
+			// viewer session, same-origin CSRF and explicit admin opt-in.
+			if route != "POST /console/api/assistant" {
+				problems = append(problems, "state-changing route has class "+class+": "+route)
+			}
 		case classSession:
 			if !sessionMutations[route] {
 				problems = append(problems, "state-changing route needs a fresh administrator: "+route)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
+	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -322,7 +324,11 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	t.Cleanup(app.Close)
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
 	provider.use("viewer:browser", RoleViewer)
-	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa"})
+	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa",
+		Assistant: fleetAssistantFunc(func(_ context.Context, question string, snapshot assistant.FleetSummary) (assistant.Explanation, error) {
+			return assistant.Explanation{Text: fmt.Sprintf("The fixture fleet has %d devices.", snapshot.Total), EvidencePath: "/console/devices", EvidenceAsOf: snapshot.EvaluatedAt}, nil
+		}),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
