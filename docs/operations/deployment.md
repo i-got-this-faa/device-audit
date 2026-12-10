@@ -210,3 +210,22 @@ Pages without matching structured data do not produce an offer. Seller-reported
 stock does not verify current checkout availability. SerpApi reports a
 title match only. Neither provider verifies compatibility or installed cost.
 Results are cached in memory for six hours and refresh is explicit.
+
+### Replacement planning with reviewed part quotes
+
+In the administrator console, run **Replacement budget** to select the cohort
+and compare replacing all devices with their current lifecycle recommendations.
+Under **Reviewed part quotes**, add a verified installed price, exact replacement
+part number, component ID, public supplier link and quote validity dates. Use
+the same currency as the plan and verify fit using the device documentation or
+supplier. A retail listing is not a verified compatibility check or an installed
+price. Leave the full-job checkbox clear if any costs remain unknown.
+
+A reviewed line applies only to a repair or upgrade within the active cohort.
+It replaces, rather than adds to, the saved all-in repair or upgrade estimate.
+Incomplete quotes contribute to the known subtotal but do not resolve the
+device’s total. Links are shown and exported but never fetched by the controller.
+The comparison does not store quotes or change device records. Export the CSV to
+retain the result, entered system-cost override, disposal and resale assumptions,
+and reviewed quote details. Saved per-device lifecycle records are maintained
+separately.

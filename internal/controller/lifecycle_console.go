@@ -707,3 +707,42 @@ func validateLifecycleUpdate(update webconsole.LifecycleInputUpdate) error {
 	}
 	return nil
 }
+
+// ReplacementBudgetDevice obtains only the saved lifecycle inputs and the
+// deterministic recommendation. It avoids unrelated manifest, chain, and
+// longevity work when an administrator is pricing a cohort.
+func (a *LifecycleConsoleAdapter) ReplacementBudgetDevice(ctx context.Context, deviceID string) (webconsole.SavedLifecycleInputs, string, error) {
+	if a == nil || a.repo == nil || a.repo.db == nil {
+		return webconsole.SavedLifecycleInputs{}, "", webconsole.ErrLifecycleStoreUnavailable
+	}
+	saved, err := a.loadSavedInputs(ctx, deviceID)
+	if err != nil {
+		return saved, "", err
+	}
+	if !saved.Saved || saved.Inputs.Currency == "" {
+		return saved, "insufficient_evidence", nil
+	}
+	rec, err := a.repo.RecommendLifecycle(ctx, contracts.LifecycleRecommendationRequestV1{
+		SchemaVersion: contracts.LifecycleRecommendationRequestV1Version,
+		PolicyVersion: contracts.LifecyclePolicyV1,
+		BatchID:       "console:" + deviceID, DeviceID: deviceID, Inputs: saved.Inputs,
+		TelemetryEvidenceID: saved.TelemetryEvidenceID, PredictionEvidenceID: saved.PredictionEvidenceID,
+		DiagnosticEvidenceIDs: nonNilStrings(saved.DiagnosticEvidenceIDs),
+	})
+	if err != nil {
+		if unresolvedBudgetEvidence(err) {
+			return saved, "insufficient_evidence", nil
+		}
+		return saved, "", err
+	}
+	return saved, rec.Recommendation.Action, nil
+}
+
+func unresolvedBudgetEvidence(err error) bool {
+	var rejection contracts.LifecycleRecommendationRejection
+	return errors.As(err, &rejection) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionExpired) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionNotFound) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionSourceNotFound) ||
+		errors.Is(err, contracts.AuditEvidenceRejectionWrongScope)
+}

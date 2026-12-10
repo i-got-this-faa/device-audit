@@ -206,7 +206,8 @@ func (a *API) admission(next http.Handler) http.Handler {
 		case r.Method == http.MethodPost && (r.URL.Path == "/v1/enrollment/challenges" || r.URL.Path == "/v1/enrollment" || r.URL.Path == "/v1/enrollment/installer-tokens"),
 			(r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/v1/enrollment/discovery" || r.URL.Path == "/v1/enrollment/mesh-delivery"):
 			enrollment.ServeHTTP(w, r)
-		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health":
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health",
+			r.Method == http.MethodPost && r.URL.Path == "/console/api/replacement-budget":
 			query.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)

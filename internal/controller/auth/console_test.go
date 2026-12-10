@@ -325,6 +325,12 @@ func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, mark
 			Currency: "INR", PriceMinor: 149950, Availability: "reported_in_stock", Match: "retailer_part_number"}}}, nil
 }
 
+type browserBudgetLifecycle struct{ *browserLifecycleFixture }
+
+func (browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, error) {
+	return (testBudgetLifecycle{}).ReplacementBudgetDevice(ctx, id)
+}
+
 // This fixture is compiled only by go test. It provides real TLS routes with
 // synthetic accounts and an in-memory auth store, never a login bypass in
 // the controller binary.
@@ -350,7 +356,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.devices = devices
 	diagnostics := &browserDiagnostics{now: time.Now}
 	s.UseDiagnostics(diagnostics)
-	s.UseLifecycle(newBrowserLifecycleFixture(t, s.now))
+	s.UseLifecycle(browserBudgetLifecycle{newBrowserLifecycleFixture(t, s.now)})
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
 	s.UseInsights(browserInsights{})
