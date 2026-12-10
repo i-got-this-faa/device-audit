@@ -164,8 +164,8 @@ func fetchMeshDelivery(ctx context.Context, client *http.Client, origin, install
 	default:
 		return cfg, fmt.Errorf("mesh delivery answered HTTP %d", response.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 16385))
-	if err != nil || len(body) > 16384 || json.Unmarshal(body, &cfg) != nil || cfg.Validate() != nil {
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxMeshEnrollmentResponseBytes+1))
+	if err != nil || len(body) > maxMeshEnrollmentResponseBytes || json.Unmarshal(body, &cfg) != nil || cfg.Validate() != nil {
 		return cfg, errors.New("invalid mesh delivery response")
 	}
 	return cfg, nil

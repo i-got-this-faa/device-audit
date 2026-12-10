@@ -88,6 +88,10 @@ func (*enrollmentRejection) Error() string {
 	return "enrollment rejected; retained identity is unchanged"
 }
 
+// A contract-valid receipt can contain a complete 16 KiB relay region plus
+// the other delivery fields. Bound the wire object, not just the region.
+const maxMeshEnrollmentResponseBytes = 64 << 10
+
 func postEnrollment(ctx context.Context, client *http.Client, endpoint, token string, status int, input, output interface{ Validate() error }) error {
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -112,9 +116,13 @@ func postEnrollment(ctx context.Context, client *http.Client, endpoint, token st
 		}
 		return &enrollmentRejection{status: response.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 16385))
+	limit := int64(16 << 10)
+	if _, ok := output.(*contracts.EnrollmentAcceptedV1); ok {
+		limit = maxMeshEnrollmentResponseBytes
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	defer clear(body)
-	if err != nil || len(body) > 16384 || json.Unmarshal(body, output) != nil || output.Validate() != nil {
+	if err != nil || int64(len(body)) > limit || json.Unmarshal(body, output) != nil || output.Validate() != nil {
 		return errors.New("invalid enrollment response; admission may be uncertain")
 	}
 	return nil
@@ -226,16 +234,18 @@ func (s *identityStore) saveMeshDelivery(cfg contracts.MeshDeliveryConfigV1) err
 	}
 	for _, f := range files {
 		existing, err := s.read(f.name)
-		if err == nil {
+		if err == nil && len(existing) != 0 {
 			if !bytes.Equal(existing, f.data) {
 				return fmt.Errorf("%s differs from the controller's mesh delivery; remove it to accept the controller's", f.name)
 			}
 			continue
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := s.write(f.name, f.data); err != nil {
+		// Leave either the old file or the full replacement visible. Empty
+		// files may be left by the former non-atomic writer.
+		if err := s.replace(f.name, f.name+".provisioning", f.data); err != nil {
 			return err
 		}
 	}

@@ -263,6 +263,10 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 }
 
 func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+	return runServicePipelineWithCollectors(ctx, cfg, newScheduler, telemetry.NewConditionReader(), errorCollector, logf, runInference)
+}
+
+func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
 	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
 		return err
 	}
@@ -373,7 +377,6 @@ func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newSc
 	firstSample := true
 	// Condition counters change slowly: read them at most once per
 	// telemetry.ConditionInterval and sign the last block with each sample.
-	condition := telemetry.NewConditionReader()
 	conditionFailed := false
 	errorPoller := newServiceErrorPoller(store, errorCollector)
 	report, err := newScheduler(sampling).Run(ctx, func(sample telemetry.SensorSample) error {

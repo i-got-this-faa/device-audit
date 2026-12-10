@@ -63,11 +63,26 @@ esac
 repo="i-got-this-faa/device-audit"
 bin_dir="/usr/local/bin"
 agent="$bin_dir/endpoint-agent"
-state_dir="/var/lib/device-audit/identity"
+state_root="\${DEVICE_AUDIT_STATE_ROOT:-/var/lib/device-audit}"
+case "$state_root" in
+  /*) ;;
+  *) die "DEVICE_AUDIT_STATE_ROOT must be an absolute path" ;;
+esac
+case "$state_root/" in
+  *[!A-Za-z0-9._/-]*|*"/../"*|*"/./"*|*"//"*) die "DEVICE_AUDIT_STATE_ROOT contains unsupported path characters" ;;
+esac
+state_dir="$state_root/identity"
 unit="device-audit-endpoint.service"
 
 tmpdir="$(mktemp -d "\${TMPDIR:-/tmp}/device-audit.XXXXXX")"
-trap 'rm -rf "$tmpdir"' EXIT
+bin_stage=
+unit_stage=
+cleanup() {
+  [ -z "$bin_stage" ] || rm -f "$bin_stage"
+  [ -z "$unit_stage" ] || rm -f "$unit_stage"
+  rm -rf "$tmpdir"
+}
+trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 fetch() {
@@ -110,6 +125,32 @@ sha256() {
 # The whole body is one function, so a shell reading this file from a pipe
 # parses all of it before running any of it.
 main() {
+# Check prerequisites before installing anything or spending an enrollment use.
+if [ "$os" = "Linux" ]; then
+  command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] ||
+    die "systemd is not running; set up reporting with your init system first"
+  case "$(systemctl is-enabled "$unit" 2>/dev/null || true)" in
+    masked|masked-runtime) die "$unit is masked; have an administrator unmask it before rerunning" ;;
+  esac
+  unit_dir="/etc/systemd/system"
+  unit_stage="$(mktemp "$unit_dir/.$unit.XXXXXX" 2>/dev/null)" || unit_stage=""
+  if [ -z "$unit_stage" ]; then
+    # Only select a persistent path actually searched by the local systemd.
+    unit_paths="$(systemd-analyze unit-paths 2>/dev/null || true)"
+    for candidate in /usr/local/lib/systemd/system /usr/lib/systemd/system; do
+      printf '%s\n' "$unit_paths" | grep -Fxq "$candidate" || continue
+      unit_stage="$(mktemp "$candidate/.$unit.XXXXXX" 2>/dev/null)" || unit_stage=""
+      if [ -n "$unit_stage" ]; then
+        unit_dir="$candidate"
+        break
+      fi
+    done
+    [ -n "$unit_stage" ] || die "no writable persistent systemd unit directory; configure $unit through your system configuration before enrolling"
+  fi
+  [ "$(readlink "$unit_dir/$unit" 2>/dev/null || true)" != "/dev/null" ] ||
+    die "$unit is masked; have an administrator unmask it before rerunning"
+fi
+
 # 1. Install the agent. Copy, then rename, so a running service never
 # executes a half-written binary.
 case "\${1:-}" in
@@ -176,9 +217,11 @@ if [ -z "\${source_agent:-}" ]; then
   source_agent="$tmpdir/endpoint-agent"
 fi
 install -d -m 0755 "$bin_dir"
-cp "$source_agent" "$bin_dir/.endpoint-agent.new"
-chmod 0755 "$bin_dir/.endpoint-agent.new"
-mv -f "$bin_dir/.endpoint-agent.new" "$agent"
+bin_stage="$(mktemp "$bin_dir/.endpoint-agent.XXXXXX")"
+cp "$source_agent" "$bin_stage"
+chmod 0755 "$bin_stage"
+mv -f "$bin_stage" "$agent"
+bin_stage=
 say "installed $agent"
 
 # 2. Enroll. A rerun keeps the admitted identity and fetches any mesh
@@ -191,18 +234,15 @@ DEVICE_AUDIT_ENROLLMENT_CONFIG
 "$agent" --enroll --state-dir "$state_dir" --enrollment-config "$config" < /dev/null > "$tmpdir/receipt.json"
 device_id="$(sed -n 's/.*"device_id":"\\([^"]*\\)".*/\\1/p' "$tmpdir/receipt.json")"
 say "enrolled as $device_id"
-for file in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do
-  [ -s "$state_dir/$file" ] || die "the controller did not provide mesh delivery ($file is missing); see the messages above"
-done
-
 if [ "$os" != "Linux" ]; then
   say "done: enrolled. The background reporting service is installed on Linux only."
   exit 0
 fi
+for file in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do
+  [ -s "$state_dir/$file" ] || die "the controller did not provide mesh delivery ($file is missing); see the messages above"
+done
 
 # 3. Start the reporting service.
-command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] ||
-  die "systemd is not running; start '$agent --daemon --state-dir $state_dir' with your init system"
 
 unit_file() {
   cat <<UNIT
@@ -225,37 +265,39 @@ WantedBy=multi-user.target
 UNIT
 }
 
-# NixOS and other systems with a read-only /etc/systemd/system get the unit in
-# /usr/local/lib/systemd/system, which is on systemd's search path, and are
-# enabled by a static wants link there.
-if { unit_file > "/etc/systemd/system/$unit.new"; } 2>/dev/null; then
-  chmod 0644 "/etc/systemd/system/$unit.new"
-  mv -f "/etc/systemd/system/$unit.new" "/etc/systemd/system/$unit"
-  systemctl daemon-reload
+unit_file > "$unit_stage"
+chmod 0644 "$unit_stage"
+mv -f "$unit_stage" "$unit_dir/$unit"
+unit_stage=
+systemctl daemon-reload
+if [ "$unit_dir" = "/etc/systemd/system" ]; then
   systemctl enable "$unit" >/dev/null 2>&1
 else
-  unit_dir="/usr/local/lib/systemd/system"
   install -d -m 0755 "$unit_dir/multi-user.target.wants"
-  unit_file > "$unit_dir/$unit"
-  chmod 0644 "$unit_dir/$unit"
   ln -sf "../$unit" "$unit_dir/multi-user.target.wants/$unit"
   systemctl daemon-reload
 fi
-since="$(date '+%Y-%m-%d %H:%M:%S')"
 systemctl restart "$unit"
+invocation="$(systemctl show --value --property=InvocationID "$unit")"
+case "$invocation" in
+  ""|*[!0-9a-f]*) die "could not identify the started service invocation" ;;
+esac
+[ "$(printf %s "$invocation" | wc -c)" -eq 32 ] || die "invalid service invocation"
 
-# 4. Confirm the controller accepted a report.
+# 4. Confirm the restarted service's first accepted report, including after
+# the final sleep; never accept a message from the old process.
 say "waiting for the first accepted report"
 tries=0
-while [ "$tries" -lt 24 ]; do
-  if journalctl -u "$unit" --since "$since" -o cat --no-pager 2>/dev/null | grep -q 'telemetry delivered: status=accepted'; then
+while :; do
+  if journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | grep -q 'telemetry delivered: status=accepted'; then
     say "done: $device_id reports every minute. Check it with: systemctl status $unit"
     exit 0
   fi
+  [ "$tries" -lt 24 ] || break
   sleep 5
   tries=$((tries + 1))
 done
-journalctl -u "$unit" --since "$since" -o cat --no-pager 2>/dev/null | tail -n 20 >&2 || true
+journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | tail -n 20 >&2 || true
 die "no accepted report within 2 minutes. The service keeps retrying; follow it with: journalctl -fu $unit"
 }
 

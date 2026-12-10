@@ -204,7 +204,7 @@ func (a *API) admission(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && (r.URL.Path == "/v1/enrollment/challenges" || r.URL.Path == "/v1/enrollment" || r.URL.Path == "/v1/enrollment/installer-tokens"),
-			r.Method == http.MethodGet && (r.URL.Path == "/v1/enrollment/discovery" || r.URL.Path == "/v1/enrollment/mesh-delivery"):
+			(r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/v1/enrollment/discovery" || r.URL.Path == "/v1/enrollment/mesh-delivery"):
 			enrollment.ServeHTTP(w, r)
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health":
 			query.ServeHTTP(w, r)

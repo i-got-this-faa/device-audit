@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -9,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -378,7 +380,11 @@ func testMeshDelivery(t *testing.T) contracts.MeshDeliveryConfigV1 {
 		t.Fatal(err)
 	}
 	ackPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
-	meshKey := "cc2ab42449b9b4d9c6a6b7bc4c652ddc44cac2527d336427f379d30e74f6d660"
+	meshIdentity, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meshKey := hex.EncodeToString(meshIdentity.PublicKey().Bytes())
 	cfg := contracts.MeshDeliveryConfigV1{
 		MeshServerKey:       meshKey,
 		MeshAddress:         "tc:synthetic-mesh-address-with-psk",
@@ -396,6 +402,9 @@ func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
 	cfg := testMeshDelivery(t)
 	// An interrupted earlier save left one matching file; the save resumes.
 	if err := store.write("mesh-address", []byte(cfg.MeshAddress+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.write(provisionedDERPRegionFile, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.saveMeshDelivery(cfg); err != nil {
@@ -416,5 +425,23 @@ func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
 	other.MeshAddress = "tc:another-address"
 	if err := store.saveMeshDelivery(other); err == nil || !strings.Contains(err.Error(), "mesh-address differs") {
 		t.Fatalf("differing mesh-address err=%v", err)
+	}
+}
+
+func TestFetchMeshDeliveryAllowsFullSizedRegion(t *testing.T) {
+	cfg := testMeshDelivery(t)
+	cfg.DERPRegion = json.RawMessage(`{"RegionID":900,"RegionName":"` + strings.Repeat("r", 16320) + `"}`)
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil || len(raw) <= 16384 {
+		t.Fatalf("fixture length=%d error=%v", len(raw), err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(raw) }))
+	defer server.Close()
+	got, err := fetchMeshDelivery(context.Background(), server.Client(), server.URL, "installer-test")
+	if err != nil || string(got.DERPRegion) != string(cfg.DERPRegion) {
+		t.Fatalf("did not read the full configuration: %v", err)
 	}
 }

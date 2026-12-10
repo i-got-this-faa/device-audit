@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -29,9 +30,19 @@ func loadProvisionedDelivery(stateDir string) *deliveryConfig {
 	ackPath := filepath.Join(stateDir, provisionedAckKeyFile)
 	addrPath := filepath.Join(stateDir, "mesh-address")
 	for _, p := range []string{regionPath, ackPath, addrPath} {
-		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return nil
 		}
+	}
+	region, err := os.ReadFile(regionPath)
+	if err != nil {
+		return nil
+	}
+	if _, err := mesh.DecodeRegion(region); err != nil {
+		return nil
+	}
+	if _, err := loadControllerPublicKey(ackPath); err != nil {
+		return nil
 	}
 	return &deliveryConfig{
 		MeshServerKey:        meshKey,
