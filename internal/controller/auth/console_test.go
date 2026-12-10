@@ -121,7 +121,10 @@ var browserDeviceIDs = []string{"endpoint:browser-a", "endpoint:browser-b", "end
 
 func (d *browserDevices) state(id string, now time.Time) contracts.DeviceStateV1 {
 	zero, latency := 0.0, 18.25
+	memory, disk := 7.052148828553577, 24.694385305407653
 	metrics := contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Value: &zero, Unit: "percent"},
+		MemoryPercent:    &contracts.MetricV2{Value: &memory, Unit: "percent"},
+		DiskUsedPercent:  &contracts.MetricV2{Value: &disk, Unit: "percent"},
 		BatteryPercent:   &contracts.MetricV2{Unit: "percent", MissingReason: "sensor_unavailable"},
 		NetworkLatencyMS: &contracts.MetricV2{Value: &latency, Unit: "milliseconds"}}
 	source := "endpoint"
