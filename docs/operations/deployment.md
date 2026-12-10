@@ -189,3 +189,16 @@ steps, are in [operator runbooks](runbooks.md).
 `sh tools/deploy-smoke.sh` builds the images, generates throwaway secrets, starts
 the stack on ports 18443 and 18444, and checks health and each failure path
 listed in the validation record. It removes everything it creates.
+
+### Optional online part prices
+
+The console's part-price lookup is off unless the controller has
+`DEVICE_AUDIT_PART_PRICES_ENABLED=true` and a server-side
+`DEVICE_AUDIT_PART_PRICES_API_KEY` for SerpApi. Configure the key using
+the deployment's secret storage. The provider receives only the selected
+market and the operator-confirmed public manufacturer/part number, not
+device identifiers or measured telemetry. The confirmation does not verify
+the operator entered a public part number; do not enter a serial number.
+
+Listings are leads, not verified stock, compatibility, or installed cost.
+Results are cached in memory for six hours and refresh is explicit.

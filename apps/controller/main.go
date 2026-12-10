@@ -29,6 +29,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 	"tailscale.com/tailcfg"
 )
 
@@ -710,6 +711,13 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		PublicOrigin: cfg.publicOrigin,
 		Store:        store,
 		Provider:     provider,
+	}
+	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") == "true" {
+		key := strings.TrimSpace(os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
+		if key == "" {
+			return nil, errors.New("part-price enablement requires a server-side API key")
+		}
+		authConfig.Pricing = pricing.NewCatalogue(pricing.NewShopping(key))
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"

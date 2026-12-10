@@ -306,6 +306,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Device condition is unknown.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} />
+    <div><Link href="/console/part-prices" className="text-sm underline underline-offset-4">Look up a replacement part price</Link></div>
     <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">

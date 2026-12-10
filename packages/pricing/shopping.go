@@ -41,17 +41,22 @@ type PublicPart struct {
 }
 
 type Lead struct {
-	Title, Seller, URL, Currency string
-	PriceMinor                   int64
+	Title      string `json:"title"`
+	Seller     string `json:"seller"`
+	URL        string `json:"url"`
+	Currency   string `json:"currency"`
+	PriceMinor int64  `json:"price_minor"`
 }
 
 // SearchResult is a point-in-time collection of title-matched leads, not a
 // confirmed quote. Buyers still need to check condition, stock, compatibility,
 // shipping, labour, and taxes. A zero-length Leads means nothing usable.
 type SearchResult struct {
-	Market, Currency string
-	CheckedAt        time.Time
-	Leads            []Lead
+	Market    string    `json:"market"`
+	Currency  string    `json:"currency"`
+	CheckedAt time.Time `json:"checked_at"`
+	Leads     []Lead    `json:"leads"`
+	Stale     bool      `json:"stale"`
 }
 
 type Shopping struct {
@@ -63,7 +68,7 @@ func NewShopping(key string) *Shopping {
 	return &Shopping{
 		key: strings.TrimSpace(key),
 		client: &http.Client{
-			Timeout: 12 * time.Second,
+			Timeout: 7 * time.Second,
 			// The API key is in the request URL. Never follow redirects.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},

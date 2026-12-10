@@ -9,6 +9,7 @@ import {
   KeyRoundIcon,
   LaptopIcon,
   LayoutDashboardIcon,
+  TagIcon,
   NetworkIcon,
   WorkflowIcon,
 } from "lucide-react"
@@ -29,6 +30,7 @@ const operate: NavItem[] = [
   { section: "overview", title: "Dashboard", url: dashboardPath, icon: LayoutDashboardIcon },
   { section: "devices", title: "Devices", url: "/console/devices", icon: LaptopIcon },
   { section: "fleet", title: "Fleet trends", url: "/console/fleet", icon: ChartLineIcon },
+  { section: "part-prices", title: "Part prices", url: "/console/part-prices", icon: TagIcon },
   { section: "insights", title: "Hardware insights", url: "/console/insights", icon: ChartBarIcon },
   { section: "workflows", title: "Workflows", url: "/console/workflows", icon: WorkflowIcon },
   { section: "federated", title: "Federated rounds", url: "/console/federated", icon: NetworkIcon },
