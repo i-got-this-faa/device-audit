@@ -2,12 +2,15 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/workflows"
 )
 
 type fleetAssistantFunc func(context.Context, string, assistant.FleetSummary) (assistant.Explanation, error)
@@ -16,9 +19,36 @@ func (f fleetAssistantFunc) Explain(ctx context.Context, q string, s assistant.F
 	return f(ctx, q, s)
 }
 
+type assistantTestDevices struct{ *browserDevices }
+
+func (d assistantTestDevices) TelemetryHistory(ctx context.Context, id string, from, to time.Time, after string, limit int) (contracts.TelemetryHistoryV1, error) {
+	page, err := d.browserDevices.TelemetryHistory(ctx, id, from, to, after, limit)
+	if err != nil {
+		return page, err
+	}
+	page.DeviceID = id
+	value := 99.0
+	page.Samples = append(page.Samples, contracts.HistorySampleV1{
+		Source: "fixture", CollectedAt: from.Add(time.Minute),
+		Metrics: contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Value: &value}},
+	})
+	return page, nil
+}
+
+func (d assistantTestDevices) LatestDeviceInventory(_ context.Context, id string) (contracts.InventoryRecordV1, bool, error) {
+	return contracts.InventoryRecordV1{DeviceID: id, ObservedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Inventory: contracts.InventoryV2{Model: "secret-model", Components: []contracts.ComponentV2{
+			{ID: "secret-component", Type: "storage"}, {ID: "secret-custom", Type: "secret-custom-label"},
+		}}}, true, nil
+}
+
 func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 	s, store, clock, _ := newMiddlewareService(t)
-	s.UseDevices(&browserDevices{observed: map[string]time.Duration{}})
+	s.UseDevices(assistantTestDevices{&browserDevices{observed: map[string]time.Duration{}}})
+	s.UseDiagnostics(&browserDiagnostics{records: []workflows.AssignmentRecord{
+		{DeviceID: "endpoint:browser-a", AssignmentID: "secret-diagnostic", Status: workflows.StatusSucceeded},
+		{DeviceID: "endpoint:browser-b", AssignmentID: "private-other-device", Status: workflows.StatusFailed},
+	}})
 	server := newTestServer(t, s)
 	viewer, csrf := addSession(t, store, clock, "viewer:assistant", RoleViewer)
 	client := noRedirectClient()
@@ -50,6 +80,18 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 			if snapshot.Device == nil || snapshot.Device.CPUPercent == nil || *snapshot.Device.CPUPercent != 0 || snapshot.Device.LifecycleRecommendation != "" {
 				t.Errorf("incorrect viewer data: %+v", snapshot.Device)
 			}
+			if snapshot.PreviousQuestion != "What needs attention?" || snapshot.Device.History.EndpointSamples != 1 ||
+				snapshot.Device.History.NonEndpointSamples != 1 || !snapshot.Device.History.Partial ||
+				snapshot.Device.History.PeakCPUPercent == nil || *snapshot.Device.History.PeakCPUPercent != 0 ||
+				snapshot.Device.Inventory.Components["storage"] != 1 || snapshot.Device.Inventory.Components["other"] != 1 ||
+				snapshot.Device.Diagnostics.StatusCounts["succeeded"] != 1 || snapshot.Device.Diagnostics.StatusCounts["failed"] != 0 {
+				t.Errorf("incorrect history, inventory or diagnostics: %+v", snapshot.Device)
+			}
+			raw, err := json.Marshal(snapshot)
+			if err != nil || strings.Contains(string(raw), "secret-") || strings.Contains(string(raw), "endpoint:browser") ||
+				strings.Contains(string(raw), "log:system") || strings.Contains(string(raw), "1.2") {
+				t.Error("non-projected evidence in assistant payload")
+			}
 		} else if q != "What's offline?" || snapshot.Device != nil || snapshot.Total != 3 || snapshot.FixtureDevices != 1 || snapshot.Current != 3 || snapshot.ConditionUnknown != 3 {
 			t.Errorf("unexpected question or fleet snapshot: %q %+v", q, snapshot)
 		}
@@ -65,8 +107,8 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 		!strings.Contains(body, `"evidence_path":"/console/devices"`) {
 		t.Fatal("the assistant did not return the safe evidence link")
 	}
-	body = call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:browser-a"}`, 200)
-	if calls.Load() != 2 || !strings.Contains(body, `"evidence_path":"/console/devices/endpoint:browser-a"`) {
+	body = call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:browser-a","previous_question":"What needs attention?"}`, 200)
+	if calls.Load() != 2 || !strings.Contains(body, `"evidence_path":"/console/devices/endpoint:browser-a"`) || !strings.Contains(body, `"label":"Diagnostic status"`) || !strings.Contains(body, `"label":"Recent telemetry"`) {
 		t.Fatal("device evidence link was not set by the server")
 	}
 	call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:not-enrolled"}`, 404)

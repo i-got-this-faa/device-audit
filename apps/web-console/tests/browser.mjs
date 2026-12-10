@@ -82,6 +82,28 @@ try {
   await page.getByText("The fixture fleet has 3 devices.", { exact: true }).waitFor();
   await page.getByRole("link", { name: "Check the device list", exact: true }).waitFor();
   console.log("PASS fleet assistant submits a CSRF-protected question and shows a source link");
+  const assistantQuestion = page.getByLabel("Question", { exact: true });
+  const askAssistant = page.getByRole("button", { name: "Ask assistant", exact: true });
+  async function assistantPayload(question) {
+    await assistantQuestion.fill(question);
+    const sent = page.waitForRequest(req => req.method() === "POST" && req.url() === origin + "/console/api/assistant");
+    await askAssistant.click();
+    const data = (await sent).postDataJSON();
+    await page.getByText(question, { exact: true }).waitFor();
+    await askAssistant.waitFor();
+    return data;
+  }
+  const followUp = await assistantPayload("Which ones?");
+  assert.equal(followUp.previous_question, "How many devices are offline?");
+  await page.getByLabel("Device ID (optional)", { exact: true }).fill("endpoint:browser-a");
+  const selected = await assistantPayload("What were its diagnostic results?");
+  assert.equal(selected.device_id, "endpoint:browser-a");
+  assert.equal(selected.previous_question, undefined);
+  await page.getByRole("link", { name: "Diagnostic status", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: "Use my previous question for follow-ups" }).uncheck();
+  assert.equal((await assistantPayload("What about its history?")).previous_question, undefined);
+  console.log("PASS fleet assistant scopes follow-ups, offers opt-out and links to device diagnostics");
+
 
   await openView(origin + "/console");
   await heading("Dashboard");

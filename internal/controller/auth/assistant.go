@@ -47,14 +47,15 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Question string `json:"question"`
-		DeviceID string `json:"device_id,omitempty"`
+		Question         string `json:"question"`
+		PreviousQuestion string `json:"previous_question,omitempty"`
+		DeviceID         string `json:"device_id,omitempty"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF ||
 		(input.DeviceID != "" && !assistantDeviceID.MatchString(input.DeviceID)) ||
-		strings.TrimSpace(input.Question) == "" || len(strings.TrimSpace(input.Question)) > 2000 {
+		strings.TrimSpace(input.Question) == "" || len(strings.TrimSpace(input.Question)) > 2000 || len(strings.TrimSpace(input.PreviousQuestion)) > 2000 {
 		http.Error(w, "invalid question", http.StatusBadRequest)
 		return
 	}
@@ -69,7 +70,7 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	summary := assistant.FleetSummary{
-		EvaluatedAt: now, Total: view.Total, Partial: view.Partial,
+		EvaluatedAt: now, Total: view.Total, Partial: view.Partial, PreviousQuestion: input.PreviousQuestion,
 		FixtureDevices: view.FixtureCount, Critical: view.Condition.Critical,
 		Degraded: view.Condition.Degraded, ConditionUnknown: view.Condition.UnknownTotal,
 	}
@@ -88,6 +89,7 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	evidencePath := "/console/devices"
+	var sources []assistant.Source
 	if input.DeviceID != "" {
 		d, err := s.devices.DeviceState(ctx, input.DeviceID)
 		if errors.Is(err, webconsole.ErrDeviceNotFound) {
@@ -108,8 +110,12 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		summary.Device = &selected
 		evidencePath += "/" + url.PathEscape(input.DeviceID)
+		sources = s.assistantDeviceEvidence(ctx, input.DeviceID, evidencePath, now, &selected)
+		summary.Device = &selected
+		if selected.LifecycleRecommendation != "" {
+			sources = append(sources, assistant.Source{Label: "Lifecycle recommendation", Path: evidencePath + "/lifecycle"})
+		}
 	}
 	answer, err := s.assistant.Explain(ctx, input.Question, summary)
 	if err != nil {
@@ -124,6 +130,7 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer.EvidencePath = evidencePath
+	answer.Sources = sources
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
 }

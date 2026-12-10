@@ -200,10 +200,11 @@ The console's fleet assistant is off by default. To enable the read-only fleet a
 - `DEVICE_AUDIT_ASSISTANT_MODEL`: a model supported by the Responses API
 
 Review the provider's data processing terms before enabling. A user-submitted
-question and the console's aggregate fleet counts are transmitted only when the
-user submits a question. When the user selects a device, the payload also
-contains a fixed set of recent reading values and, for admins, a lifecycle
-recommendation label. The console looks up that device on the controller,
+question and the console's aggregate fleet counts are transmitted only when
+the user submits a question. An optional previous question helps interpret
+a follow-up. For a selected device, the provider can receive summaries of recent
+readings, hardware category counts, recorded diagnostic states and, for admins,
+a lifecycle recommendation label. The console looks up that device on the controller,
 not with the model. Requests require a valid console session. The provider request sets
 `store: false`; this is not a promise about provider retention. The console
 warns users not to enter sensitive information. The provider cannot execute
