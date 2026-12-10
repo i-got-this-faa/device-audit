@@ -372,7 +372,7 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
       </div>
       <dl className="grid gap-x-6 gap-y-2 text-sm @xl/main:grid-cols-[auto_1fr]">
         <dt className="text-xs text-muted-foreground">Linux / macOS</dt>
-        <dd><code className="font-mono text-xs break-all text-foreground">{unixCommand}</code> <span className="text-xs text-muted-foreground">(downloads the latest endpoint-agent if not installed, or pass a local path)</span></dd>
+        <dd><code className="font-mono text-xs break-all text-foreground">{unixCommand}</code> <span className="text-xs text-muted-foreground">Installs the latest endpoint-agent, enrolls, and starts the reporting service. On macOS it enrolls only.</span></dd>
         <dt className="text-xs text-muted-foreground">Windows</dt>
         <dd>Put <code className="font-mono text-xs text-foreground">{windowsConfigName}</code> next to <code className="font-mono text-xs text-foreground">DeviceAuditSetup.exe</code> and run the setup, or browse to the file in the wizard.</dd>
       </dl>

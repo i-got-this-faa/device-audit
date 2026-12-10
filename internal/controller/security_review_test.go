@@ -85,6 +85,7 @@ var reviewedRoutes = map[string]string{
 	"GET /admin/enrollment-setup/windows":                              classAdmin,
 	"GET /v1/enrollment/discovery":                                     classEnrollment,
 	"POST /v1/enrollment/installer-tokens":                             classEnrollment,
+	"GET /v1/enrollment/mesh-delivery":                                 classEnrollment,
 	"POST /v1/enrollment/challenges":                                   classEnrollment,
 	"POST /v1/enrollment":                                              classEnrollment,
 	"GET /console/api/devices":                                         classViewer,

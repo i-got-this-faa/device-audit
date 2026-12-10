@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -210,17 +211,35 @@ const (
 	provisionedDERPRegionFile = "derp-region.json"
 )
 
+// saveMeshDelivery writes each delivery file that is absent. A file that
+// already holds the same bytes is kept, so an interrupted save can resume; one
+// that holds other bytes is an error, never silently replaced.
 func (s *identityStore) saveMeshDelivery(cfg contracts.MeshDeliveryConfigV1) error {
-	if err := s.write("mesh-address", []byte(cfg.MeshAddress+"\n")); err != nil {
-		return err
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{"mesh-address", []byte(cfg.MeshAddress + "\n")},
+		{provisionedMeshKeyFile, []byte(cfg.MeshServerKey + "\n")},
+		{provisionedAckKeyFile, []byte(cfg.ControllerAckKeyPEM)},
+		{provisionedDERPRegionFile, append(bytes.TrimSpace(cfg.DERPRegion), '\n')},
 	}
-	if err := s.write(provisionedMeshKeyFile, []byte(cfg.MeshServerKey+"\n")); err != nil {
-		return err
+	for _, f := range files {
+		existing, err := s.read(f.name)
+		if err == nil {
+			if !bytes.Equal(existing, f.data) {
+				return fmt.Errorf("%s differs from the controller's mesh delivery; remove it to accept the controller's", f.name)
+			}
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := s.write(f.name, f.data); err != nil {
+			return err
+		}
 	}
-	if err := s.write(provisionedAckKeyFile, []byte(cfg.ControllerAckKeyPEM)); err != nil {
-		return err
-	}
-	return s.write(provisionedDERPRegionFile, append(bytes.TrimSpace(cfg.DERPRegion), '\n'))
+	return nil
 }
 
 // admission signs the enrollment proof and, when present, the detected

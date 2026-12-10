@@ -74,7 +74,20 @@ func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.Enroll
 	if err != nil {
 		return accepted, err
 	}
+	var caPEM []byte
+	if cfg.CAPEM != nil {
+		caPEM = []byte(*cfg.CAPEM)
+	}
 	if receipt, err := s.receipt(i, cfg.DeploymentID, deviceID); err == nil {
+		// An identity admitted before the controller provisioned mesh delivery
+		// has a receipt but no delivery files. Admission cannot run twice, so
+		// fetch them separately with the installer key, which spends no use.
+		if !s.hasMeshDelivery() {
+			if client, origin, err := discoverController(ctx, cfg, caPEM, logf); err == nil {
+				provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf)
+				client.CloseIdleConnections()
+			}
+		}
 		return receipt, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return accepted, err
@@ -86,10 +99,6 @@ func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.Enroll
 	}
 	if !expires.After(time.Now()) {
 		return accepted, errors.New("installer has expired; download a new one from the console")
-	}
-	var caPEM []byte
-	if cfg.CAPEM != nil {
-		caPEM = []byte(*cfg.CAPEM)
 	}
 	client, origin, err := discoverController(ctx, cfg, caPEM, logf)
 	if err != nil {
@@ -106,7 +115,60 @@ func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.Enroll
 	if token.DeploymentID != cfg.DeploymentID || token.DeviceID != deviceID || !tokenExpires.After(time.Now()) {
 		return accepted, errors.New("controller returned a token for another scope or an expired token")
 	}
-	return enrollIdentity(ctx, s, i, client, origin, token)
+	accepted, err = enrollIdentity(ctx, s, i, client, origin, token)
+	if err == nil && !s.hasMeshDelivery() {
+		provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf)
+	}
+	return accepted, err
+}
+
+// hasMeshDelivery reports whether every file the daemon reads is in the store.
+func (s *identityStore) hasMeshDelivery() bool {
+	return loadProvisionedDelivery(s.root.Name()) != nil
+}
+
+// provisionMeshDelivery fetches and saves the controller's mesh delivery
+// files. Failure leaves the admitted identity intact and only logs: callers
+// that need delivery, such as the daemon, refuse to start without the files.
+func provisionMeshDelivery(ctx context.Context, s *identityStore, client *http.Client, origin, installerKey string, logf func(string, ...any)) {
+	cfg, err := fetchMeshDelivery(ctx, client, origin, installerKey)
+	if err == nil {
+		err = s.saveMeshDelivery(cfg)
+	}
+	if err != nil {
+		logf("mesh delivery was not provisioned: %s", err)
+		return
+	}
+	logf("mesh delivery provisioned from %s", origin)
+}
+
+func fetchMeshDelivery(ctx context.Context, client *http.Client, origin, installerKey string) (contracts.MeshDeliveryConfigV1, error) {
+	var cfg contracts.MeshDeliveryConfigV1
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1/enrollment/mesh-delivery", nil)
+	if err != nil {
+		return cfg, errors.New("create mesh delivery request")
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+installerKey)
+	response, err := client.Do(req)
+	if err != nil {
+		return cfg, errors.New("mesh delivery request failed")
+	}
+	defer response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return cfg, errors.New("the controller has no mesh server configured")
+	case http.StatusForbidden:
+		return cfg, errors.New("installer was rejected: it is revoked, expired or not for this controller")
+	default:
+		return cfg, fmt.Errorf("mesh delivery answered HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 16385))
+	if err != nil || len(body) > 16384 || json.Unmarshal(body, &cfg) != nil || cfg.Validate() != nil {
+		return cfg, errors.New("invalid mesh delivery response")
+	}
+	return cfg, nil
 }
 
 // discoverController returns a client for the first origin that answers

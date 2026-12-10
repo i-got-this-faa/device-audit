@@ -78,7 +78,7 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	server, caFile, repo, db := postgresEnrollment(t, configured, "deployment:installer-test")
+	server, caFile, repo, db, service := postgresEnrollment(t, configured, "deployment:installer-test")
 	ca, err := os.ReadFile(caFile)
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +124,36 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 		t.Fatalf("uses=%d err=%v", uses, err)
 	}
 
+	// This controller had no mesh server at admission, so no delivery files
+	// were saved. Once it has one, rerunning the installer fetches them for the
+	// admitted identity without spending another use.
+	if s.hasMeshDelivery() || !strings.Contains(log.String(), "no mesh server configured") {
+		t.Fatalf("mesh delivery without a mesh server:\n%s", log)
+	}
+	delivery := testMeshDelivery(t)
+	if err := service.SetMeshDelivery(&delivery); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := installerEnroll(ctx, s, cfg, log.logf); err != nil || again != accepted {
+		t.Fatalf("backfill receipt=%+v err=%v", again, err)
+	}
+	if !s.hasMeshDelivery() {
+		t.Fatalf("mesh delivery was not backfilled:\n%s", log)
+	}
+	if err := db.QueryRow(`SELECT uses FROM enrollment_installers WHERE id=$1`, issued.Installer.ID).Scan(&uses); err != nil || uses != 1 {
+		t.Fatalf("backfill spent a use: uses=%d err=%v", uses, err)
+	}
+	// The address carries the mesh PSK: a key that is not a live installer's
+	// is refused.
+	client, origin, err := enrollmentClient(server.URL, caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseIdleConnections()
+	if _, err := fetchMeshDelivery(ctx, client, origin, strings.Repeat("0", 64)); err == nil || !strings.Contains(err.Error(), "rejected") {
+		t.Fatalf("unknown installer key read mesh delivery: %v", err)
+	}
+
 	// The Windows service path deletes the config, which holds the key, once
 	// the identity is admitted.
 	serviceStore, stateDir := testStore(t)
@@ -140,6 +170,17 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("installer config kept after admission: %v", err)
 	}
+	// The service admission also received mesh delivery in its response.
+	if !serviceStore.hasMeshDelivery() {
+		t.Fatal("service admission did not save mesh delivery")
+	}
+
+	if _, _, err := repo.RevokeInstaller(ctx, issued.Installer.ID, "https://id.example.test", "admin:test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetchMeshDelivery(ctx, client, origin, cfg.InstallerKey); err == nil {
+		t.Fatal("revoked installer key read mesh delivery")
+	}
 }
 
 func TestInstallerEnrollmentRefusesOtherDeployment(t *testing.T) {
@@ -148,7 +189,7 @@ func TestInstallerEnrollmentRefusesOtherDeployment(t *testing.T) {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
 	ctx := context.Background()
-	server, caFile, repo, db := postgresEnrollment(t, configured, "deployment:real")
+	server, caFile, repo, db, _ := postgresEnrollment(t, configured, "deployment:real")
 	ca, _ := os.ReadFile(caFile)
 	caText := string(ca)
 	settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{server.URL}, CAPEM: &caText}
@@ -326,8 +367,8 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 	}
 }
 
-func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
-	store, stateDir := testStore(t)
+func testMeshDelivery(t *testing.T) contracts.MeshDeliveryConfigV1 {
+	t.Helper()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -347,6 +388,16 @@ func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("MeshDeliveryConfigV1.Validate: %v", err)
 	}
+	return cfg
+}
+
+func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
+	store, stateDir := testStore(t)
+	cfg := testMeshDelivery(t)
+	// An interrupted earlier save left one matching file; the save resumes.
+	if err := store.write("mesh-address", []byte(cfg.MeshAddress+"\n")); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.saveMeshDelivery(cfg); err != nil {
 		t.Fatalf("saveMeshDelivery: %v", err)
 	}
@@ -354,10 +405,16 @@ func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
 	if loaded == nil {
 		t.Fatal("loadProvisionedDelivery returned nil")
 	}
-	if loaded.MeshServerKey != meshKey {
-		t.Fatalf("meshKey=%q want %q", loaded.MeshServerKey, meshKey)
+	if loaded.MeshServerKey != cfg.MeshServerKey {
+		t.Fatalf("meshKey=%q want %q", loaded.MeshServerKey, cfg.MeshServerKey)
 	}
 	if _, err := loadControllerPublicKey(loaded.ControllerAckKeyFile); err != nil {
 		t.Fatalf("loadControllerPublicKey: %v", err)
+	}
+	// A file that disagrees with the controller is never replaced silently.
+	other := cfg
+	other.MeshAddress = "tc:another-address"
+	if err := store.saveMeshDelivery(other); err == nil || !strings.Contains(err.Error(), "mesh-address differs") {
+		t.Fatalf("differing mesh-address err=%v", err)
 	}
 }

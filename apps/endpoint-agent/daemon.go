@@ -49,7 +49,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	}
 	delivery := loadProvisionedDelivery(stateDir)
 	if delivery == nil {
-		return errors.New("no provisioned mesh delivery config in --state-dir; re-enroll with a mesh-enabled controller")
+		return errors.New("mesh delivery files are missing from --state-dir; rerun --enroll with the installer config to fetch them from the controller")
 	}
 	ackKey, err := loadControllerPublicKey(delivery.ControllerAckKeyFile)
 	if err != nil {

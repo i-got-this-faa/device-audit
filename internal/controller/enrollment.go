@@ -46,6 +46,7 @@ func (s *EnrollmentService) Register(mux *http.ServeMux) {
 	mux.Handle("POST /admin/bootstrap-tokens", enrollmentTLS(s.admin.RequireFreshAdmin(http.HandlerFunc(s.issueToken))))
 	mux.Handle("POST /v1/enrollment/challenges", enrollmentTLS(http.HandlerFunc(s.start)))
 	mux.Handle("POST /v1/enrollment", enrollmentTLS(http.HandlerFunc(s.admit)))
+	mux.Handle("GET /v1/enrollment/mesh-delivery", enrollmentTLS(http.HandlerFunc(s.readMeshDelivery)))
 	s.registerInstallers(mux)
 }
 
@@ -153,6 +154,27 @@ func (s *EnrollmentService) admit(w http.ResponseWriter, r *http.Request) {
 		result.MeshDelivery = s.meshDelivery
 	}
 	writeJSON(w, http.StatusCreated, result)
+}
+
+// readMeshDelivery serves the mesh parameters that admission returns, so an
+// identity admitted before the controller provisioned them can fetch them.
+// The address carries the mesh PSK, so the caller must hold a live installer
+// key: the same credential that obtains these parameters through admission.
+func (s *EnrollmentService) readMeshDelivery(w http.ResponseWriter, r *http.Request) {
+	key, ok := bootstrapBearer(r)
+	if !ok {
+		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
+		return
+	}
+	if err := s.repository.CheckInstallerKey(r.Context(), key); err != nil {
+		enrollmentRepositoryError(w, err)
+		return
+	}
+	if s.meshDelivery == nil {
+		enrollmentError(w, contracts.EnrollmentRejectionMeshDeliveryUnavailable, http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.meshDelivery)
 }
 
 func enrollmentError(w http.ResponseWriter, reason string, status int) {
