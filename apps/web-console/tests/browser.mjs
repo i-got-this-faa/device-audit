@@ -75,6 +75,20 @@ try {
   await page.screenshot({ path: resolve(artifacts, "devices-desktop.png"), fullPage: true });
   console.log("PASS real TLS OIDC/PKCE callback returns to requested protected page");
 
+  await page.getByRole("link", { name: "Part prices", exact: true }).click();
+  await page.getByText("Find a replacement part price", { exact: true }).waitFor();
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByLabel("Market", { exact: true }).selectOption("IN");
+  const findPrices = page.getByRole("button", { name: "Find prices", exact: true });
+  assert.equal(await findPrices.isDisabled(), true);
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await findPrices.click();
+  await page.getByText(/Retailer pages via Firecrawl.*INR/).waitFor();
+  await page.getByText(/Seller lists in stock/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Dell ABC-123 fan", exact: true }).getAttribute("href"), "https://seller.example/offer");
+  console.log("PASS part price lookup requires opt-in and displays retailer provenance");
+
   await openView(origin + "/console");
   await heading("Dashboard");
   assert.match(await page.getByRole("table", { name: "Devices" }).innerText(), /Current/);
@@ -434,17 +448,24 @@ try {
   await openView(origin + "/console/federated/round:browser:rejected");
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
-  assert.equal((await page.goto(origin + "/console/replacement-budget")).status(), 200);
-  await page.getByRole("button", { name: "Add reviewed quote", exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Import pricing listing", exact: true }).count(), 0);
-  await page.evaluate(() => sessionStorage.setItem("device-audit:part-listing:v1", JSON.stringify({
-    version: 1, manufacturer: "Dell", part_number: "ABC-123", source_url: "https://supplier.example/quote/1",
-    currency: "INR", listed_minor: 2500, checked_at: new Date().toISOString(),
-  })));
-  await page.reload();
+  assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await page.getByRole("button", { name: "Find prices", exact: true }).click();
+  const transfer = page.getByRole("button", { name: "Send to budget review", exact: true });
+  const arrived = page.waitForURL(origin + "/console/replacement-budget");
+  await transfer.click();
+  await arrived;
+  const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem("device-audit:part-listing:v1")));
+  assert.equal(draft.version, 1);
+  assert.equal(draft.part_number, "ABC-123");
+  assert.equal(draft.source_url, "https://seller.example/offer");
+  assert.equal(draft.listed_minor, 149950);
+  assert.deepEqual(Object.keys(draft).sort(), ["checked_at", "currency", "listed_minor", "manufacturer", "part_number", "source_url", "version"]);
   await page.getByRole("button", { name: "Import pricing listing", exact: true }).click();
   assert.equal(await page.getByLabel("Manufacturer part number", { exact: true }).inputValue(), "ABC-123");
-  assert.equal(await page.getByLabel("Quote source link", { exact: true }).inputValue(), "https://supplier.example/quote/1");
+  assert.equal(await page.getByLabel("Quote source link", { exact: true }).inputValue(), "https://seller.example/offer");
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "");
   assert.equal(await page.getByRole("checkbox", { name: /I checked that this part fits/ }).isChecked(), false);
   assert.equal(await page.evaluate(() => sessionStorage.getItem("device-audit:part-listing:v1")), null);
@@ -461,7 +482,7 @@ try {
   const compare = page.getByRole("button", { name: "Compare scenarios", exact: true });
   await compare.click();
   await page.getByText(/devices unresolved/).waitFor();
-  assert.equal(await page.getByRole("link", { name: "Quote source" }).getAttribute("href"), "https://supplier.example/quote/1");
+  assert.equal(await page.getByRole("link", { name: "Quote source" }).getAttribute("href"), "https://seller.example/offer");
   await page.getByRole("checkbox", { name: /cover the entire recommended job/ }).check();
   await compare.click();
   await page.getByText(/Gross cost avoided by following recommendations: .*465/).waitFor();

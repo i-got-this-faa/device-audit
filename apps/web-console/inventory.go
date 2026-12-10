@@ -23,6 +23,7 @@ type InventoryComponentRow struct {
 	ID           string `json:"id"`
 	Type         string `json:"type"`
 	Model        string `json:"model,omitempty"`
+	Manufacturer string `json:"manufacturer,omitempty"`
 	MissingModel bool   `json:"missing_model"`
 }
 
@@ -195,6 +196,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 							ID:           comp.ID,
 							Type:         comp.Type,
 							Model:        comp.Model,
+							Manufacturer: comp.Manufacturer,
 							MissingModel: missing,
 						})
 					}

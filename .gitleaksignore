@@ -1,0 +1,3 @@
+# One historical synthetic X25519 public key, not a credential.
+# The current installer test generates a throwaway key at runtime.
+a68ca2f85c4886e04fcd19fef338f5e0e68705a6:apps/endpoint-agent/installer_enroll_test.go:generic-api-key:340

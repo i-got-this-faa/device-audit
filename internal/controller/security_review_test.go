@@ -54,6 +54,8 @@ var reviewedRoutes = map[string]string{
 	"GET /console/{path...}":                                           classPublic,
 	"GET /_next/{path...}":                                             classPublic,
 	"GET /favicon.ico":                                                 classPublic,
+	"GET /console/api/part-prices":                                     classViewer,
+	"POST /console/api/part-prices":                                    classViewer,
 	"POST /console/api/replacement-budget":                             classAdmin, // read-only calculation with same-origin CSRF
 	"GET /console/api/replacement-budget":                              classAdmin,
 	"GET /console/api/peripheral-surveys":                              classAdmin,
@@ -265,6 +267,12 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 		}
 		switch class {
 		case classFreshAdmin, classEnrollment, classFixture:
+		case classViewer:
+			// Part lookup creates no asset or controller records. Same-origin
+			// CSRF, explicit opt-in and request limits protect external spend.
+			if route != "POST /console/api/part-prices" {
+				problems = append(problems, "state-changing route has class "+class+": "+route)
+			}
 		case classSession:
 			if !sessionMutations[route] {
 				problems = append(problems, "state-changing route needs a fresh administrator: "+route)
