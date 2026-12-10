@@ -4,10 +4,32 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
+	"os"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
+
+// defaultWindowsSetupURL is used when the operator has not configured a local
+// DeviceAuditSetup.exe file or a custom HTTPS download URL.
+const defaultWindowsSetupURL = "https://github.com/i-got-this-faa/device-audit/releases/latest"
+
+// SetWindowsSetup configures where GET /admin/enrollment-setup/windows serves
+// DeviceAuditSetup.exe from: either a local file path (streamed directly) or an
+// HTTPS download URL (302 redirect). An empty pair falls back to the GitHub
+// Releases page.
+func (s *EnrollmentService) SetWindowsSetup(filePath, downloadURL string) error {
+	if downloadURL != "" {
+		u, err := url.Parse(downloadURL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return errors.New("windows setup URL must be an HTTPS URL")
+		}
+	}
+	s.windowsSetupFile = filePath
+	s.windowsSetupURL = downloadURL
+	return nil
+}
 
 // maxEnrollmentSettingsBodyBytes holds the largest valid settings document:
 // a 16 KiB CA PEM grown by JSON escaping, eight origins and the envelope.
@@ -24,6 +46,7 @@ func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 	mux.Handle("GET /admin/enrollment-installers", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.listInstallers))))
 	mux.Handle("POST /admin/enrollment-installers", enrollmentTLS(s.admin.RequireFreshAdmin(http.HandlerFunc(s.createInstaller))))
 	mux.Handle("POST /admin/enrollment-installers/{id}/revocation", enrollmentTLS(s.admin.RequireFreshAdmin(http.HandlerFunc(s.revokeInstaller))))
+	mux.Handle("GET /admin/enrollment-setup/windows", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.downloadWindowsSetup))))
 }
 
 func (s *EnrollmentService) discovery(w http.ResponseWriter, _ *http.Request) {
@@ -136,4 +159,33 @@ func (s *EnrollmentService) revokeInstaller(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, installer)
+}
+
+func (s *EnrollmentService) downloadWindowsSetup(w http.ResponseWriter, r *http.Request) {
+	if s.windowsSetupFile != "" {
+		f, err := os.Open(s.windowsSetupFile)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				http.NotFound(w, r)
+				return
+			}
+			http.Error(w, "windows setup file unavailable", http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
+		w.Header().Set("Content-Disposition", `attachment; filename="DeviceAuditSetup.exe"`)
+		http.ServeContent(w, r, "DeviceAuditSetup.exe", info.ModTime(), f)
+		return
+	}
+	target := s.windowsSetupURL
+	if target == "" {
+		target = defaultWindowsSetupURL
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }

@@ -328,6 +328,7 @@ Installer onboarding is described in the
 | GET | `/admin/enrollment-installers` | console | admin | 200 `enrollment-installer-list.v1`, newest first, without keys | 503 | executed: 200 401 403 |
 | POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key | 400 `invalid_payload`; 409 `enrollment_settings_required`; 503 | executed: 400 401 403 |
 | POST | `/admin/enrollment-installers/{id}/revocation` | console | fresh admin | 200 revoked installer; repeating keeps the first revocation | 400 malformed ID; 404; 503 | executed: 401 403 404 |
+| GET | `/admin/enrollment-setup/windows` | console | admin | 200 `DeviceAuditSetup.exe` (when local file is configured) or 302 redirect to the configured release URL | 404 local file missing | executed: 302 401 403 |
 
 ### Device mesh routes
 

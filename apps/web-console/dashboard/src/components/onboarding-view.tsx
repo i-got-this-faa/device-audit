@@ -365,7 +365,8 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
       <span>These files hold the installer key. The controller shows it only now, so download what you need before you close this.</span>
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" onClick={() => download(script, linuxScript(config, installer.label), "text/x-shellscript")}>Download for Linux / macOS</Button>
-        <Button type="button" size="sm" onClick={() => download(windowsConfigName, windowsConfig(config), "application/json")}>Download for Windows</Button>
+        <Button type="button" size="sm" onClick={() => download(windowsConfigName, windowsConfig(config), "application/json")}>Download Windows config</Button>
+        <Button asChild size="sm" variant="secondary"><a href="/admin/enrollment-setup/windows" download="DeviceAuditSetup.exe">Download Setup EXE</a></Button>
         <Button type="button" size="sm" variant="outline" onClick={() => { void navigator.clipboard?.writeText(unixCommand); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? "Copied" : "Copy command"}</Button>
         <Button type="button" size="sm" variant="outline" onClick={onDone}>Done</Button>
       </div>
@@ -467,8 +468,9 @@ export function OnboardingView() {
         </div>
       </div>}
     {list && <div className="px-4 lg:px-6"><InstallerTable installers={list.installers} now={list.readAt} csrf={session.csrf_token} onChanged={requestRefresh} /></div>}
-    <p className="px-4 text-sm text-muted-foreground lg:px-6">
-      One-off enrollment with a single token is still available from <Link className="underline underline-offset-4" href="/console/devices">Devices</Link>.
-    </p>
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 text-sm text-muted-foreground lg:px-6">
+      <p>One-off enrollment with a single token is still available from <Link className="underline underline-offset-4" href="/console/devices">Devices</Link>.</p>
+      <Button asChild variant="outline" size="sm"><a href="/admin/enrollment-setup/windows" download="DeviceAuditSetup.exe">Download Windows Setup EXE</a></Button>
+    </div>
   </div>;
 }

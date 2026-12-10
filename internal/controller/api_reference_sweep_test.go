@@ -347,6 +347,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		get("GET /admin/enrollment-installers", "/admin/enrollment-installers", "admin", 200),
 		post("POST /admin/enrollment-installers", "/admin/enrollment-installers", "admin", `{}`, 400),
 		post("POST /admin/enrollment-installers/{id}/revocation", "/admin/enrollment-installers/"+strings.Repeat("0", 32)+"/revocation", "admin", ``, 404),
+		get("GET /admin/enrollment-setup/windows", "/admin/enrollment-setup/windows", "admin", 302),
 		post("POST /v1/enrollment/challenges", "/v1/enrollment/challenges", "anon", `{}`, 403),
 		post("POST /v1/enrollment", "/v1/enrollment", "anon", `{}`, 403),
 		get("GET /auth/callback", "/auth/callback", "anon", 400),

@@ -15,8 +15,10 @@ import (
 const maxEnrollmentBodyBytes = 16 << 10
 
 type EnrollmentService struct {
-	repository *PostgresRepository
-	admin      *auth.Service
+	repository       *PostgresRepository
+	admin            *auth.Service
+	windowsSetupFile string
+	windowsSetupURL  string
 }
 
 func NewEnrollmentService(repository *PostgresRepository, admin *auth.Service) (*EnrollmentService, error) {

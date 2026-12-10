@@ -82,6 +82,7 @@ var reviewedRoutes = map[string]string{
 	"GET /admin/enrollment-installers":                                 classAdmin,
 	"POST /admin/enrollment-installers":                                classFreshAdmin,
 	"POST /admin/enrollment-installers/{id}/revocation":                classFreshAdmin,
+	"GET /admin/enrollment-setup/windows":                              classAdmin,
 	"GET /v1/enrollment/discovery":                                     classEnrollment,
 	"POST /v1/enrollment/installer-tokens":                             classEnrollment,
 	"POST /v1/enrollment/challenges":                                   classEnrollment,
