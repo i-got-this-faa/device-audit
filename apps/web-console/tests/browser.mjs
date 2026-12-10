@@ -434,6 +434,27 @@ try {
   await openView(origin + "/console/federated/round:browser:rejected");
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
+  assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await page.getByRole("button", { name: "Find prices", exact: true }).click();
+  const transfer = page.getByRole("button", { name: "Send to budget review", exact: true });
+  // The budget page is delivered in a separate PR; observe this navigation
+  // without needing that branch or leaking any record to an external origin.
+  await page.route(origin + "/console/replacement-budget", route => route.fulfill({ status: 204 }));
+  const transferRequest = page.waitForRequest(origin + "/console/replacement-budget");
+  await transfer.click();
+  await transferRequest;
+  const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem("device-audit:part-listing:v1")));
+  assert.equal(draft.version, 1);
+  assert.equal(draft.part_number, "ABC-123");
+  assert.equal(draft.source_url, "https://seller.example/offer");
+  assert.equal(draft.listed_minor, 149950);
+  assert.deepEqual(Object.keys(draft).sort(), ["checked_at", "currency", "listed_minor", "manufacturer", "part_number", "source_url", "version"]);
+  await page.evaluate(() => sessionStorage.removeItem("device-audit:part-listing:v1"));
+  console.log("PASS listing transfer contains public pricing data only");
+
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.
   const diagnostics = origin + "/console/devices/endpoint:browser-a/diagnostics";

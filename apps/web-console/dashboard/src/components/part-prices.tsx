@@ -81,6 +81,20 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
       }
     }
   }
+  function transfer(lead: Lead) {
+    if (!result || result.reply.stale || session.role !== "admin") return;
+    try {
+      // Only explicitly selected public listing data crosses between screens.
+      // Device IDs, approval, and installed cost are not part of this draft.
+      sessionStorage.setItem("device-audit:part-listing:v1", JSON.stringify({
+        version: 1, manufacturer: result.values.manufacturer.trim(), part_number: result.values.part_number.trim(),
+        source_url: lead.url, currency: lead.currency, listed_minor: lead.price_minor, checked_at: result.reply.checked_at,
+      }));
+      window.location.assign("/console/replacement-budget");
+    } catch {
+      setError("The browser couldn’t transfer this listing. Open the source and enter a quote manually.");
+    }
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void lookup(values, false);
@@ -124,7 +138,10 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
           <ul className="divide-y">{result.reply.leads.map(lead => <li key={lead.url} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
             <span className="min-w-0 [overflow-wrap:anywhere]"><a className="underline" href={lead.url} target="_blank" rel="noreferrer">{lead.title}</a> · {lead.seller}
               <span className="block text-xs text-muted-foreground">{lead.match === "retailer_part_number" ? "Manufacturer and part number match the retailer’s product data" : "Part number appears in listing title"} · {stockLabels[lead.availability]}</span></span>
-            <span>{new Intl.NumberFormat(undefined, { style: "currency", currency: lead.currency }).format(lead.price_minor / 100)}</span>
+            <span className="flex flex-wrap items-center gap-2">
+              {new Intl.NumberFormat(undefined, { style: "currency", currency: lead.currency }).format(lead.price_minor / 100)}
+              {session.role === "admin" && !result.reply.stale && <Button type="button" size="sm" variant="outline" onClick={() => transfer(lead)}>Send to budget review</Button>}
+            </span>
           </li>)}</ul>}
         <Button type="button" variant="outline" disabled={working || !confirmed} onClick={() => void lookup(result.values, true)}>Refresh these prices</Button>
       </CardContent>
