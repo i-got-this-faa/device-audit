@@ -12,6 +12,8 @@ export type EnrollmentConfig = {
   expires_at: string;
 };
 
+export const agentReleasesURL = "https://github.com/i-got-this-faa/device-audit/releases/latest";
+
 export const windowsConfigName = "device-audit-enrollment.json";
 
 export function linuxScriptName(prefix: string) {
@@ -42,6 +44,9 @@ export function linuxScript(config: EnrollmentConfig, label: string) {
 # Rerun it to upgrade the agent; the enrolled identity is kept.
 # Pin a release with DEVICE_AUDIT_RELEASE_TAG=v1.2.3, or pass a local
 # endpoint-agent binary as the first argument.
+# If the endpoint cannot reach GitHub, download the matching release archive
+# and its SHA256SUMS elsewhere, then pass --archive <archive> <SHA256SUMS>.
+# The endpoint still needs network access to the controller to enroll.
 set -eu
 umask 077
 
@@ -67,9 +72,9 @@ trap 'exit 130' INT TERM
 
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    curl -fSL --silent --show-error --connect-timeout 10 --max-time 180 --retry 2 --retry-max-time 240 -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1"
+    wget --no-verbose --timeout=20 --tries=3 -O "$2" "$1"
   else
     die "install curl or wget first"
   fi
@@ -78,13 +83,20 @@ fetch() {
 latest_tag() {
   url="https://github.com/$repo/releases/latest"
   if command -v curl >/dev/null 2>&1; then
-    final="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$url")"
+    final="$(curl -fsSL --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' "$url")"
   else
-    final="$(wget --spider -S "$url" 2>&1 | awk '/^ *[Ll]ocation:/ {loc=$2} END {sub(/\\r$/, "", loc); print loc}')"
+    final="$(wget --timeout=10 --tries=2 -S -O /dev/null "$url" 2>&1 |
+      awk -v path="/$repo/releases/tag/" 'tolower($1) == "location:" && index($2, path) {loc=$2} END {sub(/\r$/, "", loc); print loc}')"
   fi
   case "$final" in
-    */releases/tag/*) printf '%s\\n' "\${final##*/}" ;;
+    "https://github.com/$repo/releases/tag/"*|"/$repo/releases/tag/"*) printf '%s\\n' "\${final##*/}" ;;
   esac
+}
+
+download_help() {
+  say "If GitHub or release-assets.githubusercontent.com is blocked, download the matching agent archive and SHA256SUMS on an allowed network:"
+  say "  ${agentReleasesURL}"
+  say "Then copy both files here and run: sudo sh $0 --archive <archive> <SHA256SUMS>"
 }
 
 sha256() {
@@ -100,30 +112,67 @@ sha256() {
 main() {
 # 1. Install the agent. Copy, then rename, so a running service never
 # executes a half-written binary.
-if [ $# -gt 0 ]; then
-  [ -f "$1" ] && [ -x "$1" ] || die "$1 is not an executable endpoint-agent"
+case "\${1:-}" in
+--archive)
+  [ "$#" -eq 3 ] || die "usage: sudo sh $0 --archive <archive> <SHA256SUMS>"
+  archive="$2"
+  sums="$3"
+  [ -f "$archive" ] && [ -r "$archive" ] && [ -f "$sums" ] && [ -r "$sums" ] ||
+    die "the local archive and SHA256SUMS must both be readable files"
+  asset="\${archive##*/}"
+  ;;
+"")
+  [ "$#" -eq 0 ] || die "pass an executable endpoint-agent or --archive <archive> <SHA256SUMS>"
+  ;;
+*)
+  [ "$#" -eq 1 ] && [ -f "$1" ] && [ -x "$1" ] ||
+    die "pass one executable endpoint-agent or --archive <archive> <SHA256SUMS>"
   source_agent="$1"
-else
+  ;;
+esac
+
+if [ -z "\${source_agent:-}" ]; then
   case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
     aarch64|arm64) arch="arm64" ;;
     *) die "unsupported architecture: $(uname -m)" ;;
   esac
   platform="$(printf '%s' "$os" | tr '[:upper:]' '[:lower:]')"
-  tag="\${DEVICE_AUDIT_RELEASE_TAG:-}"
-  [ -n "$tag" ] || tag="$(latest_tag)"
-  case "$tag" in
-    ""|*[!A-Za-z0-9._-]*) die "could not resolve the endpoint-agent release (got '$tag')" ;;
-  esac
-  asset="device-audit-endpoint-agent-$tag-$platform-$arch.tar.gz"
-  base="https://github.com/$repo/releases/download/$tag"
-  say "downloading endpoint-agent $tag ($platform/$arch)"
-  fetch "$base/$asset" "$tmpdir/$asset" || die "download failed: $base/$asset"
-  fetch "$base/SHA256SUMS" "$tmpdir/SHA256SUMS" || die "download failed: $base/SHA256SUMS"
-  want="$(awk -v f="$asset" '$2 == f || $2 == ("*" f) {print $1; exit}' "$tmpdir/SHA256SUMS")"
-  [ -n "$want" ] || die "$asset is not listed in SHA256SUMS"
-  [ "$(sha256 "$tmpdir/$asset")" = "$want" ] || die "checksum mismatch for $asset"
-  tar -xzf "$tmpdir/$asset" -C "$tmpdir" endpoint-agent
+  if [ "\${1:-}" != "--archive" ]; then
+    if [ "$platform/$arch" = "darwin/amd64" ]; then
+      die "no Intel macOS release archive is published; pass a trusted local Intel endpoint-agent executable"
+    fi
+    tag="\${DEVICE_AUDIT_RELEASE_TAG:-}"
+    [ -n "$tag" ] || tag="$(latest_tag)" || tag=""
+    case "$tag" in
+      ""|*[!A-Za-z0-9._-]*) download_help; die "could not resolve the endpoint-agent release" ;;
+    esac
+    asset="device-audit-endpoint-agent-$tag-$platform-$arch.tar.gz"
+    base="https://github.com/$repo/releases/download/$tag"
+    archive="$tmpdir/$asset"
+    sums="$tmpdir/SHA256SUMS"
+    say "downloading endpoint-agent $tag ($platform/$arch)"
+    fetch "$base/$asset" "$archive" || { download_help; die "download failed: $base/$asset"; }
+    fetch "$base/SHA256SUMS" "$sums" || { download_help; die "download failed: $base/SHA256SUMS"; }
+  else
+    case "$asset" in
+      device-audit-endpoint-agent-?*-"$platform-$arch.tar.gz") ;;
+      *) die "expected an official endpoint-agent release archive for $platform/$arch (keep its original filename)" ;;
+    esac
+    case "$asset" in
+      *[!A-Za-z0-9._-]*) die "unexpected characters in release archive filename" ;;
+    esac
+    # Check and extract the same private copy, not a file another user can
+    # modify between verification and extraction.
+    cp -- "$archive" "$tmpdir/$asset"
+    cp -- "$sums" "$tmpdir/SHA256SUMS"
+    archive="$tmpdir/$asset"
+    sums="$tmpdir/SHA256SUMS"
+  fi
+  want="$(awk -v f="$asset" '($2 == f || $2 == ("*" f)) && length($1) == 64 && $1 !~ /[^0-9a-f]/ {print $1; exit}' "$sums")"
+  [ -n "$want" ] || die "$asset is not listed with a valid checksum in SHA256SUMS"
+  [ "$(sha256 "$archive")" = "$want" ] || die "checksum mismatch for $asset"
+  tar -xzf "$archive" -C "$tmpdir" endpoint-agent
   source_agent="$tmpdir/endpoint-agent"
 fi
 install -d -m 0755 "$bin_dir"
@@ -223,5 +272,5 @@ export function download(name: string, text: string, type: string) {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

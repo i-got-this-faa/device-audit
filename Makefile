@@ -33,6 +33,7 @@ cross-build:
 browser-check: dashboard
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
 	cd apps/web-console && $(BUN) install --ignore-scripts --no-save
+	$(BUN) test apps/web-console/tests/installer-files.test.ts
 	CONSOLE_BROWSER_TEST=1 DASHBOARD_BROWSER_TEST=1 DASHBOARD_BUN="$(BUN)" BROWSER_PATH="$(BROWSER_PATH)" bash apps/web-console/with-console-ui.sh $(GO) test -race -count=1 -v -run '^Test(Dashboard|Console)Browser$$' ./internal/controller/auth
 model-check:
 	PYTHONPATH=models/src $(PYTHON) -m unittest discover -s models/tests
