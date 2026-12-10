@@ -442,10 +442,12 @@ try {
   const transfer = page.getByRole("button", { name: "Send to budget review", exact: true });
   // The budget page is delivered in a separate PR; observe this navigation
   // without needing that branch or leaking any record to an external origin.
-  await page.route(origin + "/console/replacement-budget", route => route.fulfill({ status: 204 }));
-  const transferRequest = page.waitForRequest(origin + "/console/replacement-budget");
+  await page.route(origin + "/console/replacement-budget", route => route.fulfill({
+    status: 200, contentType: "text/html", body: "<!doctype html><title>Budget test page</title>",
+  }));
+  const arrived = page.waitForURL(origin + "/console/replacement-budget");
   await transfer.click();
-  await transferRequest;
+  await arrived;
   const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem("device-audit:part-listing:v1")));
   assert.equal(draft.version, 1);
   assert.equal(draft.part_number, "ABC-123");
