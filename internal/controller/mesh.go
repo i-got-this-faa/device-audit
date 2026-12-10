@@ -132,6 +132,12 @@ func MeshHTTPServer(cfg MeshConfig) (*http.Server, error) {
 	mux.HandleFunc("POST /v1/federated/updates", func(w http.ResponseWriter, r *http.Request) {
 		handleFederatedUpdate(w, r, cfg)
 	})
+	mux.HandleFunc("GET /v1/peripheral-survey", func(w http.ResponseWriter, r *http.Request) {
+		handlePeripheralSurvey(w, r, cfg)
+	})
+	mux.HandleFunc("POST /v1/peripheral-survey", func(w http.ResponseWriter, r *http.Request) {
+		handlePeripheralSurvey(w, r, cfg)
+	})
 	mux.HandleFunc("POST /v1/diagnostics/poll", func(w http.ResponseWriter, r *http.Request) {
 		handleDiagnosticPoll(w, r, cfg)
 	})

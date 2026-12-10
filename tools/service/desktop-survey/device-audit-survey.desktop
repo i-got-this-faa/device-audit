@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Device Audit peripheral survey
+Comment=Show an assigned hardware condition questionnaire
+Exec=/usr/bin/python3 /opt/device-audit-survey/show_peripheral_survey.py
+Terminal=false
+NoDisplay=true

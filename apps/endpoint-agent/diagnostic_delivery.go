@@ -57,6 +57,8 @@ func (s *meshEvidenceSender) sendDiagnostic(ctx context.Context, job *diagnostic
 }
 
 func (s *meshEvidenceSender) diagnosticRequest(ctx context.Context, path string, data []byte, output any, success ...int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.connect(ctx); err != nil {
 		return err
 	}

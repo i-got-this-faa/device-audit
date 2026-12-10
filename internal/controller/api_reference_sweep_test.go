@@ -355,6 +355,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		// fixture has no device, fleet or federated store, so a readable view is
 		// still 200 with an explicit not-configured state, while a missing store
 		// that the view cannot describe answers 503.
+		get("GET /console/api/peripheral-surveys", "/console/api/peripheral-surveys", "admin", 503),
+		post("POST /console/api/peripheral-surveys", "/console/api/peripheral-surveys", "admin", `{}`, 503),
 		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview", "viewer", 200),
 		get("GET /console/api/dashboard/overview", "/console/api/dashboard/overview?extra=1", "viewer", 400),
 		get("GET /console/api/views", "/console/api/views", "viewer", 200),
@@ -398,6 +400,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		{"POST /v1/identity/network-rotation/challenges", "POST", "/v1/identity/network-rotation/challenges"},
 		{"POST /v1/identity/network-rotation", "POST", "/v1/identity/network-rotation"},
 		{"POST /v1/federated/updates", "POST", "/v1/federated/updates"},
+		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey"},
+		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey"},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll"},
 		{"POST /v1/diagnostics/results", "POST", "/v1/diagnostics/results"},
 		{"GET " + contracts.ModelDownloadMetadataPathV1, "GET", contracts.ModelDownloadMetadataPathV1},
@@ -416,6 +420,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		want                        int
 	}{
 		{"POST /v1/evidence", "POST", "/v1/evidence", `not json`, 400},
+		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey", ``, 204},
+		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey", `not json`, 400},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll", `not json`, 400},
 		{"POST /v1/federated/updates", "POST", "/v1/federated/updates", `not json`, 400},
 		{"POST /v1/diagnostics/results", "POST", "/v1/diagnostics/results", `not json`, 400},

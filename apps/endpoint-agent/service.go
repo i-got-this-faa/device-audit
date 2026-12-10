@@ -70,6 +70,7 @@ type serviceConfig struct {
 	Enrollment         *serviceEnrollment `json:"enrollment"`
 	Delivery           *deliveryConfig    `json:"delivery,omitempty"`
 	Inference          *inferenceConfig   `json:"inference,omitempty"`
+	PeripheralSurveys  bool               `json:"peripheral_surveys,omitempty"`
 	RotateIdentity     *rotateRequest     `json:"rotate_identity,omitempty"`
 }
 
@@ -345,6 +346,14 @@ func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newSc
 		sender, err := cfg.Delivery.sender(store, i)
 		if err != nil {
 			return fmt.Errorf("configure spool delivery: %w", err)
+		}
+		if cfg.PeripheralSurveys && cfg.upgradeToken == "" {
+			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender)
+			if err != nil {
+				logf("peripheral survey prompt unavailable: %s", err)
+			} else {
+				defer stopSurvey()
+			}
 		}
 		wake = make(chan struct{}, 1)
 		deliveryDone = make(chan error, 1)
