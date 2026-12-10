@@ -37,6 +37,7 @@ export function FleetAssistant() {
   const [device, setDevice] = useState("");
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<"question" | "device">();
   const [pending, setPending] = useState(false);
   const [useContext, setUseContext] = useState(true);
   const [includeReliability, setIncludeReliability] = useState(false);
@@ -44,12 +45,23 @@ export function FleetAssistant() {
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
+  function editQuestion(value: string) {
+    setQuestion(value);
+    if (errorField === "question") { setError(""); setErrorField(undefined); }
+  }
+
+  function editDevice(value: string) {
+    setDevice(value);
+    if (errorField === "device") { setError(""); setErrorField(undefined); }
+  }
+
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const prompt = question.trim();
     if (request.current || !prompt || state.kind !== "data" || !state.value) return;
     if (new TextEncoder().encode(prompt).length > 2000) {
       setError("That question is too long. Try a shorter question.");
+      setErrorField("question");
       return;
     }
     const selectedDevice = device.trim();
@@ -58,6 +70,7 @@ export function FleetAssistant() {
     const controller = new AbortController();
     request.current = controller;
     setError("");
+    setErrorField(undefined);
     setPending(true);
     try {
       const response = await fetch(api, {
@@ -66,7 +79,7 @@ export function FleetAssistant() {
         body: JSON.stringify({ question: prompt, device_id: selectedDevice || undefined, previous_question: previous, include_reliability: !selectedDevice && includeReliability || undefined, include_surveys: !selectedDevice && session.role === "admin" && includeSurveys || undefined }),
       });
       if (response.status === 401) { sessionExpired(); return; }
-      if (response.status === 404) { setError("That device wasn’t found. Copy its ID from Devices and try again."); return; }
+      if (response.status === 404) { setError("That device wasn’t found. Copy its ID from Devices and try again."); setErrorField("device"); return; }
       if (response.status === 429) { setError("The assistant is busy. Try again in a moment."); return; }
       if (!response.ok) { setError("The assistant couldn’t answer. Try again or open Devices directly."); return; }
       const body: unknown = await response.json();
@@ -102,7 +115,7 @@ export function FleetAssistant() {
           <>
             <p className="text-sm text-muted-foreground">Your question and aggregate fleet counts go to the AI provider. For a selected device, the provider also receives bounded sensor, inventory and diagnostic summaries and any permitted lifecycle recommendation. Only the previous question is sent for follow-ups, and only in the same scope. Device IDs stay in the console lookup. Don’t enter passwords, API keys, device identifiers, or other sensitive information. The assistant can’t change devices.</p>
             <div className="flex flex-wrap gap-2" aria-label="Suggested questions">
-              {suggested.map(value => <Button key={value} variant="outline" size="sm" disabled={pending} onClick={() => setQuestion(value)}>{value}</Button>)}
+              {suggested.map(value => <Button key={value} variant="outline" size="sm" disabled={pending} onClick={() => editQuestion(value)}>{value}</Button>)}
             </div>
             <div className="space-y-3" aria-live="polite">
               {answers.map((answer, index) => <article key={index} className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
@@ -110,7 +123,7 @@ export function FleetAssistant() {
                 <p className="whitespace-pre-wrap">{answer.text}</p>
                 <p className="text-xs text-muted-foreground"><Link href={answer.evidencePath} className="underline">{answer.evidencePath === "/console/devices" ? "Check the device list" : "Open the device evidence"}</Link>
                   {" · Snapshot "}<time dateTime={answer.asOf}>{new Date(answer.asOf).toLocaleString()}</time>
-                  {answer.partial ? " · Partial fleet coverage" : ""}</p>
+                  {answer.partial ? " · Partial evidence" : ""}</p>
                 {answer.sources.length > 0 && <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label="More evidence">
                   {answer.sources.map(source => <li key={source.path}><Link href={source.path} className="underline">{source.label}</Link></li>)}
                 </ul>}
@@ -118,9 +131,9 @@ export function FleetAssistant() {
             </div>
             <form onSubmit={ask} className="grid gap-2">
               <Label htmlFor="assistant-device">Device ID (optional)</Label>
-              <Input id="assistant-device" maxLength={128} value={device} onChange={e => setDevice(e.target.value)} disabled={pending} placeholder="Copy an ID from Devices to ask about it." />
+              <Input id="assistant-device" maxLength={128} value={device} onChange={e => editDevice(e.target.value)} disabled={pending} placeholder="Copy an ID from Devices to ask about it." />
               <Label htmlFor="fleet-question">Question</Label>
-              <Textarea id="fleet-question" rows={3} maxLength={2000} required value={question} onChange={e => setQuestion(e.target.value)} disabled={pending} />
+              <Textarea id="fleet-question" rows={3} maxLength={2000} required value={question} onChange={e => editQuestion(e.target.value)} disabled={pending} />
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={useContext} onChange={e => setUseContext(e.target.checked)} disabled={pending} /> Use my previous question for follow-ups</label>
               {!device.trim() && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeReliability} onChange={e => setIncludeReliability(e.target.checked)} disabled={pending} /> Include the fleet reliability report</label>}
               {!device.trim() && session.role === "admin" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeSurveys} onChange={e => setIncludeSurveys(e.target.checked)} disabled={pending} /> Send recent aggregate peripheral survey trends to the provider</label>}

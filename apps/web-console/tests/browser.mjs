@@ -96,7 +96,13 @@ try {
   }
   const followUp = await assistantPayload("Which ones?");
   assert.equal(followUp.previous_question, "How many devices are offline?");
-  await page.getByLabel("Device ID (optional)", { exact: true }).fill("endpoint:browser-a");
+  const deviceSelector = page.getByLabel("Device ID (optional)", { exact: true });
+  await deviceSelector.fill("endpoint:not-enrolled");
+  await assistantQuestion.fill("What is this device?");
+  await askAssistant.click();
+  await page.getByText(/That device wasn’t found/).waitFor();
+  await deviceSelector.fill("endpoint:browser-a");
+  await page.getByText(/That device wasn’t found/).waitFor({ state: "hidden" });
   const selected = await assistantPayload("What were its diagnostic results?");
   assert.equal(selected.device_id, "endpoint:browser-a");
   assert.equal(selected.previous_question, undefined);

@@ -19,7 +19,8 @@ import (
 const responsesURL = "https://api.openai.com/v1/responses"
 
 const instructions = `Explain the supplied Device Audit fleet summary to a nontechnical operator.
-Separate recorded counts from unknown data. Do not infer individual device failures,
+Separate recorded counts from unknown data. If fleet_unavailable is true, the fleet-wide counts are unavailable, not zero.
+Do not infer individual device failures,
 make up prices, or claim you performed any work. For device-specific questions, explain only
 the included device snapshot and do not infer an exact vendor or part model. A diagnostic result status
 is not proof of a hardware failure. A peak describes only the returned endpoint samples;
@@ -133,17 +134,22 @@ type FleetSummary struct {
 	PreviousQuestion  string                   `json:"-"`
 	Device            *DeviceSummary           `json:"selected_device,omitempty"`
 	EvaluatedAt       time.Time                `json:"evaluated_at"`
-	Total             int                      `json:"total"`
-	Current           int                      `json:"current"`
-	Stale             int                      `json:"stale"`
-	Offline           int                      `json:"offline"`
-	NoSample          int                      `json:"no_sample"`
-	Revoked           int                      `json:"revoked"`
-	FixtureDevices    int                      `json:"fixture_devices"`
-	Critical          int                      `json:"critical"`
-	Degraded          int                      `json:"degraded"`
-	ConditionUnknown  int                      `json:"condition_unknown"`
-	Partial           bool                     `json:"partial"`
+	FleetUnavailable  bool                     `json:"fleet_unavailable,omitempty"`
+	*FleetCounts
+}
+
+type FleetCounts struct {
+	Total            int  `json:"total"`
+	Current          int  `json:"current"`
+	Stale            int  `json:"stale"`
+	Offline          int  `json:"offline"`
+	NoSample         int  `json:"no_sample"`
+	Revoked          int  `json:"revoked"`
+	FixtureDevices   int  `json:"fixture_devices"`
+	Critical         int  `json:"critical"`
+	Degraded         int  `json:"degraded"`
+	ConditionUnknown int  `json:"condition_unknown"`
+	Partial          bool `json:"partial"`
 }
 
 type Explanation struct {
@@ -275,12 +281,24 @@ func (p *OpenAI) Explain(ctx context.Context, question string, snapshot FleetSum
 	}
 	return Explanation{
 		Text: strings.Join(lines, "\n\n"), EvidencePath: "/console/devices",
-		EvidenceAsOf: snapshot.EvaluatedAt, EvidencePartly: snapshot.Partial,
+		EvidenceAsOf: snapshot.EvaluatedAt, EvidencePartly: snapshot.EvidencePartial(),
 	}, nil
 }
 
+func (s FleetSummary) EvidencePartial() bool {
+	return s.FleetUnavailable || (s.FleetCounts != nil && s.Partial) ||
+		(s.Device != nil && ((s.Device.History != nil && s.Device.History.Partial) ||
+			(s.Device.Diagnostics != nil && s.Device.Diagnostics.Partial)))
+}
+
 func (s FleetSummary) valid() bool {
-	if s.EvaluatedAt.IsZero() || s.Total < 0 {
+	if s.EvaluatedAt.IsZero() {
+		return false
+	}
+	if s.FleetUnavailable {
+		return s.Device != nil && s.FleetCounts == nil
+	}
+	if s.FleetCounts == nil || s.Total < 0 {
 		return false
 	}
 	left := s.Total

@@ -36,7 +36,7 @@ func TestExplainSendsOnlyQuestionAndAggregate(t *testing.T) {
 		]}`))}, nil
 	})
 	now := time.Now()
-	got, err := provider.Explain(context.Background(), "What is offline?", FleetSummary{EvaluatedAt: now, Total: 2, Current: 1, Offline: 1})
+	got, err := provider.Explain(context.Background(), "What is offline?", FleetSummary{EvaluatedAt: now, FleetCounts: &FleetCounts{Total: 2, Current: 1, Offline: 1}})
 	if err != nil || got.Text != "One device is offline. Check the device list." || got.EvidencePath != "/console/devices" || !got.EvidenceAsOf.Equal(now) {
 		t.Fatalf("unexpected explanation: %+v %v", got, err)
 	}
@@ -48,7 +48,7 @@ func TestExplainRejectsBadInputsBeforeProvider(t *testing.T) {
 		t.Fatal("request must not reach provider")
 		return nil, nil
 	})
-	s := FleetSummary{EvaluatedAt: time.Now()}
+	s := FleetSummary{EvaluatedAt: time.Now(), FleetCounts: &FleetCounts{}}
 	if _, err := NewOpenAI("", "model").Explain(context.Background(), "Help", s); err != ErrDisabled {
 		t.Fatalf("got %v, expected disabled", err)
 	}
@@ -64,9 +64,9 @@ func TestExplainRejectsBadInputsBeforeProvider(t *testing.T) {
 func TestExplainRefusesIncompleteProviderResponse(t *testing.T) {
 	p := NewOpenAI("key", "model")
 	p.client.Transport = tripFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status":"incomplete","output":[]}`))}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status":"incomplete","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Valid text from an incomplete response."}]}]}`))}, nil
 	})
-	if _, err := p.Explain(context.Background(), "Help", FleetSummary{EvaluatedAt: time.Now()}); err != ErrAnswer {
+	if _, err := p.Explain(context.Background(), "Help", FleetSummary{EvaluatedAt: time.Now(), FleetCounts: &FleetCounts{}}); err != ErrAnswer {
 		t.Fatalf("got %v, expected incomplete-response error", err)
 	}
 }

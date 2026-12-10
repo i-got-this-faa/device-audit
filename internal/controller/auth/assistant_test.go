@@ -3,11 +3,13 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/health"
@@ -122,7 +124,7 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 		t.Fatal("the assistant did not return the safe evidence link")
 	}
 	body = call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:browser-a","previous_question":"What needs attention?"}`, 200)
-	if calls.Load() != 2 || !strings.Contains(body, `"evidence_path":"/console/devices/endpoint:browser-a"`) || !strings.Contains(body, `"label":"Diagnostic status"`) || !strings.Contains(body, `"label":"Recent telemetry"`) || !strings.Contains(body, `"label":"Reported fault history"`) {
+	if !strings.Contains(body, `"evidence_partial":true`) || calls.Load() != 2 || !strings.Contains(body, `"evidence_path":"/console/devices/endpoint:browser-a"`) || !strings.Contains(body, `"label":"Diagnostic status"`) || !strings.Contains(body, `"label":"Recent telemetry"`) || !strings.Contains(body, `"label":"Reported fault history"`) {
 		t.Fatal("device evidence link was not set by the server")
 	}
 	call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:not-enrolled"}`, 404)
@@ -201,5 +203,66 @@ func TestFleetAssistantPeripheralSurveyOptIn(t *testing.T) {
 	reply := call(admin, adminCSRF, surveyQuestion, 200)
 	if repo.reads.Load() != 1 || calls.Load() != 2 || !strings.Contains(reply, `"path":"/console/peripheral-surveys"`) {
 		t.Fatal("opted-in administrator did not receive a survey evidence link")
+	}
+}
+
+type assistantUnavailableListing struct{ assistantTestDevices }
+
+func (assistantUnavailableListing) DeviceStates(context.Context, string, int) (contracts.DeviceStatePageV1, error) {
+	return contracts.DeviceStatePageV1{}, errors.New("fleet listing unavailable")
+}
+
+type assistantSlowLifecycle struct{ webconsole.LifecycleConsole }
+
+func (assistantSlowLifecycle) DeviceLifecycle(ctx context.Context, _ string, _ int, _ time.Time) (webconsole.DeviceLifecycleSnapshot, error) {
+	<-ctx.Done()
+	return webconsole.DeviceLifecycleSnapshot{}, ctx.Err()
+}
+
+func TestFleetAssistantSelectedDeviceSurvivesOptionalEvidenceFailure(t *testing.T) {
+	s, store, clock, _ := newMiddlewareService(t)
+	s.UseDevices(assistantUnavailableListing{assistantTestDevices{&browserDevices{observed: map[string]time.Duration{}}}})
+	s.UseLifecycle(assistantSlowLifecycle{})
+	question := strings.Repeat("<", 2000)
+	resultCalls := atomic.Int32{}
+	s.assistant = fleetAssistantFunc(func(ctx context.Context, q string, summary assistant.FleetSummary) (assistant.Explanation, error) {
+		resultCalls.Add(1)
+		deadline, hasDeadline := ctx.Deadline()
+		if !hasDeadline || time.Until(deadline) < time.Second || q != question ||
+			summary.PreviousQuestion != question || !summary.FleetUnavailable ||
+			summary.FleetCounts != nil || summary.Device == nil || summary.Device.LifecycleRecommendation != "" {
+			t.Errorf("missing time or device evidence: %+v", summary)
+		}
+		payload, err := json.Marshal(summary)
+		if err != nil || strings.Contains(string(payload), `"total"`) {
+			t.Errorf("unavailable fleet was serialized as zero: %s (%v)", payload, err)
+		}
+		return assistant.Explanation{Text: "Device evidence only.", EvidenceAsOf: summary.EvaluatedAt}, nil
+	})
+	server := newTestServer(t, s)
+	admin, csrf := addSession(t, store, clock, "admin:assistant-fallback", RoleAdmin)
+	client := noRedirectClient()
+	call := func(input map[string]string, want int) string {
+		t.Helper()
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := request(t, client, server.URL+"/console/api/assistant", "POST", string(raw), map[string]string{
+			"Accept": "application/json", "Content-Type": "application/json", "Origin": "https://console.example.test", "X-CSRF-Token": csrf,
+		}, admin)
+		defer res.Body.Close()
+		got := readBody(res)
+		if res.StatusCode != want {
+			t.Fatalf("assistant status %d, want %d: %s", res.StatusCode, want, got)
+		}
+		return got
+	}
+	call(map[string]string{"question": "What is offline?"}, 503)
+	call(map[string]string{"question": question + "x", "device_id": "endpoint:browser-a"}, 400)
+	call(map[string]string{"question": question, "previous_question": question + "x", "device_id": "endpoint:browser-a"}, 400)
+	reply := call(map[string]string{"question": question, "previous_question": question, "device_id": "endpoint:browser-a"}, 200)
+	if resultCalls.Load() != 1 || !strings.Contains(reply, `"evidence_partial":true`) || !strings.Contains(reply, "Device evidence only.") {
+		t.Fatalf("fallback response: %s", reply)
 	}
 }

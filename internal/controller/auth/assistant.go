@@ -37,6 +37,10 @@ func (s *Service) assistantStatus(w http.ResponseWriter, r *http.Request) {
 var assistantDeviceID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
+	// Reserve time to write a response within the controller's 10-second
+	// write deadline, including time spent receiving the question.
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
 	if s.assistant == nil || s.devices == nil {
 		http.Error(w, "fleet assistant is disabled", http.StatusServiceUnavailable)
 		return
@@ -53,7 +57,11 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		IncludeReliability bool   `json:"include_reliability,omitempty"`
 		IncludeSurveys     bool   `json:"include_surveys,omitempty"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	// Two 2,000-byte questions may each use up to six JSON bytes per
+	// input byte, plus room for the bounded device selector and metadata.
+	// A slow sender must not consume the remaining inference budget.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * time.Second))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 28<<10))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF ||
 		(input.DeviceID != "" && !assistantDeviceID.MatchString(input.DeviceID)) ||
@@ -70,33 +78,41 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "survey evidence is fleet-level only", http.StatusBadRequest)
 		return
 	}
-	// The controller's write timeout is 10s. Bound the combined lookup and
-	// provider call so a slow dependency can return a useful refusal.
-	ctx, cancel := context.WithTimeout(r.Context(), 9*time.Second)
-	defer cancel()
 	now := s.now().UTC()
-	view, err := webconsole.Overview(ctx, s.devices, false, now)
+	summary := assistant.FleetSummary{EvaluatedAt: now, PreviousQuestion: input.PreviousQuestion}
+	overviewBudget := 2 * time.Second
+	if input.DeviceID != "" {
+		overviewBudget = 500 * time.Millisecond
+	}
+	overviewCtx, stopOverview := context.WithTimeout(ctx, overviewBudget)
+	view, err := webconsole.Overview(overviewCtx, s.devices, false, now)
+	stopOverview()
 	if err != nil {
-		http.Error(w, "fleet data unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	summary := assistant.FleetSummary{
-		EvaluatedAt: now, Total: view.Total, Partial: view.Partial, PreviousQuestion: input.PreviousQuestion,
-		FixtureDevices: view.FixtureCount, Critical: view.Condition.Critical,
-		Degraded: view.Condition.Degraded, ConditionUnknown: view.Condition.UnknownTotal,
-	}
-	for _, count := range view.Counts {
-		switch count.State {
-		case webconsole.FreshnessCurrent:
-			summary.Current = count.Count
-		case webconsole.FreshnessStale:
-			summary.Stale = count.Count
-		case webconsole.FreshnessOffline:
-			summary.Offline = count.Count
-		case webconsole.FreshnessNoSample:
-			summary.NoSample = count.Count
-		case webconsole.FreshnessRevoked:
-			summary.Revoked = count.Count
+		if input.DeviceID == "" {
+			http.Error(w, "fleet data unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		// Device reads are separately scoped. Do not serialize zero-valued
+		// fleet counts when the list read could not obtain them.
+		summary.FleetUnavailable = true
+	} else {
+		summary.FleetCounts = &assistant.FleetCounts{
+			Total: view.Total, Partial: view.Partial, FixtureDevices: view.FixtureCount,
+			Critical: view.Condition.Critical, Degraded: view.Condition.Degraded, ConditionUnknown: view.Condition.UnknownTotal,
+		}
+		for _, count := range view.Counts {
+			switch count.State {
+			case webconsole.FreshnessCurrent:
+				summary.Current = count.Count
+			case webconsole.FreshnessStale:
+				summary.Stale = count.Count
+			case webconsole.FreshnessOffline:
+				summary.Offline = count.Count
+			case webconsole.FreshnessNoSample:
+				summary.NoSample = count.Count
+			case webconsole.FreshnessRevoked:
+				summary.Revoked = count.Count
+			}
 		}
 	}
 	evidencePath := "/console/devices"
@@ -116,7 +132,9 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if input.DeviceID != "" {
-		d, err := s.devices.DeviceState(ctx, input.DeviceID)
+		deviceCtx, stopDevice := context.WithTimeout(ctx, 1500*time.Millisecond)
+		d, err := s.devices.DeviceState(deviceCtx, input.DeviceID)
+		stopDevice()
 		if errors.Is(err, webconsole.ErrDeviceNotFound) {
 			http.Error(w, "no device found", 404)
 			return
@@ -127,7 +145,9 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		}
 		selected := readAssistantDevice(d)
 		if current, ok := sessionFrom(ctx); ok && current.Role == RoleAdmin && s.lifecycle != nil {
-			lifecycle, err := s.lifecycle.DeviceLifecycle(ctx, input.DeviceID, 0, now)
+			lifecycleCtx, stopLifecycle := context.WithTimeout(ctx, 500*time.Millisecond)
+			lifecycle, err := s.lifecycle.DeviceLifecycle(lifecycleCtx, input.DeviceID, 0, now)
+			stopLifecycle()
 			if err == nil && lifecycle.Recommendation != nil {
 				switch flag := lifecycle.Recommendation.Recommendation.Action; flag {
 				case "replace", "retain", "repair", "upgrade", "insufficient_evidence":
@@ -154,6 +174,7 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	answer.EvidencePartly = summary.EvidencePartial()
 	answer.EvidencePath = evidencePath
 	answer.Sources = sources
 	w.Header().Set("Content-Type", "application/json")
