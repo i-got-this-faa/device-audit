@@ -118,8 +118,7 @@ jobs:
             if (Test-Path -LiteralPath $candidate) { $iscc = $candidate }
           }
           if (-not $iscc) {
-            choco install innosetup --no-progress -y
-            $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            throw "Inno Setup 6 (ISCC.exe) is not preinstalled on this runner"
           }
           & $iscc "/DPackageDir=$env:PACKAGE_DIR" "/DSignerSHA256=$env:SIGNER_SHA256" "/DModelPublisherSHA256=$env:MODEL_PIN" "/DSourceCommit=$env:SOURCE_COMMIT" "/DAppVersion=0.0.0" "/O$env:RUNNER_TEMP\setup-out" packaging\windows\DeviceAuditSetup.iss
           if ($LASTEXITCODE -ne 0) { throw "iscc failed ($LASTEXITCODE)" }
