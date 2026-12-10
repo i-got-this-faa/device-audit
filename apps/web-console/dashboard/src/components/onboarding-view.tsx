@@ -94,15 +94,50 @@ async function adminRequest(url: string, method: string, csrf: string, body: unk
   }
 }
 
-function Problem({ message }: { message: string }) {
+function Problem({ message, onReauth }: { message: string; onReauth?: () => void }) {
   return <Alert role="alert" variant="destructive">
     <AlertDescription className="grid gap-2">
       <span>{message}</span>
       {message.includes("Sign in again") && <Button asChild variant="outline" size="sm" className="w-fit">
-        <a href={signInTarget("/console/onboarding")}>Sign in again</a>
+        <a href={signInTarget("/console/onboarding")} onClick={onReauth}>Sign in again</a>
       </Button>}
     </AlertDescription>
   </Alert>;
+}
+
+const settingsDraftKey = "device-audit.onboarding-settings-draft.v1";
+
+function loadDraft(): { origins: string[]; ca: string } | undefined {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    const raw = sessionStorage.getItem(settingsDraftKey);
+    if (!raw) return;
+    sessionStorage.removeItem(settingsDraftKey);
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed) && Array.isArray(parsed.origins) && parsed.origins.every((o) => typeof o === "string") && parsed.origins.length > 0 && typeof parsed.ca === "string") {
+      return { origins: parsed.origins, ca: parsed.ca };
+    }
+  } catch {
+    return;
+  }
+}
+
+function saveDraft(origins: string[], ca: string) {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    sessionStorage.setItem(settingsDraftKey, JSON.stringify({ origins, ca }));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+function clearDraft() {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    sessionStorage.removeItem(settingsDraftKey);
+  } catch {
+    // Ignore storage errors.
+  }
 }
 
 // snapshot compares form contents with saved settings, ignoring the
@@ -113,11 +148,14 @@ function snapshot(origins: string[], ca: string) {
 
 function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; saved: boolean; csrf: string; onSaved: () => void }) {
   const { sessionExpired } = useConsoleWorkspace();
-  const [origins, setOrigins] = useState(initial.origins);
-  const [ca, setCA] = useState(initial.ca_pem ?? "");
+  const [draft] = useState(loadDraft);
+  const [origins, setOrigins] = useState(draft ? draft.origins : initial.origins);
+  const [ca, setCA] = useState(draft ? draft.ca : (initial.ca_pem ?? ""));
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState(false);
+  const [checkNote, setCheckNote] = useState<string>();
+  const [checking, setChecking] = useState(false);
   // When a refresh brings other saved settings, an unedited form takes them;
   // an edited one keeps its edits and says that the saved settings changed.
   const incoming = snapshot(initial.origins, initial.ca_pem ?? "");
@@ -166,7 +204,43 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
     setOrigins(canonical as string[]);
     setStale(false);
     setDone(true);
+    clearDraft();
     onSaved();
+  }
+
+  async function checkAddresses() {
+    if (checking) return;
+    const canonical = origins.map(canonicalOrigin);
+    if (canonical.some((o) => !o) || new Set(canonical).size !== canonical.length || canonical.length === 0) {
+      setProblem("Each address must be a distinct HTTPS origin, such as https://audit.example.org or https://10.0.0.5:8443.");
+      setCheckNote(undefined);
+      return;
+    }
+    const trimmedCA = ca.trim();
+    if (trimmedCA && (!trimmedCA.includes("-----BEGIN CERTIFICATE-----") || !trimmedCA.includes("-----END CERTIFICATE-----"))) {
+      setProblem("CA certificate must be PEM-encoded (-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----).");
+      setCheckNote(undefined);
+      return;
+    }
+    setProblem(undefined);
+    setChecking(true);
+    setCheckNote(undefined);
+    const currentOrigin = typeof location === "undefined" ? "" : location.origin;
+    if (currentOrigin && canonical.includes(currentOrigin)) {
+      try {
+        const res = await fetch("/v1/enrollment/discovery", { cache: "no-store", headers: { Accept: "application/json" } });
+        if (res.ok) {
+          setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins. Discovery on ${currentOrigin} answered OK.`);
+        } else {
+          setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins, but discovery on ${currentOrigin} returned HTTP ${res.status}.`);
+        }
+      } catch {
+        setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins, but ${currentOrigin} could not be reached from this browser.`);
+      }
+    } else {
+      setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins. Remote origins are probed by each endpoint during onboarding.`);
+    }
+    setChecking(false);
   }
 
   return <Card>
@@ -193,21 +267,23 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
           <Label htmlFor="onboarding-ca">Controller CA certificate (optional)</Label>
           <Textarea id="onboarding-ca" value={ca} onChange={(event) => setCA(event.target.value)} rows={4} spellCheck={false}
             className="font-mono text-xs" placeholder="-----BEGIN CERTIFICATE-----" />
-          <p className="text-xs text-muted-foreground">Only for a private or self-signed controller certificate. When set, endpoints trust only this CA for every address.</p>
+          <p className="text-xs text-muted-foreground">Optional CA for private or self-signed LAN/localhost addresses. Endpoints trust this CA in addition to system roots, so public domains and tunnels still work.</p>
         </div>
         {stale && <Alert role="status">
           <AlertTitle>Saved addresses changed</AlertTitle>
           <AlertDescription className="grid gap-2">
             <span>Another administrator saved different settings. Saving this form replaces them.</span>
             <Button type="button" variant="outline" size="sm" className="w-fit"
-              onClick={() => { setOrigins(initial.origins); setCA(initial.ca_pem ?? ""); setStale(false); }}>Load saved settings</Button>
+              onClick={() => { setOrigins(initial.origins); setCA(initial.ca_pem ?? ""); setStale(false); clearDraft(); }}>Load saved settings</Button>
           </AlertDescription>
         </Alert>}
-        {problem && <Problem message={problem} />}
+        {problem && <Problem message={problem} onReauth={() => saveDraft(origins, ca)} />}
+        {checkNote && <p role="status" className="text-sm text-muted-foreground">{checkNote}</p>}
         {done && <p role="status" className="text-sm text-muted-foreground">Saved. Existing installers keep the addresses they were created with.</p>}
       </CardContent>
-      <CardFooter>
+      <CardFooter className="flex flex-wrap gap-2">
         <Button type="submit" disabled={pending}>{pending ? "Saving…" : "Save addresses"}</Button>
+        <Button type="button" variant="outline" disabled={checking || pending} onClick={() => void checkAddresses()}>{checking ? "Checking…" : "Check addresses"}</Button>
       </CardFooter>
     </form>
   </Card>;
@@ -280,21 +356,24 @@ function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boole
 
 function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => void }) {
   const { config, installer } = issued;
+  const [copied, setCopied] = useState(false);
   const script = linuxScriptName(config.device_prefix);
+  const unixCommand = `sudo sh ${script}`;
   return <Alert role="status">
     <AlertTitle>{installer.label} is ready to download</AlertTitle>
     <AlertDescription className="grid gap-3">
       <span>These files hold the installer key. The controller shows it only now, so download what you need before you close this.</span>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" onClick={() => download(script, linuxScript(config, installer.label), "text/x-shellscript")}>Download for Linux</Button>
+        <Button type="button" size="sm" onClick={() => download(script, linuxScript(config, installer.label), "text/x-shellscript")}>Download for Linux / macOS</Button>
         <Button type="button" size="sm" onClick={() => download(windowsConfigName, windowsConfig(config), "application/json")}>Download for Windows</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => { void navigator.clipboard?.writeText(unixCommand); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? "Copied" : "Copy command"}</Button>
         <Button type="button" size="sm" variant="outline" onClick={onDone}>Done</Button>
       </div>
       <dl className="grid gap-x-6 gap-y-2 text-sm @xl/main:grid-cols-[auto_1fr]">
-        <dt className="text-xs text-muted-foreground">Linux</dt>
-        <dd><code className="font-mono text-xs break-all text-foreground">sudo sh {script} /path/to/endpoint-agent</code></dd>
+        <dt className="text-xs text-muted-foreground">Linux / macOS</dt>
+        <dd><code className="font-mono text-xs break-all text-foreground">{unixCommand} [path/to/endpoint-agent]</code></dd>
         <dt className="text-xs text-muted-foreground">Windows</dt>
-        <dd>Put <code className="font-mono text-xs text-foreground">{windowsConfigName}</code> next to <code className="font-mono text-xs text-foreground">DeviceAuditSetup.exe</code> and run the setup.</dd>
+        <dd>Put <code className="font-mono text-xs text-foreground">{windowsConfigName}</code> next to <code className="font-mono text-xs text-foreground">DeviceAuditSetup.exe</code> and run the setup, or browse to the file in the wizard.</dd>
       </dl>
     </AlertDescription>
   </Alert>;

@@ -18,6 +18,7 @@ param(
     [string]$DERPRegionFile,
     [string]$ControllerAckKeyFile,
     [string]$DiagnosticControllerKeyFile,
+    [string]$ErrorLog,
     [ValidateRange(15, 600)][int]$StartupTimeoutSeconds = 180
 )
 
@@ -156,6 +157,13 @@ try {
     if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The endpoint stopped before install completed.' }
     Write-Host "Installed $name from $($release.source_commit), enrolled and confirmed the first signed telemetry snapshot."
 } catch {
+    if ($ErrorLog) {
+        try {
+            $_.Exception.Message | Set-Content -LiteralPath $ErrorLog -Encoding utf8NoBOM
+        } catch {
+            # Best effort: never mask the original install failure.
+        }
+    }
     if ($installOwned) {
         # Keep the registration disabled even if subsequent cleanup fails.
         try {

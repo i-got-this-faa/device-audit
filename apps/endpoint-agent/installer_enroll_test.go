@@ -2,9 +2,19 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,5 +231,96 @@ func TestEnrollmentClientRefusesEmptyCAFile(t *testing.T) {
 	}
 	if _, _, err := enrollmentClient("https://a.test", empty); err == nil {
 		t.Fatal("an empty CA file was accepted")
+	}
+}
+
+// distinctTLSServer creates an httptest.Server with its own unique self-signed
+// certificate (httptest.NewTLSServer reuses a single shared certificate).
+func distinctTLSServer(t *testing.T, handler http.Handler) (*httptest.Server, *x509.Certificate, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "127.0.0.1"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	srv := httptest.NewUnstartedServer(handler)
+	srv.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		Certificates: []tls.Certificate{{
+			Certificate: [][]byte{der},
+			PrivateKey:  key,
+		}},
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv, cert, certPEM
+}
+
+// A priority list can mix a private-CA LAN origin with a public-CA domain
+// fallback: discovery trusts ca_pem first and falls back to system roots on
+// TLS verification failure, while still refusing untrusted certificates.
+func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
+	deploymentID := "deployment:mixed-ca"
+	discoveryHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/enrollment/discovery" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{
+			SchemaVersion:    contracts.EnrollmentDiscoveryV1Version,
+			DeploymentSHA256: contracts.DeploymentDigestV1(deploymentID),
+		})
+	})
+
+	_, _, privateCAPEM := distinctTLSServer(t, discoveryHandler)
+	publicServer, publicCert, _ := distinctTLSServer(t, discoveryHandler)
+	untrustedServer, _, _ := distinctTLSServer(t, discoveryHandler)
+
+	publicPool := x509.NewCertPool()
+	publicPool.AddCert(publicCert)
+	prevSystemRoots := systemRootCAs
+	systemRootCAs = func() *x509.CertPool { return publicPool }
+	t.Cleanup(func() { systemRootCAs = prevSystemRoots })
+
+	// Dead private origin + public-CA fallback succeeds with privateCAPEM set.
+	cfg := contracts.EnrollmentConfigV1{
+		DeploymentID: deploymentID,
+		Origins:      []string{closedOrigin(t), publicServer.URL},
+	}
+	log := &testLog{}
+	client, origin, err := discoverController(context.Background(), cfg, privateCAPEM, log.logf)
+	if err != nil {
+		t.Fatalf("expected public-CA fallback to succeed: %v\n%s", err, log)
+	}
+	client.CloseIdleConnections()
+	if origin != publicServer.URL {
+		t.Fatalf("got origin %q, want %q", origin, publicServer.URL)
+	}
+
+	// Untrusted cert is rejected even with system-root fallback enabled.
+	cfg.Origins = []string{untrustedServer.URL}
+	if client, _, err := discoverController(context.Background(), cfg, privateCAPEM, log.logf); err == nil {
+		client.CloseIdleConnections()
+		t.Fatal("untrusted origin was accepted")
 	}
 }

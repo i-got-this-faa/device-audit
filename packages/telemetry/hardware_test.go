@@ -80,6 +80,12 @@ func TestProfileFromSMBIOSNormalizesCatalogLabels(t *testing.T) {
 			&contracts.HardwareProfileV1{Manufacturer: "acme"}},
 		{"future firmware year is dropped", SMBIOSSystem{Manufacturer: "Dell Inc.", BIOSDate: "01/01/2030"},
 			&contracts.HardwareProfileV1{Manufacturer: "dell"}},
+		{"macos laptop", SMBIOSFromDarwinModel("MacBookPro18,3\x00"),
+			&contracts.HardwareProfileV1{Manufacturer: "apple", Model: "macbookpro18 3", HardwareClass: "laptop"}},
+		{"macos desktop", SMBIOSFromDarwinModel("Macmini9,1"),
+			&contracts.HardwareProfileV1{Manufacturer: "apple", Model: "macmini9 1", HardwareClass: "desktop"}},
+		{"macos unified id", SMBIOSFromDarwinModel("Mac14,2"),
+			&contracts.HardwareProfileV1{Manufacturer: "apple", Model: "mac14 2"}},
 	} {
 		got := ProfileFromSMBIOS(tc.system, now)
 		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {

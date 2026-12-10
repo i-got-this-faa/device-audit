@@ -43,18 +43,22 @@ func enrollmentClient(origin, caFile string) (*http.Client, string, error) {
 // enrollmentClientPEM builds the TLS 1.3 client for one origin. A non-empty
 // caPEM replaces the system roots.
 func enrollmentClientPEM(origin string, caPEM []byte) (*http.Client, string, error) {
+	var pool *x509.CertPool
+	if len(caPEM) > 0 {
+		pool = x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, "", errors.New("invalid enrollment CA")
+		}
+	}
+	return enrollmentClientWithPool(origin, pool)
+}
+
+func enrollmentClientWithPool(origin string, roots *x509.CertPool) (*http.Client, string, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, "", errors.New("enrollment requires a trusted HTTPS origin")
 	}
-	config := &tls.Config{MinVersion: tls.VersionTLS13}
-	if len(caPEM) > 0 {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, "", errors.New("invalid enrollment CA")
-		}
-		config.RootCAs = pool
-	}
+	config := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: config}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return client, "https://" + u.Host, nil
 }

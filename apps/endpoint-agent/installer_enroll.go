@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +19,15 @@ import (
 // discoveryTimeout bounds each origin probe, so an unreachable first origin
 // does not hold up the next one for the full request timeout.
 const discoveryTimeout = 5 * time.Second
+
+// errDiscoveryTLSVerify marks a TLS certificate trust failure during discovery,
+// so discoverController can retry a public-CA origin with system roots when a
+// private CA is also configured.
+var errDiscoveryTLSVerify = errors.New("TLS verification failed")
+
+// systemRootCAs returns nil in production so Go uses the native OS trust store.
+// Tests override it to simulate a public CA without modifying OS roots.
+var systemRootCAs = func() *x509.CertPool { return nil }
 
 // readEnrollmentConfig reads one bounded enrollment-config.v1 document. The
 // file holds an installer key; callers must keep it private.
@@ -99,20 +110,35 @@ func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.Enroll
 }
 
 // discoverController returns a client for the first origin that answers
-// discovery over verified TLS with the configured deployment ID.
+// discovery over verified TLS with the configured deployment ID. When caPEM is
+// set, each origin is verified against caPEM first and then against system
+// roots if TLS verification fails, so mixed private-CA (LAN/localhost) and
+// public-CA (domain/tunnel) priority lists work together.
 func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, caPEM []byte, logf func(string, ...any)) (*http.Client, string, error) {
 	for _, candidate := range cfg.Origins {
 		client, origin, err := enrollmentClientPEM(candidate, caPEM)
 		if err != nil {
 			return nil, "", err
 		}
-		if err := probeController(ctx, client, origin, cfg.DeploymentID); err != nil {
-			logf("controller %s not usable: %s", origin, err)
-			client.CloseIdleConnections()
-			continue
+		err = probeController(ctx, client, origin, cfg.DeploymentID)
+		if err == nil {
+			logf("controller %s is live", origin)
+			return client, origin, nil
 		}
-		logf("controller %s is live", origin)
-		return client, origin, nil
+		client.CloseIdleConnections()
+		if len(caPEM) > 0 && errors.Is(err, errDiscoveryTLSVerify) {
+			sysClient, sysOrigin, sysErr := enrollmentClientWithPool(candidate, systemRootCAs())
+			if sysErr == nil {
+				if probeErr := probeController(ctx, sysClient, sysOrigin, cfg.DeploymentID); probeErr == nil {
+					logf("controller %s is live (verified via system roots)", sysOrigin)
+					return sysClient, sysOrigin, nil
+				} else {
+					err = probeErr
+				}
+				sysClient.CloseIdleConnections()
+			}
+		}
+		logf("controller %s not usable: %s", origin, err)
 	}
 	return nil, "", errors.New("no configured controller origin answered; check the network and the console's controller addresses")
 }
@@ -127,6 +153,12 @@ func probeController(ctx context.Context, client *http.Client, origin, deploymen
 	req.Header.Set("Accept", "application/json")
 	response, err := client.Do(req)
 	if err != nil {
+		var verifyErr *tls.CertificateVerificationError
+		var unknownAuth x509.UnknownAuthorityError
+		var certInvalid x509.CertificateInvalidError
+		if errors.As(err, &verifyErr) || errors.As(err, &unknownAuth) || errors.As(err, &certInvalid) {
+			return errDiscoveryTLSVerify
+		}
 		return errors.New("unreachable or TLS verification failed")
 	}
 	defer response.Body.Close()

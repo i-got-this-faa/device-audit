@@ -27,7 +27,7 @@ export function windowsConfig(config: EnrollmentConfig) {
 // terminator line.
 export function linuxScript(config: EnrollmentConfig, label: string) {
   return `#!/bin/sh
-# Device Audit onboarding: ${label.replace(/[\r\n]/g, " ")}
+# Device Audit onboarding (Linux / macOS): ${label.replace(/[\r\n]/g, " ")}
 # Expires ${config.expires_at}. Tries, in order: ${config.origins.join(", ")}
 # This file contains a reusable installer key. Keep it private, and revoke the
 # installer in the console when you no longer need it.
@@ -38,12 +38,17 @@ umask 077
 
 agent="\${1:-\${DEVICE_AUDIT_AGENT:-}}"
 if [ -z "$agent" ]; then
+  if resolved="$(command -v endpoint-agent 2>/dev/null || true)" && [ -n "$resolved" ] && [ -x "$resolved" ]; then
+    agent="$resolved"
+  fi
+fi
+if [ -z "$agent" ]; then
   for candidate in "$(dirname "$0")/endpoint-agent" /usr/local/bin/endpoint-agent /usr/bin/endpoint-agent; do
     if [ -x "$candidate" ]; then agent="$candidate"; break; fi
   done
 fi
 if [ -z "$agent" ] || [ ! -x "$agent" ]; then
-  echo "endpoint-agent was not found. Pass its path as the first argument." >&2
+  echo "endpoint-agent was not found in PATH or standard locations. Pass its path as the first argument." >&2
   exit 1
 fi
 if [ "$(id -u)" -ne 0 ]; then
@@ -53,7 +58,7 @@ fi
 
 state_root="\${DEVICE_AUDIT_STATE_ROOT:-/var/lib/device-audit}"
 install -d -m 0700 "$state_root"
-config="$(mktemp)"
+config="$(mktemp "\${TMPDIR:-/tmp}/device-audit-enroll.XXXXXX")"
 trap 'rm -f "$config"' EXIT
 trap 'exit 130' INT TERM
 cat > "$config" <<'DEVICE_AUDIT_ENROLLMENT_CONFIG'
