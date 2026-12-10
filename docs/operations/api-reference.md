@@ -232,6 +232,8 @@ The other device reads require `deployment_id`.
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/console/api/part-prices` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled | executed: 401 503 |
+| GET | `/console/api/peripheral-surveys` | console | admin | 200 survey response counts and condition trends | 400 query; 401; 403; 503 unavailable | executed: 401 403 503 |
+| POST | `/console/api/peripheral-surveys` | console | fresh admin + same-origin CSRF | 201 survey campaign | 400 inputs; 401; 403; 422 unavailable device; 503 unavailable | executed: 401 403 503 |
 | GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401; 503 read unavailable | executed: 200 400 401 |
 | GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: 200 400 401 403 · examples: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
 | GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: 200 401 404 · examples: `console-device-detail`, `console-device-unknown` |
@@ -341,6 +343,8 @@ Installer onboarding is described in the
 | POST | `/v1/identity/network-rotation/challenges` | mesh | mesh peer | 200 | 400; 403; 503 | executed: 403 |
 | POST | `/v1/identity/network-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | executed: 400 |
 | POST | `/v1/federated/updates` | mesh | mesh peer, signed update | 201 new; 200 repeat | 400; 403; 409 `update_conflict`, `incompatible_update`, `replay`, `expired`; 413; 503 | executed: 400 403 |
+| GET | `/v1/peripheral-survey` | mesh | mesh peer | 200 open survey; 204 none | 400 query; 403; 503 | executed: 204 403 |
+| POST | `/v1/peripheral-survey` | mesh | mesh peer | 201 accepted; 204 identical retry | 400 input; 403; 404 unavailable; 409 answered; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/results` | mesh | mesh peer, signed result | 201 new; 200 repeat | 400; 403; 404 `assignment_not_found`; 409; 413; 503 | executed: 400 403 |
 | GET | `/v1/models/active` | mesh | mesh peer | 200 metadata | 404; 503 | executed: 200 403 |

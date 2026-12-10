@@ -1,0 +1,44 @@
+#Requires -RunAsAdministrator
+# Copy the verified helper to a location readable by ordinary desktop users.
+# This opts in to the user-interface task only, not fleet survey campaigns.
+[CmdletBinding()]
+param([switch] $Remove)
+$ErrorActionPreference = 'Stop'
+$task = 'DeviceAuditPeripheralSurvey'
+$directory = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'DeviceAuditPeripheralSurvey'
+$prompt = Join-Path $directory 'Show-PeripheralSurvey.ps1'
+if ($Remove) {
+    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    }
+    if (Test-Path -LiteralPath $prompt) { Remove-Item -LiteralPath $prompt -Force }
+    return
+}
+$source = Join-Path $PSScriptRoot 'Show-PeripheralSurvey.ps1'
+if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Verified survey helper is missing.' }
+New-Item -ItemType Directory -Path $directory -Force | Out-Null
+if ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Survey installation directory is a reparse point.' }
+if ((Test-Path -LiteralPath $prompt) -and ((Get-Item -LiteralPath $prompt -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Survey helper destination is a reparse point.'
+}
+Copy-Item -LiteralPath $source -Destination $prompt -Force
+$powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+# A logon trigger supports repetition in the Task Scheduler schema. No
+# repetition duration means keep checking for the signed-in session.
+$commandXml = [Security.SecurityElement]::Escape($powerShell)
+$argumentsXml = [Security.SecurityElement]::Escape(('-NoProfile -STA -WindowStyle Hidden -File "' + $prompt + '"'))
+$taskXml = @"
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Opt-in Device Audit peripheral condition prompt for interactive users.</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Repetition><Interval>PT15M</Interval></Repetition><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="Interactive"><GroupId>S-1-5-4</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT6M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Interactive"><Exec><Command>$commandXml</Command><Arguments>$argumentsXml</Arguments></Exec></Actions>
+</Task>
+"@
+Register-ScheduledTask -TaskName $task -Xml $taskXml -Force | Out-Null

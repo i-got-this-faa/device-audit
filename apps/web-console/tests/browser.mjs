@@ -140,6 +140,20 @@ try {
     assert.match(await page.locator(".state-warning").first().innerText(), /Offline: .*historical; current device condition is unknown/);
     const sensors = page.locator(".sensor-list");
     assert.equal(await sensors.locator("div").filter({ hasText: "CPU utilization" }).locator(".sensor-value").innerText(), "0");
+    const subsystems = page.locator("[data-device-subsystems]");
+    for (const [label, sensorName, value] of [
+      ["Memory (RAM)", "Memory utilization", "7.05"],
+      ["Disk space", "Disk space used", "24.69"],
+    ]) {
+      const reading = sensors.locator("div").filter({ hasText: sensorName }).locator(".sensor-value");
+      assert.equal(await reading.innerText(), value);
+      assert.ok(await reading.evaluate(value => {
+        const valueRect = value.getBoundingClientRect();
+        const rowRect = value.closest("dd").parentElement.getBoundingClientRect();
+        return valueRect.left >= rowRect.left && valueRect.right <= rowRect.right;
+      }), `${sensorName} must fit its measurement row at ${width}px`);
+      assert.ok(await subsystems.getByText(label, { exact: true }).locator("..").getByText(value + "%", { exact: true }).isVisible());
+    }
     assert.equal((await sensors.locator("div").filter({ hasText: "Network latency" }).locator(".sensor-unit").innerText()).trim(), "ms");
     assert.match(await sensors.locator("div").filter({ hasText: "Battery charge" }).innerText(), /Unknown[\s\S]*Sensor unavailable/);
     assert.match(await sensors.locator("div").filter({ hasText: "Temperature" }).innerText(), /Unknown[\s\S]*Not reported in this sample/);

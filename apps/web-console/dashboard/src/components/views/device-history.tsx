@@ -14,7 +14,7 @@ import { formatCount } from "@/lib/format";
 import { parsePercent } from "@/components/views/view-kit";
 import {
   DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, WindowPicker, Warning,
-  measuredValue, unitSymbol, utc, type Sensor, type TimeWindow,
+  measuredValue, sensorDisplayValue, unitSymbol, utc, type Sensor, type TimeWindow,
 } from "./device-ui";
 import { DeviceTimeChart, type TimeSeries } from "./device-time-chart";
 
@@ -141,7 +141,7 @@ function SamplesTable({ samples }: { samples: HistorySample[] }) {
       id: `sensor${index}`, header: name.replace(/ (utilization|space used|charge)$/i, "").replace(/^Network /, ""),
       cell: ({ row }) => {
         const sensor = row.original.Sensors?.find((item) => item.Name === name);
-        return measuredValue(sensor) === undefined ? <span className="text-muted-foreground" aria-label="Not reported">—</span> : `${sensor?.Value}${unitSymbol(sensor?.Unit ?? "")}`;
+        return !sensor || measuredValue(sensor) === undefined ? <span className="text-muted-foreground" aria-label="Not reported">—</span> : `${sensorDisplayValue(sensor)}${unitSymbol(sensor.Unit)}`;
       },
     })),
     sampleColumn.display({

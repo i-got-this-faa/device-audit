@@ -10,7 +10,7 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { formatAge, formatCount } from "@/lib/format";
 import {
   DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning,
-  measuredValue, secondsBetween, unitSymbol, utc, type Sensor,
+  measuredValue, secondsBetween, sensorDisplayValue, unitSymbol, utc, type Sensor,
 } from "./device-ui";
 
 export { HistoryView, PredictionsView, type DeviceHistory, type DevicePredictions } from "./device-history";
@@ -248,8 +248,8 @@ function DeviceSubsystems({ sensors, components }: { sensors: Sensor[] | null; c
           <div key={item.key} className="flex min-w-0 flex-col justify-between gap-1 bg-card/95 px-3 py-2.5 backdrop-blur-[2px]">
             <span className="truncate text-[11px] font-medium text-muted-foreground">{item.label}</span>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-              <span className="font-mono text-sm font-semibold tabular-nums">
-                {val !== undefined ? `${val}${unit}` : "—"}
+              <span className="min-w-0 font-mono text-sm font-semibold [overflow-wrap:anywhere] tabular-nums" title={val !== undefined ? item.sensor?.Value : undefined}>
+                {val !== undefined && item.sensor ? `${sensorDisplayValue(item.sensor)}${unit}` : "—"}
               </span>
               {tone === "idle" ? (
                 <span className="truncate text-[11px] text-muted-foreground">{modelHint || status}</span>
@@ -379,7 +379,7 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
         id, header,
         cell: ({ row }) => {
           const sensor = row.original.Sensors?.find((item) => item.Name === name);
-          return measuredValue(sensor) === undefined ? <span className="text-muted-foreground" aria-label="Not reported">—</span> : `${sensor?.Value}${unitSymbol(sensor?.Unit ?? "")}`;
+          return !sensor || measuredValue(sensor) === undefined ? <span className="text-muted-foreground" aria-label="Not reported">—</span> : `${sensorDisplayValue(sensor)}${unitSymbol(sensor.Unit)}`;
         },
       })),
     ];

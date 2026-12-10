@@ -725,6 +725,7 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 	// Assign only a non-nil repository: a typed nil would look configured.
 	if repository != nil {
 		authConfig.Devices = repository.ConsoleDevices()
+		authConfig.Surveys = repository
 		authConfig.Federated = repository.ConsoleFederated()
 	}
 	return auth.NewService(authConfig)

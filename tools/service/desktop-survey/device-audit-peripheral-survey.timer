@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for Device Audit surveys during the desktop session
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=15min
+OnUnitInactiveSec=15min
+Unit=device-audit-peripheral-survey.service
+
+[Install]
+WantedBy=graphical-session.target

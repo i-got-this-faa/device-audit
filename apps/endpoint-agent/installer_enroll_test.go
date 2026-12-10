@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -9,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -337,7 +339,11 @@ func TestSaveAndLoadProvisionedMeshDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	ackPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
-	meshKey := "cc2ab42449b9b4d9c6a6b7bc4c652ddc44cac2527d336427f379d30e74f6d660"
+	meshIdentity, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meshKey := hex.EncodeToString(meshIdentity.PublicKey().Bytes())
 	cfg := contracts.MeshDeliveryConfigV1{
 		MeshServerKey:       meshKey,
 		MeshAddress:         "tc:synthetic-mesh-address-with-psk",

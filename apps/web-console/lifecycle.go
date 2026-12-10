@@ -107,18 +107,25 @@ type AuditManifestDetail struct {
 
 // DeviceLifecycleSnapshot is the live controller bundle rendered on the device
 // lifecycle & audit inspection page.
+type PeripheralConditionSnapshot struct {
+	ReceivedAt               time.Time
+	Monitor, Keyboard, Mouse string
+}
+
 type DeviceLifecycleSnapshot struct {
-	DeviceID          string
-	EnrolledAt        time.Time
-	Saved             SavedLifecycleInputs
-	AvailableEvidence []contracts.AuditEvidenceV1
-	Recommendation    *contracts.LifecycleRecommendationV1
-	RecommendationErr string
-	Sustainability    *contracts.SustainabilityAssessmentV1
-	SustainabilityErr string
-	Longevity         *contracts.LongevityEstimateV1
-	LongevityErr      string
-	Manifests         []AuditManifestSummary
+	PeripheralCondition            *PeripheralConditionSnapshot
+	PeripheralConditionUnavailable bool
+	DeviceID                       string
+	EnrolledAt                     time.Time
+	Saved                          SavedLifecycleInputs
+	AvailableEvidence              []contracts.AuditEvidenceV1
+	Recommendation                 *contracts.LifecycleRecommendationV1
+	RecommendationErr              string
+	Sustainability                 *contracts.SustainabilityAssessmentV1
+	SustainabilityErr              string
+	Longevity                      *contracts.LongevityEstimateV1
+	LongevityErr                   string
+	Manifests                      []AuditManifestSummary
 }
 
 // LifecycleFormState holds exact raw string inputs so valid refreshes and
@@ -203,51 +210,53 @@ type AuditManifestReferenceRow struct {
 }
 
 type LifecycleView struct {
-	DeviceID              string
-	DeviceURL             string
-	URL                   string
-	CSRFToken             string
-	Admin                 bool
-	AccessDenied          bool
-	DeniedTitle           string
-	DeniedMessage         string
-	Notice                string
-	ErrorBanner           string
-	FatalError            bool
-	ValidationErrors      []string
-	HasSavedInputs        bool
-	SavedAt               string
-	SavedBy               string
-	WindowDays            int
-	Form                  LifecycleFormState
-	TelemetryOptions      []LifecycleEvidenceOption
-	PredictionOptions     []LifecycleEvidenceOption
-	DiagnosticOptions     []LifecycleEvidenceOption
-	RecommendationStatus  string
-	RecommendationClass   string
-	RecommendationAction  string
-	PolicyVersion         string
-	BatchID               string
-	RecommendationInputs  []LifecycleMetricRow
-	Rationales            []LifecycleRationaleRow
-	Citations             []LifecycleCitationRow
-	RecommendationErr     string
-	SustainabilityStatus  string
-	SustainabilityClass   string
-	MethodologyVersion    string
-	FactorSetVersion      string
-	FactorSetSHA256       string
-	SustainabilityItems   []LifecycleMetricRow
-	SustainabilityReasons []string
-	SustainabilityErr     string
-	LongevityStatus       string
-	LongevityClass        string
-	LongevityMethod       string
-	LongevityCoverage     string
-	LongevityItems        []LifecycleMetricRow
-	LongevityReasons      []string
-	LongevityErr          string
-	Manifests             []LifecycleManifestRow
+	PeripheralCondition            *PeripheralConditionSnapshot
+	PeripheralConditionUnavailable bool
+	DeviceID                       string
+	DeviceURL                      string
+	URL                            string
+	CSRFToken                      string
+	Admin                          bool
+	AccessDenied                   bool
+	DeniedTitle                    string
+	DeniedMessage                  string
+	Notice                         string
+	ErrorBanner                    string
+	FatalError                     bool
+	ValidationErrors               []string
+	HasSavedInputs                 bool
+	SavedAt                        string
+	SavedBy                        string
+	WindowDays                     int
+	Form                           LifecycleFormState
+	TelemetryOptions               []LifecycleEvidenceOption
+	PredictionOptions              []LifecycleEvidenceOption
+	DiagnosticOptions              []LifecycleEvidenceOption
+	RecommendationStatus           string
+	RecommendationClass            string
+	RecommendationAction           string
+	PolicyVersion                  string
+	BatchID                        string
+	RecommendationInputs           []LifecycleMetricRow
+	Rationales                     []LifecycleRationaleRow
+	Citations                      []LifecycleCitationRow
+	RecommendationErr              string
+	SustainabilityStatus           string
+	SustainabilityClass            string
+	MethodologyVersion             string
+	FactorSetVersion               string
+	FactorSetSHA256                string
+	SustainabilityItems            []LifecycleMetricRow
+	SustainabilityReasons          []string
+	SustainabilityErr              string
+	LongevityStatus                string
+	LongevityClass                 string
+	LongevityMethod                string
+	LongevityCoverage              string
+	LongevityItems                 []LifecycleMetricRow
+	LongevityReasons               []string
+	LongevityErr                   string
+	Manifests                      []LifecycleManifestRow
 }
 
 type AuditManifestsView struct {
@@ -660,6 +669,8 @@ func BuildLifecycleActionFailureView(
 }
 
 func populateLifecycleView(v *LifecycleView, snap DeviceLifecycleSnapshot, form LifecycleFormState) {
+	v.PeripheralCondition = snap.PeripheralCondition
+	v.PeripheralConditionUnavailable = snap.PeripheralConditionUnavailable
 	v.HasSavedInputs = snap.Saved.Saved
 	if snap.Saved.UpdatedAt != nil {
 		v.SavedAt = formatConsoleTime(*snap.Saved.UpdatedAt)
