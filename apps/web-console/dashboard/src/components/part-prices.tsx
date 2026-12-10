@@ -37,10 +37,10 @@ function isResult(value: unknown): value is Result {
     typeof value.stale === "boolean" && Array.isArray(value.leads) && value.leads.every(isLead);
 }
 
-export function PartPrices() {
+export function PartPrices({ maker = "", model = "" }: { maker?: string; model?: string }) {
   const { session, sessionExpired } = useConsoleWorkspace();
   const { state } = useConsoleData(api, readStatus);
-  const [values, setValues] = useState<Values>({ manufacturer: "", part_number: "", market: markets[0][0] });
+  const [values, setValues] = useState<Values>({ manufacturer: maker, part_number: model, market: markets[0][0] });
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<{ values: Values; reply: Result }>();
   const [error, setError] = useState("");
@@ -95,6 +95,7 @@ export function PartPrices() {
           state.kind === "error" ? <p role="alert">Part price settings couldn’t be loaded.</p> :
           !state.value ? <p role="status">Online price lookup is turned off. Ask your Device Audit administrator to enable it.</p> :
           <form onSubmit={submit} className="grid gap-3">
+            {model && <p className="text-sm text-muted-foreground">The inventory model is prefilled as a starting point. Confirm or replace it with the public manufacturer part number before searching.</p>}
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="space-y-2"><Label htmlFor="part-maker">Manufacturer</Label><Input id="part-maker" required maxLength={64} value={values.manufacturer} onChange={e => setValues(v => ({ ...v, manufacturer: e.target.value }))} /></div>
               <div className="space-y-2"><Label htmlFor="part-number">Public part number</Label><Input id="part-number" required maxLength={64} value={values.part_number} onChange={e => setValues(v => ({ ...v, part_number: e.target.value }))} /></div>
