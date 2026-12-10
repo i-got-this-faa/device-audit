@@ -129,7 +129,7 @@ type Config struct {
 	Insights webconsole.InsightsConsole
 	// Assistant is nil unless an operator explicitly enabled a server-side provider.
 	Assistant FleetAssistant
-	Surveys  SurveyAdmin
+	Surveys   SurveyAdmin
 }
 
 type Service struct {
