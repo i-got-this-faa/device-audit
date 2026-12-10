@@ -230,8 +230,8 @@ The other device reads require `deployment_id`.
 
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 |
-| POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 fleet explanation | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled or missing data | executed: 503 |
+| GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
+| POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 fleet explanation | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
 | GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401; 503 read unavailable | executed: 200 400 401 |
 | GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: 200 400 401 403 · examples: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
 | GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: 200 401 404 · examples: `console-device-detail`, `console-device-unknown` |

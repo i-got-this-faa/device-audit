@@ -192,8 +192,7 @@ listed in the validation record. It removes everything it creates.
 
 ### Optional fleet assistant
 
-The console's fleet assistant is off by default. To enable the aggregate,
-read-only view, a deployment administrator must set these variables on the
+The console's fleet assistant is off by default. To enable the read-only fleet and device view, a deployment administrator must set these variables on the
 **controller**, using the deployment's secret storage for the API key:
 
 - `DEVICE_AUDIT_ASSISTANT_ENABLED=true`
@@ -202,9 +201,12 @@ read-only view, a deployment administrator must set these variables on the
 
 Review the provider's data processing terms before enabling. A user-submitted
 question and the console's aggregate fleet counts are transmitted only when the
-user submits a question from a valid console session. The provider request sets
+user submits a question. When the user selects a device, the payload also
+contains a fixed set of recent reading values and, for admins, a lifecycle
+recommendation label. The console looks up that device on the controller,
+not with the model. Requests require a valid console session. The provider request sets
 `store: false`; this is not a promise about provider retention. The console
 warns users not to enter sensitive information. The provider cannot execute
 controller actions. Device identifiers and raw evidence are not included in
-the aggregate payload. The feature must stay off if that transfer isn't
+the provider payload. The feature must stay off if that transfer isn't
 permitted by your deployment's policy.

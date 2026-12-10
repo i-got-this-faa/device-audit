@@ -46,7 +46,11 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 	var calls atomic.Int32
 	s.assistant = fleetAssistantFunc(func(_ context.Context, q string, snapshot assistant.FleetSummary) (assistant.Explanation, error) {
 		calls.Add(1)
-		if q != "What's offline?" || snapshot.Total != 3 || snapshot.FixtureDevices != 1 || snapshot.Current != 3 || snapshot.ConditionUnknown != 3 {
+		if q == "Explain the selected device." {
+			if snapshot.Device == nil || snapshot.Device.CPUPercent == nil || *snapshot.Device.CPUPercent != 0 || snapshot.Device.LifecycleRecommendation != "" {
+				t.Errorf("incorrect viewer data: %+v", snapshot.Device)
+			}
+		} else if q != "What's offline?" || snapshot.Device != nil || snapshot.Total != 3 || snapshot.FixtureDevices != 1 || snapshot.Current != 3 || snapshot.ConditionUnknown != 3 {
 			t.Errorf("unexpected question or fleet snapshot: %q %+v", q, snapshot)
 		}
 		return assistant.Explanation{Text: "There are no offline devices.", EvidencePath: "/console/devices", EvidenceAsOf: snapshot.EvaluatedAt}, nil
@@ -61,4 +65,13 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 		!strings.Contains(body, `"evidence_path":"/console/devices"`) {
 		t.Fatal("the assistant did not return the safe evidence link")
 	}
+	body = call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:browser-a"}`, 200)
+	if calls.Load() != 2 || !strings.Contains(body, `"evidence_path":"/console/devices/endpoint:browser-a"`) {
+		t.Fatal("device evidence link was not set by the server")
+	}
+	call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:not-enrolled"}`, 404)
+	if calls.Load() != 2 {
+		t.Fatal("hidden device reached provider")
+	}
+
 }

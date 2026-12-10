@@ -7,11 +7,14 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 // FleetAssistant receives only a validated question and an aggregate read
@@ -31,6 +34,8 @@ func (s *Service) assistantStatus(w http.ResponseWriter, r *http.Request) {
 	}{s.assistant != nil && s.devices != nil})
 }
 
+var assistantDeviceID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
 func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 	if s.assistant == nil || s.devices == nil {
 		http.Error(w, "fleet assistant is disabled", http.StatusServiceUnavailable)
@@ -43,10 +48,12 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		Question string `json:"question"`
+		DeviceID string `json:"device_id,omitempty"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF ||
+		(input.DeviceID != "" && !assistantDeviceID.MatchString(input.DeviceID)) ||
 		strings.TrimSpace(input.Question) == "" || len(strings.TrimSpace(input.Question)) > 2000 {
 		http.Error(w, "invalid question", http.StatusBadRequest)
 		return
@@ -80,6 +87,30 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 			summary.Revoked = count.Count
 		}
 	}
+	evidencePath := "/console/devices"
+	if input.DeviceID != "" {
+		d, err := s.devices.DeviceState(ctx, input.DeviceID)
+		if errors.Is(err, webconsole.ErrDeviceNotFound) {
+			http.Error(w, "no device found", 404)
+			return
+		}
+		if err != nil || d.DeviceID != input.DeviceID {
+			http.Error(w, "device data unavailable", 503)
+			return
+		}
+		selected := readAssistantDevice(d)
+		if current, ok := sessionFrom(ctx); ok && current.Role == RoleAdmin && s.lifecycle != nil {
+			lifecycle, err := s.lifecycle.DeviceLifecycle(ctx, input.DeviceID, 0, now)
+			if err == nil && lifecycle.Recommendation != nil {
+				switch flag := lifecycle.Recommendation.Recommendation.Action; flag {
+				case "replace", "retain", "repair", "upgrade", "insufficient_evidence":
+					selected.LifecycleRecommendation = flag
+				}
+			}
+		}
+		summary.Device = &selected
+		evidencePath += "/" + url.PathEscape(input.DeviceID)
+	}
 	answer, err := s.assistant.Explain(ctx, input.Question, summary)
 	if err != nil {
 		switch {
@@ -92,6 +123,30 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	answer.EvidencePath = evidencePath
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
+}
+
+func readAssistantDevice(d contracts.DeviceStateV1) assistant.DeviceSummary {
+	out := assistant.DeviceSummary{Revoked: d.RevokedAt != nil}
+	if d.Latest == nil {
+		return out
+	}
+	out.CollectedAt = &d.Latest.CollectedAt
+	out.Fixture = d.Latest.Source == "fixture"
+	m := d.Latest.Metrics
+	extract := func(metric *contracts.MetricV2) *float64 {
+		if metric == nil {
+			return nil
+		}
+		return metric.Value
+	}
+	out.CPUPercent = extract(m.CPUUtilization)
+	out.MemoryPercent = extract(m.MemoryPercent)
+	out.DiskUsedPercent = extract(m.DiskUsedPercent)
+	out.BatteryPercent = extract(m.BatteryPercent)
+	out.TemperatureC = extract(m.TemperatureC)
+	out.NetworkLatencyMS = extract(m.NetworkLatencyMS)
+	return out
 }
