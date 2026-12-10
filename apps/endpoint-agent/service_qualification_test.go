@@ -45,7 +45,7 @@ func TestServiceQualificationHarness(t *testing.T) {
 	if _, err := os.Stat(done); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the harness directory holds a previous run; use an empty directory")
 	}
-	server, ca, repo, db := postgresEnrollment(t, configured, "deployment:service-qualification")
+	server, ca, repo, db, _ := postgresEnrollment(t, configured, "deployment:service-qualification")
 	token, err := repo.IssueBootstrapToken(context.Background(), contracts.BootstrapTokenRequestV1{SchemaVersion: contracts.BootstrapTokenRequestV1Version, DeviceID: device}, "https://id.example.test", "admin:service-qualification")
 	if err != nil {
 		t.Fatal(err)

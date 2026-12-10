@@ -342,6 +342,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		post("POST /admin/bootstrap-tokens", "/admin/bootstrap-tokens", "admin", `{}`, 400),
 		get("GET /v1/enrollment/discovery", "/v1/enrollment/discovery", "anon", 200),
 		post("POST /v1/enrollment/installer-tokens", "/v1/enrollment/installer-tokens", "anon", `{}`, 403),
+		get("GET /v1/enrollment/mesh-delivery", "/v1/enrollment/mesh-delivery", "anon", 403),
 		get("GET /admin/enrollment-settings", "/admin/enrollment-settings", "admin", 404),
 		{route: "PUT /admin/enrollment-settings", as: "admin", method: "PUT", target: "/admin/enrollment-settings", body: `{}`, ctype: "application/json", want: 400},
 		get("GET /admin/enrollment-installers", "/admin/enrollment-installers", "admin", 200),

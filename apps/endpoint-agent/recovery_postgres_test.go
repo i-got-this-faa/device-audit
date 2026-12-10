@@ -479,7 +479,7 @@ func newRecoveryHarness(t *testing.T, configured string, forced bool, suffix str
 	ctx := t.Context()
 	mode := map[bool]string{false: "direct", true: "derp"}[forced]
 	deploymentID := "deployment:recovery-" + mode + suffix
-	server, ca, repo, db := postgresEnrollment(t, configured, deploymentID)
+	server, ca, repo, db, _ := postgresEnrollment(t, configured, deploymentID)
 	client, origin, err := enrollmentClient(server.URL, ca)
 	if err != nil {
 		t.Fatal(err)

@@ -215,3 +215,23 @@ func TestNilLimiterAdmitsEverything(t *testing.T) {
 		t.Fatal("a nil limiter blocked the handler")
 	}
 }
+
+func TestAdmissionCoversGetAndHeadForEnrollmentReads(t *testing.T) {
+	limiter := newTestLimiter(t, AdmissionEnrollment, 1, 0, 0)
+	api := &API{enrollAdmit: limiter}
+	handler := api.admission(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, path := range []string{"/v1/enrollment/discovery", "/v1/enrollment/mesh-delivery"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("%s %s: %d", method, path, w.Code)
+			}
+		}
+	}
+	if stats, _ := limiter.Stats(); stats.Admitted != 4 {
+		t.Fatalf("expected every enrollment read to use the limiter; got %d", stats.Admitted)
+	}
+}

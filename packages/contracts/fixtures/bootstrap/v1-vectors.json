@@ -254,6 +254,15 @@
       "schema_valid": true
     },
     {
+      "contract_valid": true,
+      "message": {
+        "reason": "mesh_delivery_unavailable",
+        "schema_version": "device-audit.enrollment-error.v1"
+      },
+      "name": "valid/mesh-delivery-unavailable",
+      "schema_valid": true
+    },
+    {
       "contract_valid": false,
       "message": {
         "schema_version": "device-audit.enrollment-error.v1"

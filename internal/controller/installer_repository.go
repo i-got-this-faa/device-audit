@@ -198,6 +198,31 @@ func (s *PostgresRepository) RevokeInstaller(ctx context.Context, id, issuer, su
 // RedeemInstaller exchanges a live installer key for a one-use bootstrap token
 // for deviceID. Every exchange counts as a use, including one whose response
 // is lost. Unknown, revoked, expired and exhausted keys are indistinguishable.
+// CheckInstallerKey accepts the key of an installer of this deployment that is
+// neither revoked nor expired. It spends no use: it authorizes reading mesh
+// delivery for a device that the installer may already have enrolled.
+func (s *PostgresRepository) CheckInstallerKey(ctx context.Context, key string) error {
+	raw, err := hex.DecodeString(key)
+	if err != nil || len(raw) != contracts.BootstrapSecretBytes || hex.EncodeToString(raw) != key {
+		return &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+	}
+	digest := sha256.Sum256([]byte(key))
+	var expires time.Time
+	var revoked *time.Time
+	err = s.db.QueryRowContext(ctx, `SELECT expires_at,revoked_at FROM enrollment_installers
+		WHERE deployment_id=$1 AND key_sha256=$2`, s.deploymentID, digest[:]).Scan(&expires, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+	}
+	if err != nil {
+		return repositoryUnavailable(err)
+	}
+	if revoked != nil || !s.now().UTC().Before(expires) {
+		return &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+	}
+	return nil
+}
+
 func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, request contracts.InstallerTokenRequestV1) (contracts.BootstrapTokenV1, error) {
 	var result contracts.BootstrapTokenV1
 	if err := request.Validate(); err != nil {

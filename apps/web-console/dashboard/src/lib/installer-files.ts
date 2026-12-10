@@ -12,6 +12,8 @@ export type EnrollmentConfig = {
   expires_at: string;
 };
 
+export const agentReleasesURL = "https://github.com/i-got-this-faa/device-audit/releases/latest";
+
 export const windowsConfigName = "device-audit-enrollment.json";
 
 export function linuxScriptName(prefix: string) {
@@ -22,189 +24,300 @@ export function windowsConfig(config: EnrollmentConfig) {
   return JSON.stringify(config, null, 2) + "\n";
 }
 
-// linuxScript embeds the config in a quoted heredoc, so the shell expands
-// nothing inside it. JSON.stringify output is one line and cannot contain the
-// terminator line.
+// linuxScript is the one-shot root installer: it downloads and verifies the
+// latest endpoint-agent release, enrolls, and starts the reporting service.
+// The config sits in a quoted heredoc, so the shell expands nothing inside it;
+// JSON.stringify output is one line and cannot contain the terminator line.
 export function linuxScript(config: EnrollmentConfig, label: string) {
   return `#!/bin/sh
-# Device Audit onboarding (Linux / macOS): ${label.replace(/[\r\n]/g, " ")}
+# Device Audit onboarding: ${label.replace(/[\r\n]/g, " ")}
 # Expires ${config.expires_at}. Tries, in order: ${config.origins.join(", ")}
 # This file contains a reusable installer key. Keep it private, and revoke the
 # installer in the console when you no longer need it.
 #
-# Usage: sudo sh ${linuxScriptName(config.device_prefix)} [path/to/endpoint-agent]
+# Usage: sudo sh ${linuxScriptName(config.device_prefix)}
+#    or, as root: curl -fsSL <link to this file> | sh
+#
+# Downloads the latest endpoint-agent release and checks it against the
+# release's SHA256SUMS, enrolls this machine, and starts the
+# device-audit-endpoint service, which reports signed telemetry every minute.
+# Rerun it to upgrade the agent; the enrolled identity is kept.
+# Pin a release with DEVICE_AUDIT_RELEASE_TAG=v1.2.3, or pass a local
+# endpoint-agent binary as the first argument.
+# If the endpoint cannot reach GitHub, download the matching release archive
+# and its SHA256SUMS elsewhere, then pass --archive <archive> <SHA256SUMS>.
+# The endpoint still needs network access to the controller to enroll.
 set -eu
 umask 077
 
-if [ "$(id -u)" -ne 0 ]; then
-  echo "Run this script as root, for example with sudo." >&2
-  exit 1
-fi
+say() { printf 'device-audit: %s\\n' "$*" >&2; }
+die() { say "error: $*"; exit 1; }
 
-tmpdir="$(mktemp -d "\${TMPDIR:-/tmp}/device-audit-enroll.XXXXXX")"
-chmod 700 "$tmpdir"
-trap 'rm -rf "$tmpdir"' EXIT
+[ "$(id -u)" -eq 0 ] || die "run this script as root: sudo sh $0"
+os="$(uname -s)"
+case "$os" in
+  Linux|Darwin) ;;
+  *) die "unsupported OS: $os" ;;
+esac
+
+repo="i-got-this-faa/device-audit"
+bin_dir="/usr/local/bin"
+agent="$bin_dir/endpoint-agent"
+state_root="\${DEVICE_AUDIT_STATE_ROOT:-/var/lib/device-audit}"
+case "$state_root" in
+  /*) ;;
+  *) die "DEVICE_AUDIT_STATE_ROOT must be an absolute path" ;;
+esac
+case "$state_root/" in
+  *[!A-Za-z0-9._/-]*|*"/../"*|*"/./"*|*"//"*) die "DEVICE_AUDIT_STATE_ROOT contains unsupported path characters" ;;
+esac
+state_dir="$state_root/identity"
+unit="device-audit-endpoint.service"
+
+tmpdir="$(mktemp -d "\${TMPDIR:-/tmp}/device-audit.XXXXXX")"
+bin_stage=
+unit_stage=
+cleanup() {
+  [ -z "$bin_stage" ] || rm -f "$bin_stage"
+  [ -z "$unit_stage" ] || rm -f "$unit_stage"
+  rm -rf "$tmpdir"
+}
+trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-fetch_file() {
+fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "$2" "$1"
+    curl -fSL --silent --show-error --connect-timeout 10 --max-time 180 --retry 2 --retry-max-time 240 -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1"
+    wget --no-verbose --timeout=20 --tries=3 -O "$2" "$1"
   else
-    echo "Neither curl nor wget is installed; cannot download endpoint-agent." >&2
-    return 1
+    die "install curl or wget first"
   fi
 }
 
-resolve_latest_tag() {
-  latest_url="https://github.com/$1/releases/latest"
+latest_tag() {
+  url="https://github.com/$repo/releases/latest"
   if command -v curl >/dev/null 2>&1; then
-    final_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$latest_url")"
-  elif command -v wget >/dev/null 2>&1; then
-    final_url="$(wget --spider -S "$latest_url" 2>&1 | awk '/^[[:space:]]*[Ll]ocation:/ {loc=$2} END {gsub(/\\r/, "", loc); print loc}')"
+    final="$(curl -fsSL --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' "$url")"
   else
-    echo "Neither curl nor wget is installed; cannot resolve latest release." >&2
-    return 1
+    final="$(wget --timeout=10 --tries=2 -S -O /dev/null "$url" 2>&1 |
+      awk -v path="/$repo/releases/tag/" 'tolower($1) == "location:" && index($2, path) {loc=$2} END {sub(/\r$/, "", loc); print loc}')"
   fi
-  case "$final_url" in
-    */releases/tag/*) printf '%s\\n' "\${final_url##*/}" ;;
-    *)
-      echo "Could not resolve latest release tag from $latest_url." >&2
-      return 1
-      ;;
+  case "$final" in
+    "https://github.com/$repo/releases/tag/"*|"/$repo/releases/tag/"*) printf '%s\\n' "\${final##*/}" ;;
   esac
 }
 
-sha256_file() {
+download_help() {
+  say "If GitHub or release-assets.githubusercontent.com is blocked, download the matching agent archive and SHA256SUMS on an allowed network:"
+  say "  ${agentReleasesURL}"
+  say "Then copy both files here. If running via a pipe, save this onboarding script first as ${linuxScriptName(config.device_prefix)}."
+  say "Run: sudo sh ${linuxScriptName(config.device_prefix)} --archive <archive> <SHA256SUMS> (substitute your saved script filename if different)."
+}
+
+sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
   else
-    echo "Neither sha256sum nor shasum is installed; cannot verify download." >&2
-    return 1
+    shasum -a 256 "$1" | awk '{print $1}'
   fi
 }
 
-download_agent() {
-  case "$(uname -s)" in
-    Linux) os="linux" ;;
-    Darwin) os="darwin" ;;
-    *)
-      echo "Unsupported OS: $(uname -s). Pass a local endpoint-agent path as the first argument." >&2
-      return 1
-      ;;
+# The whole body is one function, so a shell reading this file from a pipe
+# parses all of it before running any of it.
+main() {
+# Check prerequisites before installing anything or spending an enrollment use.
+if [ "$os" = "Linux" ]; then
+  command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] ||
+    die "systemd is not running; set up reporting with your init system first"
+  case "$(systemctl is-enabled "$unit" 2>/dev/null || true)" in
+    masked|masked-runtime) die "$unit is masked; have an administrator unmask it before rerunning" ;;
   esac
+  unit_dir="/etc/systemd/system"
+  unit_stage="$(mktemp "$unit_dir/.$unit.XXXXXX" 2>/dev/null)" || unit_stage=""
+  if [ -z "$unit_stage" ]; then
+    # Only select a persistent path actually searched by the local systemd.
+    unit_paths="$(systemd-analyze unit-paths 2>/dev/null || true)"
+    for candidate in /usr/local/lib/systemd/system /usr/lib/systemd/system; do
+      printf '%s\n' "$unit_paths" | grep -Fxq "$candidate" || continue
+      if [ ! -d "$candidate" ]; then
+        install -d -m 0755 "$candidate" 2>/dev/null || continue
+      fi
+      unit_stage="$(mktemp "$candidate/.$unit.XXXXXX" 2>/dev/null)" || unit_stage=""
+      if [ -n "$unit_stage" ]; then
+        unit_dir="$candidate"
+        break
+      fi
+    done
+    [ -n "$unit_stage" ] || die "no writable persistent systemd unit directory; configure $unit through your system configuration before enrolling"
+  fi
+  [ "$(readlink "$unit_dir/$unit" 2>/dev/null || true)" != "/dev/null" ] ||
+    die "$unit is masked; have an administrator unmask it before rerunning"
+fi
+
+# 1. Install the agent. Copy, then rename, so a running service never
+# executes a half-written binary.
+case "\${1:-}" in
+--archive)
+  [ "$#" -eq 3 ] || die "usage: sudo sh $0 --archive <archive> <SHA256SUMS>"
+  archive="$2"
+  sums="$3"
+  [ -f "$archive" ] && [ -r "$archive" ] && [ -f "$sums" ] && [ -r "$sums" ] ||
+    die "the local archive and SHA256SUMS must both be readable files"
+  asset="\${archive##*/}"
+  ;;
+"")
+  [ "$#" -eq 0 ] || die "pass an executable endpoint-agent or --archive <archive> <SHA256SUMS>"
+  ;;
+*)
+  [ "$#" -eq 1 ] && [ -f "$1" ] && [ -x "$1" ] ||
+    die "pass one executable endpoint-agent or --archive <archive> <SHA256SUMS>"
+  source_agent="$1"
+  ;;
+esac
+
+if [ -z "\${source_agent:-}" ]; then
   case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
     aarch64|arm64) arch="arm64" ;;
-    *)
-      echo "Unsupported architecture: $(uname -m). Pass a local endpoint-agent path as the first argument." >&2
-      return 1
-      ;;
+    *) die "unsupported architecture: $(uname -m)" ;;
   esac
-  if [ "$os" = "darwin" ] && [ "$arch" != "arm64" ]; then
-    echo "Prebuilt macOS endpoint-agent releases are only published for arm64. Pass a local binary path instead." >&2
-    return 1
+  platform="$(printf '%s' "$os" | tr '[:upper:]' '[:lower:]')"
+  if [ "\${1:-}" != "--archive" ]; then
+    if [ "$platform/$arch" = "darwin/amd64" ]; then
+      die "no Intel macOS release archive is published; pass a trusted local Intel endpoint-agent executable"
+    fi
+    tag="\${DEVICE_AUDIT_RELEASE_TAG:-}"
+    [ -n "$tag" ] || tag="$(latest_tag)" || tag=""
+    case "$tag" in
+      ""|*[!A-Za-z0-9._-]*) download_help; die "could not resolve the endpoint-agent release" ;;
+    esac
+    asset="device-audit-endpoint-agent-$tag-$platform-$arch.tar.gz"
+    base="https://github.com/$repo/releases/download/$tag"
+    archive="$tmpdir/$asset"
+    sums="$tmpdir/SHA256SUMS"
+    say "downloading endpoint-agent $tag ($platform/$arch)"
+    fetch "$base/$asset" "$archive" || { download_help; die "download failed: $base/$asset"; }
+    fetch "$base/SHA256SUMS" "$sums" || { download_help; die "download failed: $base/SHA256SUMS"; }
+  else
+    case "$asset" in
+      device-audit-endpoint-agent-?*-"$platform-$arch.tar.gz") ;;
+      *) die "expected an official endpoint-agent release archive for $platform/$arch (keep its original filename)" ;;
+    esac
+    case "$asset" in
+      *[!A-Za-z0-9._-]*) die "unexpected characters in release archive filename" ;;
+    esac
+    # Check and extract the same private copy, not a file another user can
+    # modify between verification and extraction.
+    cp -- "$archive" "$tmpdir/$asset"
+    cp -- "$sums" "$tmpdir/SHA256SUMS"
+    archive="$tmpdir/$asset"
+    sums="$tmpdir/SHA256SUMS"
   fi
-
-  repo="\${DEVICE_AUDIT_RELEASE_REPO:-i-got-this-faa/device-audit}"
-  tag="\${DEVICE_AUDIT_RELEASE_TAG:-}"
-  if [ -z "$tag" ]; then
-    tag="$(resolve_latest_tag "$repo")"
-  fi
-  case "$tag" in
-    ""|*[!A-Za-z0-9._-]*)
-      echo "Invalid release tag: $tag" >&2
-      return 1
-      ;;
-  esac
-
-  asset="device-audit-endpoint-agent-\${tag}-\${os}-\${arch}.tar.gz"
-  base_url="\${DEVICE_AUDIT_RELEASE_BASE_URL:-https://github.com/\${repo}/releases/download/\${tag}}"
-  echo "Downloading endpoint-agent \${tag} (\${os}/\${arch})..." >&2
-  fetch_file "\${base_url}/\${asset}" "$tmpdir/$asset"
-  fetch_file "\${base_url}/SHA256SUMS" "$tmpdir/SHA256SUMS"
-
-  expected="$(awk -v target="$asset" '$2 == target || $2 == ("*" target) {print $1; exit}' "$tmpdir/SHA256SUMS")"
-  if [ -z "$expected" ]; then
-    echo "Checksum entry for $asset not found in SHA256SUMS." >&2
-    return 1
-  fi
-  actual="$(sha256_file "$tmpdir/$asset")"
-  if [ "$actual" != "$expected" ]; then
-    echo "Checksum mismatch for $asset (expected $expected, got $actual)." >&2
-    return 1
-  fi
-
-  mkdir -p "$tmpdir/bin"
-  tar -xzf "$tmpdir/$asset" -C "$tmpdir/bin" endpoint-agent
-  install -d -m 0755 /usr/local/bin
-  install -m 0755 "$tmpdir/bin/endpoint-agent" /usr/local/bin/endpoint-agent
-  agent="/usr/local/bin/endpoint-agent"
-}
-
-agent="\${1:-\${DEVICE_AUDIT_AGENT:-}}"
-if [ -z "$agent" ]; then
-  if resolved="$(command -v endpoint-agent 2>/dev/null || true)" && [ -n "$resolved" ] && [ -x "$resolved" ]; then
-    agent="$resolved"
-  fi
+  want="$(awk -v f="$asset" '($2 == f || $2 == ("*" f)) && length($1) == 64 && $1 !~ /[^0-9a-f]/ {print $1; exit}' "$sums")"
+  [ -n "$want" ] || die "$asset is not listed with a valid checksum in SHA256SUMS"
+  [ "$(sha256 "$archive")" = "$want" ] || die "checksum mismatch for $asset"
+  tar -xzf "$archive" -C "$tmpdir" endpoint-agent
+  source_agent="$tmpdir/endpoint-agent"
 fi
-if [ -z "$agent" ]; then
-  for candidate in "$(dirname "$0")/endpoint-agent" /usr/local/bin/endpoint-agent /usr/bin/endpoint-agent; do
-    if [ -x "$candidate" ]; then agent="$candidate"; break; fi
-  done
-fi
-if [ -z "$agent" ] && [ "\${DEVICE_AUDIT_NO_DOWNLOAD:-0}" != "1" ]; then
-  download_agent
-fi
-if [ -z "$agent" ] || [ ! -x "$agent" ]; then
-  echo "endpoint-agent was not found in PATH or standard locations. Pass its path as the first argument." >&2
-  exit 1
-fi
+install -d -m 0755 "$bin_dir"
+bin_stage="$(mktemp "$bin_dir/.endpoint-agent.XXXXXX")"
+cp "$source_agent" "$bin_stage"
+chmod 0755 "$bin_stage"
+mv -f "$bin_stage" "$agent"
+bin_stage=
+say "installed $agent"
 
-state_root="\${DEVICE_AUDIT_STATE_ROOT:-/var/lib/device-audit}"
-install -d -m 0700 "$state_root"
+# 2. Enroll. A rerun keeps the admitted identity and fetches any mesh
+# delivery files it is missing.
+if [ ! -d "$state_root" ]; then
+  install -d -m 0700 "$state_root"
+fi
 config="$tmpdir/enrollment.json"
 cat > "$config" <<'DEVICE_AUDIT_ENROLLMENT_CONFIG'
 ${JSON.stringify(config)}
 DEVICE_AUDIT_ENROLLMENT_CONFIG
+"$agent" --enroll --state-dir "$state_dir" --enrollment-config "$config" < /dev/null > "$tmpdir/receipt.json"
+device_id="$(sed -n 's/.*"device_id":"\\([^"]*\\)".*/\\1/p' "$tmpdir/receipt.json")"
+say "enrolled as $device_id"
+if [ "$os" != "Linux" ]; then
+  say "done: enrolled. The background reporting service is installed on Linux only."
+  exit 0
+fi
+for file in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do
+  [ -s "$state_dir/$file" ] || die "the controller did not provide mesh delivery ($file is missing); see the messages above"
+done
 
-"$agent" --enroll --state-dir "$state_root/identity" --enrollment-config "$config"
-echo "Enrolled. The identity is in $state_root/identity." >&2
+# 3. Start the reporting service.
 
-if [ "\${DEVICE_AUDIT_NO_SERVICE:-0}" != "1" ] && [ "$state_root" = "/var/lib/device-audit" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-  if [ ! -w /etc/systemd/system ]; then
-    echo "Skipping systemd unit install because /etc/systemd/system is not writable." >&2
-  else
-    if [ "$agent" != "/usr/local/bin/endpoint-agent" ]; then
-      install -d -m 0755 /usr/local/bin
-      install -m 0755 "$agent" /usr/local/bin/endpoint-agent
-      agent="/usr/local/bin/endpoint-agent"
-    fi
-    cat > /etc/systemd/system/device-audit-endpoint.service <<UNIT
+unit_file() {
+  cat <<UNIT
 [Unit]
-Description=Device Audit endpoint telemetry agent
-After=network-online.target
+Description=Device Audit endpoint agent
 Wants=network-online.target
+After=network-online.target
 
 [Service]
-Type=simple
-ExecStart=$agent --daemon --state-dir $state_root/identity
+ExecStart=$agent --daemon --state-dir $state_dir
 Restart=always
 RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=$state_dir
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-    chmod 0644 /etc/systemd/system/device-audit-endpoint.service
-    systemctl daemon-reload
-    systemctl enable device-audit-endpoint.service
-    systemctl restart device-audit-endpoint.service
-    echo "Service device-audit-endpoint.service enabled and started." >&2
-  fi
+}
+
+unit_file > "$unit_stage"
+chmod 0644 "$unit_stage"
+mv -f "$unit_stage" "$unit_dir/$unit"
+unit_stage=
+systemctl daemon-reload
+if [ "$unit_dir" = "/etc/systemd/system" ]; then
+  systemctl enable "$unit" >/dev/null 2>&1
+else
+  install -d -m 0755 "$unit_dir/multi-user.target.wants"
+  ln -sf "../$unit" "$unit_dir/multi-user.target.wants/$unit"
+  systemctl daemon-reload
 fi
+previous_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
+systemctl restart "$unit"
+
+# 4. Confirm a new service invocation's first accepted report. Follow
+# automatic restarts (for example after briefly waiting for an identity lock)
+# and still check after the final sleep without accepting an older report.
+say "waiting for the first accepted report"
+invocation=
+tries=0
+while :; do
+  current_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
+  case "$current_invocation" in
+    ""|00000000000000000000000000000000|*[!0-9a-f]*) ;;
+    *)
+      if [ "$current_invocation" != "$previous_invocation" ] && [ "$(printf %s "$current_invocation" | wc -c)" -eq 32 ]; then
+        invocation="$current_invocation"
+      fi
+      ;;
+  esac
+  if [ -n "$invocation" ] && journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | grep -q 'telemetry delivered: status=accepted'; then
+    say "done: $device_id reports every minute. Check it with: systemctl status $unit"
+    exit 0
+  fi
+  [ "$tries" -lt 24 ] || break
+  sleep 5
+  tries=$((tries + 1))
+done
+if [ -n "$invocation" ]; then
+  journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | tail -n 20 >&2 || true
+fi
+die "no accepted report within 2 minutes. The service keeps retrying; follow it with: journalctl -fu $unit"
+}
+
+main "$@"
 `;
 }
 
@@ -217,5 +330,5 @@ export function download(name: string, text: string, type: string) {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
