@@ -8,7 +8,7 @@ require (
 	github.com/tailscale/tailcat v0.7.1-0.20261007201807-52fbad323e9d
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745
 	golang.org/x/crypto v0.58.0
-	golang.org/x/net v0.60.0
+	golang.org/x/net v0.62.0
 	golang.org/x/oauth2 v0.37.0
 	golang.org/x/sys v0.49.0
 	tailscale.com v1.103.0-pre.0.20260929142145-a0e471a35b8f
