@@ -215,3 +215,43 @@ warns users not to enter sensitive information. The provider cannot execute
 controller actions. Device identifiers and raw evidence are not included in
 the provider payload. The feature must stay off if that transfer isn't
 permitted by your deployment's policy.
+
+### Optional online part prices
+
+The console's part-price lookup is off unless the controller has
+`DEVICE_AUDIT_PART_PRICES_ENABLED=true` and a server-side
+`DEVICE_AUDIT_PART_PRICES_API_KEY`. Set `DEVICE_AUDIT_PART_PRICES_PROVIDER`
+to `serpapi` (default, Google Shopping) or `firecrawl` (public retailer pages).
+Use the selected provider's key in the deployment's secret storage; search
+requests are sent only to that provider. The provider receives only the selected
+market and the operator-confirmed public manufacturer/part number, not
+device identifiers or measured telemetry. The confirmation does not verify
+the operator entered a public part number; do not enter a serial number.
+
+[Firecrawl Search](https://docs.firecrawl.dev/api-reference/endpoint/search)
+loads up to four public pages per lookup in the selected country. Device Audit
+reads publisher-provided Product/Offer structured data, and only returns exact
+manufacturer and part-number matches with a numeric price in the market currency.
+Pages without matching structured data do not produce an offer. Seller-reported
+stock does not verify current checkout availability. SerpApi reports a
+title match only. Neither provider verifies compatibility or installed cost.
+Results are cached in memory for six hours and refresh is explicit.
+
+### Replacement planning with reviewed part quotes
+
+In the administrator console, run **Replacement budget** to select the cohort
+and compare replacing all devices with their current lifecycle recommendations.
+Under **Reviewed part quotes**, add a verified installed price, exact replacement
+part number, component ID, public supplier link and quote validity dates. Use
+the same currency as the plan and verify fit using the device documentation or
+supplier. A retail listing is not a verified compatibility check or an installed
+price. Leave the full-job checkbox clear if any costs remain unknown.
+
+A reviewed line applies only to a repair or upgrade within the active cohort.
+It replaces, rather than adds to, the saved all-in repair or upgrade estimate.
+Incomplete quotes contribute to the known subtotal but do not resolve the
+device’s total. Links are shown and exported but never fetched by the controller.
+The comparison does not store quotes or change device records. Export the CSV to
+retain the result, entered system-cost override, disposal and resale assumptions,
+and reviewed quote details. Saved per-device lifecycle records are maintained
+separately.

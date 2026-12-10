@@ -20,6 +20,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/peripherals"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
 func consoleViewPath(path string) string {
@@ -316,6 +317,23 @@ func (p *fixtureProvider) Exchange(_ context.Context, _, _, nonce string) (Ident
 		AMR: []string{"mfa"}, Role: p.role, GrantedBy: "fixture"}, nil
 }
 
+type browserPartPrices struct{}
+
+func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, market string, _ bool) (pricing.SearchResult, error) {
+	if part.Manufacturer != "Dell" || part.PartNumber != "ABC-123" || market != "IN" {
+		return pricing.SearchResult{}, pricing.ErrInvalidPart
+	}
+	return pricing.SearchResult{Provider: "firecrawl", Market: market, Currency: "INR", CheckedAt: time.Now().UTC(),
+		Leads: []pricing.Lead{{Title: "Dell ABC-123 fan", Seller: "seller.example", URL: "https://seller.example/offer",
+			Currency: "INR", PriceMinor: 149950, Availability: "reported_in_stock", Match: "retailer_part_number"}}}, nil
+}
+
+type browserBudgetLifecycle struct{ *browserLifecycleFixture }
+
+func (browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, error) {
+	return (testBudgetLifecycle{}).ReplacementBudgetDevice(ctx, id)
+}
+
 // This fixture is compiled only by go test. It provides real TLS routes with
 // synthetic accounts and an in-memory auth store, never a login bypass in
 // the controller binary.
@@ -332,6 +350,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
 	provider.use("viewer:browser", RoleViewer)
 	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa",
+		Pricing: browserPartPrices{},
 		Surveys: &assistantSurveyRepo{campaigns: []peripherals.Campaign{
 			{Assignment: peripherals.Assignment{OpensAt: time.Now().AddDate(0, 0, -8), ClosesAt: time.Now().AddDate(0, 0, -1)},
 				Trend: peripherals.CycleTrend{EligibleDevices: 8, RespondedDevices: 5, Monitor: peripherals.Breakdown{NotWorking: 2}}},
@@ -349,7 +368,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.devices = devices
 	diagnostics := &browserDiagnostics{now: time.Now}
 	s.UseDiagnostics(diagnostics)
-	s.UseLifecycle(newBrowserLifecycleFixture(t, s.now))
+	s.UseLifecycle(browserBudgetLifecycle{newBrowserLifecycleFixture(t, s.now)})
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
 	s.UseInsights(browserInsights{})

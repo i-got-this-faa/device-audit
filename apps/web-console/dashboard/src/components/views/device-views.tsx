@@ -17,7 +17,7 @@ export { HistoryView, PredictionsView, type DeviceHistory, type DevicePrediction
 export { DiagnosticsView, type DeviceDiagnostics } from "./device-diagnostics";
 
 type InventoryState = "ready" | "empty" | "not-configured" | "not-found" | "invalid" | "error";
-type ComponentRecord = { id: string; type: string; model?: string; missing_model?: boolean };
+type ComponentRecord = { id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean };
 
 type EnrolledDevice = {
   ID: string;
@@ -98,7 +98,7 @@ const labelOf = (device: EnrolledDevice) => device.RevokedAt ? "Revoked" : devic
 
 const componentColumn = columnsFor<ComponentRecord>();
 
-function ComponentsTable({ components, missingModel }: { components: ComponentRecord[]; missingModel: string }) {
+function ComponentsTable({ components, missingModel, canPrice = false }: { components: ComponentRecord[]; missingModel: string; canPrice?: boolean }) {
   const columns = useMemo(() => [
     componentColumn.accessor("id", {
       header: "Component", filterFn: "includesString", sortFn: "alphanumeric", sortDescFirst: false, enableHiding: false,
@@ -111,10 +111,13 @@ function ComponentsTable({ components, missingModel }: { components: ComponentRe
     componentColumn.display({
       id: "model", header: "Model",
       cell: ({ row }) => row.original.model && !row.original.missing_model
-        ? <span className="whitespace-nowrap">{row.original.model}</span>
+        ? <div className="space-y-1"><span className="whitespace-nowrap">{row.original.model}</span>
+          {canPrice && row.original.manufacturer && <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
+            maker: row.original.manufacturer, model: row.original.model,
+          })}>Look up this model</Link>}</div>
         : <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>,
     }),
-  ], [missingModel]);
+  ], [canPrice, missingModel]);
   return <DataTable label="Components" className="component-list" data={components} columns={columns} getRowId={(row) => row.id}
     search={components.length > 10 ? { column: "id", placeholder: "Search components" } : undefined} empty="No components." />;
 }
@@ -306,6 +309,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Device condition is unknown.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} />
+    <div><Link href="/console/part-prices" className="text-sm underline underline-offset-4">Look up a replacement part price</Link></div>
     <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
@@ -322,7 +326,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         </p>}
       </div>
       {hasInventory ? components.length > 0
-        ? <ComponentsTable components={components} missingModel="Missing model metadata" />
+        ? <ComponentsTable components={components} canPrice missingModel="Missing model metadata" />
         : <p className="text-sm text-muted-foreground">Durable inventory contains zero component entries.</p>
         : <p className="text-sm text-muted-foreground">{device.InventoryError ? "Inventory could not be loaded; try again" : "No durable inventory revision recorded"}</p>}
     </div> : <p className="text-sm text-muted-foreground">Component inventory metadata is read through the inventory API and is not shown here.</p>}

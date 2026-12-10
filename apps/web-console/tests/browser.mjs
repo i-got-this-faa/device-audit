@@ -111,6 +111,19 @@ try {
   console.log("PASS fleet assistant attaches an authorized reliability aggregate");
 
 
+  await page.getByRole("link", { name: "Part prices", exact: true }).click();
+  await page.getByText("Find a replacement part price", { exact: true }).waitFor();
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByLabel("Market", { exact: true }).selectOption("IN");
+  const findPrices = page.getByRole("button", { name: "Find prices", exact: true });
+  assert.equal(await findPrices.isDisabled(), true);
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await findPrices.click();
+  await page.getByText(/Retailer pages via Firecrawl.*INR/).waitFor();
+  await page.getByText(/Seller lists in stock/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Dell ABC-123 fan", exact: true }).getAttribute("href"), "https://seller.example/offer");
+  console.log("PASS part price lookup requires opt-in and displays retailer provenance");
 
   await openView(origin + "/console");
   await heading("Dashboard");
@@ -471,6 +484,55 @@ try {
   await openView(origin + "/console/federated/round:browser:rejected");
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
+  assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await page.getByRole("button", { name: "Find prices", exact: true }).click();
+  const transfer = page.getByRole("button", { name: "Send to budget review", exact: true });
+  const arrived = page.waitForURL(origin + "/console/replacement-budget");
+  await transfer.click();
+  await arrived;
+  const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem("device-audit:part-listing:v1")));
+  assert.equal(draft.version, 1);
+  assert.equal(draft.part_number, "ABC-123");
+  assert.equal(draft.source_url, "https://seller.example/offer");
+  assert.equal(draft.listed_minor, 149950);
+  assert.deepEqual(Object.keys(draft).sort(), ["checked_at", "currency", "listed_minor", "manufacturer", "part_number", "source_url", "version"]);
+  await page.getByRole("button", { name: "Import pricing listing", exact: true }).click();
+  assert.equal(await page.getByLabel("Manufacturer part number", { exact: true }).inputValue(), "ABC-123");
+  assert.equal(await page.getByLabel("Quote source link", { exact: true }).inputValue(), "https://seller.example/offer");
+  assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "");
+  assert.equal(await page.getByRole("checkbox", { name: /I checked that this part fits/ }).isChecked(), false);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("device-audit:part-listing:v1")), null);
+  await page.getByLabel("Device IDs (optional)", { exact: true }).fill("endpoint:browser-a");
+  await page.getByLabel("Quote device ID", { exact: true }).fill("endpoint:browser-a");
+  await page.getByLabel("Component ID", { exact: true }).fill("storage:disk-0");
+  await page.getByLabel("Total installed price for this line", { exact: true }).fill("35");
+  const date = new Date().toISOString().slice(0, 10);
+  await page.getByLabel("Quote date", { exact: true }).fill(date);
+  await page.getByLabel("Valid through", { exact: true }).fill(date);
+  await page.getByRole("checkbox", { name: /I checked that this part fits/ }).check();
+  await page.getByLabel("Disposal per replaced system (optional)", { exact: true }).fill("12");
+  await page.getByLabel("Resale per replaced system (optional)", { exact: true }).fill("5");
+  const compare = page.getByRole("button", { name: "Compare scenarios", exact: true });
+  await compare.click();
+  await page.getByText(/devices unresolved/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Quote source" }).getAttribute("href"), "https://seller.example/offer");
+  await page.getByRole("checkbox", { name: /cover the entire recommended job/ }).check();
+  await compare.click();
+  await page.getByText(/Gross cost avoided by following recommendations: .*465/).waitFor();
+  assert.equal(await page.getByText(/devices unresolved/).count(), 0);
+  const csvReady = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV", exact: true }).click();
+  const csv = await readFile(await (await csvReady).path(), "utf8");
+  assert.match(csv, /"Disposal per replaced system \(minor units\)",1200/);
+  assert.match(csv, /"Resale per replaced system \(minor units\)",500/);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", { name: "Export CSV", exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "35");
+  console.log("PASS budget quotes, savings, export assumptions, and refresh without losing inputs");
+
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.
   const diagnostics = origin + "/console/devices/endpoint:browser-a/diagnostics";

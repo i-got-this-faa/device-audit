@@ -30,6 +30,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 	"tailscale.com/tailcfg"
 )
 
@@ -723,6 +724,13 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 			return nil, errors.New("assistant enablement requires a server-side API key and model")
 		}
 		authConfig.Assistant = assistant.NewOpenAI(key, model)
+	}
+	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") == "true" {
+		provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
+		if err != nil {
+			return nil, err
+		}
+		authConfig.Pricing = pricing.NewCatalogue(provider)
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"

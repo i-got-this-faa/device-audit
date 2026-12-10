@@ -56,6 +56,10 @@ var reviewedRoutes = map[string]string{
 	"GET /favicon.ico":                                                 classPublic,
 	"GET /console/api/assistant":                                       classViewer,
 	"POST /console/api/assistant":                                      classViewer,
+	"GET /console/api/part-prices":                                     classViewer,
+	"POST /console/api/part-prices":                                    classViewer,
+	"POST /console/api/replacement-budget":                             classAdmin, // read-only calculation with same-origin CSRF
+	"GET /console/api/replacement-budget":                              classAdmin,
 	"GET /console/api/peripheral-surveys":                              classAdmin,
 	"POST /console/api/peripheral-surveys":                             classFreshAdmin,
 	"GET /console/api/dashboard/overview":                              classViewer,
@@ -266,15 +270,19 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 		switch class {
 		case classFreshAdmin, classEnrollment, classFixture:
 		case classViewer:
-			// This endpoint consumes a bounded external inference request,
-			// but cannot change controller or endpoint state. It requires
-			// viewer session, same-origin CSRF and explicit admin opt-in.
-			if route != "POST /console/api/assistant" {
+			// These endpoints only read data and may request bounded external work.
+			// Role, same-origin CSRF and operator opt-in still apply.
+			if route != "POST /console/api/assistant" && route != "POST /console/api/part-prices" {
 				problems = append(problems, "state-changing route has class "+class+": "+route)
 			}
 		case classSession:
 			if !sessionMutations[route] {
 				problems = append(problems, "state-changing route needs a fresh administrator: "+route)
+			}
+		case classAdmin:
+			// Quotes in this POST are transient calculation inputs; no records are written.
+			if route != "POST /console/api/replacement-budget" {
+				problems = append(problems, "state-changing route has class "+class+": "+route)
 			}
 		default:
 			problems = append(problems, "state-changing route has class "+class+": "+route)

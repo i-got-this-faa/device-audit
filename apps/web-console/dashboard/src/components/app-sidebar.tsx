@@ -3,6 +3,7 @@
 import Link from "next/link"
 import {
   ChartBarIcon,
+  CalculatorIcon,
   ClipboardListIcon,
   ChartLineIcon,
   FileCheck2Icon,
@@ -11,6 +12,7 @@ import {
   LaptopIcon,
   LayoutDashboardIcon,
   MessageCircleIcon,
+  TagIcon,
   NetworkIcon,
   WorkflowIcon,
 } from "lucide-react"
@@ -32,11 +34,13 @@ const operate: NavItem[] = [
   { section: "assistant", title: "Fleet assistant", url: "/console/assistant", icon: MessageCircleIcon },
   { section: "devices", title: "Devices", url: "/console/devices", icon: LaptopIcon },
   { section: "fleet", title: "Fleet trends", url: "/console/fleet", icon: ChartLineIcon },
+  { section: "part-prices", title: "Part prices", url: "/console/part-prices", icon: TagIcon },
   { section: "insights", title: "Hardware insights", url: "/console/insights", icon: ChartBarIcon },
   { section: "workflows", title: "Workflows", url: "/console/workflows", icon: WorkflowIcon },
   { section: "federated", title: "Federated rounds", url: "/console/federated", icon: NetworkIcon },
 ]
 const administer: NavItem[] = [
+  { section: "replacement-budget", title: "Replacement budget", url: "/console/replacement-budget", icon: CalculatorIcon },
   { section: "peripheral-surveys", title: "Peripheral surveys", url: "/console/peripheral-surveys", icon: ClipboardListIcon },
   { section: "onboarding", title: "Onboarding", url: "/console/onboarding", icon: HardDriveDownloadIcon },
   { section: "audit_manifests", title: "Audit reports", url: "/console/audit-manifests", icon: FileCheck2Icon },
