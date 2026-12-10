@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 )
 
 func activationFixture(t *testing.T) (inferenceRequest, contracts.ModelManifestV1, ed25519.PrivateKey, []byte) {
@@ -309,7 +310,7 @@ func TestServiceSamplingContinuesThroughActivationRejection(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- runServicePipelineWithInference(serviceCtx, cfg, cpuSource(new(atomic.Bool), false), logf, run)
+			done <- runServicePipelineWithCollectors(serviceCtx, cfg, cpuSource(new(atomic.Bool), false), nil, telemetry.ErrorCollector{}, logf, run)
 		}()
 		select {
 		case <-probing:

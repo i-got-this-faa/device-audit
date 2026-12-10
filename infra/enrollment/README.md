@@ -80,14 +80,29 @@ lets an administrator prepare one download that enrolls many machines.
 2. Under **Create installer**, choose a name, a device ID prefix, a device
    limit and a lifetime of at most 30 days. Download the Linux script or the
    Windows config. The key in these files is shown only once.
-3. On Linux, run `sudo sh device-audit-onboard-<prefix>.sh /path/to/endpoint-agent`.
+3. On Linux, run `sudo sh device-audit-onboard-<prefix>.sh`. The script
+   downloads the latest endpoint-agent release and checks it against the
+   release's `SHA256SUMS`, installs it as `/usr/local/bin/endpoint-agent`,
+   enrolls into `/var/lib/device-audit/identity`, and starts
+   `device-audit-endpoint.service`. It exits only after the controller accepts
+   the first report, or with an error. Where `/etc/systemd/system` is
+   read-only, as on NixOS, the unit goes in `/usr/local/lib/systemd/system`.
+   Rerun the script to upgrade the agent; the identity is kept. Set
+   `DEVICE_AUDIT_RELEASE_TAG` to pin a release, or pass a local agent binary
+   as the first argument. If GitHub release downloads are blocked, download the
+   matching endpoint-agent archive and `SHA256SUMS` from the same official
+   release on a different network and copy both to the endpoint with their
+   original names. Run `sudo sh device-audit-onboard-<prefix>.sh --archive <archive> <SHA256SUMS>`.
+   The archive is checked before extraction. The endpoint still needs access
+   to the controller and configured mesh/relay endpoints for reporting. On
+   macOS the script enrolls only.
    On Windows, put `device-audit-enrollment.json` next to `DeviceAuditSetup.exe`
    and run it, or use `Install-DeviceAudit.ps1 -EnrollmentConfig`.
 4. Revoke the installer when the rollout ends. Revocation also expires any
    token it issued that has not been redeemed.
 
-Expose `GET /v1/enrollment/discovery` and `POST /v1/enrollment/installer-tokens`
-on the public proxy with the other enrollment routes. Treat installer files as
+Expose `GET /v1/enrollment/discovery`, `POST /v1/enrollment/installer-tokens`
+and `GET /v1/enrollment/mesh-delivery` on the public proxy with the other enrollment routes. Treat installer files as
 secrets: anyone who has one can enroll new devices until the installer is
 revoked, used up or expired. They cannot reuse or claim an existing device ID.
 Migration 028 adds `enrollment_settings` and `enrollment_installers`. Tokens

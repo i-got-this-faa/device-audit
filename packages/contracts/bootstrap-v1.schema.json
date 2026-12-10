@@ -258,6 +258,7 @@
             "expired",
             "future_timestamp",
             "storage_unavailable",
+            "mesh_delivery_unavailable",
             "tls_required"
           ]
         }

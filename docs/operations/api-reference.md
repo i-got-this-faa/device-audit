@@ -57,7 +57,7 @@ signer, metrics token) are absent otherwise and answer `404` from the mux.
 | CSRF and Origin | Every `POST`, `PUT` | Header `Origin` equal to the configured public origin, and `X-CSRF-Token` equal to the `csrf_token` from `GET /auth/session` (form posts may send `_csrf`) | A mismatch is `403 forbidden`. |
 | Fresh administrator | Every state-changing console route and the evidence and assessment reads that create records | Session role `admin` authenticated within the last 5 minutes | An older session is `403 forbidden`; sign in again. |
 | Bootstrap bearer | `POST /v1/enrollment/challenges`, `POST /v1/enrollment` | `Authorization: Bearer <64 hex digits>`, issued once by `POST /admin/bootstrap-tokens` or `POST /v1/enrollment/installer-tokens` | Expiring and one use. Always over TLS. |
-| Installer bearer | `POST /v1/enrollment/installer-tokens` | `Authorization: Bearer <64 hex digits>`, the `installer_key` of an installer config | Expires within 30 days, has a use limit and can be revoked. The controller stores only its SHA-256. Always over TLS. |
+| Installer bearer | `POST /v1/enrollment/installer-tokens`, `GET /v1/enrollment/mesh-delivery` | `Authorization: Bearer <64 hex digits>`, the `installer_key` of an installer config | Expires within 30 days, has a use limit and can be revoked. The controller stores only its SHA-256. Always over TLS. |
 | Mesh peer | Every `mesh` route | The tunnel's WireGuard peer key, resolved to an enrolled device and deployment | Unknown or revoked peers are refused and disconnected. A body's `device_id`, key or deployment is a claim checked against the peer, never the credential. |
 | Metrics bearer | `/metrics` | `Authorization: Bearer <metrics token>` | Route exists only when a token is configured. |
 
@@ -232,6 +232,8 @@ The other device reads require `deployment_id`.
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
+| GET | `/console/api/peripheral-surveys` | console | admin | 200 survey response counts and condition trends | 400 query; 401; 403; 503 unavailable | executed: 401 403 503 |
+| POST | `/console/api/peripheral-surveys` | console | fresh admin + same-origin CSRF | 201 survey campaign | 400 inputs; 401; 403; 422 unavailable device; 503 unavailable | executed: 401 403 503 |
 | GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401; 503 read unavailable | executed: 200 400 401 |
 | GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: 200 400 401 403 · examples: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
 | GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: 200 401 404 · examples: `console-device-detail`, `console-device-unknown` |
@@ -325,6 +327,7 @@ Installer onboarding is described in the
 | POST | `/v1/enrollment` | console | bootstrap bearer | 201 accepted | 400 `invalid_payload`; 403 including `challenge_expired` and signature failures; 409 `challenge_reused` or `enrollment_conflict`; 503 | executed: 403 |
 | GET | `/v1/enrollment/discovery` | console | none | 200 `enrollment-discovery.v1` with the deployment's SHA-256 | 400 query string; 403 `tls_required` | executed: 200 |
 | POST | `/v1/enrollment/installer-tokens` | console | installer bearer | 201 one-use `bootstrap-token.v1` | 400 `invalid_payload`, including a device ID that does not match the installer prefix; 403 `bootstrap_invalid` for an unknown, revoked, expired or used-up key; 409 `enrollment_conflict` for an enrolled device; 503 | executed: 403 |
+| GET | `/v1/enrollment/mesh-delivery` | console | installer bearer | 200 the `mesh_delivery` object that `enrollment-accepted.v1` carries, for an identity admitted without it. Its address holds the mesh PSK | 403 `bootstrap_invalid` for an unknown, revoked or expired key (spends no use, so a used-up installer still answers); 404 `mesh_delivery_unavailable` when the controller runs without a mesh server; 503 | executed: 403 |
 | GET | `/admin/enrollment-settings` | console | admin | 200 `enrollment-settings.v1` | 404 `enrollment_settings_required` until saved | executed: 401 403 404 |
 | PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload`; 503 | executed: 400 401 403 |
 | GET | `/admin/enrollment-installers` | console | admin | 200 `enrollment-installer-list.v1`, newest first, without keys | 503 | executed: 200 401 403 |
@@ -341,6 +344,8 @@ Installer onboarding is described in the
 | POST | `/v1/identity/network-rotation/challenges` | mesh | mesh peer | 200 | 400; 403; 503 | executed: 403 |
 | POST | `/v1/identity/network-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | executed: 400 |
 | POST | `/v1/federated/updates` | mesh | mesh peer, signed update | 201 new; 200 repeat | 400; 403; 409 `update_conflict`, `incompatible_update`, `replay`, `expired`; 413; 503 | executed: 400 403 |
+| GET | `/v1/peripheral-survey` | mesh | mesh peer | 200 open survey; 204 none | 400 query; 403; 503 | executed: 204 403 |
+| POST | `/v1/peripheral-survey` | mesh | mesh peer | 201 accepted; 204 identical retry | 400 input; 403; 404 unavailable; 409 answered; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/results` | mesh | mesh peer, signed result | 201 new; 200 repeat | 400; 403; 404 `assignment_not_found`; 409; 413; 503 | executed: 400 403 |
 | GET | `/v1/models/active` | mesh | mesh peer | 200 metadata | 404; 503 | executed: 200 403 |

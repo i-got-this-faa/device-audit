@@ -129,6 +129,7 @@ type Config struct {
 	Insights webconsole.InsightsConsole
 	// Assistant is nil unless an operator explicitly enabled a server-side provider.
 	Assistant FleetAssistant
+	Surveys  SurveyAdmin
 }
 
 type Service struct {
@@ -151,6 +152,7 @@ type Service struct {
 	lifecycle       webconsole.LifecycleConsole
 	insights        webconsole.InsightsConsole
 	assistant       FleetAssistant
+	surveys         SurveyAdmin
 }
 
 func NewService(cfg Config) (*Service, error) {
@@ -222,6 +224,7 @@ func NewService(cfg Config) (*Service, error) {
 		lifecycle:       cfg.Lifecycle,
 		insights:        cfg.Insights,
 		assistant:       cfg.Assistant,
+		surveys:         cfg.Surveys,
 	}, nil
 }
 
@@ -237,6 +240,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/views", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/assistant", s.RequireRole(RoleViewer, http.HandlerFunc(s.assistantStatus)))
 	mux.Handle("POST /console/api/assistant", s.RequireRole(RoleViewer, http.HandlerFunc(s.askAssistant)))
+	mux.Handle("GET /console/api/peripheral-surveys", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listPeripheralSurveys)))
+	mux.Handle("POST /console/api/peripheral-surveys", s.RequireFreshAdmin(http.HandlerFunc(s.createPeripheralSurvey)))
 	mux.Handle("GET /console/api/dashboard/overview", s.RequireRole(RoleViewer, http.HandlerFunc(s.dashboardOverview)))
 	mux.Handle("GET /console/api/views/devices", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/views/devices/{device}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
@@ -1101,7 +1106,7 @@ func allowedReturnTo(target string) bool {
 
 func isConsolePage(target string) bool {
 	switch target {
-	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/assistant", "/console/workflows", "/console/access", "/console/fleet", "/console/insights":
+	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/assistant", "/console/peripheral-surveys", "/console/workflows", "/console/access", "/console/fleet", "/console/insights":
 		return true
 	}
 	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target) || webconsole.IsFleetPath(target)

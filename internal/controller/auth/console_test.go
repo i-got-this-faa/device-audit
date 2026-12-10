@@ -113,10 +113,11 @@ func TestConsoleEscapesSubjectsAndFailsClosed(t *testing.T) {
 // browserDevices is a test-only enrolled inventory for the browser suite.
 // Devices report at read time unless a control pins an older observation.
 type browserDevices struct {
-	mu       sync.Mutex
-	observed map[string]time.Duration
-	fail     bool
-	denied   bool
+	mu                 sync.Mutex
+	observed           map[string]time.Duration
+	fail               bool
+	denied             bool
+	precisePercentages bool
 }
 
 var browserDeviceIDs = []string{"endpoint:browser-a", "endpoint:browser-b", "endpoint:browser-fixture"}
@@ -126,6 +127,11 @@ func (d *browserDevices) state(id string, now time.Time) contracts.DeviceStateV1
 	metrics := contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Value: &zero, Unit: "percent"},
 		BatteryPercent:   &contracts.MetricV2{Unit: "percent", MissingReason: "sensor_unavailable"},
 		NetworkLatencyMS: &contracts.MetricV2{Value: &latency, Unit: "milliseconds"}}
+	if d.precisePercentages {
+		memory, disk := 7.052148828553577, 24.694385305407653
+		metrics.MemoryPercent = &contracts.MetricV2{Value: &memory, Unit: "percent"}
+		metrics.DiskUsedPercent = &contracts.MetricV2{Value: &disk, Unit: "percent"}
+	}
 	source := "endpoint"
 	if strings.HasSuffix(id, "fixture") {
 		source = "fixture"
@@ -334,7 +340,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	}
 	s.Register(mux)
 	store := s.store.(*memoryStore)
-	devices := &browserDevices{observed: map[string]time.Duration{}}
+	devices := &browserDevices{observed: map[string]time.Duration{}, precisePercentages: true}
 	s.devices = devices
 	diagnostics := &browserDiagnostics{now: time.Now}
 	s.UseDiagnostics(diagnostics)

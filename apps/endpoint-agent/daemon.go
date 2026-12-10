@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -29,9 +31,19 @@ func loadProvisionedDelivery(stateDir string) *deliveryConfig {
 	ackPath := filepath.Join(stateDir, provisionedAckKeyFile)
 	addrPath := filepath.Join(stateDir, "mesh-address")
 	for _, p := range []string{regionPath, ackPath, addrPath} {
-		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return nil
 		}
+	}
+	region, err := os.ReadFile(regionPath)
+	if err != nil {
+		return nil
+	}
+	if _, err := mesh.DecodeRegion(region); err != nil {
+		return nil
+	}
+	if _, err := loadControllerPublicKey(ackPath); err != nil {
+		return nil
 	}
 	return &deliveryConfig{
 		MeshServerKey:        meshKey,
@@ -49,7 +61,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	}
 	delivery := loadProvisionedDelivery(stateDir)
 	if delivery == nil {
-		return errors.New("no provisioned mesh delivery config in --state-dir; re-enroll with a mesh-enabled controller")
+		return errors.New("mesh delivery files are missing from --state-dir; rerun --enroll with the installer config to fetch them from the controller")
 	}
 	ackKey, err := loadControllerPublicKey(delivery.ControllerAckKeyFile)
 	if err != nil {
@@ -66,6 +78,41 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	}
 	logf("endpoint daemon started for %s (interval %s)", receipt.DeviceID, interval)
 
+	var meshTransport sync.Mutex
+	if os.Getenv("DEVICE_AUDIT_SURVEY_GROUP") != "" {
+		stop, err := startDaemonSurveyBridge(ctx, func(query context.Context, in surveyBridgeRequest) surveyBridgeReply {
+			if !meshTransport.TryLock() {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			defer meshTransport.Unlock()
+			if query.Err() != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			st, err := openIdentityStore(stateDir, false)
+			if err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			defer st.close()
+			if err := st.requireNoDiagnosticJob(); err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			id, _, err := st.admitted()
+			if err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			sender, err := newMeshEvidenceSender(st, id, delivery.MeshServerKey, delivery.DERPRegionFile, ackKey)
+			if err != nil {
+				return surveyBridgeReply{Status: "retry"}
+			}
+			defer sender.close()
+			return sender.peripheralSurvey(query, in)
+		})
+		if err != nil {
+			logf("peripheral survey prompt unavailable: %s", err)
+		} else {
+			defer stop()
+		}
+	}
 	reportOnce := func() {
 		sampleCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -95,7 +142,9 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			logf("encode signed evidence failed: %v", err)
 			return
 		}
+		meshTransport.Lock()
 		ack, err := sendMeshEvidence(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
+		meshTransport.Unlock()
 		if err != nil {
 			logf("mesh delivery failed: %v", err)
 			return
