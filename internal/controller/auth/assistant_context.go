@@ -9,6 +9,7 @@ import (
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 	"github.com/i-got-this-faa/device-audit/packages/workflows"
 )
 
@@ -99,6 +100,24 @@ func (s *Service) assistantDeviceEvidence(ctx context.Context, deviceID, path st
 		}
 	}
 	out.Diagnostics = &diagnostics
+	if reader, ok := s.devices.(interface {
+		DeviceFaultHistory(context.Context, string, time.Time) (health.FaultHistory, error)
+	}); ok {
+		history, err := reader.DeviceFaultHistory(ctx, deviceID, now)
+		if err == nil && !history.AsOf.IsZero() {
+			counts := assistant.FaultCounts{CurrentSampledDays: history.Current.SampledDays, CurrentWindowDays: history.Current.Days,
+				BaselineSampledDays: history.Baseline.SampledDays, BaselineWindowDays: history.Baseline.Days}
+			for _, f := range history.Faults {
+				counts.CurrentReports += f.CurrentReports
+				counts.BaselineReports += f.BaselineReports
+				if f.Recurrence == health.FaultRecurrent {
+					counts.RecurrentFaultTypes++
+				}
+			}
+			out.Faults = &counts
+			sources = append(sources, assistant.Source{Label: "Reported fault history", Path: path + "/predictions"})
+		}
+	}
 	return sources
 }
 
@@ -108,4 +127,37 @@ func assistantPeak(peak **float64, metric *contracts.MetricV2) {
 		value := *metric.Value
 		*peak = &value
 	}
+}
+
+func (s *Service) assistantReliability(ctx context.Context, now time.Time) assistant.FleetReliability {
+	end := now.UTC().Truncate(24 * time.Hour)
+	start := end.AddDate(0, 0, -webconsole.DefaultInsightsWindowDays)
+	out := assistant.FleetReliability{State: "unavailable", From: start, To: end}
+	if s.insights == nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	r, err := s.insights.FleetReliability(ctx, contracts.FleetReliabilityRequestV1{
+		SchemaVersion:       contracts.FleetReliabilityRequestV1Version,
+		ReliabilityWindowV1: contracts.ReliabilityWindowV1{Start: start, End: end},
+		GroupBy:             contracts.ReliabilityByManufacturer, MinCohortDevices: webconsole.InsightsMinCohortDevices,
+		MinObservedDeviceDays: webconsole.InsightsMinObservedDeviceDays,
+	})
+	if err != nil || !r.Request.Start.Equal(start) || !r.Request.End.Equal(end) {
+		return out
+	}
+	switch r.Fleet.Status {
+	case contracts.ReliabilityComplete, contracts.ReliabilityInsufficientEvidence:
+		out.State = r.Fleet.Status
+	default:
+		return out
+	}
+	// Use fleet-level aggregate counts only, never names, cohorts, IDs or faults' evidence digests.
+	m := r.Fleet.AnyIssue
+	out.Observed, out.ObservedDeviceDays, out.Affected = m.ObservedDevices, m.ObservedDeviceDays, m.AffectedDevices
+	if out.State == contracts.ReliabilityComplete {
+		out.RatePerThousand = m.RatePer1000DeviceDays
+	}
+	return out
 }

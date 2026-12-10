@@ -203,8 +203,9 @@ Review the provider's data processing terms before enabling. A user-submitted
 question and the console's aggregate fleet counts are transmitted only when
 the user submits a question. An optional previous question helps interpret
 a follow-up. For a selected device, the provider can receive summaries of recent
-readings, hardware category counts, recorded diagnostic states and, for admins,
-a lifecycle recommendation label. The console looks up that device on the controller,
+readings, hardware category counts, recorded diagnostic states, sampled-day
+fault counts and, for admins, a lifecycle recommendation label. Operators can
+also opt into aggregate reliability for the default Insights window. The console looks up that device on the controller,
 not with the model. Requests require a valid console session. The provider request sets
 `store: false`; this is not a promise about provider retention. The console
 warns users not to enter sensitive information. The provider cannot execute

@@ -47,9 +47,10 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Question         string `json:"question"`
-		PreviousQuestion string `json:"previous_question,omitempty"`
-		DeviceID         string `json:"device_id,omitempty"`
+		Question           string `json:"question"`
+		PreviousQuestion   string `json:"previous_question,omitempty"`
+		DeviceID           string `json:"device_id,omitempty"`
+		IncludeReliability bool   `json:"include_reliability,omitempty"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
@@ -90,6 +91,13 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 	evidencePath := "/console/devices"
 	var sources []assistant.Source
+	if input.IncludeReliability && input.DeviceID == "" {
+		report := s.assistantReliability(ctx, now)
+		summary.Reliability = &report
+		if report.State != "unavailable" {
+			sources = append(sources, assistant.Source{Label: "Fleet reliability report", Path: "/console/insights"})
+		}
+	}
 	if input.DeviceID != "" {
 		d, err := s.devices.DeviceState(ctx, input.DeviceID)
 		if errors.Is(err, webconsole.ErrDeviceNotFound) {

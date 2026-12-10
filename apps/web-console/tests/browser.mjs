@@ -103,6 +103,12 @@ try {
   await page.getByRole("checkbox", { name: "Use my previous question for follow-ups" }).uncheck();
   assert.equal((await assistantPayload("What about its history?")).previous_question, undefined);
   console.log("PASS fleet assistant scopes follow-ups, offers opt-out and links to device diagnostics");
+  await page.getByLabel("Device ID (optional)", { exact: true }).fill("");
+  await page.getByRole("checkbox", { name: "Include the fleet reliability report" }).check();
+  assert.equal((await assistantPayload("What’s the observed fleet reliability?")).include_reliability, true);
+  await page.getByRole("link", { name: "Fleet reliability report", exact: true }).waitFor();
+  console.log("PASS fleet assistant attaches an authorized reliability aggregate");
+
 
 
   await openView(origin + "/console");

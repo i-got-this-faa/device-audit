@@ -10,6 +10,7 @@ import (
 
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 	"github.com/i-got-this-faa/device-audit/packages/workflows"
 )
 
@@ -42,9 +43,16 @@ func (d assistantTestDevices) LatestDeviceInventory(_ context.Context, id string
 		}}}, true, nil
 }
 
+func (assistantTestDevices) DeviceFaultHistory(_ context.Context, _ string, now time.Time) (health.FaultHistory, error) {
+	return health.FaultHistory{AsOf: now, Current: health.FaultWindow{Days: 7, SampledDays: 3}, Baseline: health.FaultWindow{Days: 28, SampledDays: 12},
+		Faults: []health.FaultComparison{{Type: "secret-fault-label", Recurrence: health.FaultRecurrent,
+			CurrentReports: 2, BaselineReports: 1, Evidence: []health.FaultReport{{EvidenceSHA256: "secret-digest"}}}}}, nil
+}
+
 func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 	s, store, clock, _ := newMiddlewareService(t)
 	s.UseDevices(assistantTestDevices{&browserDevices{observed: map[string]time.Duration{}}})
+	s.UseInsights(browserInsights{})
 	s.UseDiagnostics(&browserDiagnostics{records: []workflows.AssignmentRecord{
 		{DeviceID: "endpoint:browser-a", AssignmentID: "secret-diagnostic", Status: workflows.StatusSucceeded},
 		{DeviceID: "endpoint:browser-b", AssignmentID: "private-other-device", Status: workflows.StatusFailed},
@@ -84,13 +92,18 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 				snapshot.Device.History.NonEndpointSamples != 1 || !snapshot.Device.History.Partial ||
 				snapshot.Device.History.PeakCPUPercent == nil || *snapshot.Device.History.PeakCPUPercent != 0 ||
 				snapshot.Device.Inventory.Components["storage"] != 1 || snapshot.Device.Inventory.Components["other"] != 1 ||
-				snapshot.Device.Diagnostics.StatusCounts["succeeded"] != 1 || snapshot.Device.Diagnostics.StatusCounts["failed"] != 0 {
+				snapshot.Device.Diagnostics.StatusCounts["succeeded"] != 1 || snapshot.Device.Diagnostics.StatusCounts["failed"] != 0 ||
+				snapshot.Device.Faults == nil || snapshot.Device.Faults.RecurrentFaultTypes != 1 || snapshot.Device.Faults.CurrentSampledDays != 3 {
 				t.Errorf("incorrect history, inventory or diagnostics: %+v", snapshot.Device)
 			}
 			raw, err := json.Marshal(snapshot)
 			if err != nil || strings.Contains(string(raw), "secret-") || strings.Contains(string(raw), "endpoint:browser") ||
 				strings.Contains(string(raw), "log:system") || strings.Contains(string(raw), "1.2") {
 				t.Error("non-projected evidence in assistant payload")
+			}
+		} else if q == "Summarize reliability." {
+			if snapshot.Device != nil || snapshot.Reliability == nil || snapshot.Reliability.Observed <= 0 || snapshot.Reliability.ObservedDeviceDays <= 0 {
+				t.Errorf("missing fleet reliability observations: %+v", snapshot.Reliability)
 			}
 		} else if q != "What's offline?" || snapshot.Device != nil || snapshot.Total != 3 || snapshot.FixtureDevices != 1 || snapshot.Current != 3 || snapshot.ConditionUnknown != 3 {
 			t.Errorf("unexpected question or fleet snapshot: %q %+v", q, snapshot)
@@ -108,12 +121,16 @@ func TestFleetAssistantConsoleAuthorizationAndEvidence(t *testing.T) {
 		t.Fatal("the assistant did not return the safe evidence link")
 	}
 	body = call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:browser-a","previous_question":"What needs attention?"}`, 200)
-	if calls.Load() != 2 || !strings.Contains(body, `"evidence_path":"/console/devices/endpoint:browser-a"`) || !strings.Contains(body, `"label":"Diagnostic status"`) || !strings.Contains(body, `"label":"Recent telemetry"`) {
+	if calls.Load() != 2 || !strings.Contains(body, `"evidence_path":"/console/devices/endpoint:browser-a"`) || !strings.Contains(body, `"label":"Diagnostic status"`) || !strings.Contains(body, `"label":"Recent telemetry"`) || !strings.Contains(body, `"label":"Reported fault history"`) {
 		t.Fatal("device evidence link was not set by the server")
 	}
 	call("POST", viewer, origin, csrf, `{"question":"Explain the selected device.","device_id":"endpoint:not-enrolled"}`, 404)
 	if calls.Load() != 2 {
 		t.Fatal("hidden device reached provider")
+	}
+	body = call("POST", viewer, origin, csrf, `{"question":"Summarize reliability.","include_reliability":true}`, 200)
+	if calls.Load() != 3 || !strings.Contains(body, `"path":"/console/insights"`) {
+		t.Fatal("fleet reliability source link was not included")
 	}
 
 }

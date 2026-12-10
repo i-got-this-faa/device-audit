@@ -23,7 +23,9 @@ Separate recorded counts from unknown data. Do not infer individual device failu
 make up prices, or claim you performed any work. For device-specific questions, explain only
 the included device snapshot and do not infer an exact vendor or part model. A diagnostic result status
 is not proof of a hardware failure. A peak describes only the returned endpoint samples;
-never claim this is a full-day trend. Previous questions are limited context, not evidence.
+never claim this is a full-day trend. A reported fault is not proof that a part failed.
+Fleet reliability is an observed population rate, not a prediction for one device.
+Previous questions are limited context, not evidence.
 If the summary lacks the evidence
 needed, say what is missing and point the person to the Fleet or Devices view.
 Call out fixture devices and never interpret missing condition data as healthy.
@@ -62,6 +64,26 @@ type DeviceDiagnostics struct {
 	StatusCounts map[string]int `json:"status_counts"`
 }
 
+type FaultCounts struct {
+	CurrentSampledDays  int `json:"current_sampled_days"`
+	CurrentWindowDays   int `json:"current_window_days"`
+	BaselineSampledDays int `json:"baseline_sampled_days"`
+	BaselineWindowDays  int `json:"baseline_window_days"`
+	RecurrentFaultTypes int `json:"recurrent_fault_types"`
+	CurrentReports      int `json:"current_reports"`
+	BaselineReports     int `json:"baseline_reports"`
+}
+
+type FleetReliability struct {
+	State              string    `json:"state"`
+	From               time.Time `json:"from"`
+	To                 time.Time `json:"to"`
+	Observed           int       `json:"observed_devices"`
+	ObservedDeviceDays int       `json:"observed_device_days"`
+	Affected           int       `json:"affected_devices"`
+	RatePerThousand    *float64  `json:"rate_per_thousand_observed_device_days"`
+}
+
 type Source struct {
 	Label string `json:"label"`
 	Path  string `json:"path"`
@@ -71,6 +93,7 @@ type Source struct {
 // raw logs, free-text fields, network addresses, or secrets. Snapshot counts
 // are passed only for the fleet scope the operator already has permission to see.
 type DeviceSummary struct {
+	Faults                  *FaultCounts       `json:"reported_faults,omitempty"`
 	History                 *DeviceHistory     `json:"history,omitempty"`
 	Inventory               *DeviceInventory   `json:"inventory,omitempty"`
 	Diagnostics             *DeviceDiagnostics `json:"diagnostics,omitempty"`
@@ -87,20 +110,21 @@ type DeviceSummary struct {
 }
 
 type FleetSummary struct {
-	PreviousQuestion string         `json:"-"`
-	Device           *DeviceSummary `json:"selected_device,omitempty"`
-	EvaluatedAt      time.Time      `json:"evaluated_at"`
-	Total            int            `json:"total"`
-	Current          int            `json:"current"`
-	Stale            int            `json:"stale"`
-	Offline          int            `json:"offline"`
-	NoSample         int            `json:"no_sample"`
-	Revoked          int            `json:"revoked"`
-	FixtureDevices   int            `json:"fixture_devices"`
-	Critical         int            `json:"critical"`
-	Degraded         int            `json:"degraded"`
-	ConditionUnknown int            `json:"condition_unknown"`
-	Partial          bool           `json:"partial"`
+	Reliability      *FleetReliability `json:"all_fleet_reliability,omitempty"`
+	PreviousQuestion string            `json:"-"`
+	Device           *DeviceSummary    `json:"selected_device,omitempty"`
+	EvaluatedAt      time.Time         `json:"evaluated_at"`
+	Total            int               `json:"total"`
+	Current          int               `json:"current"`
+	Stale            int               `json:"stale"`
+	Offline          int               `json:"offline"`
+	NoSample         int               `json:"no_sample"`
+	Revoked          int               `json:"revoked"`
+	FixtureDevices   int               `json:"fixture_devices"`
+	Critical         int               `json:"critical"`
+	Degraded         int               `json:"degraded"`
+	ConditionUnknown int               `json:"condition_unknown"`
+	Partial          bool              `json:"partial"`
 }
 
 type Explanation struct {

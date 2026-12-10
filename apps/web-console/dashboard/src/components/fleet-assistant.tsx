@@ -16,11 +16,13 @@ type Source = { label: string; path: string };
 type Answer = { question: string; text: string; asOf: string; partial: boolean; evidencePath: string; device: string; sources: Source[] };
 
 function readSources(value: unknown, evidencePath: string): Source[] {
-  if (!Array.isArray(value) || evidencePath === "/console/devices") return [];
-  return value.slice(0, 3).filter((entry): entry is Source => {
-    if (!isRecord(entry) || typeof entry.label !== "string" || typeof entry.path !== "string" || !entry.path.startsWith(evidencePath + "/")) return false;
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 4).filter((entry): entry is Source => {
+    if (!isRecord(entry) || typeof entry.label !== "string" || typeof entry.path !== "string") return false;
+    if (evidencePath === "/console/devices") return entry.path === "/console/insights";
+    if (!entry.path.startsWith(evidencePath + "/")) return false;
     const suffix = entry.path.slice(evidencePath.length + 1);
-    return suffix === "diagnostics" || suffix === "lifecycle" || /^history\?from=[0-9A-FT:.%+Z-]+&to=[0-9A-FT:.%+Z-]+$/.test(suffix);
+    return suffix === "diagnostics" || suffix === "predictions" || suffix === "lifecycle" || /^history\?from=[0-9A-FT:.%+Z-]+&to=[0-9A-FT:.%+Z-]+$/.test(suffix);
   });
 }
 
@@ -37,6 +39,7 @@ export function FleetAssistant() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [useContext, setUseContext] = useState(true);
+  const [includeReliability, setIncludeReliability] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
@@ -59,7 +62,7 @@ export function FleetAssistant() {
       const response = await fetch(api, {
         method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": session.csrf_token },
-        body: JSON.stringify({ question: prompt, device_id: selectedDevice || undefined, previous_question: previous }),
+        body: JSON.stringify({ question: prompt, device_id: selectedDevice || undefined, previous_question: previous, include_reliability: !selectedDevice && includeReliability || undefined }),
       });
       if (response.status === 401) { sessionExpired(); return; }
       if (response.status === 404) { setError("That device wasn’t found. Copy its ID from Devices and try again."); return; }
@@ -118,6 +121,7 @@ export function FleetAssistant() {
               <Label htmlFor="fleet-question">Question</Label>
               <Textarea id="fleet-question" rows={3} maxLength={2000} required value={question} onChange={e => setQuestion(e.target.value)} disabled={pending} />
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={useContext} onChange={e => setUseContext(e.target.checked)} disabled={pending} /> Use my previous question for follow-ups</label>
+              {!device.trim() && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeReliability} onChange={e => setIncludeReliability(e.target.checked)} disabled={pending} /> Include the fleet reliability report</label>}
               <Button type="submit" disabled={pending || !question.trim()} className="justify-self-start">{pending ? "Checking fleet data…" : "Ask assistant"}</Button>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </form>
