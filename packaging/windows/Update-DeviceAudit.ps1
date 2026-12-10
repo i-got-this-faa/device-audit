@@ -178,7 +178,7 @@ function Assert-CompatibleInstall([string]$Slot) {
     $settings = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
     if ($settings.schema_version -cne 'device-audit.endpoint-service.v1' -or
         $settings.state_dir -ine (Join-Path $root 'identity') -or $settings.evidence_dir -ine (Join-Path $root 'evidence') -or
-        ($settings.enrollment -and (Test-Path -LiteralPath $settings.enrollment.bootstrap_file))) {
+        ($settings.enrollment -and (Test-Path -LiteralPath $(if ($settings.enrollment.Contains('config_file')) { $settings.enrollment.config_file } else { $settings.enrollment.bootstrap_file })))) {
         throw 'The upgrade requires the standard package configuration and completed enrollment.'
     }
     $null = Get-RegularItem $settings.evidence_dir $true

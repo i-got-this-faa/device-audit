@@ -104,6 +104,25 @@ jobs:
           DEVICE_AUDIT_INSTALLER_TEST_MODEL_PIN: ${{ needs.build-package.outputs.model }}
           DEVICE_AUDIT_INSTALLER_TEST_COMMIT: ${{ github.sha }}
         run: go test -count=1 -v -run '^TestWindowsReleaseCleanInstall$' ./apps/endpoint-agent
+      - name: Compile Inno Setup installer script
+        shell: pwsh
+        env:
+          PACKAGE_DIR: ${{ runner.temp }}\releases\package
+          SIGNER_SHA256: ${{ needs.build-package.outputs.signer }}
+          MODEL_PIN: ${{ needs.build-package.outputs.model }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            if (Test-Path -LiteralPath $candidate) { $iscc = $candidate }
+          }
+          if (-not $iscc) {
+            throw "Inno Setup 6 (ISCC.exe) is not preinstalled on this runner"
+          }
+          & $iscc "/DPackageDir=$env:PACKAGE_DIR" "/DSignerSHA256=$env:SIGNER_SHA256" "/DModelPublisherSHA256=$env:MODEL_PIN" "/DSourceCommit=$env:SOURCE_COMMIT" "/DAppVersion=0.0.0" "/O$env:RUNNER_TEMP\setup-out" packaging\windows\DeviceAuditSetup.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed ($LASTEXITCODE)" }
+          if (-not (Test-Path -LiteralPath "$env:RUNNER_TEMP\setup-out\DeviceAuditSetup.exe")) { throw "DeviceAuditSetup.exe was not produced" }
   upgrade-lifecycle:
     needs: build-package
     runs-on: windows-2025

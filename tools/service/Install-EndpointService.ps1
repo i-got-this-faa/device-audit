@@ -12,14 +12,15 @@ SeChangeNotifyPrivilege, configures restart-on-failure, and prepares:
   <Root>\service.json   service config, readable by the service
   <Root>\sampling.json  optional sampling config copy
   <Root>\evidence       signed evidence, service.log and sampling reports
-  <Root>\enrollment     CA file and the one-use bootstrap file
+  <Root>\enrollment     CA file and the one-use bootstrap file, or the
+                        installer config (-EnrollmentConfig)
   <Root>\identity       created by the service itself with its private DACL
 
 Every directory and file gets an exact protected DACL: SYSTEM and
 Administrators full, plus the service SID's own right. Existing access entries
-are replaced, not merged. -BootstrapFile is moved, not copied, into the
-enrollment directory as the last step; the service deletes it as soon as it
-reads it. Inputs are checked before the service is registered. A failure after
+are replaced, not merged. -BootstrapFile or -EnrollmentConfig is moved, not
+copied, into the enrollment directory as the last step; the service deletes it
+once the identity is admitted. Inputs are checked before the service is registered. A failure after
 registration moves the credential back, removes that registration (warning if
 it cannot) and keeps any existing state.
 #>
@@ -31,6 +32,9 @@ param(
     [string]$EnrollmentOrigin,
     [string]$CAFile,
     [string]$BootstrapFile,
+    # An installer's enrollment-config.v1 from the console. It carries its own
+    # origins and CA, so it replaces -EnrollmentOrigin, -CAFile and -BootstrapFile.
+    [string]$EnrollmentConfig,
     [string]$SamplingConfig,
     [ValidateRange(1048576, 1073741824)][long]$MaxEvidenceBytes = 64MB,
     [ValidateRange(1, 65536)][int]$MaxEvidenceRecords = 4096,
@@ -64,10 +68,12 @@ $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIde
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run this installer elevated.' }
 if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw "$name is already installed; run Uninstall-EndpointService.ps1 first." }
 if (($EnrollmentOrigin -or $BootstrapFile) -and -not ($EnrollmentOrigin -and $BootstrapFile)) { throw 'Enrollment needs both -EnrollmentOrigin and -BootstrapFile.' }
+if ($EnrollmentConfig -and ($EnrollmentOrigin -or $BootstrapFile -or $CAFile)) { throw '-EnrollmentConfig replaces -EnrollmentOrigin, -CAFile and -BootstrapFile.' }
+$credential = if ($EnrollmentConfig) { $EnrollmentConfig } else { $BootstrapFile }
 # Only Program Files keeps ordinary users from replacing the service image.
 $programFiles = [IO.Path]::GetFullPath([Environment]::GetFolderPath('ProgramFiles')).TrimEnd('\') + '\'
 if (-not ($InstallDir + '\').StartsWith($programFiles, [StringComparison]::OrdinalIgnoreCase)) { throw "-InstallDir must be under $programFiles" }
-foreach ($file in @($AgentPath, $CAFile, $BootstrapFile, $SamplingConfig) | Where-Object { $_ }) {
+foreach ($file in @($AgentPath, $CAFile, $credential, $SamplingConfig) | Where-Object { $_ }) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "input file $file does not exist" }
 }
 
@@ -75,7 +81,7 @@ $exe = Join-Path $InstallDir 'endpoint-agent.exe'
 $config = Join-Path $Root 'service.json'
 $registered = $false
 $moved = $false
-$bootstrapPath = $null
+$credentialPath = $null
 try {
     $null = New-Item -ItemType Directory -Force -Path $InstallDir
     Copy-Item -LiteralPath $AgentPath -Destination $exe -Force
@@ -111,7 +117,7 @@ try {
         Set-PrivateAcl $existing.FullName "(A;;0x1301bf;;;$sid)"
     }
 
-    $enrollmentConfig = $null
+    $enrollmentSection = $null
     if ($EnrollmentOrigin) {
         $caPath = $null
         if ($CAFile) {
@@ -119,8 +125,11 @@ try {
             Copy-Item -LiteralPath $CAFile -Destination $caPath -Force
             Set-PrivateAcl $caPath "(A;;FR;;;$sid)"
         }
-        $bootstrapPath = Join-Path $enrollment 'bootstrap.json'
-        $enrollmentConfig = [ordered]@{ origin = $EnrollmentOrigin; ca_file = $caPath; bootstrap_file = $bootstrapPath }
+        $credentialPath = Join-Path $enrollment 'bootstrap.json'
+        $enrollmentSection = [ordered]@{ origin = $EnrollmentOrigin; ca_file = $caPath; bootstrap_file = $credentialPath }
+    } elseif ($EnrollmentConfig) {
+        $credentialPath = Join-Path $enrollment 'installer.json'
+        $enrollmentSection = [ordered]@{ ca_file = $null; config_file = $credentialPath }
     }
     $samplingPath = $null
     if ($SamplingConfig) {
@@ -135,7 +144,7 @@ try {
         max_evidence_bytes = $MaxEvidenceBytes
         max_evidence_records = $MaxEvidenceRecords
         sampling_config    = $samplingPath
-        enrollment         = $enrollmentConfig
+        enrollment         = $enrollmentSection
     } | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding utf8NoBOM
     Set-PrivateAcl $config "(A;;FR;;;$sid)"
     # Identity keys are DPAPI-protected under the service account's profile.
@@ -144,17 +153,17 @@ try {
     Set-Content -LiteralPath $account -Value 'LocalSystem' -Encoding utf8NoBOM -NoNewline
     Set-PrivateAcl $account "(A;;FR;;;$sid)"
     # The credential moves last, so every earlier failure leaves it in place.
-    if ($EnrollmentOrigin) {
-        Move-Item -LiteralPath $BootstrapFile -Destination $bootstrapPath -Force
+    if ($credential) {
+        Move-Item -LiteralPath $credential -Destination $credentialPath -Force
         $moved = $true
         # A moved file keeps its old DACL; replace it. Modify lets the service delete it.
-        Set-PrivateAcl $bootstrapPath "(A;;0x1301bf;;;$sid)"
+        Set-PrivateAcl $credentialPath "(A;;0x1301bf;;;$sid)"
     }
 } catch {
     # Roll back only this attempt: the credential returns to its original
     # path for a retry, and the registration is removed. State stays.
     if ($moved) {
-        try { Move-Item -LiteralPath $bootstrapPath -Destination $BootstrapFile -Force } catch { Write-Warning "bootstrap file is still at ${bootstrapPath}: $_" }
+        try { Move-Item -LiteralPath $credentialPath -Destination $credential -Force } catch { Write-Warning "enrollment credential is still at ${credentialPath}: $_" }
     }
     if ($registered) {
         $out = & $sc delete $name 2>&1

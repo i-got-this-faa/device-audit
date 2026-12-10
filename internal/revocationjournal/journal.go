@@ -60,6 +60,9 @@ const (
 	// KindConsoleRoleSet records a console role binding change, a demotion
 	// included. Replaying every entry in order restores the last role.
 	KindConsoleRoleSet Kind = "console_role_set"
+	// KindInstallerRevoked records an enrollment installer revocation, so a
+	// restore cannot make a leaked installer key usable again.
+	KindInstallerRevoked Kind = "installer_revoked"
 	// KindCheckpoint carries no change. It proves the journal was writable and
 	// current at its time.
 	KindCheckpoint Kind = "checkpoint"
@@ -78,7 +81,9 @@ type Entry struct {
 	DeviceID         string `json:"device_id,omitempty"`
 	ReasonReference  string `json:"reason_reference,omitempty"`
 	EnrollmentSHA256 string `json:"enrollment_sha256,omitempty"`
-	// Device and role kinds: the authenticated administrator.
+	// Installer kind.
+	InstallerID string `json:"installer_id,omitempty"`
+	// Device, installer and role kinds: the authenticated administrator.
 	ActorIssuer  string `json:"actor_issuer,omitempty"`
 	ActorSubject string `json:"actor_subject,omitempty"`
 	// Role kind.
@@ -232,6 +237,10 @@ func (e Entry) validate() error {
 		}
 		if e.Kind == KindDeviceRevoked && len(e.EnrollmentSHA256) != 64 {
 			return errors.New("device_revoked entry lacks the enrollment digest")
+		}
+	case KindInstallerRevoked:
+		if len(e.InstallerID) != 32 || e.ActorIssuer == "" || e.ActorSubject == "" {
+			return errors.New("installer_revoked entry lacks an installer or an actor")
 		}
 	case KindConsoleRoleSet:
 		if e.Issuer == "" || e.Subject == "" || e.Role == "" || e.ActorIssuer == "" || e.ActorSubject == "" {

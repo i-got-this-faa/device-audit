@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,8 @@ type journaledFixture struct {
 	journal    *revocationjournal.Journal
 	key        []byte
 	repo       *controller.PostgresRepository
+	// installer is live in the backup.
+	installer contracts.EnrollmentInstallerIssuedV1
 }
 
 func ackKeyPEM(t *testing.T) ([]byte, []byte) {
@@ -80,6 +83,12 @@ func makeJournaledBackup(t *testing.T) journaledFixture {
 	if _, err := journal.Append(revocationjournal.Entry{Kind: revocationjournal.KindCheckpoint}); err != nil {
 		t.Fatal(err)
 	}
+	installer, err := repo.CreateInstaller(context.Background(), contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version,
+		Label: "Lab", DevicePrefix: "lab", MaxUses: 5, LifetimeHours: 24},
+		contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{"https://controller.example"}}, "https://issuer.example", "admin-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var log bytes.Buffer
 	if _, err := Backup(context.Background(), Options{DatabaseURL: sourceURL, SecretsDir: f.host.secrets, ConfigDir: f.host.config, StateDir: f.host.state,
 		OutDir: f.backupDir, PassphraseFile: f.passphrase, PGBinDir: binDir, JournalDir: journalDir, Log: &log}); err != nil {
@@ -89,7 +98,7 @@ func makeJournaledBackup(t *testing.T) journaledFixture {
 	if err != nil || manifest.Journal == nil || manifest.Journal.Seq != 1 {
 		t.Fatalf("the backup did not record the journal head: %v %+v", err, manifest)
 	}
-	return journaledFixture{fixture: f, journalDir: journalDir, journal: journal, key: key, repo: repo}
+	return journaledFixture{fixture: f, journalDir: journalDir, journal: journal, key: key, repo: repo, installer: installer}
 }
 
 func (f journaledFixture) revoke(t *testing.T, device string) {
@@ -223,6 +232,59 @@ func TestRestoreReappliesARevocationMadeAfterTheBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened.Close()
+}
+
+// An installer revoked after the backup stays revoked after a restore, so a
+// leaked installer key cannot enroll devices again.
+func TestRestoreReappliesAnInstallerRevocation(t *testing.T) {
+	ctx := context.Background()
+	f := makeJournaledBackup(t)
+	id := f.installer.Installer.ID
+	if _, created, err := f.repo.RevokeInstaller(ctx, id, "https://issuer.example", "admin-1"); err != nil || !created {
+		t.Fatalf("revoke installer: created=%v err=%v", created, err)
+	}
+	revoked := func(db *sql.DB) bool {
+		t.Helper()
+		var revoked bool
+		if err := db.QueryRow(`SELECT revoked_at IS NOT NULL FROM enrollment_installers WHERE id=$1`, id).Scan(&revoked); err != nil {
+			t.Fatal(err)
+		}
+		return revoked
+	}
+	// The failing reproducer: without the journal the backup revives the key.
+	oldURL := scratchDatabase(t, f.sourceURL)
+	oldOptions, _ := f.fixture.restoreOptions(t, oldURL)
+	if _, err := Restore(ctx, oldOptions); err != nil {
+		t.Fatal(err)
+	}
+	if revoked(openDB(t, oldURL)) {
+		t.Fatal("a restore without the journal was expected to forget the installer revocation")
+	}
+
+	targetURL := scratchDatabase(t, f.sourceURL)
+	options, _ := f.restoreOptions(t, targetURL)
+	report, err := Restore(ctx, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := openDB(t, targetURL)
+	if !revoked(restored) || report.Journal.Applied["installer_revocations_applied"] != 1 {
+		t.Fatalf("installer is live after a restore with the journal: %v", report.Journal.Applied)
+	}
+	repo, err := controller.NewPostgresRepository(ctx, restored, controller.RepositoryConfig{DeploymentID: "deployment:restore"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.RedeemInstaller(ctx, f.installer.Config.InstallerKey, contracts.InstallerTokenRequestV1{SchemaVersion: contracts.InstallerTokenRequestV1Version,
+		DeviceID: "lab-" + strings.Repeat("a", contracts.InstallerDeviceSuffixHexV1)})
+	var rejection *controller.RepositoryRejection
+	if !errors.As(err, &rejection) || rejection.Reason != contracts.EnvelopeRejectionBootstrapInvalid {
+		t.Fatalf("restored controller accepted the revoked installer key: %v", err)
+	}
+	again, err := controller.JournalReplayer{}.Replay(ctx, restored, "deployment:restore", mustReadJournal(t, f).Entries)
+	if err != nil || again["installer_revocations_applied"] != 0 || again["installer_revocations_already_present"] != 1 {
+		t.Fatalf("second replay: %v %v", again, err)
+	}
 }
 
 func mustReadJournal(t *testing.T, f journaledFixture) *revocationjournal.Contents {
@@ -394,6 +456,27 @@ func TestReplayCountsDevicesEnrolledAfterTheBackup(t *testing.T) {
 	}
 	if report.Journal.Applied["device_revocations_not_in_backup"] != 1 || report.Journal.Applied["device_retirements_not_in_backup"] != 1 {
 		t.Fatalf("report: %+v", report.Journal)
+	}
+}
+
+// A backup taken before migration 028 has no installer table, so it holds no
+// installer key to revive. A journaled installer revocation is then counted,
+// not an error that fails the restore.
+func TestReplayCountsInstallersAbsentFromAnOlderSchema(t *testing.T) {
+	base, _ := proofEnvironment(t)
+	db := openDB(t, scratchDatabase(t, base))
+	if _, err := database.Migrate(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	seedDeployment(t, db)
+	if _, err := db.Exec(`DROP TABLE enrollment_installers CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	entries := []revocationjournal.Entry{{Kind: revocationjournal.KindInstallerRevoked, Seq: 1, At: time.Now().UTC(), DeploymentID: "deployment:restore",
+		InstallerID: strings.Repeat("ab", 16), ActorIssuer: "https://issuer.example", ActorSubject: "admin-1"}}
+	counts, err := controller.JournalReplayer{}.Replay(context.Background(), db, "deployment:restore", entries)
+	if err != nil || counts["installer_revocations_not_in_backup"] != 1 {
+		t.Fatalf("replay on a schema without installers: counts=%v err=%v", counts, err)
 	}
 }
 

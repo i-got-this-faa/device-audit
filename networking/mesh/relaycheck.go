@@ -61,7 +61,12 @@ func checkRelay(ctx context.Context, cfg DERPConfig, nodeKey key.NodePrivate) er
 	defer cancel()
 	node := cfg.Region.Nodes[0]
 	where := fmt.Sprintf("region %d host %s port %d", cfg.Region.RegionID, node.HostName, node.DERPPort)
-	c := derphttp.NewRegionClient(nodeKey, discardLog, netmon.NewStatic(), func() *tailcfg.DERPRegion { return cfg.Region })
+	bridge, err := newDERPBridge(cfg.Region)
+	if err != nil {
+		return fmt.Errorf("%w: %s: bridge: %v", ErrRelayUnavailable, where, err)
+	}
+	defer bridge.Close()
+	c := derphttp.NewRegionClient(nodeKey, discardLog, netmon.NewStatic(), func() *tailcfg.DERPRegion { return bridge.region() })
 	defer c.Close()
 	if err := c.Connect(ctx); err != nil {
 		return fmt.Errorf("%w: %s: connect: %v", ErrRelayUnavailable, where, err)

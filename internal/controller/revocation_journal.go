@@ -18,8 +18,9 @@ import (
 //
 // A restore returns the database to a backup, so a revocation made after the
 // backup is forgotten. The controller therefore appends each revocation,
-// retirement, removal and console role change to an authenticated journal
-// outside the database, and fsyncs it, before it commits the database change.
+// retirement, removal, installer revocation and console role change to an
+// authenticated journal outside the database, and fsyncs it, before it commits
+// the database change.
 // The journal can hold an entry whose commit then failed. That is the safe
 // direction for a device (it is stopped) and is documented for roles.
 // A request whose journal entry cannot be written fails, so the controller never
@@ -37,6 +38,17 @@ func (s *PostgresRepository) journalDevice(kind revocationjournal.Kind, deviceID
 	}
 	if _, err := s.journal.Append(revocationjournal.Entry{Kind: kind, At: at, DeviceID: deviceID, ReasonReference: reason,
 		EnrollmentSHA256: enrollmentSHA256, ActorIssuer: issuer, ActorSubject: subject}); err != nil {
+		return repositoryUnavailable(fmt.Errorf("revocation journal: %w", err))
+	}
+	return nil
+}
+
+func (s *PostgresRepository) journalInstaller(installerID string, at time.Time, issuer, subject string) error {
+	if s.journal == nil {
+		return nil
+	}
+	if _, err := s.journal.Append(revocationjournal.Entry{Kind: revocationjournal.KindInstallerRevoked, At: at, InstallerID: installerID,
+		ActorIssuer: issuer, ActorSubject: subject}); err != nil {
 		return repositoryUnavailable(fmt.Errorf("revocation journal: %w", err))
 	}
 	return nil
@@ -123,6 +135,29 @@ func (JournalReplayer) Replay(ctx context.Context, db *sql.DB, deploymentID stri
 				counts[present]++
 			default:
 				return counts, fmt.Errorf("journal entry %d (%s %s): %w", entry.Seq, strings.TrimPrefix(string(entry.Kind), "device_"), entry.DeviceID, err)
+			}
+		case revocationjournal.KindInstallerRevoked:
+			// Restore replays before migrations run. A backup from before
+			// migration 028 has no installer table, so no key to revive.
+			var installers bool
+			if err := db.QueryRowContext(ctx, `SELECT to_regclass('enrollment_installers') IS NOT NULL`).Scan(&installers); err != nil {
+				return counts, fmt.Errorf("journal entry %d (revoke installer %s): %w", entry.Seq, entry.InstallerID, err)
+			}
+			if !installers {
+				counts["installer_revocations_not_in_backup"]++
+				continue
+			}
+			_, created, err := repository(entry.At).RevokeInstaller(ctx, entry.InstallerID, entry.ActorIssuer, entry.ActorSubject)
+			switch {
+			case err == nil && created:
+				counts["installer_revocations_applied"]++
+			case err == nil:
+				counts["installer_revocations_already_present"]++
+			case errors.Is(err, ErrRepositoryNotFound):
+				// Created after the backup: the restored database has no key to revoke.
+				counts["installer_revocations_not_in_backup"]++
+			default:
+				return counts, fmt.Errorf("journal entry %d (revoke installer %s): %w", entry.Seq, entry.InstallerID, err)
 			}
 		case revocationjournal.KindConsoleRoleSet:
 			issuers[entry.Issuer] = true

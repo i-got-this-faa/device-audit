@@ -150,6 +150,30 @@ func EDIDYear(edid []byte) int {
 	return 1990 + int(edid[17])
 }
 
+// SMBIOSFromDarwinModel builds an SMBIOSSystem from macOS sysctl hw.model
+// (such as "MacBookPro18,3" or "Macmini9,1").
+func SMBIOSFromDarwinModel(model string) SMBIOSSystem {
+	model = strings.TrimSpace(strings.TrimRight(model, "\x00"))
+	if model == "" {
+		return SMBIOSSystem{}
+	}
+	lower := strings.ToLower(model)
+	var chassis int
+	switch {
+	case strings.HasPrefix(lower, "macbook"):
+		chassis = 10
+	case strings.HasPrefix(lower, "imac"), strings.HasPrefix(lower, "macmini"), strings.HasPrefix(lower, "macpro"), strings.HasPrefix(lower, "macstudio"):
+		chassis = 3
+	case strings.HasPrefix(lower, "xserve"):
+		chassis = 17
+	}
+	return SMBIOSSystem{
+		Manufacturer: "Apple Inc.",
+		Product:      model,
+		Chassis:      chassis,
+	}
+}
+
 // chassisClass maps SMBIOS 3.x chassis types to the inventory hardware classes.
 func chassisClass(chassis int) string {
 	switch chassis {

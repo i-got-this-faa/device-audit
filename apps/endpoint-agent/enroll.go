@@ -26,22 +26,39 @@ import (
 var detectHardware = telemetry.HardwareProfile
 
 func enrollmentClient(origin, caFile string) (*http.Client, string, error) {
+	var pem []byte
+	if caFile != "" {
+		var err error
+		if pem, err = os.ReadFile(caFile); err != nil {
+			return nil, "", errors.New("read enrollment CA")
+		}
+		// An empty file must not fall back to the system roots.
+		if len(pem) == 0 {
+			return nil, "", errors.New("invalid enrollment CA")
+		}
+	}
+	return enrollmentClientPEM(origin, pem)
+}
+
+// enrollmentClientPEM builds the TLS 1.3 client for one origin. A non-empty
+// caPEM replaces the system roots.
+func enrollmentClientPEM(origin string, caPEM []byte) (*http.Client, string, error) {
+	var pool *x509.CertPool
+	if len(caPEM) > 0 {
+		pool = x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, "", errors.New("invalid enrollment CA")
+		}
+	}
+	return enrollmentClientWithPool(origin, pool)
+}
+
+func enrollmentClientWithPool(origin string, roots *x509.CertPool) (*http.Client, string, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, "", errors.New("enrollment requires a trusted HTTPS origin")
 	}
-	config := &tls.Config{MinVersion: tls.VersionTLS13}
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, "", errors.New("read enrollment CA")
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, "", errors.New("invalid enrollment CA")
-		}
-		config.RootCAs = pool
-	}
+	config := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: config}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return client, "https://" + u.Host, nil
 }
@@ -61,6 +78,13 @@ func readBootstrap(r io.Reader) (contracts.BootstrapTokenV1, error) {
 		return token, errors.New("bootstrap credential expired")
 	}
 	return token, nil
+}
+
+// enrollmentRejection is a definite 4xx answer from the controller.
+type enrollmentRejection struct{ status int }
+
+func (*enrollmentRejection) Error() string {
+	return "enrollment rejected; retained identity is unchanged"
 }
 
 func postEnrollment(ctx context.Context, client *http.Client, endpoint, token string, status int, input, output interface{ Validate() error }) error {
@@ -85,7 +109,7 @@ func postEnrollment(ctx context.Context, client *http.Client, endpoint, token st
 		if response.StatusCode >= http.StatusInternalServerError {
 			return errors.New("enrollment server error; admission may be uncertain; preserve identity and reconcile with operator")
 		}
-		return errors.New("enrollment rejected; retained identity is unchanged")
+		return &enrollmentRejection{status: response.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 16385))
 	defer clear(body)
@@ -96,22 +120,44 @@ func postEnrollment(ctx context.Context, client *http.Client, endpoint, token st
 }
 
 func enroll(ctx context.Context, s *identityStore, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, error) {
-	var accepted contracts.EnrollmentAcceptedV1
+	i, err := s.pendingIdentity()
+	if err != nil {
+		return contracts.EnrollmentAcceptedV1{}, err
+	}
+	return enrollIdentity(ctx, s, i, client, origin, token)
+}
+
+// pendingIdentity loads the identity to enroll, creating keys on first use.
+// Keys without a pinned scope mean an interrupted first provisioning.
+func (s *identityStore) pendingIdentity() (*identity, error) {
 	_, keyErr := s.root.Lstat(keyFile)
 	_, scopeErr := s.root.Lstat("scope.json")
 	if (keyErr == nil) != (scopeErr == nil) {
-		return accepted, errors.New("incomplete identity provisioning; preserve state for operator recovery")
+		return nil, errors.New("incomplete identity provisioning; preserve state for operator recovery")
 	}
 	if keyErr != nil && !errors.Is(keyErr, os.ErrNotExist) {
-		return accepted, errors.New("inspect identity keys")
+		return nil, errors.New("inspect identity keys")
 	}
 	if scopeErr != nil && !errors.Is(scopeErr, os.ErrNotExist) {
-		return accepted, errors.New("inspect identity scope")
+		return nil, errors.New("inspect identity scope")
 	}
-	i, err := s.load(true)
-	if err != nil {
-		return accepted, err
+	return s.load(true)
+}
+
+// pinScope binds pending keys to one deployment and device before any proof
+// is sent. The file is immutable: a later call must name the same scope.
+func (s *identityStore) pinScope(start contracts.EnrollmentStartV1) error {
+	scope, _ := json.Marshal(start)
+	if existing, err := s.read("scope.json"); errors.Is(err, os.ErrNotExist) {
+		return s.write("scope.json", scope)
+	} else if err != nil || !bytes.Equal(existing, scope) {
+		return errors.New("pending identity has another scope or damaged state")
 	}
+	return nil
+}
+
+func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, error) {
+	var accepted contracts.EnrollmentAcceptedV1
 	start := i.start(token.DeploymentID, token.DeviceID)
 	if err := start.Validate(); err != nil {
 		return accepted, errors.New("invalid enrollment scope")
@@ -121,14 +167,8 @@ func enroll(ctx context.Context, s *identityStore, client *http.Client, origin s
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return accepted, err
 	}
-	// Pin pending keys to scope before sending either proof. This file is immutable.
-	scope, _ := json.Marshal(start)
-	if existing, err := s.read("scope.json"); errors.Is(err, os.ErrNotExist) {
-		if err := s.write("scope.json", scope); err != nil {
-			return accepted, err
-		}
-	} else if err != nil || !bytes.Equal(existing, scope) {
-		return accepted, errors.New("pending identity has another scope or damaged state")
+	if err := s.pinScope(start); err != nil {
+		return accepted, err
 	}
 	var challenge contracts.EnrollmentChallengeV1
 	if err := postEnrollment(ctx, client, origin+"/v1/enrollment/challenges", token.Token, http.StatusOK, start, &challenge); err != nil {

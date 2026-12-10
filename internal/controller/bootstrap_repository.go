@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -21,29 +22,15 @@ func (s *PostgresRepository) IssueBootstrapToken(ctx context.Context, request co
 	if err := request.Validate(); err != nil || issuer == "" || subject == "" {
 		return contracts.BootstrapTokenV1{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
 	}
-	var secret, id [contracts.BootstrapSecretBytes]byte
-	if _, err := rand.Read(secret[:]); err != nil {
-		return contracts.BootstrapTokenV1{}, repositoryUnavailable(err)
-	}
-	if _, err := rand.Read(id[:]); err != nil {
-		return contracts.BootstrapTokenV1{}, repositoryUnavailable(err)
-	}
-	now := s.now().UTC().Truncate(time.Second)
-	result := contracts.BootstrapTokenV1{SchemaVersion: contracts.BootstrapTokenV1Version, DeploymentID: s.deploymentID, DeviceID: request.DeviceID, Token: hex.EncodeToString(secret[:]), ExpiresAt: now.Add(contracts.EnrollmentMaxLifetimeV1).Format(time.RFC3339)}
-	if err := result.Validate(); err != nil || now.IsZero() {
-		return contracts.BootstrapTokenV1{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionStorageUnavailable}
-	}
-	digest := sha256.Sum256([]byte(result.Token))
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return contracts.BootstrapTokenV1{}, err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO bootstrap_tokens
-		(deployment_id,id,device_id,token_sha256,issued_by_issuer,issued_by_subject,created_at,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, s.deploymentID, hex.EncodeToString(id[:]), request.DeviceID, digest[:], issuer, subject, now, now.Add(contracts.EnrollmentMaxLifetimeV1))
+	now := s.now().UTC().Truncate(time.Second)
+	result, err := s.insertBootstrapToken(ctx, tx, request.DeviceID, issuer, subject, now, now.Add(contracts.EnrollmentMaxLifetimeV1))
 	if err != nil {
-		return contracts.BootstrapTokenV1{}, repositoryUnavailable(err)
+		return contracts.BootstrapTokenV1{}, err
 	}
 	if err := repositoryCommit(tx); err != nil {
 		return contracts.BootstrapTokenV1{}, err
@@ -51,9 +38,34 @@ func (s *PostgresRepository) IssueBootstrapToken(ctx context.Context, request co
 	return result, nil
 }
 
+// insertBootstrapToken stores the digest of a new one-use token for deviceID.
+// expires must be after now and no more than EnrollmentMaxLifetimeV1 later.
+func (s *PostgresRepository) insertBootstrapToken(ctx context.Context, tx *sql.Tx, deviceID, issuer, subject string, now, expires time.Time) (contracts.BootstrapTokenV1, error) {
+	var secret, id [contracts.BootstrapSecretBytes]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return contracts.BootstrapTokenV1{}, repositoryUnavailable(err)
+	}
+	if _, err := rand.Read(id[:]); err != nil {
+		return contracts.BootstrapTokenV1{}, repositoryUnavailable(err)
+	}
+	result := contracts.BootstrapTokenV1{SchemaVersion: contracts.BootstrapTokenV1Version, DeploymentID: s.deploymentID, DeviceID: deviceID, Token: hex.EncodeToString(secret[:]), ExpiresAt: expires.UTC().Format(time.RFC3339)}
+	if err := result.Validate(); err != nil || now.IsZero() || !expires.After(now) || expires.Sub(now) > contracts.EnrollmentMaxLifetimeV1 {
+		return contracts.BootstrapTokenV1{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionStorageUnavailable}
+	}
+	digest := sha256.Sum256([]byte(result.Token))
+	_, err := tx.ExecContext(ctx, `INSERT INTO bootstrap_tokens
+		(deployment_id,id,device_id,token_sha256,issued_by_issuer,issued_by_subject,created_at,expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, s.deploymentID, hex.EncodeToString(id[:]), deviceID, digest[:], issuer, subject, now, expires)
+	if err != nil {
+		return contracts.BootstrapTokenV1{}, repositoryUnavailable(err)
+	}
+	return result, nil
+}
+
 type bootstrapAuthorization struct {
 	ID        string
 	DeviceID  string
+	Issuer    string
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -71,8 +83,8 @@ func (s *PostgresRepository) lockBootstrap(ctx context.Context, tx *sql.Tx, toke
 	}
 	digest := sha256.Sum256([]byte(token))
 	var consumed *time.Time
-	err = tx.QueryRowContext(ctx, `SELECT id,device_id,created_at,expires_at,consumed_at FROM bootstrap_tokens
-		WHERE deployment_id=$1 AND token_sha256=$2 FOR UPDATE`, s.deploymentID, digest[:]).Scan(&authorization.ID, &authorization.DeviceID, &authorization.CreatedAt, &authorization.ExpiresAt, &consumed)
+	err = tx.QueryRowContext(ctx, `SELECT id,device_id,issued_by_issuer,created_at,expires_at,consumed_at FROM bootstrap_tokens
+		WHERE deployment_id=$1 AND token_sha256=$2 FOR UPDATE`, s.deploymentID, digest[:]).Scan(&authorization.ID, &authorization.DeviceID, &authorization.Issuer, &authorization.CreatedAt, &authorization.ExpiresAt, &consumed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return authorization, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
 	}
@@ -105,6 +117,14 @@ func (s *PostgresRepository) StartEnrollment(ctx context.Context, token string, 
 	}
 	public, _ := hex.DecodeString(request.PublicKey)
 	keyID, _ := contracts.SigningKeyIDV1(public)
+	// An installer token names a device derived from the endpoint's own key,
+	// so a leaked installer key cannot enroll under a chosen device ID.
+	if authorization.Issuer == contracts.InstallerTokenIssuerV1 {
+		prefix := request.DeviceID[:max(strings.LastIndexByte(request.DeviceID, '-'), 0)]
+		if derived, err := contracts.InstallerDeviceIDV1(prefix, keyID); err != nil || derived != request.DeviceID {
+			return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+		}
+	}
 	network, _ := contracts.NetworkPublicKeyV1(request.NetworkPublicKey)
 	var storedKey string
 	var storedNetwork, sealed []byte

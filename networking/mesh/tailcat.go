@@ -59,8 +59,10 @@ func DecodeRegion(data []byte) (*tailcfg.DERPRegion, error) {
 }
 
 type server struct {
-	node    *tailcat.Server
-	release func()
+	node             *tailcat.Server
+	bridge           *derpBridge
+	advertisedRegion *tailcfg.DERPRegion
+	release          func()
 }
 
 func NewServer(cfg ServerConfig) (Server, error) {
@@ -74,8 +76,13 @@ func NewServer(cfg ServerConfig) (Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	bridge, err := newDERPBridge(cfg.DERP.Region)
+	if err != nil {
+		release()
+		return nil, err
+	}
 	admissions := make(chan struct{}, maxConcurrentAdmissions)
-	n := &tailcat.Server{Key: state.Node, PresharedKey: state.PSK, Region: cfg.DERP.Region,
+	n := &tailcat.Server{Key: state.Node, PresharedKey: state.PSK, Region: bridge.region(),
 		AllowClient: func(k key.NodePublic) bool {
 			select {
 			case admissions <- struct{}{}:
@@ -87,14 +94,24 @@ func NewServer(cfg ServerConfig) (Server, error) {
 		}, Logf: discardLog}
 	if n.StartContext(cfg.Context) != nil {
 		n.Close()
+		_ = bridge.Close()
 		release()
 		return nil, errors.New("start admitted Tailcat server failed")
 	}
-	return &server{n, release}, nil
+	return &server{node: n, bridge: bridge, advertisedRegion: cfg.DERP.Region, release: release}, nil
 }
 
 // Addr contains the mesh PSK. Deliver it only through protected files or IPC.
-func (s *server) Addr() string { return string(s.node.TailcatAddr()) }
+// It advertises the operator's real DERP region, not the local loopback bridge.
+func (s *server) Addr() string {
+	raw := s.node.TailcatAddr()
+	info, err := tailcat.ParseAddr(raw)
+	if err != nil {
+		return string(raw)
+	}
+	info.Region = []*tailcfg.DERPRegion{s.advertisedRegion}
+	return string(info.Addr())
+}
 func (s *server) Listen(ctx context.Context, network, addr string) (net.Listener, error) {
 	if network != "tcp" || addr != ":8080" {
 		return nil, errors.New("only the application TCP port is allowed")
@@ -116,11 +133,17 @@ func (s *server) DisconnectClient(peer string) error {
 	s.node.DisconnectClient(k)
 	return nil
 }
-func (s *server) Close() error { err := s.node.Close(); s.release(); return err }
+func (s *server) Close() error {
+	err := s.node.Close()
+	_ = s.bridge.Close()
+	s.release()
+	return err
+}
 
 type client struct {
-	node *tailcat.Client
-	http *http.Client
+	node   *tailcat.Client
+	bridge *derpBridge
+	http   *http.Client
 }
 
 func NewClient(cfg ClientConfig) (Client, error) {
@@ -149,7 +172,13 @@ func NewClient(cfg ClientConfig) (Client, error) {
 	if nodeKey.IsZero() {
 		return nil, errors.New("invalid network identity")
 	}
-	n := &tailcat.Client{Key: nodeKey, Server: tailcat.Addr(cfg.ServerAddr), Logf: discardLog}
+	bridge, err := newDERPBridge(cfg.DERP.Region)
+	if err != nil {
+		return nil, err
+	}
+	dialInfo := info
+	dialInfo.Region = []*tailcfg.DERPRegion{bridge.region()}
+	n := &tailcat.Client{Key: nodeKey, Server: dialInfo.Addr(), Logf: discardLog}
 	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if network != "tcp" || addr != ApplicationHost {
 			return nil, errors.New("mesh client permits only the controller application address")
@@ -157,7 +186,7 @@ func NewClient(cfg ClientConfig) (Client, error) {
 		return n.DialTCPPort(ctx, ApplicationPort)
 	}}
 	h := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &client{n, h}, nil
+	return &client{node: n, bridge: bridge, http: h}, nil
 }
 func (c *client) HTTPClient() *http.Client { return c.http }
 
@@ -167,7 +196,9 @@ func (c *client) HTTPClient() *http.Client { return c.http }
 // so an unbounded wait would stop delivery with nothing logged.
 func (c *client) Close() error {
 	c.http.CloseIdleConnections()
-	return boundedClose(c.node.Close, closeTimeout)
+	err := boundedClose(c.node.Close, closeTimeout)
+	_ = c.bridge.Close()
+	return err
 }
 
 const closeTimeout = 5 * time.Second

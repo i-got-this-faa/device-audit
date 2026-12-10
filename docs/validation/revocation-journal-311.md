@@ -9,7 +9,8 @@ a release blocker found in [#67](release-blockers-67.md). Procedure:
 
 A restore re-applies an append-only, authenticated **revocation journal** kept
 outside the database. The controller writes and fsyncs each entry (device
-revoked, retired, removed; console role set; periodic checkpoint) before it
+revoked, retired, removed; installer revoked; console role set; periodic
+checkpoint) before it
 commits the database change. Each line is an HMAC-SHA256 under a key derived
 with domain separation from `ack.key` and chains to the previous line's MAC. The
 backup manifest records the journal head. A backup that carried a signed manifest
@@ -22,7 +23,7 @@ database.
 | Acceptance item | Evidence |
 | --- | --- |
 | Decide and record a mechanism that survives loss of the database, with trust and secret handling | This record; `internal/revocationjournal`; backup guide section "The revocation journal" |
-| Restore re-applies every revocation, retirement and role change, or refuses and lists what is missing; reports counts | `TestRestoreReappliesARevocationMadeAfterTheBackup` (revoke, retire, remove, two role entries; report counts; a second replay applies nothing). `TestReplayRefusesAJournalThatContradictsTheDatabase`, `TestReplayNeverLeavesNoAdministrator` |
+| Restore re-applies every revocation, retirement and role change, or refuses and lists what is missing; reports counts | `TestRestoreReappliesARevocationMadeAfterTheBackup` (revoke, retire, remove, two role entries; report counts; a second replay applies nothing). `TestReplayRefusesAJournalThatContradictsTheDatabase`, `TestReplayNeverLeavesNoAdministrator`. `TestRestoreReappliesAnInstallerRevocation`: an installer revoked after the backup is live after a restore without the journal and revoked with it; the restored controller refuses its key |
 | Failing reproducer, passing after the fix, including after a controller restart | The same test first restores without the journal (`--accept-missing-journal`): the device is not revoked and the report says `journal_missing` (the behavior before this change). With the journal it is revoked, a new repository on the restored database keeps it revoked, and a repeat returns the original record. The DR drill test repeats this with real devices: tunnel admission and evidence from the device revoked after the backup are refused, also after a controller restart |
 | DR drill fails when the journal is missing or older than a bound | `TestDisasterRecoveryDrill...`: missing directory, no journal given, and a journal older than `--max-journal-age` each fail the drill; the first two before the target is touched |
 | Tampered, truncated and wrong-deployment journal refused before the database is touched | `TestRestoreRefusesAnUnusableJournalBeforeTouchingTheDatabase`: edited entry, torn line, empty file, another deployment, another history, a journal shorter than the backup's recorded head, missing file; each leaves zero tables and installs nothing. `internal/revocationjournal` tests: deleted, reordered, repeated and spliced lines, wrong key |

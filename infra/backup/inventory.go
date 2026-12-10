@@ -92,7 +92,8 @@ var digestChecks = []digestSpec{
 var tableGroups = map[string]string{
 	"controller_deployments": "identity", "console_role_bindings": "identity", "enrollment_challenges": "identity",
 	"device_enrollments": "identity", "bootstrap_tokens": "identity", "enrollment_network_challenges": "identity",
-	"device_network_bindings": "identity", "device_revocation_events": "identity", "device_key_history": "identity",
+	"device_network_bindings": "identity", "enrollment_settings": "identity", "enrollment_installers": "identity",
+	"device_revocation_events": "identity", "device_key_history": "identity",
 	"device_lifecycle_events": "identity", "device_evidence_cleanup": "identity", "devices": "identity",
 
 	"device_evidence": "evidence", "audit_evidence": "evidence", "audit_evidence_tombstones": "evidence",

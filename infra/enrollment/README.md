@@ -64,6 +64,36 @@ Another key tuple cannot replace it. Neither a challenge nor an isolated
 signing enrollment creates a network binding. A failed final admission leaves
 the token, challenge and both identity records unchanged.
 
+## Onboard many machines with an installer
+
+Issuing and copying a token for each device does not scale. Installer
+onboarding, defined in the [installer contract](../../packages/contracts/enrollment-installer-v1.md),
+lets an administrator prepare one download that enrolls many machines.
+
+1. Open **Onboarding** in the console as an administrator. Under
+   **Controller addresses**, list every HTTPS origin an endpoint might reach,
+   in priority order. For example: `https://localhost:8443`, then a LAN address
+   such as `https://10.0.0.5:8443`, then a public name or tunnel such as
+   `https://audit.example.org`. Each origin must present a certificate valid
+   for that name or address. Paste a CA certificate only for a private or
+   self-signed controller certificate. Save.
+2. Under **Create installer**, choose a name, a device ID prefix, a device
+   limit and a lifetime of at most 30 days. Download the Linux script or the
+   Windows config. The key in these files is shown only once.
+3. On Linux, run `sudo sh device-audit-onboard-<prefix>.sh /path/to/endpoint-agent`.
+   On Windows, put `device-audit-enrollment.json` next to `DeviceAuditSetup.exe`
+   and run it, or use `Install-DeviceAudit.ps1 -EnrollmentConfig`.
+4. Revoke the installer when the rollout ends. Revocation also expires any
+   token it issued that has not been redeemed.
+
+Expose `GET /v1/enrollment/discovery` and `POST /v1/enrollment/installer-tokens`
+on the public proxy with the other enrollment routes. Treat installer files as
+secrets: anyone who has one can enroll new devices until the installer is
+revoked, used up or expired. They cannot reuse or claim an existing device ID.
+Migration 028 adds `enrollment_settings` and `enrollment_installers`. Tokens
+issued from an installer appear in `bootstrap_tokens` with issuer
+`device-audit:installer` and the installer ID as subject.
+
 ## Inspect retained state
 
 Migration 004 adds `bootstrap_tokens`, `enrollment_network_challenges` and

@@ -1,11 +1,13 @@
 package relay_test
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -16,9 +18,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/networking/relay"
 	"github.com/i-got-this-faa/device-audit/networking/relay/relaytest"
+	"tailscale.com/derp"
+	"tailscale.com/net/wsconn"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
@@ -229,5 +234,72 @@ func TestRegionMatchesMeshValidation(t *testing.T) {
 	}
 	if err := mesh.CheckRelay(context.Background(), mesh.DERPConfig{Region: r}, nil); err == nil || errors.Is(err, mesh.ErrRelayUnavailable) {
 		t.Fatal("missing identity must be rejected before any relay connection")
+	}
+}
+
+func TestRelayWebSocketDERP(t *testing.T) {
+	admitted, denied := key.NewNode(), key.NewNode()
+	f := newFixture(t, admitted.Public().UntypedHexString())
+	_, port := start(t, f.config())
+
+	caPEM, err := os.ReadFile(f.ca.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		t.Fatal("append CA cert")
+	}
+	httpClient := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    pool,
+				ServerName: relaytest.Hostname,
+			},
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", port))
+			},
+		},
+	}
+
+	pingWS := func(nodeKey key.NodePrivate) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		urlStr := fmt.Sprintf("wss://%s:%d/derp", relaytest.Hostname, port)
+		ws, _, err := websocket.Dial(ctx, urlStr, &websocket.DialOptions{
+			HTTPClient:   httpClient,
+			Subprotocols: []string{"derp"},
+		})
+		if err != nil {
+			return err
+		}
+		conn := wsconn.NetConn(ctx, ws, websocket.MessageBinary, urlStr)
+		defer conn.Close()
+		brw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
+		dc, err := derp.NewClient(nodeKey, conn, brw, func(string, ...any) {})
+		if err != nil {
+			return err
+		}
+		ping := [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
+		if err := dc.SendPing(ping); err != nil {
+			return err
+		}
+		for {
+			msg, err := dc.Recv()
+			if err != nil {
+				return err
+			}
+			if pong, ok := msg.(derp.PongMessage); ok && pong == derp.PongMessage(ping) {
+				return nil
+			}
+		}
+	}
+
+	if err := pingWS(admitted); err != nil {
+		t.Fatalf("admitted WebSocket-DERP client failed: %v", err)
+	}
+	if err := pingWS(denied); err == nil {
+		t.Fatal("unadmitted WebSocket-DERP client was accepted")
 	}
 }

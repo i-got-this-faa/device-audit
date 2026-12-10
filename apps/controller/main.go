@@ -53,6 +53,8 @@ type environment struct {
 	// ChainIndependentRPCURL is the CHAIN01 independent node for receipt
 	// cross-checks (#126). Without it nothing is reported as finalized.
 	ChainIndependentRPCURL string
+	WindowsSetupFile       string
+	WindowsSetupURL        string
 }
 
 func main() {
@@ -82,6 +84,8 @@ func environmentFromOS() environment {
 		ChainSignerURL:         os.Getenv("DEVICE_AUDIT_CHAIN_SIGNER_URL"),
 		ChainDescriptorFile:    os.Getenv("DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE"),
 		ChainIndependentRPCURL: os.Getenv("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL"),
+		WindowsSetupFile:       os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_FILE"),
+		WindowsSetupURL:        os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_URL"),
 	}
 	return env
 }
@@ -115,6 +119,8 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	auditKeyFile := flags.String("audit-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs off-chain audit manifests; enables audit manifests")
 	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
 	chainDescriptorFile := flags.String("chain-descriptor-file", defaults.ChainDescriptorFile, "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
+	windowsSetupFile := flags.String("windows-setup-file", defaults.WindowsSetupFile, "optional local DeviceAuditSetup.exe file served at /admin/enrollment-setup/windows")
+	windowsSetupURL := flags.String("windows-setup-url", defaults.WindowsSetupURL, "optional HTTPS URL redirected from /admin/enrollment-setup/windows when no local file is set")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
 	journalDir := flags.String("revocation-journal-dir", "", "directory of the append-only revocation journal kept outside the database; every revocation, retirement, removal and console role change is written and fsynced there before it commits. A restore re-applies it. Needs --ack-key-file and --deployment-id (SEC12 #311)")
 	journalCheckpoint := flags.Duration("revocation-journal-checkpoint", 15*time.Minute, "how often the journal gets a checkpoint entry, which bounds how stale it can look to the DR drill")
@@ -370,6 +376,9 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		var err error
 		enrollment, err = controller.NewEnrollmentService(repository, consoleAuth)
 		if err != nil {
+			return err
+		}
+		if err := enrollment.SetWindowsSetup(*windowsSetupFile, *windowsSetupURL); err != nil {
 			return err
 		}
 		inventory, err = controller.NewInventoryService(repository, consoleAuth)

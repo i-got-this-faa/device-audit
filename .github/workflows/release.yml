@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.commit.outputs.sha }}
     env:
       CGO_ENABLED: '0'
       GOFLAGS: -mod=readonly -trimpath -buildvcs=true
@@ -45,6 +46,9 @@ jobs:
         with:
           ref: refs/tags/${{ steps.release.outputs.tag }}
           persist-credentials: false
+      - name: Record tagged commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -127,8 +131,70 @@ jobs:
           path: ${{ env.ASSETS }}
           if-no-files-found: error
 
-  upload:
+  windows-setup:
     needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+      - name: Sign release provenance and compile DeviceAuditSetup.exe
+        shell: pwsh
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkgDir = Join-Path $env:RUNNER_TEMP 'win-pkg'
+          $outDir = Join-Path $env:RUNNER_TEMP 'setup-out'
+          New-Item -ItemType Directory -Force -Path $pkgDir, $outDir | Out-Null
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\release-assets\device-audit-windows-package-$env:TAG-windows-amd64.zip" -DestinationPath $pkgDir -Force
+
+          # Sign provenance.json with an ephemeral CI certificate for the unsigned
+          # GitHub Release setup bundle. Downstream production builds re-sign with
+          # the publisher's release certificate and Authenticode key.
+          $signerKey = Join-Path $env:RUNNER_TEMP 'signer.key'
+          $signerCrt = Join-Path $env:RUNNER_TEMP 'signer.crt'
+          openssl req -x509 -newkey rsa:3072 -noenc -days 365 -subj "/CN=Device Audit $env:TAG release" `
+            -addext 'keyUsage=digitalSignature' -keyout $signerKey -out $signerCrt
+          if ($LASTEXITCODE -ne 0) { throw "openssl req failed ($LASTEXITCODE)" }
+          openssl cms -sign -binary -md sha256 -nosmimecap -in "$pkgDir\provenance.json" `
+            -signer $signerCrt -inkey $signerKey -outform DER -out "$pkgDir\provenance.p7s"
+          if ($LASTEXITCODE -ne 0) { throw "openssl cms failed ($LASTEXITCODE)" }
+          $derPath = Join-Path $env:RUNNER_TEMP 'signer.der'
+          openssl x509 -in $signerCrt -outform DER -out $derPath
+          if ($LASTEXITCODE -ne 0) { throw "openssl x509 failed ($LASTEXITCODE)" }
+          $signerSha = (Get-FileHash -LiteralPath $derPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Remove-Item -LiteralPath $signerKey, $signerCrt, $derPath -Force
+
+          $appVersion = ($env:TAG -replace '^v', '') -replace '[^0-9.]', ''
+          if (-not $appVersion) { $appVersion = '0.0.0' }
+
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $candidate = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+            if (Test-Path -LiteralPath $candidate) { $iscc = $candidate }
+          }
+          if (-not $iscc) {
+            throw "Inno Setup 6 (ISCC.exe) is not preinstalled on this runner"
+          }
+          & $iscc "/DPackageDir=$pkgDir" "/DSignerSHA256=$signerSha" "/DSourceCommit=$env:SOURCE_COMMIT" "/DAppVersion=$appVersion" "/O$outDir" packaging\windows\DeviceAuditSetup.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed ($LASTEXITCODE)" }
+          if (-not (Test-Path -LiteralPath "$outDir\DeviceAuditSetup.exe")) { throw "DeviceAuditSetup.exe was not produced" }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-setup-exe
+          path: ${{ runner.temp }}/setup-out/DeviceAuditSetup.exe
+          if-no-files-found: error
+
+  upload:
+    needs: [build, windows-setup]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -137,14 +203,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-setup-exe
       - name: Upload unsigned release binaries and checksums
         env:
           TAG: ${{ needs.build.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
           LC_ALL: C
         run: |
-          sha256sum device-audit-* > SHA256SUMS
-          gh release upload "$TAG" device-audit-* SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          sha256sum device-audit-* DeviceAuditSetup.exe > SHA256SUMS
+          gh release upload "$TAG" device-audit-* DeviceAuditSetup.exe SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
 
   images:
     needs: build

@@ -2715,3 +2715,49 @@ least-squares slope over the window, so "if the workload stays the same" means
 "at the rate this device showed". Migration 027 adds daily wear readings and
 clears the rollups so they rebuild with causes; reports stay pending until the
 rebuild reaches the window, rather than mixing days with and without causes.
+
+## Installer onboarding without copied credentials
+
+On 8 December 2026 the owner asked for onboarding without copying keys. The
+console now saves an ordered list of controller origins and creates installers.
+An endpoint probes the origins in order. It exchanges the installer key for an
+ordinary one-use bootstrap token and then runs unchanged bootstrap admission
+v1. The [installer contract](../packages/contracts/enrollment-installer-v1.md)
+defines the routes.
+
+Considered and rejected:
+
+- A single reusable key that admits devices directly. That would bypass the
+  key-possession proof and the one-use token state that admission already
+  relies on. Minting a bootstrap token keeps one admission path and records
+  installer provenance in `bootstrap_tokens`.
+- Device IDs from the hostname or chosen by the endpoint. A hostname is a
+  device identifier this project avoids collecting. A chosen ID lets a leaked
+  key squat on names. The ID is the prefix plus the start of the signing key
+  fingerprint. `StartEnrollment` checks that binding against the presented key.
+- A per-download Windows EXE. Embedding the key would void the Authenticode
+  signature, and compiling Inno Setup needs a Windows host. The setup EXE is
+  generic, and the key travels in a separate config file.
+- Public discovery of the raw deployment ID. Discovery needs no credential, so
+  it returns the SHA-256 of the deployment ID instead.
+
+An installer key is a multi-use bearer secret. Its exposure is bounded by a use
+limit of at most 10000, a lifetime of at most 30 days and immediate
+revocation. Revocation expires unredeemed tokens and is written to the
+revocation journal before it commits, so a restore cannot revive a revoked key.
+Only the key's SHA-256 is stored. Creating installers and changing origins need fresh administrator
+authentication. Both endpoint routes share the enrollment admission limiter.
+One `CA PEM` applies to every origin, because a controller normally presents
+one certificate. A mixed public and private PKI needs two installers.
+
+Verified: contract tests; PostgreSQL 18 integration tests through the TLS
+handlers for issue, redeem, the key binding, the use limit, revocation, expiry
+and the authorization matrix; agent tests against the real handlers with a dead
+first origin, a wrong deployment and an untrusted certificate; the generated
+Linux script run against the real handlers; and the console page in headless
+Chromium against a real controller and database; and a restore that
+re-applies an installer revocation from the journal. The Windows release
+clean-install test in CI covers `Install-EndpointService.ps1` on the bootstrap
+path. The installer path of the Windows service, `Install-DeviceAudit.ps1
+-EnrollmentConfig` and the Inno Setup build were not run on Windows. The Inno
+script was not compiled.
