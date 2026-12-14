@@ -147,7 +147,7 @@ try {
   await heading("Needs action");
   assert.match(await page.getByRole("table", { name: "Devices" }).innerText(), /Current/);
   assert.match(await page.locator('[data-slot="section-cards"]').innerText(), /Enrolled devices[\s\S]*3[\s\S]*1 reporting fixture telemetry/);
-  await page.locator('[data-slot="chart"][aria-label="Devices by component condition"]').waitFor();
+  assert.doesNotMatch(await page.locator('[data-slot="section-cards"]').innerText(), /Fleet CPU average|Audit snapshot/);
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `workspace overflow at ${width}px`);

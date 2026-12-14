@@ -3,42 +3,14 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRightIcon } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, Label, LabelList, Pie, PieChart, XAxis, YAxis } from "recharts";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { DeviceTable } from "@/components/device-table";
 import { SectionCards } from "@/components/section-cards";
 import { StatusText, type Tone } from "@/components/status-text";
-import type { Freshness, SignalSummary, Snapshot, SubsystemSummary } from "@/lib/dashboard";
-import { formatCount, formatDuration, percent } from "@/lib/format";
-
-const freshnessConfig = {
-  count: { label: "Devices" },
-  current: { label: "Current", color: "var(--status-good)" },
-  stale: { label: "Stale", color: "var(--status-warn)" },
-  offline: { label: "Offline", color: "var(--status-bad)" },
-  "no-sample": { label: "No sample", color: "var(--chart-3)" },
-  revoked: { label: "Revoked", color: "var(--status-revoked)" },
-} satisfies ChartConfig;
-
-const freshnessSwatch: Record<Freshness, string> = {
-  current: "bg-status-good",
-  stale: "bg-status-warn",
-  offline: "bg-status-bad",
-  "no-sample": "bg-chart-3",
-  revoked: "bg-status-revoked",
-};
-
-const conditionConfig = {
-  count: { label: "Devices" },
-  critical: { label: "Critical", color: "var(--status-bad)" },
-  degraded: { label: "Degraded", color: "var(--status-warn)" },
-  healthy: { label: "Healthy", color: "var(--status-good)" },
-  unknown: { label: "Unknown", color: "var(--chart-3)" },
-  "not-reported": { label: "Not reported", color: "var(--muted-foreground)" },
-} satisfies ChartConfig;
+import type { DeviceRow, Freshness, SignalSummary, Snapshot, SubsystemSummary } from "@/lib/dashboard";
+import { formatCount } from "@/lib/format";
 
 function utcClock(value: string) {
   const match = value.match(/T(\d{2}:\d{2}:\d{2})/);
@@ -193,7 +165,7 @@ function SubsystemStrip({
   activeSubsystem: string;
   onSelectSubsystem: (key: string) => void;
 }) {
-  if (subsystems.length <= 1) return null;
+  if (subsystems.length === 0) return null;
   const cols =
     subsystems.length >= 7
       ? "grid-cols-2 @xl/main:grid-cols-4 @5xl/main:grid-cols-7"
@@ -411,7 +383,12 @@ export function FleetOverview({
   const offline = count("offline");
   const { condition } = snapshot;
 
-  const { attentionCount, attentionParts, attentionTone, cpuAvg, memAvg, diskAvg } = useMemo(() => {
+  const blindSpots = condition.unknown + condition.notReported;
+  const { attentionCount, attentionParts, attentionTone } = useMemo(() => {
+    const flagged = snapshot.rows.filter(
+      (row) => row.freshness === "offline" || row.freshness === "stale" || row.condition === "critical" || row.condition === "degraded"
+    ).length;
+    const totalIssues = snapshot.attentionCount ?? (snapshot.partial ? Math.max(stale + offline, condition.critical + condition.degraded) : flagged);
     const parts = [
       offline > 0 ? `${formatCount(offline)} offline` : null,
       stale > 0 ? `${formatCount(stale)} stale` : null,
@@ -419,24 +396,10 @@ export function FleetOverview({
       condition.degraded > 0 ? `${formatCount(condition.degraded)} degraded` : null,
     ].filter(Boolean);
     const tone: Tone = offline > 0 || condition.critical > 0 ? "bad" : stale > 0 || condition.degraded > 0 ? "warn" : "good";
-    // Fleet-wide server averages; the 12-row roster is never averaged.
-    const avgFor = (short: string) => snapshot.averages?.find((item) => item.short === short);
-    return {
-      attentionCount: snapshot.attentionCount,
-      attentionParts: parts,
-      attentionTone: tone,
-      cpuAvg: avgFor("CPU"),
-      memAvg: avgFor("Mem"),
-      diskAvg: avgFor("Disk"),
-    };
+    return { attentionCount: totalIssues, attentionParts: parts, attentionTone: tone };
   }, [snapshot, stale, offline, condition]);
 
-  const utilSummary = [
-    memAvg ? `${memAvg.avg}% mem` : null,
-    diskAvg ? `${diskAvg.avg}% disk` : null,
-  ].filter(Boolean).join(" · ");
-
-  const subsystems = snapshot.subsystems ?? [];
+  const subsystems = useMemo(() => deriveSubsystems(snapshot), [snapshot]);
 
   return (
     <div className="flex min-w-0 flex-col gap-4 py-4 md:gap-5 md:py-5">
@@ -445,7 +408,7 @@ export function FleetOverview({
           label: "Enrolled devices",
           value: formatCount(snapshot.total),
           badge: snapshot.partial ? "Partial count" : undefined,
-          summary: snapshot.fixtureCount > 0 ? `${formatCount(snapshot.fixtureCount)} reporting fixture telemetry` : "All reporting device telemetry",
+          summary: snapshot.fixtureCount > 0 ? `${formatCount(snapshot.fixtureCount)} reporting fixture telemetry` : `Checked ${utcClock(snapshot.evaluatedAt)}`,
         },
         {
           label: "Attention needed",
@@ -456,26 +419,15 @@ export function FleetOverview({
           onClick: offline > 0 ? () => setView(view === "offline" ? "all" : "offline") : stale > 0 ? () => setView(view === "stale" ? "all" : "stale") : undefined,
           active: (offline > 0 && view === "offline") || (offline === 0 && stale > 0 && view === "stale"),
         },
-        {
-          label: "Fleet CPU average",
-          value: cpuAvg ? `${cpuAvg.avg}%` : "—",
-          meter: cpuAvg ? { percent: cpuAvg.avg, tone: "default" } : undefined,
-          summary: cpuAvg ? (utilSummary || `${formatCount(cpuAvg.count)} reporting`) : "No readings",
-        },
-        {
-          label: "Audit snapshot",
-          value: <span className="font-mono text-base font-semibold whitespace-nowrap">{utcClock(snapshot.evaluatedAt)}</span>,
-          summary: `${formatDuration(snapshot.staleSeconds)} / ${formatDuration(snapshot.offlineSeconds)}`,
-        },
+        ...(blindSpots > 0 ? [{
+          label: "Not yet judged",
+          value: <StatusText tone="idle">{formatCount(blindSpots)}</StatusText>,
+          summary: "No hardware condition from these agents yet. Open a device to see why.",
+        }] : []),
       ]} />
 
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">
-        <FreshnessCard snapshot={snapshot} activeView={view} onSelectView={setView} />
-        <ConditionCard snapshot={snapshot} />
-      </div>
-
       <SubsystemStrip
-        subsystems={subsystems}
+        subsystems={subsystems.filter((sub) => sub.flagged > 0 || sub.key === activeSubsystem)}
         total={snapshot.total}
         activeSubsystem={activeSubsystem}
         onSelectSubsystem={selectSubsystem}

@@ -30,8 +30,7 @@ const refreshButton = () => page.getByRole("button", { name: "Refresh", exact: t
 const refresh = () => refreshButton().click();
 const search = () => page.getByRole("searchbox", { name: "Search devices" });
 const rows = () => page.getByRole("table", { name: "Devices" }).getByRole("row");
-const freshChart = () => page.locator('[data-slot="chart"][aria-label="Fleet freshness distribution"]');
-const conditionChart = () => page.locator('[data-slot="chart"][aria-label="Devices by component condition"]');
+const summaryCards = () => page.locator('[data-slot="section-cards"]');
 const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
 try {
@@ -53,20 +52,11 @@ try {
   assert.match(await rows().filter({ has: fixtureDevice() }).innerText(), /Fixture/);
   assert.match(await rows().nth(1).innerText(), /0%/);
   assert.match(await rows().nth(1).innerText(), /Unknown/);
-  await freshChart().locator(".recharts-pie-sector path").first().waitFor();
-  await page.evaluate(() => document.fonts.ready);
-  const freshnessLabelOffset = await freshChart().locator("svg text").filter({ hasText: /%current/ }).evaluate((label) => {
-    const sectors = [...label.ownerSVGElement.querySelectorAll(".recharts-pie-sector path")];
-    const bounds = sectors.map((sector) => sector.getBoundingClientRect());
-    const ringCenter = (Math.min(...bounds.map(({ top }) => top)) + Math.max(...bounds.map(({ bottom }) => bottom))) / 2;
-    const { top, height } = label.getBoundingClientRect();
-    return top + height / 2 - ringCenter;
-  });
-  assert.ok(Math.abs(freshnessLabelOffset) <= 4, `Freshness label is ${freshnessLabelOffset}px from the donut center`);
-  const conditionBar = conditionChart().locator(".recharts-bar-rectangle path").last();
-  await conditionBar.hover();
-  await conditionChart().locator(".recharts-tooltip-wrapper").getByText("Not reported", { exact: true }).waitFor();
-  await page.mouse.move(0, 0);
+  // The landing page shows only counts an admin can act on: no fleet CPU
+  // average, no snapshot clock card and no charts that repeat the counts.
+  assert.doesNotMatch(await summaryCards().innerText(), /Fleet CPU average|Audit snapshot/);
+  assert.equal(await page.locator('[data-slot="chart"]').count(), 0);
+  assert.match(await summaryCards().innerText(), /Not yet judged[\s\S]*Open a device to see why/);
   assert.equal((await context.cookies()).find((cookie) => cookie.name === "__Host-device-audit-session").httpOnly, true);
   assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
   await page.screenshot({ path: resolve(artifacts, "dashboard-desktop.png"), fullPage: true });
@@ -91,7 +81,7 @@ try {
   await page.locator('main > [aria-busy="true"]').waitFor();
   assert.equal(await rows().count(), 2);
   assert.equal(await search().inputValue(), "browser-b");
-  await freshChart().waitFor();
+  await summaryCards().waitFor();
   refreshGate.resolve();
   await page.locator('main > [aria-busy="false"]').waitFor();
   assert.equal(await search().inputValue(), "browser-b");
