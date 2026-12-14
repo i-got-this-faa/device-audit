@@ -1,0 +1,94 @@
+#requires -Version 7.0
+# Exercise Setup's signal handling without a service or an elevated session.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$package = Join-Path $PSScriptRoot '../packaging/windows'
+foreach ($script in 'Distribution.ps1', 'Install-DeviceAudit.ps1', 'Reinstall-DeviceAudit.ps1') {
+    $tokens = $null
+    $parseErrors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $package $script), [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors) { throw "Fix the syntax in $script before packaging Setup. $parseErrors" }
+}
+. (Join-Path $package 'Distribution.ps1')
+
+$root = Join-Path ([IO.Path]::GetTempPath()) ("setup-test-" + [guid]::NewGuid())
+try {
+    $evidence = Join-Path $root 'evidence'
+    $null = New-Item -ItemType Directory -Path $evidence, (Join-Path $root 'identity') -Force
+    if (Test-EndpointAdmission $root) { throw 'Fix rollback to purge when no admission exists.' }
+    Set-Content (Join-Path $root 'identity/admission.json') '{}'
+    if (-not (Test-EndpointAdmission $root)) { throw 'Fix rollback to keep an admitted identity.' }
+
+    $offline = '2026-01-01T00:00:00Z first endpoint telemetry snapshot signed and queued'
+    $online = '2026-01-01T00:00:00Z first endpoint telemetry snapshot queued for controller delivery sequence 42'
+    $retired = Join-Path $evidence 'spool.acknowledged'
+    if ((Get-EndpointReport $offline $evidence $false) -notlike '*queued locally*' -or
+        (Get-EndpointReport $offline $evidence $true) -or
+        (Get-EndpointReport "UTC mesh delivery configured from enrollment`n$offline" $evidence $false)) {
+        throw 'Only report a local queue as sufficient when delivery is disabled.'
+    }
+    foreach ($explicit in $true, $false) {
+        Remove-Item $retired -ErrorAction SilentlyContinue
+        if (Get-EndpointReport $online $evidence $explicit) { throw 'Wait for controller acceptance before completing Setup.' }
+        Set-Content $retired '{"sequence":41}'
+        if (Get-EndpointReport $online $evidence $explicit) { throw 'Ignore acknowledgements from before this service start.' }
+        Set-Content $retired '{"sequence":42}'
+        if ((Get-EndpointReport $online $evidence $explicit) -notlike '*controller accepted*') {
+            throw 'Recognize the current report after its acknowledgement is committed.'
+        }
+    }
+
+    # A retained log and acknowledgement must never confirm another start.
+    $log = Join-Path $evidence 'service.log'
+    Set-Content $log $offline
+    function Start-Service { Add-Content $log ($online -replace '42$', '43') }
+    function Get-Service { return @{ Status = 'Running' } }
+    try {
+        $null = Start-EndpointAndConfirm 'fixture' $root $false 0
+        throw 'Ignore the previous startup log when repairing a retained device.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Telemetry confirmation timed out*') { throw }
+    }
+
+    Set-Content $retired '{"sequence":43}'
+    if ((Start-EndpointAndConfirm 'fixture' $root $false 0) -notlike '*controller accepted*') {
+        throw 'Confirm the fresh report after its controller acknowledgement arrives.'
+    }
+
+    # The service may finish admission during shutdown. The fake uninstaller
+    # records the selected policy without touching the machine's actual SCM.
+    $name = 'fixture'
+    $stage = $root
+    $installDir = Join-Path $root 'program'
+    $null = New-Item -ItemType Directory $installDir
+    $receipt = Join-Path $root 'identity/admission.json'
+    Remove-Item -LiteralPath $receipt
+    Set-Content (Join-Path $stage 'Uninstall-EndpointService.ps1') @'
+param($Root, $InstallDir, $Retention, [switch]$PurgeState)
+if ($PurgeState) { $Retention = 'purge' }
+Set-Content (Join-Path $Root 'policy') $Retention
+'@
+    $worker = [pscustomobject]@{ Status = 'Running' }
+    $worker | Add-Member ScriptMethod WaitForStatus {
+        if ($this.Status -ne 'StopPending') { throw 'Request a stop before checking admission.' }
+        Set-Content $receipt '{}'
+        $this.Status = 'Stopped'
+    }
+    $worker | Add-Member ScriptMethod Dispose {}
+    function Get-CimInstance { return $worker }
+    function Set-Service {}
+    function Get-Service { return $worker }
+    function Stop-Service { $worker.Status = 'StopPending' }
+    $null = Undo-EndpointInstall
+    if ((Get-Content (Join-Path $root 'policy')) -ne 'keep' -or -not (Test-Path $installDir)) {
+        throw 'Wait for shutdown and preserve the installation when admission completes during stop.'
+    }
+    Remove-Item -LiteralPath $receipt
+    $worker = $null
+    $null = Undo-EndpointInstall
+    if ((Get-Content (Join-Path $root 'policy')) -ne 'purge' -or (Test-Path $installDir)) {
+        throw 'Remove the unadmitted installation after a failed clean install.'
+    }
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force
+}

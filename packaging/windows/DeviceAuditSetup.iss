@@ -58,13 +58,14 @@ WizardStyle=modern
 ; SignTool=signtool
 
 [Files]
+Source: "Distribution.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 ; dontcopy: PrepareToInstall extracts these and runs the installer before Setup
 ; copies anything, so a failure stops Setup instead of reaching Finished.
 Source: "{#PackageDir}\device-audit-windows-amd64.zip"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PackageDir}\provenance.json"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PackageDir}\provenance.p7s"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "Reinstall-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Install-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
-Source: "Distribution.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 #ifdef DERPRegionFile
 Source: "{#DERPRegionFile}"; DestDir: "{tmp}"; DestName: "derp-region.json"; Flags: dontcopy
 #endif
@@ -76,7 +77,11 @@ Source: "{#DiagnosticControllerKeyFile}"; DestDir: "{tmp}"; DestName: "diagnosti
 #endif
 
 [Code]
+const
+  AlreadyInstalled = 'Device Audit is already installed on this machine. Nothing to change.';
 var
+  Repair: Boolean;
+  Report: String;
   ConfigPath: String;
   PwshPath: String;
   ConfigPage: TInputFileWizardPage;
@@ -132,33 +137,35 @@ begin
   end;
 end;
 
+function DetectInstallation(): String;
+var
+  State: Integer;
+begin
+  Result := 'Setup could not inspect the service. Check administrator access and run Setup again.';
+  if not Exec(PwshPath, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
+     '$ErrorActionPreference = ''Stop''; . .\Distribution.ps1; switch (Get-EndpointSetupState) ' +
+     '{ fresh { exit 10 } retained { exit 11 } healthy { exit 12 } damaged { exit 13 } ' +
+     'incomplete { exit 14 } upgrade { exit 15 } ended { exit 16 } }"',
+     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, State) then Exit;
+  case State of
+    10, 11: begin
+      Repair := State = 11;
+      Result := '';
+    end;
+    12: Result := AlreadyInstalled;
+    13: Result := 'The Device Audit service needs repair. Check ProgramData\DeviceAudit\Endpoint\evidence\service.log. Run the trusted Uninstall-EndpointService.ps1 -Retention keep as administrator, then rerun Setup.';
+    14: Result := 'Device Audit files are incomplete. Follow the failed install recovery instructions to restore the retained files or remove empty installation directories before retrying Setup.';
+    15: Result := 'An upgrade was interrupted. Run Update-DeviceAudit.ps1 -Recover as administrator before retrying Setup.';
+    16: Result := 'This admission has ended. Ask the controller administrator to arrange a new enrollment.';
+  end;
+end;
+
 function InitializeSetup(): Boolean;
 var
-  WingetPath: String;
+  WingetPath, Problem: String;
   ResultCode: Integer;
 begin
   Result := False;
-  if RegKeyExists(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Services\DeviceAuditEndpoint') then begin
-    SuppressibleMsgBox('Device Audit is already installed on this machine. Nothing to change.', mbInformation, MB_OK, IDOK);
-    Exit;
-  end;
-
-  ConfigPath := ExpandConstant('{param:CONFIG|}');
-  if ConfigPath <> '' then begin
-    // PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here.
-    ConfigPath := ExpandFileName(ConfigPath);
-    if not FileExists(ConfigPath) then begin
-      SuppressibleMsgBox('No installer config was found at ' + ConfigPath + '.', mbCriticalError, MB_OK, IDOK);
-      Exit;
-    end;
-  end else begin
-    ConfigPath := FindDefaultConfig();
-    if (ConfigPath = '') and WizardSilent then begin
-      SuppressibleMsgBox('No installer config was found next to this setup program. Pass /CONFIG="path" for silent installs.', mbCriticalError, MB_OK, IDOK);
-      Exit;
-    end;
-  end;
-
   PwshPath := FindPwsh();
   if PwshPath = '' then begin
     WingetPath := FindWinget();
@@ -172,19 +179,51 @@ begin
     SuppressibleMsgBox('PowerShell 7.4 or later (x64) is required. Install it, then run this setup again.', mbCriticalError, MB_OK, IDOK);
     Exit;
   end;
+  ExtractTemporaryFile('Distribution.ps1');
+  Problem := DetectInstallation();
+  if Problem <> '' then begin
+    if Problem = AlreadyInstalled then
+      SuppressibleMsgBox(Problem, mbInformation, MB_OK, IDOK)
+    else
+      SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
+    Exit;
+  end;
+  if Repair then begin
+    Result := True;
+    Exit;
+  end;
+  ConfigPath := ExpandConstant('{param:CONFIG|}');
+  if ConfigPath <> '' then begin
+    // PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here.
+    ConfigPath := ExpandFileName(ConfigPath);
+    if not FileExists(ConfigPath) then begin
+      SuppressibleMsgBox('No installer config was found at ' + ConfigPath + '. Pass /CONFIG="path" with an existing file.', mbCriticalError, MB_OK, IDOK);
+      Exit;
+    end;
+  end else begin
+    ConfigPath := FindDefaultConfig();
+    if (ConfigPath = '') and WizardSilent then begin
+      SuppressibleMsgBox('No installer config was found next to this setup program. Pass /CONFIG="path" for silent installs.', mbCriticalError, MB_OK, IDOK);
+      Exit;
+    end;
+  end;
+
   Result := True;
 end;
 
 procedure InitializeWizard();
 begin
-  if ConfigPath = '' then begin
+  if not Repair and (ConfigPath = '') then begin
     ConfigPage := CreateInputFilePage(wpWelcome,
       'Select enrollment config',
       'Choose the device-audit-enrollment.json file downloaded from the console''s Onboarding page.',
       'Select the JSON file, then click Next to install and enroll this machine.');
     ConfigPage.Add('Enrollment config file:', 'JSON files (*.json)|*.json|All files (*.*)|*.*', '.json');
   end;
-  Progress := CreateOutputProgressPage('Installing Device Audit', 'Verifying the release, enrolling this device and starting the service.');
+  if Repair then
+    Progress := CreateOutputProgressPage('Repairing Device Audit', 'Verifying the release and resuming the enrolled device.')
+  else
+    Progress := CreateOutputProgressPage('Installing Device Audit', 'Verifying the release, enrolling this device and starting the service.');
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -221,27 +260,41 @@ end;
   Install-DeviceAudit.ps1 rolls back its own changes. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Params: String;
+  Params, ScriptName, ReportPath: String;
   ErrorLogPath: String;
   ErrorDetail: AnsiString;
   ResultCode: Integer;
 begin
-  Result := '';
-  ExtractTemporaryFile('Install-DeviceAudit.ps1');
-  ExtractTemporaryFile('Distribution.ps1');
+  { Back and Install can follow a rollback in this same wizard. }
+  Result := DetectInstallation();
+  if Result <> '' then Exit;
+  if not Repair and (ConfigPath = '') then begin
+    Result := 'The retained installation is missing. Restart Setup with the enrollment config.';
+    Exit;
+  end;
+  if Repair then ScriptName := 'Reinstall-DeviceAudit.ps1'
+  else ScriptName := 'Install-DeviceAudit.ps1';
+  ExtractTemporaryFile(ScriptName);
   if not ForceDirectories(ExpandConstant('{tmp}\package')) or not PackageFile('device-audit-windows-amd64.zip') or
      not PackageFile('provenance.json') or not PackageFile('provenance.p7s') then begin
-    Result := 'Setup could not unpack the release package.';
+    Result := 'Setup could not unpack the release package. Check available disk space and download Setup again.';
     Exit;
   end;
   ErrorLogPath := ExpandConstant('{tmp}\install-error.txt');
   DeleteFile(ErrorLogPath);
-  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Install-DeviceAudit.ps1') + '"' +
+  ReportPath := ExpandConstant('{tmp}\report.txt');
+  DeleteFile(ReportPath);
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\' + ScriptName) + '"' +
     ' -PackageDir "' + ExpandConstant('{tmp}\package') + '"' +
     ' -SignerSHA256 {#SignerSHA256} -SourceCommit {#SourceCommit}' +
 #ifdef ModelPublisherSHA256
     ' -ModelPublisherSHA256 {#ModelPublisherSHA256}' +
 #endif
+    ' -ErrorLog "' + ErrorLogPath + '" -ReportFile "' + ReportPath + '"';
+  if Repair then
+    Params := Params + ' -ConfirmReport'
+  else begin
+    Params := Params +
 #ifdef MeshServerKey
     ' -MeshServerKey {#MeshServerKey}' +
 #endif
@@ -254,8 +307,7 @@ begin
 #ifdef DiagnosticControllerKeyFile
     ' -DiagnosticControllerKeyFile "' + ExpandConstant('{tmp}\diagnostic-controller.pem') + '"' +
 #endif
-    ' -EnrollmentConfig "' + ConfigPath + '"' +
-    ' -ErrorLog "' + ErrorLogPath + '"';
+    ' -EnrollmentConfig "' + ConfigPath + '"';
 #ifdef DERPRegionFile
   ExtractTemporaryFile('derp-region.json');
 #endif
@@ -265,16 +317,26 @@ begin
 #ifdef DiagnosticControllerKeyFile
   ExtractTemporaryFile('diagnostic-controller.pem');
 #endif
+  end;
   Progress.Show;
   try
     if not Exec(PwshPath, Params, ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
       if FileExists(ErrorLogPath) and LoadStringFromFile(ErrorLogPath, ErrorDetail) and (Trim(String(ErrorDetail)) <> '') then
-        Result := 'Device Audit could not install or enroll: ' + Trim(String(ErrorDetail))
+        Result := Trim(String(ErrorDetail))
+      else if Repair then
+        Result := 'Repair failed. Check evidence\service.log and restore the retained installation before retrying Setup.'
       else
         Result := 'Device Audit could not install or enroll (exit code ' + IntToStr(ResultCode) + '). ' +
           'Check the controller addresses in the console and that the installer is not revoked, expired or used up.';
-    end;
+    end else if LoadStringFromFile(ReportPath, ErrorDetail) then
+      Report := Trim(String(ErrorDetail));
   finally
     Progress.Hide;
   end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (Report <> '') then
+    WizardForm.FinishedLabel.Caption := Report;
 end;

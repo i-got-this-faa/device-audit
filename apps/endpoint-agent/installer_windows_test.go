@@ -24,17 +24,19 @@ import (
 
 // TestWindowsReleaseCleanInstall is opt-in on an elevated disposable machine.
 func TestWindowsReleaseCleanInstall(t *testing.T) {
-	testWindowsReleaseInstall(t, false)
+	t.Run("clean", func(t *testing.T) { testWindowsReleaseInstall(t, "clean") })
+	t.Run("repair after admission", func(t *testing.T) { testWindowsReleaseInstall(t, "repair") })
 }
 
 func TestWindowsReleaseUpgrade(t *testing.T) {
 	if os.Getenv("DEVICE_AUDIT_UPGRADE_TEST_PRIOR_PACKAGE") == "" {
 		t.Skip("no installer upgrade qualification packages requested")
 	}
-	testWindowsReleaseInstall(t, true)
+	testWindowsReleaseInstall(t, "upgrade")
 }
 
-func testWindowsReleaseInstall(t *testing.T, upgrade bool) {
+func testWindowsReleaseInstall(t *testing.T, mode string) {
+	upgrade := mode == "upgrade"
 	t.Helper()
 	pkg := os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_PACKAGE")
 	if pkg == "" {
@@ -106,11 +108,12 @@ $cpu = Get-CimInstance Win32_Processor
 	}
 	bootstrap := filepath.Join(private, "bootstrap.json")
 	sampling := *testServiceConfig(t, filepath.Join(temporary, "identity")).SamplingConfig
-	launch := func(directory, signer, source, publisher string) ([]byte, error) {
-		return exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-File", installer,
+	launch := func(directory, signer, source, publisher string, extra ...string) ([]byte, error) {
+		args := []string{"-NoProfile", "-NonInteractive", "-File", installer,
 			"-PackageDir", directory, "-SignerSHA256", signer, "-SourceCommit", source,
 			"-ModelPublisherSHA256", publisher, "-EnrollmentOrigin", server.URL, "-CAFile", ca,
-			"-BootstrapFile", bootstrap, "-SamplingConfig", sampling, "-StartupTimeoutSeconds", "35").CombinedOutput()
+			"-BootstrapFile", bootstrap, "-SamplingConfig", sampling, "-StartupTimeoutSeconds", "35"}
+		return exec.Command("pwsh", append(args, extra...)...).CombinedOutput()
 	}
 	refused := func(name, directory, signer, source, publisher, message string) {
 		t.Helper()
@@ -122,7 +125,7 @@ $cpu = Get-CimInstance Win32_Processor
 		requireClean()
 		t.Logf("refused %s and left no service or state", name)
 	}
-	if !upgrade {
+	if mode == "clean" {
 		writeJSON(t, bootstrap, testToken())
 		refused("wrong release signer", pkg, strings.Repeat("0", 64), commit, modelPin, "pinned certificate")
 		refused("wrong source commit", pkg, pin, strings.Repeat("0", 40), modelPin, "signed provenance")
@@ -163,10 +166,6 @@ $cpu = Get-CimInstance Win32_Processor
 		}
 	}
 	writeJSON(t, bootstrap, testToken())
-	out, err := launch(pkg, pin, commit, modelPin)
-	if err != nil {
-		t.Fatalf("clean install: %s (%v)", out, err)
-	}
 	uninstall, err := filepath.Abs("../../tools/service/Uninstall-EndpointService.ps1")
 	if err != nil {
 		t.Fatal(err)
@@ -195,6 +194,70 @@ $cpu = Get-CimInstance Win32_Processor
 		}
 		requireClean()
 	})
+	checkState := func(want string) {
+		t.Helper()
+		cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+			`$ErrorActionPreference = 'Stop'; . .\Distribution.ps1; Get-EndpointSetupState`)
+		cmd.Dir = filepath.Dir(installer)
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatalf("expected Setup state %q, got %s (%v)", want, out, err)
+		}
+	}
+	if mode == "repair" {
+		checkState("fresh")
+		// The bootstrap peer admits the device but provides no mesh address.
+		// Delivery initialization must fail after the admission is committed.
+		mesh := testMeshDelivery(t)
+		region, ack := filepath.Join(private, "region.json"), filepath.Join(private, "ack.pem")
+		writeJSON(t, region, mesh.DERPRegion)
+		if err := os.WriteFile(ack, []byte(mesh.ControllerAckKeyPEM), 0600); err != nil {
+			t.Fatal(err)
+		}
+		errorLog := filepath.Join(private, "install-error.txt")
+		out, err := launch(pkg, pin, commit, modelPin, "-ErrorLog", errorLog,
+			"-MeshServerKey", mesh.MeshServerKey, "-DERPRegionFile", region, "-ControllerAckKeyFile", ack)
+		detail, readErr := os.ReadFile(errorLog)
+		if err == nil || readErr != nil || !strings.Contains(string(detail), "DeviceAuditSetup.exe again to repair it without using another installer slot") {
+			t.Fatalf("missing post-admission repair guidance: %s %s (%v, %v)", out, detail, err, readErr)
+		}
+		checkState("retained")
+		config := filepath.Join(root, "service.json")
+		cfg, err := loadServiceConfig(config)
+		if err != nil || cfg.Delivery == nil || cfg.Inference == nil {
+			t.Fatalf("lost configuration during rollback: %v", err)
+		}
+		record, found, err := readLocalRetention(retentionPath(config))
+		if err != nil || !found || record.Policy != retentionKeep {
+			t.Fatalf("missing keep record: %v", err)
+		}
+		for _, path := range []string{cfg.Delivery.DERPRegionFile, cfg.Delivery.ControllerAckKeyFile,
+			cfg.Inference.ArtifactFile, filepath.Join(program, "Uninstall-EndpointService.ps1")} {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.Stat(cfg.Enrollment.BootstrapFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("provisioned credential remained after rollback: %v", err)
+		}
+		// Restore the fixture's intended offline configuration. Reinstall must
+		// not need another token or reuse a previous startup's log message.
+		cfg.Delivery = nil
+		writeJSON(t, config, cfg)
+		reinstall := filepath.Join(filepath.Dir(installer), "Reinstall-DeviceAudit.ps1")
+		out, err = exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-File", reinstall, "-ConfirmReport",
+			"-PackageDir", pkg, "-SignerSHA256", pin, "-SourceCommit", commit,
+			"-ModelPublisherSHA256", modelPin, "-StartupTimeoutSeconds", "35").CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte("queued locally")) {
+			t.Fatalf("repair: %s (%v)", out, err)
+		}
+		checkState("healthy")
+		if out, err := exec.Command("pwsh", "-NoProfile", "-Command", "Stop-Service DeviceAuditEndpoint").CombinedOutput(); err != nil {
+			t.Fatalf("stop repaired service: %s (%v)", out, err)
+		}
+		checkState("damaged")
+	} else if out, err := launch(pkg, pin, commit, modelPin); err != nil {
+		t.Fatalf("clean install: %s (%v)", out, err)
+	}
 	if requests.Load() != 2 {
 		t.Fatalf("enrollment requests = %d", requests.Load())
 	}

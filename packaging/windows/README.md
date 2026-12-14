@@ -93,8 +93,9 @@ installer's device limit.
 
 `DeviceAuditSetup.iss` builds `DeviceAuditSetup.exe` with Inno Setup 6 on a
 Windows build host. The EXE bundles the signed release ZIP, its provenance and
-CMS signature, `Install-DeviceAudit.ps1` and `Distribution.ps1`. It also bakes
-in the release certificate pin and source commit. The EXE holds no secret.
+CMS signature, `Install-DeviceAudit.ps1`, `Reinstall-DeviceAudit.ps1` and
+`Distribution.ps1`. It also embeds the release certificate pin and source
+commit. The EXE holds no secret.
 
 ```powershell
 iscc /DPackageDir=C:\release\dist /DSignerSHA256=$releaseCertificatePin `
@@ -105,8 +106,8 @@ Sign the EXE with the publisher's Authenticode certificate. To install, put
 `device-audit-enrollment.json` next to `DeviceAuditSetup.exe` and run it, pass
 `/CONFIG="path"`, or browse to the JSON file in the setup wizard. Setup also
 auto-detects browser-renamed copies (`device-audit-enrollment*.json`) next to
-the EXE, skips cleanly if `DeviceAuditEndpoint` is already installed, offers to
-install PowerShell 7 via `winget` when missing, and surfaces the exact
+the EXE, skips a healthy running service, offers to install PowerShell 7
+via `winget` when missing, and surfaces the exact
 installer error if enrollment fails. If the release check or enrollment fails,
 setup stops with exit code 7 and does not report success. A per-download EXE is
 not built: it would carry the installer key and void the signature. For a
@@ -116,44 +117,58 @@ package that bundles a model, also pass `/DModelPublisherSHA256=<64 hex>` to
 `/DControllerAckKeyFile=<path>` (plus `/DDiagnosticControllerKeyFile=<path>` if
 using assigned diagnostics).
 
+With a retained admission and no registered service, run the same Setup
+again without a config. It verifies the release and runs
+`Reinstall-DeviceAudit.ps1 -ConfirmReport` with the retained configuration.
+It never submits a new enrollment credential during repair.
+
 For a model package, add `-ModelPublisherSHA256` with the independently
 trusted SHA-256 of the exact publisher PEM. For mesh delivery, supply
 `-MeshServerKey` (controller X25519 public key), `-DERPRegionFile` (approved
 self-hosted region JSON) and `-ControllerAckKeyFile` (controller Ed25519
 acknowledgement public key PEM) together. For assigned diagnostics add
-`-DiagnosticControllerKeyFile`. With no mesh settings, the service retains
-signed telemetry in its bounded local spool. Install success confirms a local
-signed sample. Confirm controller receipt separately when enabling delivery.
+`-DiagnosticControllerKeyFile`. The service can also receive mesh settings during enrollment.
+When delivery is configured by either route, Setup waits for a verified
+controller acknowledgement covering the first signed sample from this
+service start. With delivery disabled, Setup confirms only local queuing.
 
 The installer verifies the release signature, expected source and archive
 digest before extracting or invoking package code. The service starts as
-LocalService with a per-service SID and only `SeChangeNotifyPrivilege`.
+LocalSystem with a per-service SID and only `SeChangeNotifyPrivilege`.
 The service can read the installed image and config and write its evidence
 and identity state. It gets automatic startup and restart recovery after it
-enrolls, queues its first signed endpoint sample and removes the provisioned
-bootstrap. The signed release provenance is retained under
+enrolls, removes the provisioned credential and confirms the report as
+described above. The signed release provenance is retained under
 `%ProgramFiles%\DeviceAudit`. The package release signer, model publisher,
 mesh identity, application signing and chain commitments have separate
 trust roles.
 
 ## Failed or interrupted install
 
-A first-start failure triggers rollback, including disabling and removing the
-partial service and deleting the provisioned credential and the new local
-state. The original private credential stays with the operator. Enrollment
-may have finished on the controller before a later local failure. Check the
-device admission and follow the controller's revocation or recovery procedure
-before retrying with a new token.
+Rollback disables and stops the service before checking for an admission
+receipt. It removes the provisioned credential. The original private input
+stays with the operator.
 
-If an interruption leaves a service or directories, clean install refuses
-to reuse them. In an elevated shell, inspect the existing service and the
-files under `%ProgramFiles%\DeviceAudit` and
-`%ProgramData%\DeviceAudit\Endpoint`. For a failed attempt you own, disable
-and remove its registration and purge its state with the trusted repository
-copy of `tools/service/Uninstall-EndpointService.ps1 -PurgeState`. Remove the
-remaining package files and empty parent directories before retrying. Remove
-any private `DeviceAudit-install-*` staging directory identified by the
-installer after an interrupted attempt.
+- If the device is enrolled, rollback removes the service with the keep
+  policy. The identity, configuration, model, delivery files and queued
+  evidence stay in place. Resolve any errors in
+  `%ProgramData%\DeviceAudit\Endpoint\evidence\service.log`, then rerun
+  `DeviceAuditSetup.exe`. Repair uses no additional installer slot.
+- If no local admission was saved, rollback purges the new installation.
+  A controller admission can still have committed before a local write
+  failed. Reconcile any such admission with the controller operator before
+  enrolling again.
+- If a stopped or incomplete service remains, inspect the log and the
+  Windows System event log. For an interrupted upgrade, run
+  `Update-DeviceAudit.ps1 -Recover`. Otherwise use the trusted
+  `Uninstall-EndpointService.ps1 -Retention keep` in an elevated session
+  before rerunning Setup. Restore missing configuration or assets from a
+  trusted backup. If admission ended, contact the controller operator.
+  After a confirmed purge, remove empty DeviceAudit installation directories
+  under Program Files and ProgramData before a fresh install.
+
+Remove any private `DeviceAudit-install-*` staging directory identified by
+the installer after an interrupted attempt.
 
 For a successful installation, choose keep or purge before removing it.
 Keep is the default. Purge is explicit.

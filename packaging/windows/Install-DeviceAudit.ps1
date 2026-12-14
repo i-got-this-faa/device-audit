@@ -19,6 +19,7 @@ param(
     [string]$ControllerAckKeyFile,
     [string]$DiagnosticControllerKeyFile,
     [string]$ErrorLog,
+    [string]$ReportFile,
     [ValidateRange(15, 600)][int]$StartupTimeoutSeconds = 180
 )
 
@@ -132,57 +133,35 @@ try {
     $null = & (Join-Path $installDir 'endpoint-agent.exe') --check-service-config --service-config $config
     if ($LASTEXITCODE -ne 0) { throw 'The endpoint rejected its release configuration.' }
 
-    try { Start-Service -Name $name } catch { throw 'The endpoint could not start under the service control manager.' }
-    $log = Join-Path $root 'evidence/service.log'
-    $provisioned = if ($settings.enrollment.Contains('config_file')) { $settings.enrollment.config_file } else { $settings.enrollment.bootstrap_file }
-    $deadline = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        $service = Get-Service -Name $name
-        if ($service.Status -ne 'Running') { throw 'The endpoint stopped before confirming collection.' }
-        if ((Test-Path -LiteralPath $log) -and
-            (Select-String -LiteralPath $log -SimpleMatch 'first endpoint telemetry snapshot signed and queued' -Quiet) -and
-            -not (Test-Path -LiteralPath $provisioned)) {
-            break
-        }
-        if ($deadline.Elapsed.TotalSeconds -ge $StartupTimeoutSeconds) { throw 'First signed telemetry and bootstrap removal were not confirmed before timeout.' }
-        Start-Sleep -Milliseconds 500
-    } while ($true)
-
     foreach ($file in 'Uninstall-EndpointService.ps1', 'provenance.json', 'provenance.p7s') {
         Copy-Item -LiteralPath (Join-Path $stage $file) -Destination $installDir
     }
+    $report = Start-EndpointAndConfirm $name $root $delivery $StartupTimeoutSeconds
     Invoke-Sc @('failure', $name, 'reset=', '86400', 'actions=', 'restart/60000/restart/60000/restart/60000')
     Invoke-Sc @('failureflag', $name, '1')
     Set-Service -Name $name -StartupType Automatic
     if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The endpoint stopped before install completed.' }
-    Write-Host "Installed $name from $($release.source_commit), enrolled and confirmed the first signed telemetry snapshot."
+    Write-SetupMessage $ReportFile $report
+    Write-Host "Installed $name from $($release.source_commit). $report"
 } catch {
-    if ($ErrorLog) {
-        try {
-            $_.Exception.Message | Set-Content -LiteralPath $ErrorLog -Encoding utf8NoBOM
-        } catch {
-            # Best effort: never mask the original install failure.
-        }
-    }
+    $message = $_.Exception.Message
     if ($installOwned) {
-        # Keep the registration disabled even if subsequent cleanup fails.
         try {
-            if (Get-Service -Name $name -ErrorAction SilentlyContinue) { Set-Service -Name $name -StartupType Disabled }
-            & (Join-Path $stage 'Uninstall-EndpointService.ps1') -Root $root -InstallDir $installDir -PurgeState
+            $retained = Undo-EndpointInstall
+            if ($retained) { $message = $retained }
         } catch {
-            Write-Warning "Automatic rollback could not remove all service state. Follow the recovery instructions before retrying. $($_.Exception.Message)"
+            $message = "Rollback was incomplete. Run Uninstall-EndpointService.ps1 -Retention keep from a trusted release before retrying Setup. $($_.Exception.Message)"
         }
-        # If stopping/removing the service failed, still delete the provisioned
-        # credential independently. Its enclosing directory already has a private DACL.
+        # Even a failed stop must not strand a provisioned credential.
         foreach ($secret in (Join-Path $root 'enrollment/bootstrap.json'), (Join-Path $root 'enrollment/installer.json')) {
-            if (Test-Path -LiteralPath $secret) {
-                try { Remove-Item -LiteralPath $secret -Force } catch { Write-Warning "Remove the private provisioned credential $secret during recovery." }
-            }
+            try {
+                if (Test-Path -LiteralPath $secret) { Remove-Item -LiteralPath $secret -Force }
+            } catch { $message += " Remove the private credential $secret from an elevated session." }
         }
-        if (-not (Get-Service -Name $name -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $installDir -Recurse -Force }
     }
     if ($stateOwned -and -not (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $stateParent -Force }
-    throw
+    Write-SetupMessage $ErrorLog $message
+    throw $message
 } finally {
     try {
         if ($stageOwned) {

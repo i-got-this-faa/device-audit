@@ -110,3 +110,123 @@ function Read-Distribution {
     }
     return $release
 }
+
+# The parent state directory grants Administrators access, but the service's
+# private identity DACL can deny even a metadata query. Never interpret that
+# as an absent receipt or change the DACL to inspect it.
+function Test-EndpointAdmission([string]$Root) {
+    try {
+        $null = [IO.File]::GetAttributes((Join-Path $Root 'identity/admission.json'))
+        return $true
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+        return $false
+    } catch [UnauthorizedAccessException] {
+        return $true
+    }
+}
+
+function Get-EndpointSetupState {
+    $parent = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'DeviceAudit'
+    $root = Join-Path $parent 'Endpoint'
+    $install = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'DeviceAudit'
+    $service = Get-CimInstance Win32_Service -Filter "Name='DeviceAuditEndpoint'" -ErrorAction Stop
+    if (-not $service -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $install)) {
+        return 'fresh'
+    }
+    $config = Join-Path $root 'service.json'
+    if (Test-Path -LiteralPath (Join-Path $install 'upgrade-pending.json')) { return 'upgrade' }
+    if (Test-Path -LiteralPath (Join-Path $root 'evidence/admission-ended.json')) { return 'ended' }
+    if (-not (Test-Path -LiteralPath $config -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $install -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $root 'enrollment/bootstrap.json')) -or
+        (Test-Path -LiteralPath (Join-Path $root 'enrollment/installer.json')) -or
+        -not (Test-EndpointAdmission $root)) {
+        return 'incomplete'
+    }
+    if (-not $service) { return 'retained' }
+    # An upgrade can run from a release slot under the install directory.
+    $command = '^"' + [regex]::Escape($install) + '\\(?:release-[0-9a-f]{32}\\)?endpoint-agent\.exe" --service --service-config "' + [regex]::Escape($config) + '"$'
+    if ($service.State -eq 'Running' -and $service.StartMode -eq 'Auto' -and $service.StartName -eq 'LocalSystem' -and
+        $service.PathName -match $command -and (Test-Path -LiteralPath $service.PathName.Split('"')[1] -PathType Leaf)) {
+        return 'healthy'
+    }
+    return 'damaged'
+}
+
+# A queued snapshot is sufficient only in offline mode. The spool atomically
+# replaces spool.acknowledged after verifying an accepted, matching signature.
+# Its sequence must cover this start's first sample, even with a backlog.
+function Get-EndpointReport([string]$LogText, [string]$EvidenceDir, [bool]$Delivery) {
+    if ($LogText -match '(?m) first endpoint telemetry snapshot queued for controller delivery sequence ([0-9]+)\r?$') {
+        $sequence = [uint64]$Matches[1]
+        $retired = Join-Path $EvidenceDir 'spool.acknowledged'
+        if (Test-Path -LiteralPath $retired -PathType Leaf) {
+            $stream = [IO.File]::Open($retired, 'Open', 'Read', 'ReadWrite, Delete')
+            try {
+                $reader = [IO.StreamReader]::new($stream)
+                $record = $reader.ReadToEnd() | ConvertFrom-Json
+                if ([uint64]$record.sequence -ge $sequence) { return 'The controller accepted a signed telemetry report.' }
+            } finally { $stream.Dispose() }
+        }
+    } elseif (-not $Delivery -and $LogText -notmatch ' mesh delivery configured from enrollment' -and
+        $LogText -match '(?m) first endpoint telemetry snapshot signed and queued\r?$') {
+        return 'A signed telemetry report was queued locally. Controller delivery is not configured.'
+    }
+}
+
+function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery, [int]$TimeoutSeconds) {
+    $evidence = Join-Path $Root 'evidence'
+    $log = Join-Path $evidence 'service.log'
+    $before = [IO.FileInfo]::new($log)
+    $offset = if ($before.Exists) { $before.Length } else { 0 }
+    try { Start-Service -Name $Name } catch { throw 'The endpoint could not start. Check the Windows System event log and retry Setup.' }
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ((Get-Service -Name $Name).Status -ne 'Running') { throw 'The endpoint stopped. Resolve the error in evidence/service.log and retry Setup.' }
+        if ((Test-Path -LiteralPath $log) -and
+            -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/bootstrap.json')) -and
+            -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/installer.json'))) {
+            $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite, Delete')
+            try {
+                if ($offset -and [IO.File]::GetCreationTimeUtc($log) -eq $before.CreationTimeUtc) { $stream.Position = $offset }
+                $reader = [IO.StreamReader]::new($stream)
+                $report = Get-EndpointReport $reader.ReadToEnd() $evidence $Delivery
+                if ($report) { return $report }
+            } finally { $stream.Dispose() }
+        }
+        Start-Sleep -Milliseconds 500
+    } while ($deadline.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    throw 'Telemetry confirmation timed out. Check evidence/service.log and controller connectivity, then retry Setup.'
+}
+
+# Disable recovery and wait for SCM shutdown before deciding whether purge is
+# safe. A failed stop or state inspection must leave the installation intact.
+function Undo-EndpointInstall([switch]$Repair) {
+    if (Get-CimInstance Win32_Service -Filter "Name='$name'") {
+        Set-Service -Name $name -StartupType Disabled
+        $service = Get-Service -Name $name
+        try {
+            if ($service.Status -notin 'Stopped', 'StopPending') {
+                try { Stop-Service -InputObject $service -NoWait -Force } catch {
+                    $service.Refresh()
+                    if ($service.Status -notin 'Stopped', 'StopPending') { throw }
+                }
+            }
+            $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        } finally { $service.Dispose() }
+    }
+    $uninstall = Join-Path $stage 'Uninstall-EndpointService.ps1'
+    if ($Repair -or (Test-EndpointAdmission $root)) {
+        & $uninstall -Root $root -InstallDir $installDir -Retention keep | Out-Null
+        return 'This device is enrolled and its identity was kept, so run DeviceAuditSetup.exe again to repair it without using another installer slot.'
+    }
+    & $uninstall -Root $root -InstallDir $installDir -PurgeState | Out-Null
+    Remove-Item -LiteralPath $installDir -Recurse -Force
+}
+
+function Write-SetupMessage([string]$Path, [string]$Message) {
+    if ($Path) {
+        try { Set-Content -LiteralPath $Path -Value $Message -Encoding utf8NoBOM }
+        catch { Write-Warning "Could not write $Path. Check the permissions on the Setup temporary directory." }
+    }
+}
