@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { acceptsInstallers, linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
@@ -147,4 +147,21 @@ test("discovery must advertise installer redemption", () => {
   expect(acceptsInstallers(null)).toBe(false);
   expect(acceptsInstallers("component_part_number")).toBe(false);
   expect(acceptsInstallers("installer_token_request_v20")).toBe(false);
+});
+
+test("names a missing download tool instead of blaming the network", () => {
+  fixture((root, script, _archive, _sha, env) => {
+    // Only the basic tools the script needs before downloading; no curl or wget.
+    const bare = join(root, "bare");
+    mkdirSync(bare);
+    for (const tool of ["sh", "mktemp", "rm", "tr", "cat", "awk", "sed", "tar", "sha256sum"]) {
+      const path = Bun.which(tool);
+      if (path) symlinkSync(path, join(bare, tool));
+    }
+    for (const mock of ["id", "uname"]) symlinkSync(join(root, "commands", mock), join(bare, mock));
+    const result = Bun.spawnSync([join(bare, "sh"), script], { env: { ...env, PATH: bare } });
+    expect(result.stderr.toString()).toContain("install curl or wget");
+    expect(result.stderr.toString()).not.toContain("could not resolve the endpoint-agent release");
+    expect(result.exitCode).not.toBe(0);
+  });
 });

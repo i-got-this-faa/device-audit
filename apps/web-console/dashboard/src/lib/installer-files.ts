@@ -184,6 +184,15 @@ case "\${1:-}" in
 esac
 
 if [ -z "\${source_agent:-}" ]; then
+  # Name a missing tool before any download, so it is not mistaken for a
+  # blocked network.
+  if [ "\${1:-}" != "--archive" ]; then
+    command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 ||
+      die "install curl or wget, or download the release on another machine and run with --archive <archive> <SHA256SUMS>"
+  fi
+  command -v tar >/dev/null 2>&1 || die "install tar first"
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+    die "install sha256sum (coreutils) or shasum first"
   case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
     aarch64|arm64) arch="arm64" ;;
