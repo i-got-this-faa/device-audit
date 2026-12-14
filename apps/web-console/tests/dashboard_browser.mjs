@@ -26,6 +26,8 @@ const control = async (action) => assert.equal((await context.request.post(`${or
 const heading = (name) => page.getByRole("heading", { name, exact: true });
 const signIn = () => page.locator(`a[href="${login}"]`).filter({ visible: true }).click();
 const fixtureDevice = () => page.getByRole("link", { name: "endpoint:browser-fixture", exact: true });
+// The offline device is the only one in the landing action queue.
+const queueDevice = () => page.getByRole("link", { name: "endpoint:browser-b", exact: true });
 const refreshButton = () => page.getByRole("button", { name: "Refresh", exact: true });
 const refresh = () => refreshButton().click();
 const search = () => page.getByRole("searchbox", { name: "Search devices" });
@@ -45,11 +47,15 @@ try {
 
   await control("offline-b");
   await signIn();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
   assert.equal(page.url(), dashboard);
   assert.equal(await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).count(), 0);
+  // The landing table is the action queue: the offline device, not the two
+  // healthy current ones, which stay one search or click away.
+  assert.equal(await rows().count(), 2);
   assert.match(await rows().nth(1).innerText(), /endpoint:browser-b\s+Offline/);
-  assert.match(await rows().filter({ has: fixtureDevice() }).innerText(), /Fixture/);
+  assert.equal(await fixtureDevice().count(), 0);
+  await page.getByRole("link", { name: "All 3 devices", exact: true }).waitFor();
   assert.match(await rows().nth(1).innerText(), /0%/);
   assert.match(await rows().nth(1).innerText(), /Unknown/);
   // The landing page shows only counts an admin can act on: no fleet CPU
@@ -61,6 +67,10 @@ try {
   assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
   await page.screenshot({ path: resolve(artifacts, "dashboard-desktop.png"), fullPage: true });
 
+  // A search reaches past the queue to healthy devices.
+  await search().fill("browser");
+  await fixtureDevice().waitFor();
+  assert.match(await rows().filter({ has: fixtureDevice() }).innerText(), /Fixture/);
   await page.getByRole("button", { name: "Device", exact: true }).click();
   assert.match(await rows().nth(1).innerText(), /endpoint:browser-a/);
   await page.getByRole("button", { name: "Last sample", exact: true }).click();
@@ -73,7 +83,8 @@ try {
   assert.equal(await rows().count(), 2);
   assert.equal(await fixtureDevice().count(), 0);
   const refreshGate = Promise.withResolvers();
-  await page.route(overview, async (route) => {
+  // The queue lists fewer devices than the fleet, so search runs on the server.
+  await page.route(`${overview}?search=browser-b`, async (route) => {
     await refreshGate.promise;
     await route.continue();
   }, { times: 1 });
@@ -98,7 +109,8 @@ try {
   assert.equal(await search().inputValue(), "browser-b");
   await search().fill("");
   await search().blur();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
+  assert.equal(await fixtureDevice().count(), 0);
 
   const documents = [];
   const recordDocument = (request) => {
@@ -152,7 +164,7 @@ try {
   await page.getByText("Find a replacement part price", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
   await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
   assert.deepEqual(documents, [], "console links must use client navigation");
   assert.equal(await originalSidebar.evaluate((node) => node.isConnected), true, "sidebar must stay mounted");
   page.off("request", recordDocument);
@@ -162,7 +174,7 @@ try {
   const directSidebar = await page.locator('[data-slot="sidebar-inner"]').elementHandle();
   page.on("request", recordDocument);
   await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
   assert.deepEqual(documents, [], "a direct link must mount the same client workspace");
   assert.equal(await directSidebar.evaluate((node) => node.isConnected), true);
   page.off("request", recordDocument);
@@ -199,7 +211,7 @@ try {
   assert.deepEqual(documents, [], "device tab navigation must stay in the same document");
   page.off("request", recordDocument);
   await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -221,15 +233,15 @@ try {
   await control("devices-outage");
   await refresh();
   await heading("Fleet status could not be loaded").waitFor();
-  assert.equal(await fixtureDevice().count(), 0);
+  assert.equal(await queueDevice().count(), 0);
   await control("devices-restore");
   await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
 
   await control("expire");
   await refresh();
   await heading("Session expired").waitFor();
-  assert.equal(await fixtureDevice().count(), 0);
+  assert.equal(await queueDevice().count(), 0);
   await control("admin");
   await signIn();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).waitFor();

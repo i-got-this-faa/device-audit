@@ -135,7 +135,9 @@ const tailColumns = [
   })),
 ];
 
-const views: [string, string][] = [["all", "All"], ["current", "Current"], ["stale", "Stale"], ["offline", "Offline"], ["no-sample", "No sample"]];
+// "all" is the landing action queue: the server lists only devices that need
+// action unless a view, signal or search asks for more.
+const views: [string, string][] = [["all", "Needs action"], ["current", "Current"], ["stale", "Stale"], ["offline", "Offline"], ["no-sample", "No sample"]];
 
 // matchesSubsystem reads the server's per-row classification. With any device
 // flagged fleet-wide the filter lists the flagged rows, otherwise the rows that
@@ -157,6 +159,8 @@ export function DeviceTable({
   serverSearch = false,
   serverFiltered = false,
   total,
+  attention = 0,
+  unjudged = 0,
   partial = false,
   moreRows = 0,
   onClearFilter,
@@ -173,6 +177,8 @@ export function DeviceTable({
   serverSearch?: boolean;
   serverFiltered?: boolean;
   total?: number;
+  attention?: number;
+  unjudged?: number;
   partial?: boolean;
   moreRows?: number;
   onClearFilter?: () => void;
@@ -227,24 +233,30 @@ export function DeviceTable({
       return `Showing ${formatCount(data.length)} matching of ${formatCount(fleetTotal)} enrolled devices`;
     }
     if (moreRows > 0) {
-      const scope = partial
-        ? `the first ${formatCount(fleetTotal)} enrolled devices (partial scan)`
-        : `${formatCount(fleetTotal)} enrolled devices`;
-      return `Showing top ${formatCount(data.length)} of ${scope}`;
+      return `Showing the worst ${formatCount(data.length)} of ${formatCount(attention)} needing action${partial ? " (partial scan)" : ""}`;
     }
     return undefined;
-  }, [anyFilter, partial, data.length, fleetTotal, moreRows]);
+  }, [anyFilter, partial, data.length, fleetTotal, moreRows, attention]);
+  // An empty queue says why, and never claims health it has not seen.
+  const empty = anyFilter ? "No devices in this view."
+    : unjudged > 0 ? `No offline or flagged devices, but ${formatCount(unjudged)} of ${formatCount(fleetTotal)} have not reported hardware condition yet.`
+      : `Nothing needs action — all ${formatCount(fleetTotal)} enrolled devices are reporting and healthy.`;
+  const clear = (hasActiveFilter || Boolean(trimmedSearch)) && onClearFilter;
   return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id}
     search={{ column: "id", placeholder: "Search devices", value: search, onChange: setSearch, serverSide: true }}
     statusNote={statusNote}
     views={views.map(([value, label]) => ({ value, label, count: value === "all" ? undefined : counts.find((item) => item.state === value)?.count }))}
     view={view} onViewChange={setView}
-    toolbar={(hasActiveFilter || Boolean(trimmedSearch)) && onClearFilter ? (
+    toolbar={clear ? (
       <Button type="button" variant="outline" size="sm" onClick={onClearFilter}>
         Clear filter
+      </Button>
+    ) : !anyFilter && fleetTotal > 0 ? (
+      <Button asChild variant="outline" size="sm">
+        <Link href="/console/devices">All {formatCount(fleetTotal)} devices</Link>
       </Button>
     ) : undefined}
     align={{ battery: "right", ssdWear: "right", CPU: "right", Mem: "right", Disk: "right", Temp: "right", GPU: "right" }}
     columnLabels={{ condition: "Condition", signal: "Primary signal", battery: "Battery", ssdWear: "SSD wear", CPU: "CPU", Mem: "Memory", Disk: "Disk used", Temp: "Temp", GPU: "GPU" }}
-    empty="No devices in this view." />;
+    empty={empty} />;
 }

@@ -75,13 +75,22 @@ func TestDashboardOverviewAuthorizationAndData(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &data); err != nil {
 		t.Fatal(err)
 	}
-	if data.State != "ready" || data.Total != 3 || data.FixtureCount != 1 || len(data.Rows) != 3 || data.Condition.NotReported != 3 {
+	// All three devices are current, so the default action queue is empty.
+	if data.State != "ready" || data.Total != 3 || data.FixtureCount != 1 || len(data.Rows) != 0 || data.AttentionCount != 0 || data.Condition.NotReported != 3 {
 		t.Fatalf("unexpected dashboard snapshot: %s", body)
 	}
-	for _, row := range data.Rows {
+	currentBody := call("GET", path+"?freshness=current", viewer, jsonHeaders, http.StatusOK)
+	var current webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(currentBody), &current); err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Rows) != 3 {
+		t.Fatalf("unexpected current-view dashboard snapshot: %s", currentBody)
+	}
+	for _, row := range current.Rows {
 		cpu, memory := row.Readings[0], row.Readings[1]
 		if cpu.Value == nil || *cpu.Value != "0" || cpu.Unit != "%" || memory.Value != nil || row.Condition != "not-reported" {
-			t.Fatalf("dashboard merged zero with missing data: %s", body)
+			t.Fatalf("dashboard merged zero with missing data: %s", currentBody)
 		}
 	}
 	devices := s.devices.(*browserDevices)

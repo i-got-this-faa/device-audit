@@ -62,11 +62,11 @@ func TestOverviewCountsAndOrdersWorstFirst(t *testing.T) {
 	for _, row := range view.Rows {
 		order = append(order, row.ID)
 	}
-	want := []string{"d-offline", "d-stale", "d-none", "d-revoked", "d-current"}
-	for i := range want {
-		if order[i] != want[i] {
-			t.Fatalf("order = %v, want %v", order, want)
-		}
+	// The landing roster is the action queue: the current device and the
+	// revoked one need nothing and are left out.
+	want := []string{"d-offline", "d-stale", "d-none"}
+	if strings.Join(order, ",") != strings.Join(want, ",") || view.MoreRows != 0 || view.AttentionCount != 3 {
+		t.Fatalf("order = %v, more = %d, attention = %d, want %v / 0 / 3", order, view.MoreRows, view.AttentionCount, want)
 	}
 	counts := map[Freshness]int{}
 	for _, c := range view.Counts {
@@ -82,7 +82,7 @@ func TestOverviewCountsAndOrdersWorstFirst(t *testing.T) {
 	if none.HasSample || none.Readings[0].Known || none.Readings[0].Value != "—" {
 		t.Fatalf("no-sample row must stay unknown: %+v", none)
 	}
-	if got := view.Rows[4].Readings[0]; !got.Known || got.Value != "42.2" || got.Fill != "42.25%" {
+	if got := view.Rows[0].Readings[0]; !got.Known || got.Value != "42.2" || got.Fill != "42.25%" {
 		t.Fatalf("cpu reading = %+v", got)
 	}
 }
@@ -118,7 +118,7 @@ func TestRulerPercentIsMonotonicAndAnchored(t *testing.T) {
 func TestOverviewAttentionAndAveragesBeforeTruncation(t *testing.T) {
 	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
 	devices := make([]contracts.DeviceStateV1, 0, 17)
-	// 12 no-sample devices fill the entire 12-row roster.
+	// No-sample devices fill the entire roster.
 	for i := range OverviewRosterLimit {
 		devices = append(devices, contracts.DeviceStateV1{DeviceID: "d-nosample-" + string(rune('a'+i))})
 	}
@@ -163,14 +163,15 @@ func TestOverviewAttentionAndAveragesBeforeTruncation(t *testing.T) {
 			t.Fatalf("row[%d] = %q, want failing online device %q ahead of no-sample devices", i, view.Rows[i].ID, wantID)
 		}
 	}
-	if view.AttentionCount != 5 {
-		t.Fatalf("AttentionCount = %d, want 5", view.AttentionCount)
+	// Devices that never reported need action too: 20 + 5.
+	if view.AttentionCount != 25 {
+		t.Fatalf("AttentionCount = %d, want 25", view.AttentionCount)
 	}
 	if len(view.Averages) != 1 || view.Averages[0].Short != "CPU" || view.Averages[0].Avg != 80 || view.Averages[0].Count != 5 {
 		t.Fatalf("Averages = %+v, want CPU avg=80 count=5", view.Averages)
 	}
 	snap := view.DashboardSnapshot()
-	if snap.AttentionCount != 5 || len(snap.Averages) != 1 || snap.Averages[0].Avg != 80 {
+	if snap.AttentionCount != 25 || len(snap.Averages) != 1 || snap.Averages[0].Avg != 80 {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 }
@@ -300,13 +301,10 @@ func TestOverviewRanksConditionSeverityBeforeFreshness(t *testing.T) {
 		"d-offline-healthy",
 		"d-stale-none",
 		"d-nosample",
-		"d-revoked-crit",
-		"d-online-healthy",
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("order = %v, want %v", got, want)
-		}
+	// A revoked device and a healthy current one need no action.
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
 
@@ -316,9 +314,12 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 		val := v
 		return &contracts.MetricV2{Value: &val, Unit: unit}
 	}
-	devices := make([]contracts.DeviceStateV1, 0, 20)
-	// 14 critical storage devices fill the default 12-row roster.
-	for i := range 14 {
+	// Critical storage devices overfill the default roster; 3 battery and 3
+	// offline devices sort after them.
+	storage := OverviewRosterLimit + 2
+	total := storage + 6
+	devices := make([]contracts.DeviceStateV1, 0, total)
+	for i := range storage {
 		devices = append(devices, contracts.DeviceStateV1{
 			DeviceID: "d-stor-" + string(rune('a'+i)),
 			Latest: &contracts.LatestSampleV1{
@@ -338,7 +339,7 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 			},
 		})
 	}
-	// 3 degraded battery devices beyond row 12.
+	// 3 degraded battery devices beyond the roster.
 	for i := range 3 {
 		devices = append(devices, contracts.DeviceStateV1{
 			DeviceID: "d-batt-" + string(rune('a'+i)),
@@ -358,7 +359,7 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 			},
 		})
 	}
-	// 3 offline devices beyond row 12.
+	// 3 offline devices beyond the roster.
 	for i := range 3 {
 		devices = append(devices, overviewState("d-off-"+string(rune('a'+i)), 20*time.Minute, now, "endpoint"))
 	}
@@ -370,16 +371,16 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(defView.Rows) != OverviewRosterLimit || defView.MoreRows != 8 || defView.Total != 20 {
+	if len(defView.Rows) != OverviewRosterLimit || defView.MoreRows != 8 || defView.Total != total {
 		t.Fatalf("default view rows=%d more=%d total=%d", len(defView.Rows), defView.MoreRows, defView.Total)
 	}
 
-	// Signal filter reaches past the 12-row roster while preserving full fleet totals.
+	// Signal filter reaches past the roster while preserving full fleet totals.
 	sigView, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Signal: "battery_health"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sigView.Total != 20 || len(sigView.Rows) != 3 || sigView.MoreRows != 0 {
+	if sigView.Total != total || len(sigView.Rows) != 3 || sigView.MoreRows != 0 {
 		t.Fatalf("signal view total=%d rows=%d more=%d", sigView.Total, len(sigView.Rows), sigView.MoreRows)
 	}
 	for i, wantID := range []string{"d-batt-a", "d-batt-b", "d-batt-c"} {
@@ -388,25 +389,26 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 		}
 	}
 
-	// Subsystem filter (flagged subsystem) returns all 14 flagged storage devices, not capped to 12.
+	// Subsystem filter (flagged subsystem) returns every flagged storage device, not capped to the roster.
 	subFlagged, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Subsystem: "storage"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if subFlagged.Total != 20 || len(subFlagged.Rows) != 14 {
-		t.Fatalf("storage subsystem view total=%d rows=%d, want 20/14", subFlagged.Total, len(subFlagged.Rows))
+	if subFlagged.Total != total || len(subFlagged.Rows) != storage {
+		t.Fatalf("storage subsystem view total=%d rows=%d, want %d/%d", subFlagged.Total, len(subFlagged.Rows), total, storage)
 	}
 
-	// Subsystem filter (healthy/unflagged subsystem) returns all reporting RAM devices (17).
+	// Subsystem filter (healthy/unflagged subsystem) returns all reporting RAM
+	// devices: the storage and battery ones.
 	subHealthy, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Subsystem: "ram"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(subHealthy.Rows) != 17 {
-		t.Fatalf("ram subsystem view rows=%d, want 17 reporting devices", len(subHealthy.Rows))
+	if len(subHealthy.Rows) != storage+3 {
+		t.Fatalf("ram subsystem view rows=%d, want %d reporting devices", len(subHealthy.Rows), storage+3)
 	}
 
-	// Freshness filter returns all 3 offline devices hidden beyond row 12.
+	// Freshness filter returns all 3 offline devices hidden beyond the roster.
 	offView, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Freshness: FreshnessOffline})
 	if err != nil {
 		t.Fatal(err)
@@ -419,12 +421,12 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 		t.Fatalf("snapshot filter = %+v", snap.Filter)
 	}
 
-	// ID search reaches devices past the 12-row default roster before truncation.
+	// ID search reaches devices past the default roster before truncation.
 	searchView, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Search: "D-OFF-B"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if searchView.Total != 20 || len(searchView.Rows) != 1 || searchView.Rows[0].ID != "d-off-b" || searchView.MoreRows != 0 {
+	if searchView.Total != total || len(searchView.Rows) != 1 || searchView.Rows[0].ID != "d-off-b" || searchView.MoreRows != 0 {
 		t.Fatalf("search view total=%d rows=%+v more=%d", searchView.Total, searchView.Rows, searchView.MoreRows)
 	}
 	searchSnap := searchView.DashboardSnapshot()

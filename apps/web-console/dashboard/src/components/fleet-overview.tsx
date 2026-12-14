@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRightIcon } from "lucide-react";
 import { cn } from "cn";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DeviceTable } from "@/components/device-table";
@@ -381,6 +382,7 @@ export function FleetOverview({
   const count = (state: Freshness) => snapshot.counts.find((item) => item.state === state)?.count ?? 0;
   const stale = count("stale");
   const offline = count("offline");
+  const noSample = count("no-sample");
   const { condition } = snapshot;
 
   const blindSpots = condition.unknown + condition.notReported;
@@ -391,13 +393,14 @@ export function FleetOverview({
     const totalIssues = snapshot.attentionCount ?? (snapshot.partial ? Math.max(stale + offline, condition.critical + condition.degraded) : flagged);
     const parts = [
       offline > 0 ? `${formatCount(offline)} offline` : null,
+      noSample > 0 ? `${formatCount(noSample)} never reported` : null,
       stale > 0 ? `${formatCount(stale)} stale` : null,
       condition.critical > 0 ? `${formatCount(condition.critical)} critical` : null,
       condition.degraded > 0 ? `${formatCount(condition.degraded)} degraded` : null,
     ].filter(Boolean);
-    const tone: Tone = offline > 0 || condition.critical > 0 ? "bad" : stale > 0 || condition.degraded > 0 ? "warn" : "good";
+    const tone: Tone = offline > 0 || condition.critical > 0 ? "bad" : stale > 0 || noSample > 0 || condition.degraded > 0 ? "warn" : "good";
     return { attentionCount: totalIssues, attentionParts: parts, attentionTone: tone };
-  }, [snapshot, stale, offline, condition]);
+  }, [snapshot, stale, offline, noSample, condition]);
 
   const subsystems = useMemo(() => deriveSubsystems(snapshot), [snapshot]);
 
@@ -442,6 +445,13 @@ export function FleetOverview({
         />
       )}
 
+      {snapshot.partial && <div className="px-4 lg:px-6">
+        <Alert>
+          <AlertTitle>Partial scan</AlertTitle>
+          <AlertDescription>Counts and the list below cover the first {formatCount(snapshot.total)} enrolled devices. Devices beyond them are not shown here; search for one by ID.</AlertDescription>
+        </Alert>
+      </div>}
+
       <div id="dashboard-devices" className="px-4 lg:px-6">
         <DeviceTable
           rows={snapshot.rows}
@@ -456,6 +466,8 @@ export function FleetOverview({
           serverSearch={serverSearchEnabled && serverFiltered}
           serverFiltered={serverFiltered}
           total={snapshot.total}
+          attention={attentionCount}
+          unjudged={blindSpots}
           partial={snapshot.partial}
           moreRows={snapshot.moreRows}
           onClearFilter={clearFilter}

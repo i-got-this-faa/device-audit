@@ -18,8 +18,22 @@ import (
 // count the fleet. Beyond it the counts are reported as partial.
 const OverviewPageLimit = 20
 
-// OverviewRosterLimit is how many devices the workspace lists, worst first.
-const OverviewRosterLimit = 12
+// OverviewRosterLimit is how many devices needing action the workspace lists,
+// worst first. MoreRows counts the rest.
+const OverviewRosterLimit = 20
+
+// needsAttention reports whether a device belongs in the landing action
+// queue: it stopped reporting, never reported, or its hardware is flagged.
+// A revoked device needs no action. AttentionCount counts the same set.
+func needsAttention(row OverviewRow) bool {
+	switch row.Freshness {
+	case FreshnessRevoked:
+		return false
+	case FreshnessOffline, FreshnessStale, FreshnessNoSample:
+		return true
+	}
+	return row.Condition.Reported && (row.Condition.Status == "critical" || row.Condition.Status == "degraded")
+}
 
 // FreshnessRevoked is a workspace-only category: a revoked device is counted
 // apart from the freshness of its last sample.
@@ -358,8 +372,7 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 		default:
 			c.Unknown++
 		}
-		if row.Freshness == FreshnessOffline || row.Freshness == FreshnessStale ||
-			(row.Condition.Reported && (row.Condition.Status == "critical" || row.Condition.Status == "degraded")) {
+		if needsAttention(row) {
 			view.AttentionCount++
 		}
 		if state.Latest != nil {
@@ -530,8 +543,12 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 			rows = append(rows, item.row)
 		}
 	} else {
+		// Without a query the roster is the action queue: healthy devices are
+		// one search or view away, not padding.
 		for _, item := range scanned {
-			rows = append(rows, item.row)
+			if needsAttention(item.row) {
+				rows = append(rows, item.row)
+			}
 		}
 		if len(rows) > OverviewRosterLimit {
 			view.MoreRows = len(rows) - OverviewRosterLimit
