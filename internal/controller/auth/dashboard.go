@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 )
@@ -35,6 +36,12 @@ func (s *Service) dashboardOverview(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				filter.Freshness = webconsole.Freshness(values[0])
+			case "search":
+				if !webconsole.ValidOverviewSearch(values[0]) {
+					http.Error(w, "invalid search filter", http.StatusBadRequest)
+					return
+				}
+				filter.Search = strings.TrimSpace(values[0])
 			default:
 				http.Error(w, "dashboard overview does not accept query parameter "+key, http.StatusBadRequest)
 				return

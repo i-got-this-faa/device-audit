@@ -41,6 +41,8 @@ func TestDashboardOverviewAuthorizationAndData(t *testing.T) {
 	call("GET", path+"?subsystem=not_a_subsystem", viewer, jsonHeaders, http.StatusBadRequest)
 	call("GET", path+"?freshness=not_a_freshness", viewer, jsonHeaders, http.StatusBadRequest)
 	call("GET", path+"?signal=", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?search=", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?search=%0a", viewer, jsonHeaders, http.StatusBadRequest)
 
 	filteredBody := call("GET", path+"?subsystem=cpu", viewer, jsonHeaders, http.StatusOK)
 	var filtered webconsole.DashboardSnapshot
@@ -58,6 +60,15 @@ func TestDashboardOverviewAuthorizationAndData(t *testing.T) {
 	}
 	if bySignal.Filter == nil || bySignal.Filter.Signal != "battery_health" || bySignal.Total != 3 || len(bySignal.Rows) != 0 {
 		t.Fatalf("unexpected signal-filtered dashboard snapshot: %s", signalBody)
+	}
+
+	searchBody := call("GET", path+"?search=browser-b", viewer, jsonHeaders, http.StatusOK)
+	var bySearch webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(searchBody), &bySearch); err != nil {
+		t.Fatal(err)
+	}
+	if bySearch.Filter == nil || bySearch.Filter.Search != "browser-b" || bySearch.Total != 3 || len(bySearch.Rows) != 1 || bySearch.Rows[0].ID != "endpoint:browser-b" {
+		t.Fatalf("unexpected search-filtered dashboard snapshot: %s", searchBody)
 	}
 	body := call("GET", path, viewer, jsonHeaders, http.StatusOK)
 	var data webconsole.DashboardSnapshot

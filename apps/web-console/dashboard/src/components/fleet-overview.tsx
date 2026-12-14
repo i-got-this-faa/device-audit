@@ -340,6 +340,9 @@ export function FleetOverview({
   onSelectSignal,
   activeSubsystem: controlledSubsystem,
   onSelectSubsystem,
+  search: controlledSearch,
+  onSearchChange,
+  serverSearchEnabled = false,
   onClearFilter,
 }: {
   snapshot: Snapshot;
@@ -349,15 +352,22 @@ export function FleetOverview({
   onSelectSignal?: (signal: string) => void;
   activeSubsystem?: string;
   onSelectSubsystem?: (subsystem: string) => void;
+  search?: string;
+  onSearchChange?: (search: string) => void;
+  serverSearchEnabled?: boolean;
   onClearFilter?: () => void;
 }) {
   const [internalView, setInternalView] = useState("all");
   const [internalSignal, setInternalSignal] = useState("");
   const [internalSubsystem, setInternalSubsystem] = useState("");
+  const [internalSearch, setInternalSearch] = useState("");
   const view = controlledView ?? internalView;
   const setView = onViewChange ?? setInternalView;
   const activeSignal = controlledSignal ?? internalSignal;
   const activeSubsystem = controlledSubsystem ?? internalSubsystem;
+  const search = controlledSearch ?? internalSearch;
+  const setSearch = onSearchChange ?? setInternalSearch;
+  const trimmedSearch = search.trim();
   const selectSignal = (sig: string) => {
     if (onSelectSignal) {
       onSelectSignal(sig);
@@ -386,13 +396,16 @@ export function FleetOverview({
     } else {
       setInternalSignal("");
       setInternalSubsystem("");
+      setInternalSearch("");
     }
   };
+  const expectedServerSearch = serverSearchEnabled ? trimmedSearch : "";
   const serverFiltered =
-    Boolean(activeSignal || activeSubsystem || view !== "all") &&
+    Boolean(activeSignal || activeSubsystem || view !== "all" || expectedServerSearch) &&
     (snapshot.filter?.signal ?? "") === activeSignal &&
     (snapshot.filter?.subsystem ?? "") === activeSubsystem &&
-    (snapshot.filter?.freshness ?? "all") === view;
+    (snapshot.filter?.freshness ?? "all") === view &&
+    (snapshot.filter?.search ?? "") === expectedServerSearch;
   const count = (state: Freshness) => snapshot.counts.find((item) => item.state === state)?.count ?? 0;
   const stale = count("stale");
   const offline = count("offline");
@@ -486,7 +499,13 @@ export function FleetOverview({
           activeSignal={activeSignal}
           activeSubsystem={activeSubsystem}
           subsystemFlagged={subsystems.find((s) => s.key === activeSubsystem)?.flagged ?? 0}
+          search={search}
+          onSearchChange={setSearch}
+          serverSearch={serverSearchEnabled && serverFiltered}
           serverFiltered={serverFiltered}
+          total={snapshot.total}
+          partial={snapshot.partial}
+          moreRows={snapshot.moreRows}
           onClearFilter={clearFilter}
         />
       </div>

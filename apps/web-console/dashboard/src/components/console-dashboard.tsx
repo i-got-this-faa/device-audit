@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,16 +22,29 @@ export function ConsoleDashboard() {
   const [view, setView] = useState("all");
   const [activeSignal, setActiveSignal] = useState("");
   const [activeSubsystem, setActiveSubsystem] = useState("");
+  const [search, setSearch] = useState("");
+  const [rosterTruncated, setRosterTruncated] = useState(false);
+  const trimmedSearch = search.trim();
   const overviewURL = useMemo(() => {
     const params = new URLSearchParams();
     if (activeSignal) params.set("signal", activeSignal);
     if (activeSubsystem) params.set("subsystem", activeSubsystem);
     if (view !== "all") params.set("freshness", view);
+    if (trimmedSearch && rosterTruncated) params.set("search", trimmedSearch);
     const qs = params.toString();
     return qs ? `/console/api/dashboard/overview?${qs}` : "/console/api/dashboard/overview";
-  }, [activeSignal, activeSubsystem, view]);
+  }, [activeSignal, activeSubsystem, view, trimmedSearch, rosterTruncated]);
   const { state, pending } = useConsoleData(overviewURL, readSnapshot, true);
   const snapshot = state.kind === "data" ? state.value : undefined;
+
+  useEffect(() => {
+    if (!snapshot || snapshot.state !== "ready") return;
+    if (snapshot.moreRows > 0 || snapshot.total > snapshot.rows.length || snapshot.filter?.search) {
+      setRosterTruncated(true);
+    } else if (!snapshot.filter && snapshot.moreRows === 0) {
+      setRosterTruncated(false);
+    }
+  }, [snapshot]);
 
   return <div className="relative z-10 flex min-w-0 flex-1 flex-col" aria-busy={state.kind === "loading" || pending}>
     <ConsoleHeader title="Dashboard" />
@@ -50,9 +63,13 @@ export function ConsoleDashboard() {
           setActiveSubsystem(sub);
           if (sub) setActiveSignal("");
         }}
+        search={search}
+        onSearchChange={setSearch}
+        serverSearchEnabled={rosterTruncated}
         onClearFilter={() => {
           setActiveSignal("");
           setActiveSubsystem("");
+          setSearch("");
         }}
       />
     ) : state.kind === "loading" ?

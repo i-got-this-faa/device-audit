@@ -7,7 +7,7 @@ import { columnsFor, DataTable } from "@/components/data-table";
 import { StatusText, type Tone } from "@/components/status-text";
 import { Button } from "@/components/ui/button";
 import type { DeviceRow, Freshness } from "@/lib/dashboard";
-import { formatAge } from "@/lib/format";
+import { formatAge, formatCount } from "@/lib/format";
 
 const column = columnsFor<DeviceRow>();
 
@@ -152,7 +152,13 @@ export function DeviceTable({
   activeSignal = "",
   activeSubsystem = "",
   subsystemFlagged = 0,
+  search: controlledSearch,
+  onSearchChange,
+  serverSearch = false,
   serverFiltered = false,
+  total,
+  partial = false,
+  moreRows = 0,
   onClearFilter,
 }: {
   rows: DeviceRow[];
@@ -162,12 +168,22 @@ export function DeviceTable({
   activeSignal?: string;
   activeSubsystem?: string;
   subsystemFlagged?: number;
+  search?: string;
+  onSearchChange?: (value: string) => void;
+  serverSearch?: boolean;
   serverFiltered?: boolean;
+  total?: number;
+  partial?: boolean;
+  moreRows?: number;
   onClearFilter?: () => void;
 }) {
   const [internalView, setInternalView] = useState("all");
+  const [internalSearch, setInternalSearch] = useState("");
   const view = controlledView ?? internalView;
   const setView = onViewChange ?? setInternalView;
+  const search = controlledSearch ?? internalSearch;
+  const setSearch = onSearchChange ?? setInternalSearch;
+  const trimmedSearch = search.trim();
   const hasSignal = useMemo(() => rows.some((row) => Boolean(row.topSignal)), [rows]);
   const hasBattery = useMemo(() => rows.some((row) => Boolean(row.batteryHealth)), [rows]);
   const hasSSDWear = useMemo(() => rows.some((row) => Boolean(row.ssdWear)), [rows]);
@@ -186,24 +202,44 @@ export function DeviceTable({
     ],
     [hasSignal, hasBattery, hasSSDWear, hasGPU],
   );
-  const data = useMemo(
-    () =>
-      serverFiltered
-        ? rows
-        : rows.filter((row) => {
-            if (view !== "all" && row.freshness !== view) return false;
-            if (activeSignal && !row.activeSignals?.includes(activeSignal)) return false;
-            if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
-            return true;
-          }),
-    [rows, view, activeSignal, activeSubsystem, subsystemFlagged, serverFiltered],
-  );
+  const data = useMemo(() => {
+    const searchLower = trimmedSearch.toLowerCase();
+    if (serverFiltered) {
+      if (!searchLower || serverSearch) return rows;
+      return rows.filter((row) => row.id.toLowerCase().includes(searchLower));
+    }
+    return rows.filter((row) => {
+      if (view !== "all" && row.freshness !== view) return false;
+      if (activeSignal && !row.activeSignals?.includes(activeSignal)) return false;
+      if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
+      if (searchLower && !row.id.toLowerCase().includes(searchLower)) return false;
+      return true;
+    });
+  }, [rows, view, activeSignal, activeSubsystem, subsystemFlagged, trimmedSearch, serverFiltered, serverSearch]);
   const hasActiveFilter = Boolean(activeSignal || activeSubsystem);
+  const anyFilter = hasActiveFilter || view !== "all" || Boolean(trimmedSearch);
+  const fleetTotal = total ?? rows.length;
+  const statusNote = useMemo(() => {
+    if (anyFilter && partial) {
+      return `Showing ${formatCount(data.length)} matching in the first ${formatCount(fleetTotal)} enrolled devices (partial scan)`;
+    }
+    if (anyFilter) {
+      return `Showing ${formatCount(data.length)} matching of ${formatCount(fleetTotal)} enrolled devices`;
+    }
+    if (moreRows > 0) {
+      const scope = partial
+        ? `the first ${formatCount(fleetTotal)} enrolled devices (partial scan)`
+        : `${formatCount(fleetTotal)} enrolled devices`;
+      return `Showing top ${formatCount(data.length)} of ${scope}`;
+    }
+    return undefined;
+  }, [anyFilter, partial, data.length, fleetTotal, moreRows]);
   return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id}
-    search={{ column: "id", placeholder: "Search devices" }}
+    search={{ column: "id", placeholder: "Search devices", value: search, onChange: setSearch, serverSide: true }}
+    statusNote={statusNote}
     views={views.map(([value, label]) => ({ value, label, count: value === "all" ? undefined : counts.find((item) => item.state === value)?.count }))}
     view={view} onViewChange={setView}
-    toolbar={hasActiveFilter && onClearFilter ? (
+    toolbar={(hasActiveFilter || Boolean(trimmedSearch)) && onClearFilter ? (
       <Button type="button" variant="outline" size="sm" onClick={onClearFilter}>
         Clear filter
       </Button>

@@ -217,9 +217,13 @@ func TestDevicePredictionsQueryValidationAndPaging(t *testing.T) {
 type fakePredictionsWithFaults struct {
 	fakePredictions
 	faultHistory health.FaultHistory
+	faultErr     error
 }
 
 func (f *fakePredictionsWithFaults) DeviceFaultHistory(context.Context, string, time.Time) (health.FaultHistory, error) {
+	if f.faultErr != nil {
+		return health.FaultHistory{}, f.faultErr
+	}
 	return f.faultHistory, nil
 }
 
@@ -324,5 +328,125 @@ func TestDevicePredictionsDayOneCoverageAndBaselineBuildingOutcome(t *testing.T)
 		staleView.Assessment.StatusLabel != "Unknown" ||
 		staleView.Assessment.Coverage.EvaluatedCount != 0 {
 		t.Fatalf("stale device must stay unknown with 0 evaluated groups: %+v", staleView.Assessment)
+	}
+
+	// Failed fault-history query must stay plain Unknown, never "No hardware problems found (fault history building)".
+	reader.fakeReader.state = freshState
+	reader.faultErr = errors.New("fault query failed")
+	errView, _, err := DevicePredictions(context.Background(), reader, nil, "device:day1", evaluatedAt)
+	if err != nil || errView.Assessment == nil || errView.FaultRecurrence == nil || errView.FaultRecurrence.State != "error" {
+		t.Fatalf("fault error view: err=%v assessment=%+v faults=%+v", err, errView.Assessment, errView.FaultRecurrence)
+	}
+	if errView.Assessment.Status != health.HealthStatusUnknown ||
+		errView.Assessment.Reason != "fault_history_unavailable" ||
+		errView.Assessment.StatusLabel != "Unknown" {
+		t.Fatalf("failed fault history must stay plain Unknown: %+v", errView.Assessment)
+	}
+}
+
+func TestDevicePredictionsModelCoverageUsesAssessmentAndDistinguishesExpiry(t *testing.T) {
+	wear := 3.0
+	freshState := contracts.DeviceStateV1{
+		DeviceID: "device:model-cov",
+		Latest: &contracts.LatestSampleV1{
+			Sequence:    10,
+			Source:      "endpoint",
+			CollectedAt: evaluatedAt.Add(-5 * time.Minute),
+			Condition: &contracts.ConditionV1{
+				SchemaVersion: contracts.ConditionV1Version,
+				Storage: []contracts.StorageConditionV1{{
+					ID:             "disk-0",
+					MediaType:      "ssd",
+					BusType:        "nvme",
+					PercentageUsed: &contracts.MetricV2{Value: &wear, Unit: "percent"},
+				}},
+			},
+		},
+	}
+
+	// 1. Model scored a complete feature vector, then insufficient fault baseline
+	// suppressed the combined Health.Status to unknown. SignalCoverage must keep
+	// model_forecast evaluated rather than misreporting incomplete features.
+	asOf := evaluatedAt.Add(-2 * time.Minute)
+	expires := asOf.Add(time.Hour)
+	suppressed := contracts.PredictionHistoryRecordV1{
+		ID: 7, AsOf: asOf, RecordedAt: asOf, ExpiresAt: &expires,
+		RulesVersion: health.HealthRulesVersion,
+		RuleReason:   "insufficient_fault_baseline_for_healthy",
+		ModelStatus:  "ready",
+		Features: contracts.PredictionFeatureRefV1{
+			FeatureVersion: contracts.FeatureVersionNVMeHealth7DV1,
+			Status:         contracts.FeatureStatusComplete,
+			FeatureCount:   6,
+		},
+		Health: contracts.HealthV2{
+			Status:          health.HealthStatusUnknown,
+			ProbabilityUnit: "probability",
+			UnknownReason:   health.UnknownReasonInsufficientEvidence,
+		},
+		SignalCoverage: &contracts.SignalCoverageV1{
+			SchemaVersion:   contracts.SignalCoverageV1Version,
+			EvaluatedGroups: []string{contracts.SignalGroupHardwareWear, contracts.SignalGroupModelForecast},
+			ExpectedGroups: []string{
+				contracts.SignalGroupHardwareWear,
+				contracts.SignalGroupOperationalPressure,
+				contracts.SignalGroupFaultHistory,
+				contracts.SignalGroupModelForecast,
+			},
+			MissingGroups: []contracts.SignalCoverageMissingGroupV1{
+				{Group: contracts.SignalGroupOperationalPressure, Reason: contracts.SignalMissingNotReported},
+				{Group: contracts.SignalGroupFaultHistory, Reason: contracts.SignalMissingBaselineBuilding, Detail: "current 7/7d, baseline 3/21d"},
+			},
+		},
+	}
+	reader := &fakePredictionsWithFaults{
+		fakePredictions: fakePredictions{
+			fakeReader: fakeReader{state: freshState},
+			history:    contracts.PredictionHistoryV1{Records: []contracts.PredictionHistoryRecordV1{suppressed}},
+			latest:     contracts.LatestPredictionV1{EvaluatedAt: evaluatedAt, CurrentHealth: suppressed.Health, Record: suppressed},
+		},
+		faultHistory: health.FaultHistory{
+			AsOf:     evaluatedAt,
+			Current:  health.FaultWindow{Days: 7, SampledDays: 7, Sufficient: true},
+			Baseline: health.FaultWindow{Days: 21, SampledDays: 3, Sufficient: false},
+		},
+	}
+	view, status, err := DevicePredictions(context.Background(), reader, nil, "device:model-cov", evaluatedAt)
+	if err != nil || status != http.StatusOK || view.Assessment == nil {
+		t.Fatalf("suppressed model coverage: status=%d err=%v view=%+v", status, err, view)
+	}
+	findGroup := func(cov SignalCoverageView, group string) SignalCoverageGroupView {
+		for _, g := range cov.Groups {
+			if g.Group == group {
+				return g
+			}
+		}
+		t.Fatalf("missing group %q in %+v", group, cov)
+		return SignalCoverageGroupView{}
+	}
+	if mg := findGroup(view.Assessment.Coverage, contracts.SignalGroupModelForecast); !mg.Evaluated {
+		t.Fatalf("expected model_forecast evaluated when assessment scored complete vector, got %+v", mg)
+	}
+
+	// 2. Expired model prediction on fresh telemetry must report stale_evidence
+	// ("latest model forecast expired"), never feature_vector_incomplete.
+	expiredRec := knownRecord(8, evaluatedAt.Add(-3*time.Hour), 0.2)
+	reader.latest = contracts.LatestPredictionV1{
+		EvaluatedAt: evaluatedAt,
+		Stale:       true,
+		Record:      expiredRec,
+		CurrentHealth: contracts.HealthV2{
+			Status:          health.HealthStatusUnknown,
+			ProbabilityUnit: "probability",
+			UnknownReason:   health.UnknownReasonStaleEvidence,
+		},
+	}
+	expView, _, err := DevicePredictions(context.Background(), reader, nil, "device:model-cov", evaluatedAt)
+	if err != nil || expView.Assessment == nil {
+		t.Fatalf("expired model coverage: err=%v view=%+v", err, expView)
+	}
+	mg := findGroup(expView.Assessment.Coverage, contracts.SignalGroupModelForecast)
+	if mg.Evaluated || mg.Reason != contracts.SignalMissingStaleEvidence || !strings.Contains(mg.Detail, "expired") {
+		t.Fatalf("expired model must report stale_evidence expiry, got %+v", mg)
 	}
 }

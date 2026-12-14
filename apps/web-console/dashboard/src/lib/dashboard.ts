@@ -73,6 +73,7 @@ export type DashboardFilter = {
   signal?: string;
   subsystem?: string;
   freshness?: Freshness;
+  search?: string;
 };
 
 export type Snapshot = {

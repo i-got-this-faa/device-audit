@@ -418,4 +418,75 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 	if snap.Filter == nil || snap.Filter.Signal != "battery_health" {
 		t.Fatalf("snapshot filter = %+v", snap.Filter)
 	}
+
+	// ID search reaches devices past the 12-row default roster before truncation.
+	searchView, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Search: "D-OFF-B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if searchView.Total != 20 || len(searchView.Rows) != 1 || searchView.Rows[0].ID != "d-off-b" || searchView.MoreRows != 0 {
+		t.Fatalf("search view total=%d rows=%+v more=%d", searchView.Total, searchView.Rows, searchView.MoreRows)
+	}
+	searchSnap := searchView.DashboardSnapshot()
+	if searchSnap.Filter == nil || searchSnap.Filter.Search != "D-OFF-B" {
+		t.Fatalf("search snapshot filter = %+v", searchSnap.Filter)
+	}
+}
+
+func TestOverviewSeparatesGPUUnitsAndTracksGradedStorageEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	metric := func(v float64, unit string) *contracts.MetricV2 {
+		val := v
+		return &contracts.MetricV2{Value: &val, Unit: unit}
+	}
+	devices := []contracts.DeviceStateV1{
+		{
+			DeviceID: "d-gpu-util-info-stor",
+			Latest: &contracts.LatestSampleV1{
+				Sequence:    1,
+				Source:      "endpoint",
+				CollectedAt: now.Add(-10 * time.Second),
+				Metrics: contracts.MetricsV2{
+					GPUUtilization: metric(20, "percent"),
+				},
+				Condition: &contracts.ConditionV1{
+					SchemaVersion: contracts.ConditionV1Version,
+					Storage: []contracts.StorageConditionV1{{
+						ID:           "disk-0",
+						MediaType:    "ssd",
+						BusType:      "nvme",
+						PowerOnHours: metric(120, "hours"),
+					}},
+				},
+			},
+		},
+		{
+			DeviceID: "d-gpu-temp-only",
+			Latest: &contracts.LatestSampleV1{
+				Sequence:    1,
+				Source:      "endpoint",
+				CollectedAt: now.Add(-10 * time.Second),
+				Metrics: contracts.MetricsV2{
+					GPUTemperatureC: metric(80, "celsius"),
+				},
+			},
+		},
+	}
+
+	view, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{devices}}, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]OverviewSubsystem{}
+	for _, sub := range view.Subsystems {
+		byKey[sub.Key] = sub
+	}
+	gpu := byKey["gpu"]
+	if gpu.Reporting != 2 || gpu.Average != "20% · 80°C" {
+		t.Fatalf("GPU subsystem mixed units or miscounted reporting: %+v", gpu)
+	}
+	stor := byKey["storage"]
+	if stor.Reporting != 1 || stor.Graded != 0 || stor.Flagged != 0 {
+		t.Fatalf("info-only storage must have Reporting=1 Graded=0 Flagged=0, got %+v", stor)
+	}
 }

@@ -213,6 +213,7 @@ func DevicePredictions(ctx context.Context, reader DeviceReader, query url.Value
 	if err != nil {
 		return predictionFailure(view, err)
 	}
+	var latestRecord *contracts.PredictionHistoryRecordV1
 	latest, err := predictions.LatestPrediction(ctx, deviceID)
 	switch {
 	case errors.Is(err, ErrDeviceNotFound):
@@ -220,6 +221,8 @@ func DevicePredictions(ctx context.Context, reader DeviceReader, query url.Value
 	case err != nil:
 		return predictionFailure(view, err)
 	default:
+		rec := latest.Record
+		latestRecord = &rec
 		view.Current = currentPrediction(latest, view.DeviceURL)
 	}
 	for _, record := range page.Records {
@@ -243,7 +246,7 @@ func DevicePredictions(ctx context.Context, reader DeviceReader, query url.Value
 		view.FaultRecurrence = fhView
 	}
 	if condErr == nil {
-		view.Assessment = buildDeterministicHealthView(latestSample, condAssessment, faultHistory, view.Current, now)
+		view.Assessment = buildDeterministicHealthView(latestSample, condAssessment, faultHistory, view.Current, latestRecord, now)
 	}
 	return view, http.StatusOK, condErr
 }
@@ -342,7 +345,7 @@ func formatSignalCoverageView(cov contracts.SignalCoverageV1) SignalCoverageView
 	}
 }
 
-func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health.ConditionAssessment, faultHistory *health.FaultHistory, current *PredictionCurrent, now time.Time) *DeterministicHealthView {
+func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health.ConditionAssessment, faultHistory *health.FaultHistory, current *PredictionCurrent, latestRecord *contracts.PredictionHistoryRecordV1, now time.Time) *DeterministicHealthView {
 	var evidence *health.EvidenceSummary
 	if latest != nil {
 		evidence = &health.EvidenceSummary{
@@ -380,16 +383,49 @@ func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health
 	}
 
 	modelStatus := health.HealthStatusUnknown
+	modelEvaluated := false
 	modelUnavailable := false
+	modelExpired := false
 	switch {
 	case current == nil:
 		modelUnavailable = true
-	case current.Expired:
-		modelStatus = health.HealthStatusUnknown
-	case current.RiskKnown && current.Status != health.HealthStatusUnknown:
-		modelStatus = current.Status
 	case current.UnknownReason == health.UnknownReasonModelUnavailable || current.Record.ModelStatus == "unavailable":
 		modelUnavailable = true
+	case current.Expired:
+		modelExpired = true
+	case latestRecord != nil && latestRecord.SignalCoverage != nil:
+		for _, g := range latestRecord.SignalCoverage.EvaluatedGroups {
+			if g == contracts.SignalGroupModelForecast {
+				modelEvaluated = true
+				break
+			}
+		}
+		if !modelEvaluated {
+			for _, m := range latestRecord.SignalCoverage.MissingGroups {
+				if m.Group != contracts.SignalGroupModelForecast {
+					continue
+				}
+				switch m.Reason {
+				case contracts.SignalMissingModelUnavailable:
+					modelUnavailable = true
+				case contracts.SignalMissingStaleEvidence:
+					modelExpired = true
+				}
+				break
+			}
+		}
+	case current.Record.ModelStatus == health.HealthStatusHealthy ||
+		current.Record.ModelStatus == health.HealthStatusDegraded ||
+		current.Record.ModelStatus == health.HealthStatusCritical:
+		modelStatus = current.Record.ModelStatus
+	case current.RiskKnown && current.Status != health.HealthStatusUnknown:
+		modelStatus = current.Status
+	case current.Record.ModelStatus == "ready" &&
+		current.Record.Features.Status == contracts.FeatureStatusComplete &&
+		(current.Record.RuleReason == "insufficient_current_fault_window" ||
+			current.Record.RuleReason == "insufficient_fault_baseline_for_healthy" ||
+			current.Record.RuleReason == "insufficient_fault_history_for_healthy"):
+		modelEvaluated = true
 	}
 
 	cov := health.ComputeSignalCoverage(health.SignalCoverageInput{
@@ -400,7 +436,9 @@ func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health
 		BaselineFaults:   baselineFaults,
 		FaultStatus:      faultStatus,
 		ModelStatus:      modelStatus,
+		ModelEvaluated:   modelEvaluated,
 		ModelUnavailable: modelUnavailable,
+		ModelExpired:     modelExpired,
 	})
 	return &DeterministicHealthView{
 		Status:      status,

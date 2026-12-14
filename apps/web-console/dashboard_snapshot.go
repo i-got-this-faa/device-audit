@@ -27,6 +27,7 @@ type dashboardFilter struct {
 	Signal    string    `json:"signal,omitempty"`
 	Subsystem string    `json:"subsystem,omitempty"`
 	Freshness Freshness `json:"freshness,omitempty"`
+	Search    string    `json:"search,omitempty"`
 }
 
 type dashboardAverage struct {
@@ -119,6 +120,7 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 			Signal:    v.Filter.Signal,
 			Subsystem: v.Filter.Subsystem,
 			Freshness: v.Filter.Freshness,
+			Search:    v.Filter.Search,
 		}
 	}
 	for _, avg := range v.Averages {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -125,10 +126,25 @@ type OverviewFilter struct {
 	Signal    string
 	Subsystem string
 	Freshness Freshness
+	Search    string
 }
 
 func (f OverviewFilter) active() bool {
-	return f.Signal != "" || f.Subsystem != "" || f.Freshness != ""
+	return f.Signal != "" || f.Subsystem != "" || f.Freshness != "" || strings.TrimSpace(f.Search) != ""
+}
+
+// ValidOverviewSearch reports whether q is a bounded single-line device ID search query.
+func ValidOverviewSearch(q string) bool {
+	trimmed := strings.TrimSpace(q)
+	if trimmed == "" || len(trimmed) > 128 {
+		return false
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidOverviewSignal reports whether signal names a known overview signal key.
@@ -208,6 +224,7 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 // roster rows against the full scanned fleet rather than only the default
 // OverviewRosterLimit slice.
 func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now time.Time, filter OverviewFilter) (*OverviewView, error) {
+	filter.Search = strings.TrimSpace(filter.Search)
 	view := &OverviewView{EvaluatedAt: utc(now), EvaluatedTime: now.UTC().Format("15:04:05"),
 		EvaluatedUnixMS: now.UnixMilli(), CanAdmin: admin, Filter: filter,
 		StaleAfter: humanAge(StaleAfter), OfflineAfter: humanAge(OfflineAfter),
@@ -384,7 +401,16 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 			continue
 		}
 		avgText := ""
-		if acc.avgCount > 0 {
+		if key == "gpu" {
+			var parts []string
+			if gpuUtilCount > 0 {
+				parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(gpuUtilSum/float64(gpuUtilCount)))))
+			}
+			if gpuTempCount > 0 {
+				parts = append(parts, fmt.Sprintf("%d°C", int(math.Round(gpuTempSum/float64(gpuTempCount)))))
+			}
+			avgText = strings.Join(parts, " · ")
+		} else if acc.avgCount > 0 {
 			avgText = fmt.Sprintf("%d%s", int(math.Round(acc.sum/float64(acc.avgCount))), acc.unit)
 		}
 		view.Subsystems = append(view.Subsystems, OverviewSubsystem{
@@ -481,6 +507,7 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 				subOnlyFlagged = true
 			}
 		}
+		searchNeedle := strings.ToLower(filter.Search)
 		for _, item := range scanned {
 			if filter.Freshness != "" && item.row.Freshness != filter.Freshness {
 				continue
@@ -496,6 +523,9 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 				} else if !item.subReport[filter.Subsystem] && item.subFlag[filter.Subsystem] == "" {
 					continue
 				}
+			}
+			if searchNeedle != "" && !strings.Contains(strings.ToLower(item.row.ID), searchNeedle) {
+				continue
 			}
 			rows = append(rows, item.row)
 		}
