@@ -5,8 +5,8 @@
 # deployment ID, database password, signing keys, mesh identity, relay key and
 # a private CA with certificates unless you bring your own controller
 # certificate. Before starting anything it runs `controller --check-config`,
-# which prints one fix per problem. Rerunning resumes; no key or certificate is
-# ever overwritten.
+# which prints one fix per problem. Rerunning resumes from where it stopped; no
+# key or certificate is ever overwritten.
 #
 #   sh infra/deploy/setup.sh                       # guided
 #   sh infra/deploy/setup.sh --yes                 # take every answer from the environment
@@ -63,13 +63,19 @@ ask_secret() { # variable, question
 	if [ -n "$current" ]; then return; fi
 	if [ "$assume_yes" = 1 ] || [ ! -t 0 ]; then return; fi
 	printf '%s (input hidden): ' "$2"
+	# Restore echo even when the read is interrupted or hits end of input.
+	tty_state=$(stty -g)
+	trap 'stty "$tty_state"' EXIT
+	trap 'stty "$tty_state"; exit 130' INT TERM
 	stty -echo
-	read -r answer
-	stty echo
+	read -r answer || answer=""
+	stty "$tty_state"
+	trap - EXIT INT TERM
 	printf '\n'
 	eval "$1=\$answer"
 }
-is_ipv4() { printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+is_ipv4() { case $1 in *'
+'*) return 1 ;; esac; printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
 single_quoted_safe() { case $1 in *"'"* | *'
 '*) return 1 ;; esac; }
 
@@ -89,17 +95,54 @@ env_file=$home/.env auth_file=$home/auth.env
 secrets=$home/secrets config=$home/config state=$home/state journal=$home/journal ca=$home/ca
 compose() { docker compose -p "$project" -f "$repo/infra/deploy/compose.yaml" --env-file "$env_file" --env-file "$auth_file" "$@"; }
 
+# valid NAME VALUE: whether VALUE is acceptable for setting NAME. Every value
+# setup records or reads passes this check, so the files stay plain data for
+# both this script and Compose.
+valid() {
+	# grep matches line by line, so a value with a newline could smuggle a
+	# second NAME=VALUE line past it.
+	case $2 in *'
+'*) return 1 ;; esac
+	case $1 in
+	DEVICE_AUDIT_SECRETS_DIR | DEVICE_AUDIT_CONFIG_DIR | DEVICE_AUDIT_STATE_DIR | DEVICE_AUDIT_JOURNAL_DIR)
+		case $2 in /*) single_quoted_safe "$2" ;; *) return 1 ;; esac ;;
+	DEVICE_AUDIT_UID | DEVICE_AUDIT_GID) printf '%s' "$2" | grep -Eq '^[0-9]{1,10}$' ;;
+	DEVICE_AUDIT_CONTROLLER_PORT | DEVICE_AUDIT_RELAY_PORT)
+		printf '%s' "$2" | grep -Eq '^[1-9][0-9]{0,4}$' && [ "$2" -le 65535 ] ;;
+	DEVICE_AUDIT_DEPLOYMENT_ID) printf '%s' "$2" | grep -Eq '^da-[0-9a-f]{12}$' ;;
+	DEVICE_AUDIT_HOST | DEVICE_AUDIT_RELAY_HOSTNAME) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$' ;;
+	DEVICE_AUDIT_RELAY_IPV4) is_ipv4 "$2" ;;
+	DEVICE_AUDIT_PUBLIC_ORIGIN | DEVICE_AUDIT_GITHUB_REDIRECT_URL) printf '%s' "$2" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/auth/callback)?$' ;;
+	DEVICE_AUDIT_RELAY_CERT_NAME) printf '%s' "$2" | grep -Eq '^sha256-raw:[0-9a-f]{64}$' ;;
+	DEVICE_AUDIT_POSTGRES_PASSWORD) printf '%s' "$2" | grep -Eq '^[0-9a-f]{48}$' ;;
+	DEVICE_AUDIT_PROJECT) printf '%s' "$2" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' ;;
+	DEVICE_AUDIT_IMAGE_TAG) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$' ;;
+	DEVICE_AUDIT_GITHUB_CLIENT_ID | DEVICE_AUDIT_GITHUB_CLIENT_SECRET) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.]{1,100}$' ;;
+	DEVICE_AUDIT_GITHUB_ORG | DEVICE_AUDIT_GITHUB_ADMIN_TEAM) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$' ;;
+	*) return 1 ;;
+	esac
+}
+
+# load FILE: read NAME=VALUE lines that setup wrote. It never runs the file as
+# shell, so an edited or planted file cannot execute commands.
+load() {
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in "" | "#"*) continue ;; *=*) ;; *) fail "$1 has a line without NAME=VALUE" "correct that line, or move $home aside and rerun setup" ;; esac
+		name=${line%%=*} value=${line#*=}
+		case $value in "'"*"'") value=${value#"'"} value=${value%"'"} ;; esac
+		valid "$name" "$value" || fail "$1 has an unexpected line for ${name:-(no name)}" "correct that line, or move $home aside and rerun setup"
+		eval "$name=\$value"
+		export "${name?}"
+	done <"$1"
+}
+
 # A rerun reads the answers recorded by the first run.
-if [ -f "$env_file" ]; then
-	set -a
-	# shellcheck source=/dev/null
-	. "$env_file"
-	set +a
-	# shellcheck source=/dev/null
-	[ ! -f "$auth_file" ] || { set -a; . "$auth_file"; set +a; }
-fi
+[ ! -f "$env_file" ] || load "$env_file"
+[ ! -f "$auth_file" ] || load "$auth_file"
 
 project=${DEVICE_AUDIT_PROJECT:-device-audit}
+valid DEVICE_AUDIT_PROJECT "$project" || fail "DEVICE_AUDIT_PROJECT '$project' is not a Compose project name" "use lowercase letters, digits, - and _"
+valid DEVICE_AUDIT_IMAGE_TAG "${DEVICE_AUDIT_IMAGE_TAG:-local}" || fail "DEVICE_AUDIT_IMAGE_TAG is not an image tag" "use letters, digits, ., - and _"
 relay_name=relay.device-audit.internal
 
 # controller_names sets the controller certificate's names and the CA
@@ -116,22 +159,61 @@ controller_names() {
 	fi
 }
 
-issue_controller_certificate() {
+# create_private_ca makes the trust anchor (ca.pem) and the issuing CA that
+# signs this deployment's certificates. Both carry name constraints, but some
+# clients ignore constraints on a trust anchor, so the anchor's own key signs
+# only the issuing CA and is then deleted. Clients enforce constraints on an
+# intermediate CA, so even a stolen issuing key can only vouch for this
+# deployment's names (and names below them).
+create_private_ca() {
+	rm -f "$ca/root.key" "$ca/ca.pem.new" "$ca/issuing.pem"
+	constraints="nameConstraints=critical,$host_constraint,permitted;DNS:$relay_name$relay_constraint"
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+		-subj "/CN=Device Audit $DEVICE_AUDIT_HOST root" -keyout "$ca/root.key" -out "$ca/ca.pem.new" \
+		-addext "basicConstraints=critical,CA:TRUE,pathlen:1" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+		-addext "$constraints" 2>/dev/null
+	openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=Device Audit $DEVICE_AUDIT_HOST issuing CA" \
+		-keyout "$ca/issuing.key" -out "$ca/issuing.csr" 2>/dev/null
+	# serverAuth limits the issuing CA to TLS servers: a leaked key cannot
+	# sign code or email certificates that chain to the trusted root.
+	printf 'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nextendedKeyUsage=serverAuth\n%s\n' "$constraints" >"$ca/issuing.ext"
+	openssl x509 -req -in "$ca/issuing.csr" -CA "$ca/ca.pem.new" -CAkey "$ca/root.key" -CAcreateserial \
+		-days 3650 -extfile "$ca/issuing.ext" -out "$ca/issuing.pem" 2>/dev/null
+	rm -f "$ca/root.key" "$ca/ca.pem.srl"
+	mv "$ca/ca.pem.new" "$ca/ca.pem"
+}
+
+# issue NAME SAN DAYS: sign a server certificate with the issuing CA and
+# install NAME.key and NAME.crt in secrets. The controller certificate file
+# also carries the issuing CA so clients can build the chain; the relay's
+# must not, because endpoints pin it by hash and reject extra certificates.
+issue() {
 	# The names live only in the subject alternative name. OpenSSL checks a
 	# CN that looks like a host name against the CA's DNS constraints.
-	openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=Device Audit controller" \
-		-keyout "$secrets/controller.key.new" -out "$ca/controller.csr" 2>/dev/null
-	printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\n' "$controller_san" >"$ca/controller.ext"
-	openssl x509 -req -in "$ca/controller.csr" -CA "$ca/ca.pem" -CAkey "$ca/ca.key" -CAcreateserial \
-		-days 397 -extfile "$ca/controller.ext" -out "$secrets/controller.crt.new" 2>/dev/null
-	mv "$secrets/controller.key.new" "$secrets/controller.key"
-	mv "$secrets/controller.crt.new" "$secrets/controller.crt"
+	openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=Device Audit $1" \
+		-keyout "$secrets/$1.key.new" -out "$ca/$1.csr" 2>/dev/null
+	printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' "$2" >"$ca/$1.ext"
+	openssl x509 -req -in "$ca/$1.csr" -CA "$ca/issuing.pem" -CAkey "$ca/issuing.key" -CAcreateserial \
+		-days "$3" -extfile "$ca/$1.ext" -out "$secrets/$1.crt.new" 2>/dev/null
+	[ "$1" != controller ] || cat "$ca/issuing.pem" >>"$secrets/$1.crt.new"
+	mv "$secrets/$1.key.new" "$secrets/$1.key"
+	mv "$secrets/$1.crt.new" "$secrets/$1.crt"
+}
+
+# issued_here: whether the controller certificate came from this setup's CA,
+# which is the only certificate setup may replace.
+issued_here() {
+	[ -f "$ca/issuing.key" ] && [ -f "$secrets/controller.crt" ] &&
+		[ -f "$ca/issuing.pem" ] &&
+		# An expired certificate is exactly what renewal is for.
+		openssl verify -no_check_time -CAfile "$ca/ca.pem" -untrusted "$ca/issuing.pem" "$secrets/controller.crt" >/dev/null 2>&1
 }
 
 if [ "$renew" = 1 ]; then
-	[ -f "$ca/ca.key" ] || fail "this deployment does not use the setup private CA" "renew the certificate with the CA that issued it and replace $secrets/controller.crt and .key"
+	[ -n "${DEVICE_AUDIT_HOST:-}" ] || fail "no setup has run in $home" "run sh infra/deploy/setup.sh first, or set DEVICE_AUDIT_HOME to the deployment's state directory"
+	issued_here || fail "the controller certificate was not issued by this setup's private CA" "renew it with the CA that issued it and replace $secrets/controller.crt and $secrets/controller.key"
 	controller_names
-	issue_controller_certificate
+	issue controller "$controller_san" 397
 	compose restart controller
 	echo "renewed the controller certificate until $(openssl x509 -in "$secrets/controller.crt" -noout -enddate | cut -d= -f2)"
 	exit 0
@@ -139,7 +221,7 @@ fi
 
 step "Choosing the address"
 ask DEVICE_AUDIT_HOST "DNS name or IPv4 address that admins and endpoints use for this controller" "$(hostname -f 2>/dev/null || hostname)"
-case $DEVICE_AUDIT_HOST in *[!A-Za-z0-9.-]* | "") fail "'$DEVICE_AUDIT_HOST' is not a host name or IPv4 address" "use a name such as audit.example.org or an address such as 10.0.0.5" ;; esac
+valid DEVICE_AUDIT_HOST "$DEVICE_AUDIT_HOST" || fail "'$DEVICE_AUDIT_HOST' is not a host name or IPv4 address" "use a name such as audit.example.org or an address such as 10.0.0.5"
 if [ -z "${DEVICE_AUDIT_RELAY_IPV4:-}" ]; then
 	if is_ipv4 "$DEVICE_AUDIT_HOST"; then
 		DEVICE_AUDIT_RELAY_IPV4=$DEVICE_AUDIT_HOST
@@ -151,6 +233,9 @@ fi
 is_ipv4 "$DEVICE_AUDIT_RELAY_IPV4" || fail "relay address '$DEVICE_AUDIT_RELAY_IPV4' is not IPv4" "set DEVICE_AUDIT_RELAY_IPV4 to this host's address, such as 10.0.0.5"
 controller_port=${DEVICE_AUDIT_CONTROLLER_PORT:-443}
 relay_port=${DEVICE_AUDIT_RELAY_PORT:-8444}
+for port in "$controller_port" "$relay_port"; do
+	valid DEVICE_AUDIT_CONTROLLER_PORT "$port" || fail "port '$port' is not a number from 1 to 65535" "set DEVICE_AUDIT_CONTROLLER_PORT and DEVICE_AUDIT_RELAY_PORT to free ports such as 443 and 8444"
+done
 [ "$controller_port" != "$relay_port" ] || fail "the controller and relay both use port $controller_port" "set DEVICE_AUDIT_RELAY_PORT to a different port, such as 8444"
 public_origin=https://$DEVICE_AUDIT_HOST
 [ "$controller_port" = 443 ] || public_origin=$public_origin:$controller_port
@@ -179,37 +264,32 @@ fi
 controller_names
 relay_constraint=",permitted;IP:$DEVICE_AUDIT_RELAY_IPV4/255.255.255.255"
 [ "$DEVICE_AUDIT_RELAY_IPV4" != "$DEVICE_AUDIT_HOST" ] || relay_constraint=""
+# ca.pem is written last, so an interrupted CA creation starts again. Once it
+# exists endpoints may trust it: never replace it.
 if [ ! -f "$ca/ca.pem" ]; then
-	# Name constraints limit the CA to this deployment's names, so trusting it
-	# cannot let it vouch for any other site even if its key leaks.
-	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
-		-subj "/CN=Device Audit $DEVICE_AUDIT_HOST CA" -keyout "$ca/ca.key" -out "$ca/ca.pem" \
-		-addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
-		-addext "nameConstraints=critical,$host_constraint,permitted;DNS:$relay_name$relay_constraint" 2>/dev/null
+	create_private_ca
+elif [ ! -f "$ca/issuing.key" ] || [ ! -f "$ca/issuing.pem" ]; then
+	fail "the private CA in $ca is incomplete (issuing.key or issuing.pem is missing)" "restore $ca from your backup of $home; replacing the CA would break every installed endpoint"
 fi
 if [ ! -f "$secrets/controller.crt" ]; then
-	issue_controller_certificate
-	private_ca=1
+	issue controller "$controller_san" 397
 	echo "issued a private-CA controller certificate for $DEVICE_AUDIT_HOST (renew yearly with --renew-certificate)"
 fi
-if openssl verify -CAfile "$ca/ca.pem" "$secrets/controller.crt" >/dev/null 2>&1; then private_ca=1; fi
-if [ ! -f "$secrets/relay.crt" ]; then
-	# Endpoints pin the relay certificate by hash, so it needs no public CA.
-	openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$relay_name" \
-		-keyout "$secrets/relay.key" -out "$ca/relay.csr" 2>/dev/null
-	printf 'subjectAltName=DNS:%s,IP:%s\nextendedKeyUsage=serverAuth\n' "$relay_name" "$DEVICE_AUDIT_RELAY_IPV4" >"$ca/relay.ext"
-	openssl x509 -req -in "$ca/relay.csr" -CA "$ca/ca.pem" -CAkey "$ca/ca.key" -CAcreateserial \
-		-days 3650 -extfile "$ca/relay.ext" -out "$secrets/relay.crt" 2>/dev/null
-fi
+if issued_here; then private_ca=1; fi
+# Endpoints pin the relay certificate by hash, so it needs no public CA.
+[ -f "$secrets/relay.crt" ] || issue relay "DNS:$relay_name,IP:$DEVICE_AUDIT_RELAY_IPV4" 3650
 relay_pin=$(openssl x509 -in "$secrets/relay.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
-if [ ! -f "$secrets/model-publisher.pub" ]; then
-	# The model publisher's private key stays outside the controller's secrets.
-	openssl genpkey -algorithm ED25519 -out "$home/model-publisher.key"
-	openssl pkey -in "$home/model-publisher.key" -pubout -out "$secrets/model-publisher.pub"
+# The model publisher's private key stays outside the controller's secrets.
+# A missing public key is derived again, never replaced by a new key pair.
+if [ ! -f "$home/model-publisher.key" ]; then
+	[ ! -f "$secrets/model-publisher.pub" ] || fail "$secrets/model-publisher.pub exists without its private key" "restore $home/model-publisher.key from backup, or remove the public key if no model was ever published"
+	openssl genpkey -algorithm ED25519 -out "$home/model-publisher.key.new"
+	mv "$home/model-publisher.key.new" "$home/model-publisher.key"
 fi
+[ -f "$secrets/model-publisher.pub" ] || openssl pkey -in "$home/model-publisher.key" -pubout -out "$secrets/model-publisher.pub"
 
 if [ ! -f "$env_file" ]; then
-	cat >"$env_file" <<EOF
+	cat >"$env_file.new" <<EOF
 DEVICE_AUDIT_SECRETS_DIR='$secrets'
 DEVICE_AUDIT_CONFIG_DIR='$config'
 DEVICE_AUDIT_STATE_DIR='$state'
@@ -228,26 +308,15 @@ DEVICE_AUDIT_POSTGRES_PASSWORD=$(openssl rand -hex 24)
 DEVICE_AUDIT_PROJECT=$project
 DEVICE_AUDIT_IMAGE_TAG=${DEVICE_AUDIT_IMAGE_TAG:-local}
 EOF
+	mv "$env_file.new" "$env_file"
 fi
-set -a
-# shellcheck source=/dev/null
-. "$env_file"
-set +a
+load "$env_file"
 
 step "Keys and mesh identity"
-if [ ! -f "$home/.bootstrapped" ]; then
-	for f in "$secrets/ack.key" "$secrets/audit.key" "$secrets/diagnostic.key" "$secrets/relay-node.key" "$state/mesh"; do
-		[ ! -e "$f" ] || fail "an earlier setup stopped after creating $f" "move $home aside (mv '$home' '$home.partial') and rerun setup; nothing was enrolled yet"
-	done
-	sh "$repo/infra/deploy/bootstrap.sh"
-	# Endpoints dial the relay by address: its name is only for the certificate.
-	docker run --rm --user "$(id -u):$(id -g)" "device-audit/relay:${DEVICE_AUDIT_IMAGE_TAG:-local}" --print-region \
-		--hostname "$relay_name" --port "$relay_port" --ipv4 "$DEVICE_AUDIT_RELAY_IPV4" \
-		--cert-name "sha256-raw:$relay_pin" >"$config/derp-region.json"
-	: >"$home/.bootstrapped"
-else
-	echo "keys already exist; keeping them"
-fi
+# bootstrap.sh skips each key that exists, so an interrupted run resumes.
+# A running controller holds the mesh state lock; "Starting" restarts it.
+compose stop controller >/dev/null 2>&1 || true
+sh "$repo/infra/deploy/bootstrap.sh"
 
 step "Console sign-in"
 if [ ! -f "$auth_file" ]; then
@@ -271,6 +340,10 @@ EOF
 	ask DEVICE_AUDIT_GITHUB_ORG "GitHub organization" ""
 	ask DEVICE_AUDIT_GITHUB_ADMIN_TEAM "Admin team slug" ""
 	[ -n "${DEVICE_AUDIT_GITHUB_CLIENT_SECRET:-}" ] || fail "no GitHub client secret" "set DEVICE_AUDIT_GITHUB_CLIENT_SECRET, or rerun setup interactively to paste it"
+	for name in DEVICE_AUDIT_GITHUB_CLIENT_ID DEVICE_AUDIT_GITHUB_CLIENT_SECRET DEVICE_AUDIT_GITHUB_ORG DEVICE_AUDIT_GITHUB_ADMIN_TEAM; do
+		eval "value=\$$name"
+		valid "$name" "$value" || fail "$name does not look like a GitHub value" "copy it again from the GitHub OAuth app page (no spaces or quotes) and rerun setup"
+	done
 	cat >"$auth_file" <<EOF
 DEVICE_AUDIT_GITHUB_CLIENT_ID=$DEVICE_AUDIT_GITHUB_CLIENT_ID
 DEVICE_AUDIT_GITHUB_CLIENT_SECRET=$DEVICE_AUDIT_GITHUB_CLIENT_SECRET
@@ -286,7 +359,6 @@ fi
 step "Checking the configuration"
 # --wait returns once the PostgreSQL health check passes.
 compose up -d --wait postgres >/dev/null
-compose stop controller >/dev/null 2>&1 || true
 if ! compose run --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller; then
 	fail "the configuration check found problems (listed above)" "apply each fix, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
 fi
@@ -297,11 +369,11 @@ compose up -d --build
 # bridge lets the controller do the same through firewalls that trust docker0
 # but not Compose networks.
 docker network connect bridge "$project-controller-1" 2>/dev/null || true
-curl_trust=""
-[ "$private_ca" != 1 ] || curl_trust="--cacert $ca/ca.pem"
+# Trust the private CA, or the system roots for an operator certificate.
+set -- --cacert "$ca/ca.pem"
+[ "$private_ca" = 1 ] || set --
 attempt=0
-# shellcheck disable=SC2086 # curl_trust is either empty or two words.
-until curl -fsS $curl_trust --resolve "$DEVICE_AUDIT_HOST:$controller_port:127.0.0.1" "$public_origin/readyz" >/dev/null 2>&1; do
+until curl -fsS "$@" --resolve "$DEVICE_AUDIT_HOST:$controller_port:127.0.0.1" "$public_origin/readyz" >/dev/null 2>&1; do
 	attempt=$((attempt + 1))
 	if [ "$attempt" -ge 60 ]; then
 		fail "the controller did not become ready within two minutes" "read the reason with: docker compose -p $project logs controller"
@@ -319,7 +391,8 @@ if [ "$private_ca" = 1 ]; then
 	cat <<EOF
   Trust:     browsers and endpoints need $ca/ca.pem. The Onboarding page
              includes it in each installer automatically when you paste it under
-             Controller addresses. The CA can only vouch for this deployment's names.
+             Controller addresses. Its issuing CA can only vouch for this
+             deployment's names; the root key was deleted after use.
 EOF
 fi
 echo "  State:     $home (back up $home and keep $journal on another disk)"

@@ -32,19 +32,30 @@ sh infra/deploy/setup.sh
 The script asks for the controller address and the GitHub organization and
 admin team, and shows the exact values to register for the GitHub OAuth app.
 It generates everything else: the deployment ID, database password, signing
-keys, mesh identity and relay key. It also creates a private CA, constrained
-to this deployment's names, that issues the controller and relay certificates.
+keys, mesh identity and relay key. It also creates a private CA for the
+controller and relay certificates. The root (`ca/ca.pem`, the file endpoints
+and browsers trust) signs one issuing CA and its private key is then deleted.
+Both carry name constraints for this deployment's names. Some clients ignore
+constraints on a trust anchor, but they enforce them on the issuing CA, so a
+leaked `ca/issuing.key` can only vouch for this deployment's names and names
+below them. The issuing CA is also limited to TLS server certificates; clients
+that apply an intermediate CA's key usage, such as Go and Windows, reject code
+signing or email certificates it signs. OpenSSL's code-signing check does not
+apply that limit. Keep `ca/issuing.key` as private as the controller key.
 To use your own controller certificate, set `DEVICE_AUDIT_TLS_CERT_FILE` and
 `DEVICE_AUDIT_TLS_KEY_FILE`. The controller and relay default to distinct
 ports (443 and 8444).
 
 Before starting the stack, the script runs the controller's configuration
 check. When the check finds a problem, setup stops and prints one fix per
-problem. Rerunning resumes; it never overwrites a key or certificate. Pass
-`--yes` to take every answer from the environment; the script header lists
-the variables. Renew the private-CA controller certificate within its 397-day
-validity with `sh infra/deploy/setup.sh --renew-certificate`. Endpoints trust
-the CA, so a renewal needs no endpoint change.
+problem. Rerunning resumes from the step that stopped and never overwrites a
+key or certificate. Setup reads `.env` and `auth.env` as data, not as shell
+commands, and stops on any line it did not write. Pass `--yes` to take every
+answer from the environment; the script header lists the variables. Renew the
+private-CA controller certificate within its 397-day validity with
+`sh infra/deploy/setup.sh --renew-certificate`. Endpoints trust the root, so a
+renewal needs no endpoint change. Renewal refuses to replace a certificate
+that the setup CA did not issue.
 
 Check a running or hand-made configuration at any time. The check never
 listens, migrates or prints a secret:
