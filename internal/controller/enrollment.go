@@ -154,6 +154,7 @@ func (s *EnrollmentService) admit(w http.ResponseWriter, r *http.Request) {
 	if s.meshDelivery != nil {
 		result.MeshDelivery = s.meshDelivery
 	}
+	w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
 	writeJSON(w, http.StatusCreated, result)
 }
 

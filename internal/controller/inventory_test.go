@@ -416,3 +416,42 @@ func TestEndpointInventoryStorageFailureRejectsEvidence(t *testing.T) {
 	requireRepositoryState(t, db, 2, 1)
 	requireInventoryRevisionCount(t, db, enrolled.DeviceID, 1)
 }
+func TestInventoryPersistsAndValidatesComponentPartNumber(t *testing.T) {
+	db, _ := openRepositoryTestDB(t)
+	repo := fixtureRepository(t, db)
+	enrolled := enrollRepositoryFixture(t, repo)
+
+	update := contracts.InventoryUpdateV1{
+		SchemaVersion:   contracts.InventoryUpdateV1Version,
+		DeviceID:        enrolled.DeviceID,
+		ObservedAt:      repo.now(),
+		SourceReference: "observation:mpn-test",
+		Inventory: contracts.InventoryV2{
+			Components: []contracts.ComponentV2{
+				{ID: "memory:dimm-0", Type: "memory", Manufacturer: "crucial", Model: "ddr4 16384 mib 3200 mts", PartNumber: "CT16G4SFRA32A.M8FR"},
+				{ID: "storage:disk-0", Type: "storage", Manufacturer: "samsung", PartNumber: "MZVL2512HCJQ-00B00"},
+			},
+		},
+	}
+	stored, err := repo.UpdateInventory(context.Background(), update, "https://id.example.test", "admin:mpn")
+	if err != nil {
+		t.Fatalf("UpdateInventory with part_number: %v", err)
+	}
+	got, err := repo.Inventory(context.Background(), enrolled.DeviceID, 0)
+	if err != nil {
+		t.Fatalf("Inventory read: %v", err)
+	}
+	if !reflect.DeepEqual(got, stored) || len(got.Inventory.Components) != 2 ||
+		got.Inventory.Components[0].PartNumber != "CT16G4SFRA32A.M8FR" ||
+		got.Inventory.Components[1].PartNumber != "MZVL2512HCJQ-00B00" {
+		t.Fatalf("persisted inventory lost part_number: %+v", got)
+	}
+
+	// Invalid part_number (dotted MAC bypass) must be rejected before commit.
+	invalid := update
+	invalid.ExpectedRevision = 1
+	invalid.Inventory.Components = []contracts.ComponentV2{{ID: "memory:dimm-0", Type: "memory", PartNumber: "AB.CD.EF.01.23.45"}}
+	if _, err := repo.UpdateInventory(context.Background(), invalid, "https://id.example.test", "admin:mpn"); !errors.Is(err, ErrInventoryInvalid) {
+		t.Fatalf("invalid part_number err = %v, want ErrInventoryInvalid", err)
+	}
+}
