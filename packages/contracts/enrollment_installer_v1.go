@@ -71,7 +71,7 @@ func DeploymentDigestV1(deploymentID string) string {
 
 // EnrollmentSettingsV1 is the ordered list of controller origins written into
 // new installers. The first origin is tried first. CAPEM, when set, is the
-// only trust anchor the endpoint uses for every origin.
+// first trust store tried before system roots on unknown authority.
 type EnrollmentSettingsV1 struct {
 	SchemaVersion string   `json:"schema_version"`
 	Origins       []string `json:"origins"`

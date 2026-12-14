@@ -19,8 +19,8 @@ checks and a sign-in from the last five minutes.
    `CERTIFICATE` blocks separated by whitespace, up to 16 KiB; any other text,
    including an unterminated block, is refused. The controller stores and
    returns the certificates re-encoded without surrounding whitespace, so every
-   installer config stays within the endpoint's 32 KiB limit. When it is set, the endpoint trusts only
-   that CA for every origin. `GET` returns the saved settings, or 404
+   installer config stays within the endpoint's 32 KiB limit. The endpoint tries
+   the configured CA first and retries with system roots on unknown authority. `GET` returns the saved settings, or 404
    `enrollment_settings_required` before the first save.
 2. `POST /admin/enrollment-installers` takes
    `enrollment-installer-request.v1`: a label (1 to 64 characters, no control
@@ -82,8 +82,8 @@ checks and a sign-in from the last five minutes.
    returns the `mesh_delivery` object that admission returns: the controller's
    mesh key and address, acknowledgement key and DERP region. The address holds
    the mesh PSK, which is why a key is required. A revoked or expired key gets
-   403 `installer_revoked` or `installer_expired`. The request spends no use, so an installer that is
-   used up can still serve the devices it enrolled. A controller without a mesh
+   403 `installer_revoked` or `installer_expired`. The request spends no use,
+   so a used-up installer can still serve the devices it enrolled. A controller without a mesh
    server answers 404 `mesh_delivery_unavailable`.
 
 `POST /v1/enrollment/challenges` checks the full signing key ID and
@@ -117,5 +117,6 @@ The endpoint reads `enrollment-config.v1` and then:
    leaves the identity admitted; `--daemon` then refuses to start.
 
 The config file contains a secret. The Windows service deletes it once
-admission is confirmed, or at once if it is invalid or expired. The Linux
+admission is confirmed, when the file is invalid, or when the controller
+confirms expiry or revocation during redemption. The Linux
 script writes it to a private temporary directory and removes it on exit.

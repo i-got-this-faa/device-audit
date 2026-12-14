@@ -47,8 +47,8 @@ endpoint-agent --enroll --state-dir /private/parent/endpoint-identity \
 `--enrollment-config` replaces `--enrollment-origin`, `--ca-file` and the token
 on standard input. The agent probes each origin's discovery route for up to 5
 seconds, in order. It uses the first controller that passes TLS verification
-and serves the configured deployment. Then it exchanges the installer key for
-a one-use bootstrap token and enrolls as `<prefix>-<key fingerprint>`. It pins
+and serves the configured deployment. It signs the deployment, installer,
+device and both public keys to obtain a one-use bootstrap token. It pins
 its keys and device ID before it uses the network, so rerunning after an
 outage or after success is safe. A rerun after success prints the stored
 receipt and spends no installer use. The Linux script from the console runs
@@ -104,12 +104,21 @@ this deliberately blocks retries rather than replacing identity. Restart reuses
 the same key bundle and receipt. A pending enrollment may retry its existing
 tuple; an admitted installation returns its saved receipt without redemption.
 
-A dropped admission response is uncertain. A consumed-token rejection cannot
-establish whether a previous request committed. Keep the entire state directory,
-stop retrying, and reconcile with an authorized operator. Do not delete keys,
-reset permissions or issue a replacement identity as an automatic recovery step.
-Receipt reconciliation after a lost enrollment response, revocation,
-backup/restore and deletion remain separate work. Signing and network rotation
+After a lost installer response, rerun with the same installer and protected
+state directory. The controller can return the live token, refresh an expired
+unused token within the same reservation, or recover a matching admission
+receipt while the installer is live and the sequence is still 1. The endpoint
+checks the receipt against both retained keys. A consumed-token rejection
+alone cannot confirm admission. For a standalone administrator-issued token
+or a conflicting binding, keep all state and have the operator reconcile the
+keys with the controller before retrying.
+
+Each request gets at most three attempts. Transient failures use 100 ms
+and 200 ms backoff unless the server specifies Retry-After. A delay over
+five seconds or beyond the request deadline ends the run. A verified server
+Date more than five minutes off stops that origin before further exchanges.
+
+Signing and network rotation
 are local to this process and are recorded in
 [identity-rotation-130](../../docs/validation/identity-rotation-130.md). Local
 rollback of the public receipt is not remote de-admission.
@@ -387,8 +396,8 @@ Start-Service DeviceAuditEndpoint
 With an installer config, pass `-EnrollmentConfig installer.json` instead of
 `-EnrollmentOrigin`, `-CAFile` and `-BootstrapFile`. The service config then
 names `enrollment.config_file`. The service deletes that file once admission is
-confirmed, or at once when it is invalid or expired. After a failure such as an
-unreachable controller, it keeps the file for the SCM restart.
+confirmed, if the file is invalid, or when redemption confirms expiry or
+revocation. It keeps the file for an SCM restart after an outage or clock error.
 
 `--service --service-config <file>` runs only under the service control
 manager. The installer creates `DeviceAuditEndpoint` as
