@@ -492,6 +492,7 @@ func TestPredictionHistorySignalCoverageRoundTripAndConditionDeltas(t *testing.T
 	t1 := b.clock.Now().UTC().Truncate(time.Second).Add(time.Minute)
 	acceptTelemetrySampleWithCondition(t, b, dev, keys, 2, t1, nil, &contracts.ConditionV1{
 		SchemaVersion: contracts.ConditionV1Version,
+		Batteries:     []contracts.BatteryConditionV1{},
 		Storage: []contracts.StorageConditionV1{{
 			ID:                   "disk-0",
 			MediaType:            "ssd",
@@ -607,6 +608,7 @@ func TestPredictionHistorySignalCoverageRoundTripAndConditionDeltas(t *testing.T
 	t2 := asOf1.Add(10 * time.Minute)
 	acceptTelemetrySampleWithCondition(t, b, dev, keys, 3, t2, nil, &contracts.ConditionV1{
 		SchemaVersion: contracts.ConditionV1Version,
+		Batteries:     []contracts.BatteryConditionV1{},
 		Storage: []contracts.StorageConditionV1{{
 			ID:                   "disk-0",
 			MediaType:            "ssd",
