@@ -16,6 +16,25 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
+// TelemetryOption configures optional sections attached to EndpointTelemetryV2.
+type TelemetryOption func(*telemetryOptions)
+
+type telemetryOptions struct {
+	components             []contracts.ComponentV2
+	allowComponentPartNums bool
+}
+
+// WithComponents attaches collected hardware components when allowPartNumber
+// is true (meaning the controller advertised support for
+// ComponentV2.part_number). When allowPartNumber is false, Inventory.Components
+// stays empty so strict older controllers keep accepting payloads unchanged.
+func WithComponents(components []contracts.ComponentV2, allowPartNumber bool) TelemetryOption {
+	return func(o *telemetryOptions) {
+		o.components = components
+		o.allowComponentPartNums = allowPartNumber
+	}
+}
+
 // EndpointTelemetryV2 builds the telemetry v2 payload for one collector sample.
 // The caller supplies the admitted device ID; the collector never reads a
 // hardware identifier. The payload is validated before it is returned.
@@ -27,9 +46,29 @@ import (
 // from SummarizeErrorBatch; nil or empty omits it. inventory is the optional
 // hardware inventory from an InventoryReader; nil or an inventory that does
 // not validate leaves the payload's inventory empty.
-func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contracts.ConditionV1, errorSummaries []contracts.ErrorSummaryV1, inventory *contracts.InventoryV2) (contracts.TelemetryV2, error) {
+func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contracts.ConditionV1, errorSummaries []contracts.ErrorSummaryV1, inventory *contracts.InventoryV2, opts ...TelemetryOption) (contracts.TelemetryV2, error) {
 	if sample.CollectedAt.IsZero() {
 		return contracts.TelemetryV2{}, errors.New("telemetry: sample has no collection time")
+	}
+	var cfg telemetryOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	components := []contracts.ComponentV2{}
+	if cfg.allowComponentPartNums && len(cfg.components) > 0 {
+		seen := make(map[string]bool, len(cfg.components))
+		for _, c := range cfg.components {
+			if len(components) >= maxCollectedComponents || seen[c.ID] {
+				continue
+			}
+			if (contracts.InventoryV2{Components: []contracts.ComponentV2{c}}).Validate() != nil {
+				continue
+			}
+			seen[c.ID] = true
+			components = append(components, c)
+		}
 	}
 	payload := contracts.TelemetryV2{
 		SchemaVersion: contracts.TelemetryV2Version,
@@ -37,7 +76,7 @@ func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contra
 		CollectedAt:   sample.CollectedAt.UTC(),
 		Source:        "endpoint",
 		Metrics:       sample.MetricsV2(),
-		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
+		Inventory:     contracts.InventoryV2{Components: components},
 		LogReferences: []contracts.LogReferenceV2{},
 	}
 	if inventory != nil && inventory.Validate() == nil {
