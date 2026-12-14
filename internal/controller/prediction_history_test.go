@@ -215,11 +215,22 @@ func TestPredictionHistoryPersistencePaginationRestartAndStaleness(t *testing.T)
 	if !reflect.DeepEqual(ids, wantIDs) || pages != 3 {
 		t.Fatalf("paged ids=%v pages=%d, want %v in 3 pages", ids, pages, wantIDs)
 	}
-	// Verify unknown/stale preservation on returned records.
+	// Verify unknown/stale preservation and persisted coverage fields on returned records.
 	if records[0].Health.Probability != nil || records[1].Health.Probability != nil || records[2].Health.Probability != nil ||
 		records[3].Health.Status != health.HealthStatusHealthy || records[3].Stale ||
 		records[4].Health.Status != health.HealthStatusUnknown || records[4].Health.UnknownReason != health.UnknownReasonStaleEvidence || !records[4].Stale {
 		t.Fatalf("unexpected preserved states: %+v", records)
+	}
+	wantRecorded := []contracts.PredictionHistoryRecordV1{recNoModel, recNoEvidence, recRealV2, recHealthy, recStale}
+	for i, want := range wantRecorded {
+		got := records[i]
+		if got.DeterministicStatus != want.DeterministicStatus ||
+			got.DeterministicReason != want.DeterministicReason ||
+			!reflect.DeepEqual(got.SignalCoverage, want.SignalCoverage) {
+			t.Fatalf("record[%d] coverage mismatch after reload:\ngot  det=(%q,%q) cov=%+v\nwant det=(%q,%q) cov=%+v",
+				i, got.DeterministicStatus, got.DeterministicReason, got.SignalCoverage,
+				want.DeterministicStatus, want.DeterministicReason, want.SignalCoverage)
+		}
 	}
 
 	// Empty window & empty device return empty non-nil slices; /latest on empty device is 404.
@@ -462,5 +473,166 @@ func TestPredictionHistoryRejectsWrongScopeAndBrokenEvidenceReferences(t *testin
 		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "probability") {
 			t.Fatalf("%s with broken evidence returned %d body=%q", path, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestPredictionHistorySignalCoverageRoundTripAndConditionDeltas(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	publisher := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{61}, 32))
+	cfg := HealthConfig{PublisherKey: publisher.Public().(ed25519.PublicKey), EvaluationReports: EvaluationReportDir(t.TempDir())}
+
+	dev := "device:day1-nvme"
+	keys := enrollTestDevice(t, b, dev)
+	metric := func(v float64, unit string) *contracts.MetricV2 {
+		val := v
+		return &contracts.MetricV2{Value: &val, Unit: unit}
+	}
+
+	t1 := b.clock.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	acceptTelemetrySampleWithCondition(t, b, dev, keys, 2, t1, nil, &contracts.ConditionV1{
+		SchemaVersion: contracts.ConditionV1Version,
+		Storage: []contracts.StorageConditionV1{{
+			ID:                   "disk-0",
+			MediaType:            "ssd",
+			BusType:              "nvme",
+			PercentageUsed:       metric(4, "percent"),
+			CriticalWarningFlags: metric(0, "bitmask"),
+			ErrorLogEntries:      metric(1, "count"),
+		}},
+	})
+	asOf1 := t1.Add(2 * time.Minute)
+	b.clock.Advance(asOf1.Sub(b.clock.Now()))
+
+	rec1, err := b.repo.EvaluateAndRecordDeviceHealth(ctx, cfg, dev, asOf1)
+	if err != nil {
+		t.Fatalf("record day-1 nvme: %v", err)
+	}
+	if rec1.DeterministicStatus != health.HealthStatusUnknown ||
+		rec1.DeterministicReason != health.DeterministicReasonNoHardwareProblemsBaselineBuilding ||
+		rec1.SignalCoverage == nil {
+		t.Fatalf("unexpected day-1 record: det=(%q,%q) cov=%+v", rec1.DeterministicStatus, rec1.DeterministicReason, rec1.SignalCoverage)
+	}
+
+	// Reload via PredictionHistory, LatestDevicePrediction, and after reopening repository.
+	page, err := b.repo.PredictionHistory(ctx, dev, asOf1.Add(-time.Minute), asOf1.Add(time.Minute), nil, 10)
+	if err != nil || len(page.Records) != 1 {
+		t.Fatalf("reload history: len=%d err=%v", len(page.Records), err)
+	}
+	if page.Records[0].DeterministicStatus != rec1.DeterministicStatus ||
+		page.Records[0].DeterministicReason != rec1.DeterministicReason ||
+		!reflect.DeepEqual(page.Records[0].SignalCoverage, rec1.SignalCoverage) {
+		t.Fatalf("history round-trip lost coverage:\ngot  %+v\nwant %+v", page.Records[0], rec1)
+	}
+	latest, err := b.repo.LatestDevicePrediction(ctx, dev)
+	if err != nil {
+		t.Fatalf("reload latest: %v", err)
+	}
+	if latest.Record.DeterministicStatus != rec1.DeterministicStatus ||
+		latest.Record.DeterministicReason != rec1.DeterministicReason ||
+		!reflect.DeepEqual(latest.Record.SignalCoverage, rec1.SignalCoverage) {
+		t.Fatalf("latest round-trip lost coverage:\ngot  %+v\nwant %+v", latest.Record, rec1)
+	}
+
+	db2, err := database.Open(ctx, b.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	repo2, err := NewPostgresRepository(ctx, db2, RepositoryConfig{DeploymentID: b.repo.deploymentID, Now: b.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := repo2.LatestDevicePrediction(ctx, dev)
+	if err != nil {
+		t.Fatalf("reopened latest: %v", err)
+	}
+	if !reflect.DeepEqual(reopened.Record, latest.Record) {
+		t.Fatalf("reopened record differed:\ngot  %+v\nwant %+v", reopened.Record, latest.Record)
+	}
+
+	// Write-time validation rejects unpaired deterministic fields or invalid coverage.
+	dh, err := b.repo.EvaluateDeviceHealth(ctx, cfg, dev, asOf1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badDet := dh
+	badDet.Assessment.DeterministicReason = ""
+	if _, err := b.repo.RecordDeviceHealth(ctx, badDet); !errors.Is(err, ErrPredictionInvalid) {
+		t.Fatalf("expected ErrPredictionInvalid for unpaired deterministic fields, got %v", err)
+	}
+	badCov := dh
+	badCov.Assessment.SignalCoverage.MissingGroups = nil
+	if _, err := b.repo.RecordDeviceHealth(ctx, badCov); !errors.Is(err, ErrPredictionInvalid) {
+		t.Fatalf("expected ErrPredictionInvalid for invalid signal coverage, got %v", err)
+	}
+
+	// Legacy row with NULL coverage columns (pre-031 migration) still scans cleanly.
+	if _, err := b.db.ExecContext(ctx, `INSERT INTO device_predictions (
+			deployment_id, device_id, as_of, expires_at, recorded_at, rules_version, rule_reason,
+			health_status, probability, probability_unit, horizon_hours, unknown_reason,
+			model_status, model_error,
+			evidence_sequence, evidence_collected_at, evidence_received_at, evidence_payload_sha256,
+			evidence_request_sha256, evidence_source, evidence_telemetry_schema_version,
+			feature_version, feature_window_start, feature_window_end, feature_status,
+			feature_count, feature_samples_read, feature_last_sequence, feature_vector,
+			fault_current_from, fault_current_to, fault_current_days, fault_current_sampled_days, fault_current_sufficient,
+			fault_baseline_from, fault_baseline_to, fault_baseline_days, fault_baseline_sampled_days, fault_baseline_sufficient,
+			fault_observation_note, fault_summary, fault_samples_read, fault_last_sequence, prediction
+		) SELECT deployment_id, device_id, as_of, expires_at, recorded_at, rules_version, rule_reason,
+			health_status, probability, probability_unit, horizon_hours, unknown_reason,
+			model_status, model_error,
+			evidence_sequence, evidence_collected_at, evidence_received_at, evidence_payload_sha256,
+			evidence_request_sha256, evidence_source, evidence_telemetry_schema_version,
+			feature_version, feature_window_start, feature_window_end, feature_status,
+			feature_count, feature_samples_read, feature_last_sequence, feature_vector,
+			fault_current_from, fault_current_to, fault_current_days, fault_current_sampled_days, fault_current_sufficient,
+			fault_baseline_from, fault_baseline_to, fault_baseline_days, fault_baseline_sampled_days, fault_baseline_sufficient,
+			fault_observation_note, fault_summary, fault_samples_read, fault_last_sequence, prediction
+		FROM device_predictions WHERE id = $1`, rec1.ID); err != nil {
+		t.Fatalf("insert legacy null-coverage row: %v", err)
+	}
+	histWithLegacy, err := b.repo.PredictionHistory(ctx, dev, asOf1.Add(-time.Minute), asOf1.Add(time.Minute), nil, 10)
+	if err != nil || len(histWithLegacy.Records) != 2 {
+		t.Fatalf("history with legacy row: len=%d err=%v", len(histWithLegacy.Records), err)
+	}
+	legacy := histWithLegacy.Records[1]
+	if legacy.DeterministicStatus != "" || legacy.DeterministicReason != "" || legacy.SignalCoverage != nil {
+		t.Fatalf("legacy row should keep empty/nil coverage fields, got %+v", legacy)
+	}
+
+	// Second sample with rising NVMe error_log_entries (1 -> 5) while endurance stays healthy:
+	// DeviceConditionAssessment and EvaluateDeviceHealth must both grade degraded, and
+	// TelemetryHistory must carry Condition blocks for fallback readers.
+	t2 := asOf1.Add(10 * time.Minute)
+	acceptTelemetrySampleWithCondition(t, b, dev, keys, 3, t2, nil, &contracts.ConditionV1{
+		SchemaVersion: contracts.ConditionV1Version,
+		Storage: []contracts.StorageConditionV1{{
+			ID:                   "disk-0",
+			MediaType:            "ssd",
+			BusType:              "nvme",
+			PercentageUsed:       metric(4, "percent"),
+			CriticalWarningFlags: metric(0, "bitmask"),
+			ErrorLogEntries:      metric(5, "count"),
+		}},
+	})
+	asOf2 := t2.Add(time.Minute)
+	b.clock.Advance(asOf2.Sub(b.clock.Now()))
+
+	dh2, err := b.repo.EvaluateDeviceHealth(ctx, cfg, dev, asOf2)
+	if err != nil {
+		t.Fatalf("evaluate rising error log: %v", err)
+	}
+	cond2, err := b.repo.DeviceConditionAssessment(ctx, dev, asOf2)
+	if err != nil {
+		t.Fatalf("DeviceConditionAssessment: %v", err)
+	}
+	if dh2.Assessment.Condition == nil || dh2.Assessment.Condition.HardwareStatus != health.ConditionDegraded ||
+		cond2.HardwareStatus != health.ConditionDegraded || !reflect.DeepEqual(cond2, *dh2.Assessment.Condition) {
+		t.Fatalf("condition delta parity mismatch:\ncond=%+v\neval=%+v", cond2, dh2.Assessment.Condition)
+	}
+	telHist, err := b.repo.TelemetryHistory(ctx, dev, t1.Add(-time.Minute), asOf2, nil, 10)
+	if err != nil || len(telHist.Samples) != 2 || telHist.Samples[0].Condition == nil || telHist.Samples[1].Condition == nil {
+		t.Fatalf("telemetry history did not carry condition blocks: len=%d err=%v", len(telHist.Samples), err)
 	}
 }

@@ -572,7 +572,10 @@ func evaluateDeterministicHealth(latest *EvidenceSummary, asOf time.Time, maxAge
 		return HealthStatusDegraded, "recurrent_faults"
 	}
 	if hwStatus == ConditionHealthy {
-		if history == nil || !history.Current.Sufficient || !history.Baseline.Sufficient || summary.InsufficientHistoryTypes > 0 {
+		if history == nil {
+			return HealthStatusUnknown, "fault_history_unavailable"
+		}
+		if !history.Current.Sufficient || !history.Baseline.Sufficient || summary.InsufficientHistoryTypes > 0 {
 			return HealthStatusUnknown, DeterministicReasonNoHardwareProblemsBaselineBuilding
 		}
 		if summary.IsolatedTypes > 0 {
@@ -658,7 +661,9 @@ type SignalCoverageInput struct {
 	BaselineFaults   *FaultWindow
 	FaultStatus      string
 	ModelStatus      string
+	ModelEvaluated   bool
 	ModelUnavailable bool
+	ModelExpired     bool
 }
 
 // ComputeSignalCoverage classifies each expected assessment signal group as
@@ -747,8 +752,9 @@ func ComputeSignalCoverage(in SignalCoverageInput) contracts.SignalCoverageV1 {
 	}
 
 	// 4. Model forecast
+	modelScored := in.ModelEvaluated || (in.ModelStatus != "" && in.ModelStatus != HealthStatusUnknown)
 	switch {
-	case in.HasEvidence && !in.StaleEvidence && in.ModelStatus != "" && in.ModelStatus != HealthStatusUnknown:
+	case in.HasEvidence && !in.StaleEvidence && !in.ModelExpired && modelScored:
 		evaluated = append(evaluated, contracts.SignalGroupModelForecast)
 	case in.ModelUnavailable:
 		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingModelUnavailable, "no approved model available")
@@ -756,6 +762,8 @@ func ComputeSignalCoverage(in SignalCoverageInput) contracts.SignalCoverageV1 {
 		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingNotReported, "no telemetry sample")
 	case in.StaleEvidence:
 		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingStaleEvidence, "latest telemetry exceeded freshness window")
+	case in.ModelExpired:
+		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingStaleEvidence, "latest model forecast expired")
 	default:
 		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingFeatureIncomplete, "feature history incomplete for active model")
 	}

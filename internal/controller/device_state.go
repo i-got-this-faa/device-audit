@@ -151,6 +151,11 @@ func (c consoleDevices) DeviceFaultHistory(ctx context.Context, deviceID string,
 	return fh.History, consoleDeviceError(err)
 }
 
+func (c consoleDevices) DeviceConditionAssessment(ctx context.Context, deviceID string, asOf time.Time) (health.ConditionAssessment, error) {
+	a, err := c.repository.DeviceConditionAssessment(ctx, deviceID, asOf)
+	return a, consoleDeviceError(err)
+}
+
 func consoleDeviceError(err error) error {
 	switch {
 	case errors.Is(err, ErrPredictionEvidenceBroken):

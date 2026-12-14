@@ -1391,12 +1391,12 @@ func TestDeterministicHealthOutcomeMatrixAndSignalCoverage(t *testing.T) {
 			},
 		},
 		{
-			name:          "day1_healthy_wear_few_operational_samples_and_nil_history",
+			name:          "healthy_wear_few_operational_samples_and_nil_history_stays_plain_unknown",
 			evidence:      freshEvidence,
 			condition:     &healthyWearFewOp,
 			history:       nil,
 			wantStatus:    health.HealthStatusUnknown,
-			wantReason:    health.DeterministicReasonNoHardwareProblemsBaselineBuilding,
+			wantReason:    "fault_history_unavailable",
 			wantEvaluated: []string{contracts.SignalGroupHardwareWear},
 			wantMissingReason: map[string]string{
 				contracts.SignalGroupOperationalPressure: contracts.SignalMissingInsufficientSample,
@@ -1577,5 +1577,47 @@ func TestDeterministicHealthOutcomeMatrixAndSignalCoverage(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	// Expired model forecast reports stale_evidence rather than incomplete features.
+	expiredCov := health.ComputeSignalCoverage(health.SignalCoverageInput{
+		HasEvidence:    true,
+		Condition:      &healthyWear,
+		CurrentFaults:  &buildingHistory.Current,
+		BaselineFaults: &buildingHistory.Baseline,
+		ModelExpired:   true,
+	})
+	if err := expiredCov.Validate(); err != nil {
+		t.Fatalf("expired coverage invalid: %v", err)
+	}
+	var expiredModel *contracts.SignalCoverageMissingGroupV1
+	for i := range expiredCov.MissingGroups {
+		if expiredCov.MissingGroups[i].Group == contracts.SignalGroupModelForecast {
+			expiredModel = &expiredCov.MissingGroups[i]
+		}
+	}
+	if expiredModel == nil || expiredModel.Reason != contracts.SignalMissingStaleEvidence || !strings.Contains(expiredModel.Detail, "expired") {
+		t.Fatalf("expired model coverage = %+v, want stale_evidence with expired detail", expiredModel)
+	}
+
+	// Evaluated model forecast stays evaluated even when fault history is still building.
+	scoredCov := health.ComputeSignalCoverage(health.SignalCoverageInput{
+		HasEvidence:    true,
+		Condition:      &healthyWear,
+		CurrentFaults:  &buildingHistory.Current,
+		BaselineFaults: &buildingHistory.Baseline,
+		ModelEvaluated: true,
+	})
+	if err := scoredCov.Validate(); err != nil {
+		t.Fatalf("scored coverage invalid: %v", err)
+	}
+	foundModel := false
+	for _, g := range scoredCov.EvaluatedGroups {
+		if g == contracts.SignalGroupModelForecast {
+			foundModel = true
+		}
+	}
+	if !foundModel {
+		t.Fatalf("expected model_forecast in evaluated_groups, got %+v", scoredCov)
 	}
 }
