@@ -68,6 +68,9 @@ func writeEd25519Key(t *testing.T, path string) {
 
 func doctorReport(t *testing.T, cfg doctorConfig) (string, error) {
 	t.Helper()
+	if cfg.transport == "" {
+		cfg.transport = "loopback" // the --transport default
+	}
 	var out bytes.Buffer
 	err := runDoctor(context.Background(), cfg, doctorNow, &out)
 	return out.String(), err
@@ -132,6 +135,7 @@ func TestDoctorReportsEveryProblemAtOnce(t *testing.T) {
 		"FIX  Diagnostic signing key: reuses the audit signing key",
 		"FIX  Mesh identity: no --mesh-state-dir",
 		"FIX  Revocation journal: directory missing",
+		"FIX  Relay region: no --derp-region-file",
 		"ok   TLS certificate",
 	} {
 		if !strings.Contains(out, want) {
@@ -141,7 +145,7 @@ func TestDoctorReportsEveryProblemAtOnce(t *testing.T) {
 	if strings.Contains(out, password) || strings.Contains(err.Error(), password) {
 		t.Fatal("report printed the database password")
 	}
-	if !strings.Contains(err.Error(), "7 configuration problem(s)") {
+	if !strings.Contains(err.Error(), "8 configuration problem(s)") {
 		t.Fatalf("summary: %v\n%s", err, out)
 	}
 }
@@ -158,5 +162,35 @@ func TestRunCheckConfigNeverListens(t *testing.T) {
 	err := run(context.Background(), []string{"--check-config", "--listen", address, "--deployment-id", "prod"}, environment{})
 	if err == nil || !strings.Contains(err.Error(), "configuration problem(s)") {
 		t.Fatalf("check-config: %v", err)
+	}
+}
+
+// Each of these once printed "configuration ready" and then failed at start.
+func TestDoctorCatchesWhatStartupRejects(t *testing.T) {
+	dir := t.TempDir()
+	region := filepath.Join(dir, "derp-region.json")
+	if err := os.WriteFile(region, []byte(`{"RegionID":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_ENABLED", "true")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_PROVIDER", "ebay")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_API_KEY", "only-an-id")
+	out, err := doctorReport(t, doctorConfig{transport: "mseh", regionFile: region,
+		databaseURL: "postgres://device_audit:pw@127.0.0.1:1/device_audit?sslmode=disable&connect_timeout=1"})
+	if err == nil {
+		t.Fatalf("doctor passed:\n%s", out)
+	}
+	for _, want := range []string{
+		`FIX  Transport: unknown transport "mseh"`,
+		"FIX  Database: cannot connect",
+		"FIX  Relay region:",
+		"FIX  Part prices: the ebay provider key must be the application keyset as client_id:client_secret",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "only-an-id") {
+		t.Fatal("report printed the provider key")
 	}
 }

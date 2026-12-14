@@ -106,6 +106,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	transport := flags.String("transport", "loopback", "loopback or mesh")
 	meshState := flags.String("mesh-state-dir", "", "private persisted controller mesh state")
 	meshInit := flags.Bool("mesh-init", false, "exclusively provision controller mesh identity and exit")
+	meshPublicKey := flags.Bool("mesh-public-key", false, "print the existing controller mesh public key and exit")
 	regionFile := flags.String("derp-region-file", "", "local explicit self-hosted DERP region JSON")
 	ackKeyFile := flags.String("ack-key-file", "", "PKCS#8 PEM Ed25519 key that signs mesh evidence acknowledgements")
 	databaseURL := flags.String("database-url", "", "PostgreSQL URL; empty keeps development samples in memory")
@@ -164,17 +165,20 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			databaseURL: *databaseURL, deploymentID: *deploymentID, transport: *transport, meshState: *meshState,
 			tlsCertFile: *tlsCertFile, tlsKeyFile: *tlsKeyFile, ackKeyFile: *ackKeyFile, auditKeyFile: *auditKeyFile,
 			diagnosticKey: *diagnosticKeyFile, publisherKey: *publisherKeyFile, relayAdmission: *relayAdmissionFile,
+			regionFile: *regionFile,
 			journalDir: *journalDir,
 			auth: authFlags{clientID: *githubClientID, clientSecret: *githubClientSecret, org: *githubOrg,
 				adminTeam: *githubAdminTeam, redirectURL: *githubRedirectURL, publicOrigin: *publicOrigin},
 		}, time.Now(), os.Stdout)
 	}
-	if *meshInit {
+	if *meshInit || *meshPublicKey {
 		if *meshState == "" {
 			return errors.New("mesh initialization requires --mesh-state-dir")
 		}
-		if err := mesh.InitializeServer(*meshState); err != nil {
-			return err
+		if *meshInit {
+			if err := mesh.InitializeServer(*meshState); err != nil {
+				return err
+			}
 		}
 		public, err := mesh.ServerPublicKey(*meshState)
 		if err != nil {
@@ -739,21 +743,18 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		}
 		authConfig.Assistant = assistant.NewOpenAI(key, model)
 	}
-	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") == "true" {
-		provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
-		if err != nil {
-			return nil, err
+	prices, err := partPriceProvider()
+	if err != nil {
+		return nil, err
+	}
+	if prices != nil {
+		// Assign only a non-nil store: a typed nil would look configured.
+		var store pricing.Store
+		if repository != nil {
+			store = repository.PartPriceStore()
+			authConfig.FleetParts = repository
 		}
-		// An optional second provider fills in when the first is down or
-		// returns fewer than three listings.
-		if name := os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER"); name != "" {
-			fallback, err := pricing.NewProvider(name, os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY"))
-			if err != nil {
-				return nil, fmt.Errorf("fallback part-price provider: %w", err)
-			}
-			provider = pricing.Fallback{Primary: provider, Secondary: fallback}
-		}
-		authConfig.Pricing = pricing.NewCatalogue(provider)
+		authConfig.Pricing = pricing.NewCatalogue(prices, store)
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"
@@ -765,6 +766,28 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		authConfig.Federated = repository.ConsoleFederated()
 	}
 	return auth.NewService(authConfig)
+}
+
+// partPriceProvider returns the configured online price provider, or nil
+// when online part pricing is off. --check-config uses the same rules.
+func partPriceProvider() (pricing.Provider, error) {
+	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") != "true" {
+		return nil, nil
+	}
+	provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
+	if err != nil {
+		return nil, err
+	}
+	// An optional second provider fills in when the first is down or
+	// returns fewer than three listings.
+	if name := os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER"); name != "" {
+		fallback, err := pricing.NewProvider(name, os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY"))
+		if err != nil {
+			return nil, fmt.Errorf("fallback part-price provider: %w", err)
+		}
+		provider = pricing.Fallback{Primary: provider, Secondary: fallback}
+	}
+	return provider, nil
 }
 
 // relayProbe reports whether the self-hosted DERP relay accepts a TCP

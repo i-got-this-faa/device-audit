@@ -135,6 +135,11 @@ try {
   await findPrices.click();
   await page.getByText(/Retailer pages via Firecrawl.*INR/).waitFor();
   await page.getByText(/Seller lists in stock/).waitFor();
+  await page.getByText("Parts in your fleet", { exact: true }).waitFor();
+  await page.getByRole("cell", { name: "KINGSTON KVR32S22S8/16", exact: true }).waitFor();
+  await page.getByText(/^Typical price .*3,200\.00 \(most listings .*3,100\.00.*3,300\.00\)$/).waitFor();
+  await page.getByText("Not priced", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Price \d+ part/ }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Dell ABC-123 fan", exact: true }).getAttribute("href"), "https://seller.example/offer");
   console.log("PASS part price lookup requires opt-in and displays retailer provenance");
 
@@ -498,12 +503,19 @@ try {
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
   assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
+  const priceFleet = page.getByRole("button", { name: "Price 1 part", exact: true });
+  assert.equal(await priceFleet.isDisabled(), true);
+  await page.getByRole("checkbox", { name: /Send these parts’ manufacturer and part number/ }).check();
+  await priceFleet.click();
+  await page.getByText("Priced 1 part.", { exact: true }).waitFor();
   await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
   await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
   await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
   await page.getByRole("button", { name: "Find prices", exact: true }).click();
   await page.getByText("From one offer, not a market estimate", { exact: false }).waitFor();
   await page.getByText(/Excludes labor, shipping, tax/).waitFor();
+  await page.getByText("Retailer pages via Firecrawl and eBay", { exact: false }).waitFor();
+  await page.getByText(/^Listed price .*1,499\.50 · from 1 new listing$/).waitFor();
   const transfer = page.getByRole("button", { name: "Send to budget review", exact: true });
   const arrived = page.waitForURL(origin + "/console/replacement-budget");
   await transfer.click();

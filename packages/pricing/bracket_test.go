@@ -1,6 +1,9 @@
 package pricing
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func leads(prices ...int64) []Lead {
 	out := make([]Lead, len(prices))
@@ -26,12 +29,12 @@ func TestMakeBracket(t *testing.T) {
 		used               int
 		condition          string
 	}{
-		{"nothing", nil, ConfidenceUnpriced, -1, -1, -1, 0, "new_or_refurbished"},
-		{"one listing is not a range", leads(4200), ConfidenceLow, 4200, 4200, 4200, 1, "new_or_refurbished"},
-		{"two listings give their range", leads(4000, 5000), ConfidenceMedium, 4000, 4500, 5000, 2, "new_or_refurbished"},
-		{"quartiles of five", leads(4000, 4200, 4400, 4600, 4800), ConfidenceHigh, 4200, 4400, 4600, 5, "new_or_refurbished"},
+		{"nothing", nil, ConfidenceUnpriced, -1, -1, -1, 0, ""},
+		{"one listing is not a range", leads(4200), ConfidenceLow, 4200, 4200, 4200, 1, "unknown"},
+		{"two listings give their range", leads(4000, 5000), ConfidenceMedium, 4000, 4500, 5000, 2, "unknown"},
+		{"quartiles of five", leads(4000, 4200, 4400, 4600, 4800), ConfidenceHigh, 4200, 4400, 4600, 5, "unknown"},
 		// A $3 cable and a $400 multi-pack price are outside 0.35x..3x the median.
-		{"outliers removed", leads(300, 4000, 4200, 4400, 40000), ConfidenceHigh, 4100, 4200, 4300, 3, "new_or_refurbished"},
+		{"outliers removed", leads(300, 4000, 4200, 4400, 40000), ConfidenceHigh, 4100, 4200, 4300, 3, "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := MakeBracket(SearchResult{Provider: "serpapi", Market: "US", Currency: "USD", Leads: tc.leads})
@@ -67,5 +70,54 @@ func TestMakeBracketPrefersNewListings(t *testing.T) {
 	b := MakeBracket(result)
 	if b.Condition != "new" || value(b.LowMinor) != 8000 || value(b.HighMinor) != 9000 {
 		t.Fatalf("got %+v", b)
+	}
+}
+
+// One new listing must not be pooled with refurbished or unlabelled ones.
+func TestMakeBracketNeverPoolsConditions(t *testing.T) {
+	result := SearchResult{Currency: "USD", Leads: []Lead{
+		{Title: "Dell 7FMXV battery", Currency: "USD", PriceMinor: 8000, Condition: "new"},
+		{Title: "Dell 7FMXV battery", Currency: "USD", PriceMinor: 3000, Condition: "refurbished"},
+		{Title: "Dell 7FMXV battery", Currency: "USD", PriceMinor: 3100, Condition: "refurbished"},
+		{Title: "Dell 7FMXV battery", Currency: "USD", PriceMinor: 3200, Condition: "refurbished"},
+	}}
+	if b := MakeBracket(result); b.Condition != "new" || b.Confidence != ConfidenceLow || value(b.TypicalMinor) != 8000 {
+		t.Fatalf("new listing pooled: %+v", b)
+	}
+	result.Leads = append(result.Leads, Lead{Title: "Dell 7FMXV battery", Currency: "USD", PriceMinor: 7000})
+	if b := MakeBracket(result); b.Condition != "unknown" || b.ListingsUsed != 1 || value(b.TypicalMinor) != 7000 {
+		t.Fatalf("unknown condition pooled: %+v", b)
+	}
+	result.Leads = result.Leads[1:4]
+	if b := MakeBracket(result); b.Condition != "refurbished" || b.Confidence != ConfidenceHigh {
+		t.Fatalf("refurbished only: %+v", b)
+	}
+	if b := MakeBracket(SearchResult{Currency: "USD", Leads: []Lead{{Title: "x 7FMXV", Currency: "USD", PriceMinor: 1 << 62}}}); b.Confidence != ConfidenceUnpriced {
+		t.Fatalf("absurd price accepted: %+v", b)
+	}
+}
+
+func TestWithBracketKeepsListingsAndAddsBracket(t *testing.T) {
+	result := SearchResult{Provider: "serpapi+ebay", Market: "US", Currency: "USD", Leads: []Lead{
+		{Title: "a", Currency: "USD", PriceMinor: 4000, Condition: "new"},
+		{Title: "b", Currency: "USD", PriceMinor: 4400, Condition: "new"},
+		{Title: "c", Currency: "USD", PriceMinor: 4200, Condition: "new"},
+	}}
+	raw, err := json.Marshal(WithBracket(result))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"provider", "market", "currency", "checked_at", "leads", "stale", "bracket"} {
+		if _, ok := got[key]; !ok {
+			t.Fatalf("response lacks %q: %s", key, raw)
+		}
+	}
+	var b Bracket
+	if err := json.Unmarshal(got["bracket"], &b); err != nil || b.TypicalMinor == nil || *b.TypicalMinor != 4200 || b.Condition != "new" {
+		t.Fatalf("bracket: %+v %v", b, err)
 	}
 }

@@ -33,8 +33,9 @@ var (
 )
 
 // PublicPart must be populated from a verified public catalog identity or an
-// operator's explicit selection. Do not pass device IDs, serial numbers,
-// inventory labels or telemetry here.
+// operator's explicit selection. An inventory component's part_number
+// qualifies: the inventory contract admits only catalog part numbers. Do not
+// pass device IDs, serial numbers, other inventory labels or telemetry here.
 type PublicPart struct {
 	Manufacturer string
 	PartNumber   string

@@ -102,6 +102,19 @@ func TestFallbackUsesSecondaryOnlyWhenPrimaryIsThinOrDown(t *testing.T) {
 	if got, err := (Fallback{primary, secondary}).Lookup(context.Background(), part, "US"); err != nil || got.Provider != "ebay" {
 		t.Fatalf("primary down: %+v %v", got, err)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	primary, secondary = &stubProvider{result: thin}, &stubProvider{result: second}
+	if _, err := (Fallback{primary, secondary}).Lookup(ctx, part, "US"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation swallowed: %v", err)
+	}
+	dup := SearchResult{Provider: "ebay", Leads: append(leads(4), thin.Leads...)}
+	dup.Leads[1].URL = "https://dup.example/1"
+	thinWithURL := SearchResult{Provider: "serpapi", Leads: []Lead{{Title: "x", Currency: "USD", PriceMinor: 5, URL: "https://dup.example/1"}}}
+	primary, secondary = &stubProvider{result: thinWithURL}, &stubProvider{result: dup}
+	if got, _ := (Fallback{primary, secondary}).Lookup(context.Background(), part, "US"); len(got.Leads) != 2 {
+		t.Fatalf("duplicate listing counted twice: %+v", got.Leads)
+	}
 	primary, secondary = &stubProvider{err: ErrInvalidPart}, &stubProvider{result: second}
 	if _, err := (Fallback{primary, secondary}).Lookup(context.Background(), part, "US"); !errors.Is(err, ErrInvalidPart) || secondary.calls != 0 {
 		t.Fatalf("invalid part reached fallback: %v", err)

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ type doctorConfig struct {
 	diagnosticKey  string
 	publisherKey   string
 	relayAdmission string
+	regionFile     string
 	journalDir     string
 	auth           authFlags
 }
@@ -73,6 +75,11 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 	enrollment := cfg.deploymentID != ""
 	consoleAuth := cfg.auth.configured()
 
+	if cfg.transport != "loopback" && cfg.transport != "mesh" {
+		add(doctorCheck{name: "Transport", problem: "unknown transport " + strconv.Quote(cfg.transport),
+			fix: "set DEVICE_AUDIT_TRANSPORT (--transport) to mesh for endpoints, or loopback for local testing"})
+	}
+
 	origin, originErr := parsePublicOrigin(cfg.auth.publicOrigin)
 	switch {
 	case cfg.auth.publicOrigin == "" && (enrollment || consoleAuth):
@@ -89,8 +96,11 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 		add(tlsCheck(cfg.tlsCertFile, cfg.tlsKeyFile, origin, now))
 	}
 
-	if enrollment || consoleAuth {
+	if enrollment || consoleAuth || cfg.databaseURL != "" {
 		add(databaseCheck(ctx, cfg.databaseURL))
+	}
+	if c, configured := partPriceCheck(); configured {
+		add(c)
 	}
 
 	if enrollment || consoleAuth {
@@ -140,6 +150,9 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 	if mesh || cfg.relayAdmission != "" {
 		add(meshCheck(cfg.meshState))
 	}
+	if mesh || cfg.regionFile != "" {
+		add(regionCheck(cfg.regionFile))
+	}
 	if (mesh || cfg.relayAdmission != "" || cfg.journalDir != "") && !enrollment {
 		add(doctorCheck{name: "Mesh and journal prerequisites", problem: "no deployment ID",
 			fix: "set DEVICE_AUDIT_DEPLOYMENT_ID; mesh admission, the relay file and the journal are deployment-scoped"})
@@ -153,6 +166,45 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 		}
 	}
 	return checks
+}
+
+// regionCheck decodes the self-hosted DERP region the mesh transport dials.
+func regionCheck(path string) doctorCheck {
+	c := doctorCheck{name: "Relay region"}
+	if path == "" {
+		c.problem, c.fix = "no --derp-region-file", "pass the region file bootstrap.sh wrote (config/derp-region.json); mesh endpoints reach the controller through it"
+		return c
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		c.problem, c.fix = "cannot read "+path, "regenerate it with: relay --print-region (infra/deploy/bootstrap.sh does this)"
+		return c
+	}
+	region, err := mesh.DecodeRegion(data)
+	if err != nil {
+		c.problem, c.fix = err.Error(), "regenerate "+path+" with: relay --print-region (infra/deploy/bootstrap.sh does this)"
+		return c
+	}
+	c.detail = fmt.Sprintf("region %d, %d relay node(s)", region.RegionID, len(region.Nodes))
+	return c
+}
+
+// partPriceCheck builds the configured price providers the way the
+// controller does. configured is false when online pricing is off.
+func partPriceCheck() (c doctorCheck, configured bool) {
+	c = doctorCheck{name: "Part prices"}
+	provider, err := partPriceProvider()
+	switch {
+	case err != nil:
+		// Provider errors name the expected key format, never the key.
+		c.problem = err.Error()
+		c.fix = "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay with its DEVICE_AUDIT_PART_PRICES_API_KEY, or unset DEVICE_AUDIT_PART_PRICES_ENABLED"
+	case provider == nil:
+		return c, false
+	default:
+		c.detail = "online lookup enabled"
+	}
+	return c, true
 }
 
 func parsePublicOrigin(raw string) (*url.URL, error) {
@@ -244,9 +296,20 @@ func databaseCheck(ctx context.Context, databaseURL string) doctorCheck {
 		return c
 	}
 	defer db.Close()
+	var present bool
+	if err := db.QueryRowContext(ctx, "SELECT to_regclass('schema_migrations') IS NOT NULL").Scan(&present); err != nil {
+		c.problem = "connected but cannot query the database"
+		c.fix = "grant the DEVICE_AUDIT_DATABASE_URL user CONNECT and USAGE on its schema, then rerun the check"
+		return c
+	}
+	if !present {
+		c.detail = "connected; empty schema, migrations run at first start"
+		return c
+	}
 	var version int
 	if err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version); err != nil {
-		c.detail = "connected; empty schema, migrations run at first start"
+		c.problem = "cannot read schema_migrations"
+		c.fix = "grant the DEVICE_AUDIT_DATABASE_URL user SELECT on schema_migrations; the controller owns this schema and must be able to migrate it"
 		return c
 	}
 	c.detail = fmt.Sprintf("connected; schema version %d", version)

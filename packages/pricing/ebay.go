@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -115,8 +116,12 @@ func (e *EBay) Lookup(ctx context.Context, part PublicPart, market string) (Sear
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
+		// Clear only the token this request used; a concurrent request may
+		// already have stored a fresh one.
 		e.mu.Lock()
-		e.token = ""
+		if e.token == token {
+			e.token = ""
+		}
 		e.mu.Unlock()
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -164,7 +169,7 @@ func (e *EBay) Lookup(ctx context.Context, part PublicPart, market string) (Sear
 			seller = "eBay seller " + u
 		}
 		result.Leads = append(result.Leads, Lead{Title: item.Title, Seller: seller, URL: link, Currency: spec.currency,
-			PriceMinor: int64(math.Round(price * 100)), Match: "title_mentions_part_number", Availability: "in_stock",
+			PriceMinor: int64(math.Round(price * 100)), Match: "title_mentions_part_number", Availability: "reported_in_stock",
 			Condition: ebayCondition(item.ConditionID)})
 	}
 	sort.Slice(result.Leads, func(i, j int) bool {
@@ -195,11 +200,17 @@ func (f Fallback) Lookup(ctx context.Context, part PublicPart, market string) (S
 	if err == nil && len(primary.Leads) >= 3 {
 		return primary, nil
 	}
-	if ctx.Err() != nil || (err != nil && err != ErrUnavailable) {
-		return primary, err
+	if ctx.Err() != nil {
+		return SearchResult{}, ctx.Err()
+	}
+	// The secondary may cover a market the primary does not (eBay has no India site).
+	if err != nil && !errors.Is(err, ErrUnavailable) && !errors.Is(err, ErrMarket) {
+		return SearchResult{}, err
 	}
 	secondary, secondErr := f.Secondary.Lookup(ctx, part, market)
 	switch {
+	case ctx.Err() != nil:
+		return SearchResult{}, ctx.Err()
 	case secondErr != nil && err != nil:
 		return SearchResult{}, err
 	case secondErr != nil:
@@ -209,7 +220,19 @@ func (f Fallback) Lookup(ctx context.Context, part PublicPart, market string) (S
 	}
 	merged := primary
 	merged.Provider = primary.Provider + "+" + secondary.Provider
-	merged.Leads = append(append([]Lead{}, primary.Leads...), secondary.Leads...)
+	merged.Leads = append([]Lead{}, primary.Leads...)
+	seen := make(map[string]bool, len(merged.Leads))
+	for _, lead := range merged.Leads {
+		seen[lead.URL] = true
+	}
+	// The same listing can surface through both providers; count it once.
+	for _, lead := range secondary.Leads {
+		if lead.URL != "" && seen[lead.URL] {
+			continue
+		}
+		seen[lead.URL] = true
+		merged.Leads = append(merged.Leads, lead)
+	}
 	sort.Slice(merged.Leads, func(i, j int) bool { return merged.Leads[i].PriceMinor < merged.Leads[j].PriceMinor })
 	return merged, nil
 }

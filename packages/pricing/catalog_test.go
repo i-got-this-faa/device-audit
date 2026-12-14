@@ -19,7 +19,7 @@ func TestCatalogueCacheAndStaleFallback(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"shopping_results":[{"title":"Dell ABC-123","source":"Seller A","link":"https://example.com/part","price":"₹1,500","extracted_price":1500}]}`))}, nil
 	})
-	c := NewCatalogue(p)
+	c := NewCatalogue(p, nil)
 	now := time.Now()
 	c.now = func() time.Time { return now }
 	part := PublicPart{"Dell", "ABC-123"}
@@ -40,5 +40,34 @@ func TestCatalogueCacheAndStaleFallback(t *testing.T) {
 	stale, err = c.Lookup(context.Background(), part, "IN", false)
 	if err != nil || calls != 3 || !stale.Stale {
 		t.Fatalf("outdated cache did not refresh: %+v %v", stale, err)
+	}
+}
+
+type mapStore map[string]SearchResult
+
+func (m mapStore) LoadPartPrice(_ context.Context, part PublicPart, market string) (SearchResult, bool, error) {
+	r, ok := m[strings.ToUpper(part.Manufacturer+"|"+part.PartNumber+"|"+market)]
+	return r, ok, nil
+}
+
+func (m mapStore) SavePartPrice(_ context.Context, part PublicPart, market string, r SearchResult) error {
+	m[strings.ToUpper(part.Manufacturer+"|"+part.PartNumber+"|"+market)] = r
+	return nil
+}
+
+func TestCatalogueStoreSurvivesRestart(t *testing.T) {
+	store := mapStore{}
+	part := PublicPart{" Kingston ", "KVR32S22S8/16"}
+	provider := &stubProvider{result: SearchResult{Provider: "ebay", Market: "US", Currency: "USD", Leads: leads(4)}}
+	if _, err := NewCatalogue(provider, store).Lookup(context.Background(), part, "US", false); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewCatalogue(provider, store)
+	got, err := restarted.Lookup(context.Background(), part, "US", false)
+	if err != nil || provider.calls != 1 || got.Provider != "ebay" {
+		t.Fatalf("restart called the provider again: calls=%d %+v %v", provider.calls, got, err)
+	}
+	if stored, ok, _ := restarted.Stored(context.Background(), part, "US"); !ok || stored.CheckedAt.IsZero() {
+		t.Fatalf("stored result: %+v %v", stored, ok)
 	}
 }

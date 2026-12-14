@@ -21,6 +21,7 @@ import (
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
 type Role string
@@ -130,7 +131,9 @@ type Config struct {
 	// Assistant is nil unless an operator explicitly enabled a server-side provider.
 	Assistant FleetAssistant
 	Pricing   PartPricing
-	Surveys   SurveyAdmin
+	// FleetParts lists the fleet's catalog part numbers for market estimates.
+	FleetParts pricing.FleetParts
+	Surveys    SurveyAdmin
 }
 
 type Service struct {
@@ -154,6 +157,7 @@ type Service struct {
 	insights        webconsole.InsightsConsole
 	assistant       FleetAssistant
 	pricing         PartPricing
+	fleetParts      pricing.FleetParts
 	surveys         SurveyAdmin
 }
 
@@ -227,6 +231,7 @@ func NewService(cfg Config) (*Service, error) {
 		insights:        cfg.Insights,
 		assistant:       cfg.Assistant,
 		pricing:         cfg.Pricing,
+		fleetParts:      cfg.FleetParts,
 		surveys:         cfg.Surveys,
 	}, nil
 }
@@ -245,6 +250,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("POST /console/api/assistant", s.RequireRole(RoleViewer, http.HandlerFunc(s.askAssistant)))
 	mux.Handle("GET /console/api/part-prices", s.RequireRole(RoleViewer, http.HandlerFunc(s.partPricesStatus)))
 	mux.Handle("POST /console/api/part-prices", s.RequireRole(RoleViewer, http.HandlerFunc(s.partPrices)))
+	mux.Handle("GET /console/api/part-prices/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.fleetPartPrices)))
+	mux.Handle("POST /console/api/part-prices/fleet", s.RequireRole(RoleAdmin, http.HandlerFunc(s.priceFleetParts)))
 	mux.Handle("GET /console/api/replacement-budget", s.RequireRole(RoleAdmin, http.HandlerFunc(s.replacementBudget)))
 	mux.Handle("POST /console/api/replacement-budget", s.RequireRole(RoleAdmin, http.HandlerFunc(s.replacementBudget)))
 	mux.Handle("GET /console/api/peripheral-surveys", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listPeripheralSurveys)))

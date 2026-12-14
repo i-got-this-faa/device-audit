@@ -326,7 +326,7 @@ func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, mark
 	leads := []pricing.Lead{{Title: "Dell ABC-123 fan", Seller: "seller.example", URL: "https://seller.example/offer",
 		Currency: "INR", PriceMinor: 149950, Availability: "reported_in_stock", Match: pricing.MatchRetailerPartNumber, Condition: pricing.ConditionNew}}
 	now := time.Now().UTC()
-	return pricing.SearchResult{Provider: "firecrawl", Market: market, Currency: "INR", CheckedAt: now, ExpiresAt: now.Add(6 * time.Hour),
+	return pricing.SearchResult{Provider: "firecrawl+ebay", Market: market, Currency: "INR", CheckedAt: now, ExpiresAt: now.Add(6 * time.Hour),
 		Leads: leads, Estimate: pricing.Summarize(leads, "INR")}, nil
 }
 
@@ -352,7 +352,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
 	provider.use("viewer:browser", RoleViewer)
 	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa",
-		Pricing: browserPartPrices{},
+		Pricing: browserPartPrices{}, FleetParts: browserFleetParts{},
 		Surveys: &assistantSurveyRepo{campaigns: []peripherals.Campaign{
 			{Assignment: peripherals.Assignment{OpensAt: time.Now().AddDate(0, 0, -8), ClosesAt: time.Now().AddDate(0, 0, -1)},
 				Trend: peripherals.CycleTrend{EligibleDevices: 8, RespondedDevices: 5, Monitor: peripherals.Breakdown{NotWorking: 2}}},

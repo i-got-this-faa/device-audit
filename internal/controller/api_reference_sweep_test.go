@@ -360,6 +360,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		post("POST /console/api/assistant", "/console/api/assistant", "viewer", `{"question":"What is offline?"}`, 503),
 		get("GET /console/api/part-prices", "/console/api/part-prices", "viewer", 200),
 		post("POST /console/api/part-prices", "/console/api/part-prices", "viewer", `{}`, 503),
+		get("GET /console/api/part-prices/fleet", "/console/api/part-prices/fleet?market=US", "viewer", 503),
+		post("POST /console/api/part-prices/fleet", "/console/api/part-prices/fleet", "admin", `{}`, 503),
 		get("GET /console/api/replacement-budget", "/console/api/replacement-budget?currency=INR", "admin", 503),
 		post("POST /console/api/replacement-budget", "/console/api/replacement-budget?currency=INR", "admin", `{"quotes":[]}`, 400),
 		get("GET /console/api/peripheral-surveys", "/console/api/peripheral-surveys", "admin", 503),

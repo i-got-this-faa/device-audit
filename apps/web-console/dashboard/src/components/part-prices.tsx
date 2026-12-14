@@ -8,19 +8,26 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
+import { bracketSummary, isBracket, money, type Bracket } from "@/lib/part-prices";
+import { FleetPartPrices } from "@/components/fleet-part-prices";
 
 const api = "/console/api/part-prices";
 const markets = [["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["DE", "Germany"]];
-const providers = { serpapi: "Google Shopping via SerpApi", firecrawl: "Retailer pages via Firecrawl" } as const;
+const providers: Record<string, string> = { serpapi: "Google Shopping via SerpApi", firecrawl: "Retailer pages via Firecrawl", ebay: "eBay" };
 const stockLabels: Record<string, string> = { reported_in_stock: "Seller lists in stock", reported_out_of_stock: "Seller lists out of stock", reported_backorder: "Seller lists preorder or backorder", unknown: "Stock not checked" };
 const conditionLabels: Record<string, string> = { new: "New", used: "Used", refurbished: "Refurbished", unknown: "Condition not stated" };
 type Lead = { title: string; seller: string; url: string; price_minor: number; currency: string; match: string; availability: string; condition: string };
 type Estimate = { status: "sourced" | "ambiguous" | "no_offers"; basis?: "single_offer" | "market_range"; compatibility?: "exact_part_number" | "listing_title_only"; currency: string; low_minor: number | null; high_minor: number | null; offers: number; excludes: string[]; reason?: string };
-type Result = { provider: keyof typeof providers; checked_at: string; expires_at: string; market: string; currency: string; leads: Lead[]; stale: boolean; estimate: Estimate };
+type Result = { provider: string; bracket?: Bracket; checked_at: string; expires_at: string; market: string; currency: string; leads: Lead[]; stale: boolean; estimate: Estimate };
 type Values = { manufacturer: string; part_number: string; market: string };
 
 function readStatus(value: unknown) {
   return isRecord(value) && typeof value.enabled === "boolean" ? value.enabled : undefined;
+}
+
+// A fallback lookup reports every provider it used, joined by "+".
+function providerLabel(provider: string) {
+  return provider.split("+").map(name => providers[name]).join(" and ");
 }
 
 function isLead(value: unknown): value is Lead {
@@ -49,10 +56,11 @@ function isEstimate(value: unknown): value is Estimate {
 }
 
 function isResult(value: unknown): value is Result {
-  return isRecord(value) && typeof value.provider === "string" && Object.hasOwn(providers, value.provider) && typeof value.checked_at === "string" && Number.isFinite(Date.parse(value.checked_at)) &&
+  return isRecord(value) && typeof value.provider === "string" && value.provider.split("+").every(name => Object.hasOwn(providers, name)) && typeof value.checked_at === "string" && Number.isFinite(Date.parse(value.checked_at)) &&
     typeof value.expires_at === "string" && Number.isFinite(Date.parse(value.expires_at)) && isEstimate(value.estimate) &&
     typeof value.market === "string" && typeof value.currency === "string" && /^(INR|USD|GBP|EUR)$/.test(value.currency) &&
-    typeof value.stale === "boolean" && Array.isArray(value.leads) && value.leads.every(isLead);
+    typeof value.stale === "boolean" && Array.isArray(value.leads) && value.leads.every(isLead) &&
+    (value.bracket === undefined || isBracket(value.bracket));
 }
 
 function money(minor: number, currency: string) {
@@ -168,11 +176,12 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
     {result && <Card aria-live="polite">
       <CardHeader>
         <CardTitle>{result.values.manufacturer} {result.values.part_number}</CardTitle>
-        <CardDescription>{providers[result.reply.provider]} · {result.reply.market} · {result.reply.currency} · Checked {new Date(result.reply.checked_at).toLocaleString()}</CardDescription>
+        <CardDescription>{providerLabel(result.reply.provider)} · {result.reply.market} · {result.reply.currency} · Checked {new Date(result.reply.checked_at).toLocaleString()}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {result.reply.stale && <p role="status">Refresh failed. Showing previously checked prices.</p>}
         <EstimateSummary estimate={result.reply.estimate} expiresAt={result.reply.expires_at} />
+        {bracketSummary(result.reply.bracket) && <p className="font-medium">{bracketSummary(result.reply.bracket)}</p>}
         <p className="text-sm text-muted-foreground">These are listings, not checkout quotes. Confirm compatibility, condition, stock, tax, shipping, and installation cost before using a price.</p>
         {result.reply.leads.length === 0 ? <p>No matching listings were found. Use a supplier quote instead.</p> :
           <ul className="divide-y">{result.reply.leads.map(lead => <li key={lead.url} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
@@ -186,5 +195,6 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
         <Button type="button" variant="outline" disabled={working || !confirmed} onClick={() => void lookup(result.values, true)}>Refresh these prices</Button>
       </CardContent>
     </Card>}
+    {state.kind === "data" && state.value && <FleetPartPrices />}
   </div>;
 }
