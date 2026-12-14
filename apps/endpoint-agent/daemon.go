@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +81,16 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		return err
 	}
 	logf("endpoint daemon started for %s (interval %s)", receipt.DeviceID, interval)
+	if regionData, err := os.ReadFile(delivery.DERPRegionFile); err == nil {
+		if region, err := mesh.DecodeRegion(regionData); err == nil && len(region.Nodes) > 0 {
+			relay := region.Nodes[0]
+			relayHost := relay.IPv4
+			if relayHost == "" {
+				relayHost = relay.HostName
+			}
+			logf("delivery relay %q", net.JoinHostPort(relayHost, strconv.Itoa(relay.DERPPort)))
+		}
+	}
 
 	var meshTransport sync.Mutex
 	if os.Getenv("DEVICE_AUDIT_SURVEY_GROUP") != "" {
@@ -115,14 +128,23 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		}
 	}
 	components := telemetry.NewComponentReader()
+	// Capabilities are held strictly in memory and start disabled on every
+	// process start so a controller downgrade cannot wedge delivery across a
+	// restart.
+	allowPartNumber := false
+	sendOnce := func(sampleCtx context.Context, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, []string, error) {
+		encoded, err := json.Marshal(envelope)
+		if err != nil {
+			return contracts.AcknowledgementV1{}, nil, fmt.Errorf("encode signed evidence: %w", err)
+		}
+		meshTransport.Lock()
+		ack, caps, err := sendMeshEvidenceWithCaps(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
+		meshTransport.Unlock()
+		return ack, caps, err
+	}
 	reportOnce := func() {
 		sampleCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		allowPartNumber := false
-		if capStore, err := openIdentityStore(stateDir, false); err == nil {
-			allowPartNumber = capStore.hasControllerCapability(contracts.CapabilityComponentPartNumber)
-			capStore.close()
-		}
 		payload, err := collectEndpointTelemetryWithComponents(sampleCtx, receipt.DeviceID, components, allowPartNumber)
 		if err != nil {
 			logf("telemetry collection failed: %v", err)
@@ -144,23 +166,27 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			logf("sign evidence failed: %v", err)
 			return
 		}
-		encoded, err := json.Marshal(envelope)
-		if err != nil {
-			logf("encode signed evidence failed: %v", err)
-			return
+		ack, caps, err := sendOnce(sampleCtx, envelope)
+		if err != nil && isComponentDowngradeRejection(ack, caps) && ack.VerifyForEvidence(ackKey, envelope) == nil {
+			allowPartNumber = false
+			if _, hasPartNumber := stripComponentPartNumbers(envelope); hasPartNumber {
+				s, openErr := openIdentityStore(stateDir, false)
+				if openErr == nil {
+					replacement, replaced, reSignErr := reSignWithoutComponents(s, envelope, time.Now())
+					s.close()
+					if reSignErr == nil && replaced {
+						logf("controller rejected component part_number (invalid_payload); retrying sequence %d as %d without components", envelope.Sequence, replacement.Sequence)
+						ack, caps, err = sendOnce(sampleCtx, replacement)
+					}
+				}
+			}
 		}
-		meshTransport.Lock()
-		ack, caps, err := sendMeshEvidenceWithCaps(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
-		meshTransport.Unlock()
 		if err != nil {
+			logDeliveryFailure(logf, err)
 			logf("mesh delivery failed: %v", err)
 			return
 		}
-		pendingInventory = nil
-		if capStore, err := openIdentityStore(stateDir, false); err == nil {
-			_ = capStore.saveControllerCapabilities(caps)
-			capStore.close()
-		}
+		allowPartNumber = slices.Contains(caps, contracts.CapabilityComponentPartNumber)
 		logf("telemetry delivered: status=%s sequence=%d", ack.Status, ack.LastSequence)
 	}
 

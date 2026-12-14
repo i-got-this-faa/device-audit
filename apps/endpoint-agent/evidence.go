@@ -213,14 +213,20 @@ func readEvidencePayload(r io.Reader) ([]byte, error) {
 // and a freshly reserved sequence. The payload is validated before a sequence
 // is consumed. Errors are generic so payload content never reaches logs.
 func (s *identityStore) signEvidence(payload []byte, now time.Time) (contracts.EvidenceEnvelopeV1, error) {
+	now = now.UTC().Truncate(time.Second)
+	return s.signEvidenceWithExpiry(payload, now, now.Add(evidenceLifetime))
+}
+
+func (s *identityStore) signEvidenceWithExpiry(payload []byte, now, expiresAt time.Time) (contracts.EvidenceEnvelopeV1, error) {
 	i, receipt, err := s.admitted()
 	if err != nil {
 		return contracts.EvidenceEnvelopeV1{}, err
 	}
 	now = now.UTC().Truncate(time.Second)
+	expiresAt = expiresAt.UTC().Truncate(time.Second)
 	envelope := contracts.EvidenceEnvelopeV1{
 		EnvelopeHeaderV1: contracts.EnvelopeHeaderV1{SchemaVersion: contracts.EvidenceEnvelopeV1Version, DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID, SigningKeyID: receipt.SigningKeyID,
-			Sequence: contracts.FirstEvidenceSequenceV1, IssuedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(evidenceLifetime).Format(time.RFC3339)},
+			Sequence: contracts.FirstEvidenceSequenceV1, IssuedAt: now.Format(time.RFC3339), ExpiresAt: expiresAt.Format(time.RFC3339)},
 		PayloadSchemaVersion: contracts.TelemetryV2Version,
 		PayloadBase64:        base64.StdEncoding.EncodeToString(payload),
 	}

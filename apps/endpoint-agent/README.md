@@ -850,9 +850,19 @@ Because strict `ComponentV2` decoders reject unknown JSON fields, rollout of
 `X-Device-Audit-Capabilities: component_part_number` on enrollment discovery
 (`GET /v1/enrollment/discovery`), admission (`POST /v1/enrollment`), and
 accepted mesh evidence responses (`POST /v1/evidence`). The endpoint agent
-persists observed controller capabilities in `state_dir/controller-capabilities.json`
-only after TLS-verified enrollment or a signature-verified accepted evidence
-acknowledgement.
+keeps controller capabilities strictly in memory (never trusting persisted
+capability state across restarts): on startup it re-learns capabilities from
+TLS-verified discovery when an enrollment origin is configured, and otherwise
+starts disabled until a signature-verified accepted mesh acknowledgement
+advertises `component_part_number`. Absence of the header drops the capability.
+
+If a controller is downgraded after evidence containing `part_number` has
+already been signed and queued, a controller-signed `invalid_payload`
+acknowledgement disables `component_part_number` in memory and triggers a
+bounded one-time recovery: each unexpired incompatible head is re-signed under
+a fresh monotonic sequence with `inventory.components: []` (preserving the
+sample's `collected_at` and original `expires_at`), committed to the spool
+before removing the rejected head, and drained without wedging delivery.
 
 The service and daemon emit collected hardware components (with `part_number`
 populated strictly from SMBIOS type 17 `PartNumber` for RAM and storage

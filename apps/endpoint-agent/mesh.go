@@ -169,7 +169,7 @@ func (s *meshEvidenceSender) sendOnce(ctx context.Context, data []byte, envelope
 		return contracts.AcknowledgementV1{}, err
 	}
 	ack, caps, err := postMeshEvidenceWithCaps(ctx, s.client.HTTPClient(), s.controllerKey, data, envelope)
-	if err == nil && s.onCapabilities != nil {
+	if s.onCapabilities != nil && (err == nil || isComponentDowngradeRejection(ack, caps)) {
 		s.onCapabilities(caps)
 	}
 	s.resetOnRetry(err)
@@ -235,17 +235,17 @@ func postMeshEvidenceWithCaps(ctx context.Context, client *http.Client, key ed25
 		}
 		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: missing or invalid controller acknowledgement (HTTP %d)", errDeliveryBlocked, status)
 	}
+	caps := contracts.ParseCapabilitiesHeader(response.Header.Get(contracts.ControllerCapabilitiesHeader))
 	if ack.Status != "accepted" {
 		base := errDeliveryBlocked
 		if ack.RejectionReason != nil && *ack.RejectionReason == contracts.EnvelopeRejectionRevokedKey {
 			base = errAdmissionEnded
 		}
-		return ack, nil, fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason)
+		return ack, caps, fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason)
 	}
 	if status != http.StatusOK {
 		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: accepted acknowledgement with unexpected HTTP %d", errDeliveryBlocked, status)
 	}
-	caps := contracts.ParseCapabilitiesHeader(response.Header.Get(contracts.ControllerCapabilitiesHeader))
 	return ack, caps, nil
 }
 
