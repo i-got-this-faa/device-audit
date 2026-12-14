@@ -158,10 +158,12 @@ jobs:
 
           # Sign provenance.json with an ephemeral CI certificate for the unsigned
           # GitHub Release setup bundle. Downstream production builds re-sign with
-          # the publisher's release certificate and Authenticode key.
+          # the publisher's release certificate and Authenticode key. The key is
+          # deleted below, so the pinned certificate hash is the only trust; a
+          # short validity would only make this release stop installing later.
           $signerKey = Join-Path $env:RUNNER_TEMP 'signer.key'
           $signerCrt = Join-Path $env:RUNNER_TEMP 'signer.crt'
-          openssl req -x509 -newkey rsa:3072 -noenc -days 365 -subj "/CN=Device Audit $env:TAG release" `
+          openssl req -x509 -newkey rsa:3072 -noenc -days 36500 -subj "/CN=Device Audit $env:TAG release" `
             -addext 'keyUsage=digitalSignature' -keyout $signerKey -out $signerCrt
           if ($LASTEXITCODE -ne 0) { throw "openssl req failed ($LASTEXITCODE)" }
           openssl cms -sign -binary -md sha256 -nosmimecap -in "$pkgDir\provenance.json" `

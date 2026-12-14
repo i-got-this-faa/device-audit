@@ -56,9 +56,11 @@ function Read-Distribution {
     $signer = $cms.SignerInfos[0]
     if ($null -eq $signer.Certificate -or $signer.Certificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -ine $SignerSHA256 -or
         $signer.DigestAlgorithm.Value -cne '2.16.840.1.101.3.4.2.1' -or
-        $cms.ContentInfo.ContentType.Value -cne '1.2.840.113549.1.7.1' -or
-        [DateTime]::Now -lt $signer.Certificate.NotBefore -or [DateTime]::Now -gt $signer.Certificate.NotAfter) {
+        $cms.ContentInfo.ContentType.Value -cne '1.2.840.113549.1.7.1') {
         throw 'The release signer does not match the pinned certificate or signing policy.'
+    }
+    if ([DateTime]::Now -lt $signer.Certificate.NotBefore -or [DateTime]::Now -gt $signer.Certificate.NotAfter) {
+        throw "The release signer is valid from $($signer.Certificate.NotBefore.ToString('u')) to $($signer.Certificate.NotAfter.ToString('u')), and this computer's clock says $([DateTime]::Now.ToString('u')). Correct the clock (w32tm /resync), or use a newer release if it has expired."
     }
     try { $cms.CheckSignature($true) } catch { throw 'The detached release signature is invalid.' }
     # Require the verified content to be the exact detached input, even if a
