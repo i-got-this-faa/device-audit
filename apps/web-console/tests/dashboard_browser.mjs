@@ -48,7 +48,7 @@ try {
   await signIn();
   await fixtureDevice().waitFor();
   assert.equal(page.url(), dashboard);
-  assert.equal(await page.getByRole("link", { name: "Console access", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).count(), 0);
   assert.match(await rows().nth(1).innerText(), /endpoint:browser-b\s+Offline/);
   assert.match(await rows().filter({ has: fixtureDevice() }).innerText(), /Fixture/);
   assert.match(await rows().nth(1).innerText(), /0%/);
@@ -135,7 +135,10 @@ try {
   await deviceViews().getByRole("link", { name: "History", exact: true }).click();
   await deviceViews().getByRole("link", { name: "History", exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
   assert.equal(await deviceViews().getByRole("link", { name: "History", exact: true }).getAttribute("aria-current"), "page");
-  await mainNavigation().getByRole("link", { name: "Fleet trends", exact: true }).click();
+  const sectionViews = () => page.getByRole("navigation", { name: "Section views" });
+  await mainNavigation().getByRole("link", { name: "Insights", exact: true }).click();
+  await sectionViews().getByRole("link", { name: "Hardware", exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
+  await sectionViews().getByRole("link", { name: "Cohorts", exact: true }).click();
   await page.getByRole("table", { name: "Hierarchy devices" }).waitFor();
   await header.getByRole("button", { name: "Filters", exact: true }).click();
   const filters = page.getByRole("dialog", { name: "Filters" });
@@ -147,16 +150,18 @@ try {
   const fleetTabs = page.getByRole("tablist", { name: "Fleet views" });
   await fleetTabs.getByRole("tab", { name: "Diagnostics" }).click();
   await heading("Fleet diagnostic history").waitFor();
-  await mainNavigation().getByRole("link", { name: "Federated rounds", exact: true }).click();
+  await sectionViews().getByRole("link", { name: "Model rounds", exact: true }).click();
   await page.getByRole("table", { name: "Federated rounds" }).waitFor();
-  await mainNavigation().getByRole("link", { name: "Workflows", exact: true }).click();
-  await heading("Workflows").waitFor();
+  assert.equal(await mainNavigation().getByRole("link", { name: "Insights", exact: true }).getAttribute("aria-current"), "page");
+  await mainNavigation().getByRole("link", { name: "Costs", exact: true }).click();
+  await page.getByText("Find a replacement part price", { exact: true }).waitFor();
+  assert.equal(await sectionViews().count(), 0, "a viewer sees one Costs page, so no section tabs");
   await page.goBack();
   await page.getByRole("table", { name: "Federated rounds" }).waitFor();
   await page.goForward();
-  await heading("Workflows").waitFor();
+  await page.getByText("Find a replacement part price", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
-  await mainNavigation().getByRole("link", { name: "Dashboard", exact: true }).click();
+  await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
   await fixtureDevice().waitFor();
   assert.deepEqual(documents, [], "console links must use client navigation");
   assert.equal(await originalSidebar.evaluate((node) => node.isConnected), true, "sidebar must stay mounted");
@@ -166,7 +171,7 @@ try {
   await page.locator('[data-console-chrome="ready"]').waitFor();
   const directSidebar = await page.locator('[data-slot="sidebar-inner"]').elementHandle();
   page.on("request", recordDocument);
-  await mainNavigation().getByRole("link", { name: "Dashboard", exact: true }).click();
+  await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
   await fixtureDevice().waitFor();
   assert.deepEqual(documents, [], "a direct link must mount the same client workspace");
   assert.equal(await directSidebar.evaluate((node) => node.isConnected), true);
@@ -203,7 +208,7 @@ try {
   await deviceViews().getByRole("link", { name: "Overview", exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
   assert.deepEqual(documents, [], "device tab navigation must stay in the same document");
   page.off("request", recordDocument);
-  await mainNavigation().getByRole("link", { name: "Dashboard", exact: true }).click();
+  await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
   await fixtureDevice().waitFor();
 
   for (const width of [390, 320]) {
@@ -237,7 +242,7 @@ try {
   assert.equal(await fixtureDevice().count(), 0);
   await control("admin");
   await signIn();
-  await page.getByRole("link", { name: "Console access", exact: true }).waitFor();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("dialog", { name: "Sidebar" }).waitFor();

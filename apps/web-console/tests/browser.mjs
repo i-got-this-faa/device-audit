@@ -68,7 +68,7 @@ try {
   assert.equal(page.url(), origin + "/console/devices");
   assert.match(await page.locator(".account, [aria-label='Account menu']").filter({ visible: true }).innerText(), /viewer:browser/);
   assert.equal(await page.locator('nav[aria-label="Main navigation"] a[aria-current="page"]').filter({ visible: true }).innerText(), "Devices");
-  assert.equal(await page.getByRole("link", { name: "Console access", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Admin", exact: true }).count(), 0);
   assert.equal(await page.locator("body").evaluate(el => getComputedStyle(el).fontFamily.includes("Segoe UI")), true);
   assert.equal((await context.cookies()).find(c => c.name === "__Host-device-audit-session").httpOnly, true);
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
@@ -124,7 +124,7 @@ try {
   console.log("PASS fleet assistant opens from a device page with device questions and labelled sources");
 
 
-  await page.getByRole("link", { name: "Part prices", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Costs", exact: true }).click();
   await page.getByText("Find a replacement part price", { exact: true }).waitFor();
   await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
   await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
@@ -144,7 +144,7 @@ try {
   console.log("PASS part price lookup requires opt-in and displays retailer provenance");
 
   await openView(origin + "/console");
-  await heading("Dashboard");
+  await heading("Needs action");
   assert.match(await page.getByRole("table", { name: "Devices" }).innerText(), /Current/);
   assert.match(await page.locator('[data-slot="section-cards"]').innerText(), /Enrolled devices[\s\S]*3[\s\S]*1 reporting fixture telemetry/);
   await page.locator('[data-slot="chart"][aria-label="Devices by component condition"]').waitFor();
@@ -401,7 +401,8 @@ try {
 
   // Federated rounds: participants, dropout, failed aggregation, rejected candidate, denied evidence.
   await openView(origin + "/console/devices");
-  await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Federated rounds", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Insights", exact: true }).click();
+  await page.getByRole("navigation", { name: "Section views", exact: true }).getByRole("link", { name: "Model rounds", exact: true }).click();
   await heading("Federated rounds");
   assert.equal(await page.locator(".federated-rounds tbody tr").count(), 3);
   await page.getByRole("link", { name: "round:browser:rejected", exact: true }).click();
@@ -458,17 +459,18 @@ try {
 
   await page.setViewportSize({ width: 320, height: 760 });
   const hasChrome = await page.locator("[data-console-chrome=ready]").count() > 0;
-  for (const name of hasChrome ? ["Devices", "Workflows"] : ["Workspace", "Devices", "Workflows"]) {
+  // Each group's page, and its section tabs, must fit a 320px screen.
+  for (const [name, title] of hasChrome ? [["Devices", "Devices"], ["Insights", "Hardware insights"]] : [["Workspace", "Workspace"], ["Devices", "Devices"]]) {
     if (hasChrome) await page.getByRole("button", { name: "Toggle navigation" }).click();
     const link = page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name, exact: true });
     assert.ok(await link.isVisible());
     await link.click();
-    await heading(name);
+    await heading(title);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `horizontal overflow on ${name}`);
     assert.ok(await page.getByRole("button", { name: hasChrome ? "Toggle navigation" : "Sign out", exact: true }).isVisible());
   }
-  await page.screenshot({ path: resolve(artifacts, "workflows-narrow.png"), fullPage: true });
+  await page.screenshot({ path: resolve(artifacts, "insights-narrow.png"), fullPage: true });
   await openView(origin + "/console/devices");
   await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "Skip to content");
@@ -496,7 +498,7 @@ try {
   await heading("Console access");
   assert.match(await page.locator(".binding-list").innerText(), /viewer:browser/);
   if (hasChrome) await page.getByRole("button", { name: "Toggle navigation" }).click();
-  assert.equal(await page.locator('nav[aria-label="Main navigation"] a[aria-current="page"]').first().textContent(), "Console access");
+  assert.equal(await page.locator('nav[aria-label="Main navigation"] a[aria-current="page"]').first().textContent(), "Admin");
   if (hasChrome) await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await openView(origin + "/console/federated/round:browser:rejected");
@@ -825,7 +827,7 @@ try {
 
   await control("viewer");
   await page.goto(origin + "/auth/login");
-  await heading("Dashboard");
+  await heading("Needs action");
   await control("outage");
   await page.goto(origin + "/console/devices/fixture-laptop");
   assert.equal((await context.request.get(origin + "/auth/session")).status(), 503);
@@ -836,7 +838,7 @@ try {
 
   await page.clock.install();
   await page.goto(origin + "/console");
-  await heading("Dashboard");
+  await heading("Needs action");
   await page.clock.fastForward(16 * 60 * 1000);
   await heading("Session expired");
   await noProtectedContent();

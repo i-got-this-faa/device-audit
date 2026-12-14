@@ -47,7 +47,7 @@ export function ConsoleDashboard() {
   }, [snapshot]);
 
   return <div className="relative z-10 flex min-w-0 flex-1 flex-col" aria-busy={state.kind === "loading" || pending}>
-    <ConsoleHeader title="Dashboard" />
+    <ConsoleHeader title="Needs action" />
     {snapshot?.state === "ready" ? (
       <FleetOverview
         snapshot={snapshot}
