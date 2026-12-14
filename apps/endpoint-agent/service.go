@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -269,7 +270,11 @@ func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newSc
 	return runServicePipelineWithCollectors(ctx, cfg, newScheduler, telemetry.NewConditionReader(), telemetry.NewInventoryReader(), errorCollector, logf, runInference)
 }
 
-func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, inventory *telemetry.InventoryReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+	return runServicePipelineWithComponents(ctx, cfg, newScheduler, condition, telemetry.NewComponentReader(), errorCollector, logf, runInference)
+}
+
+func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, components *telemetry.ComponentReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
 	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
 		return err
 	}
@@ -344,6 +349,8 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			return err
 		}
 	}
+	var emitComponents atomic.Bool
+	emitComponents.Store(store.hasControllerCapability(contracts.CapabilityComponentPartNumber))
 	var wake chan struct{}
 	var deliveryDone chan error
 	ctx, stopDelivery := context.WithCancel(ctx)
@@ -357,6 +364,13 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 		// provisioned delivery files are private to the service.
 		relay := sender.config.DERP.Region.Nodes[0]
 		logf("delivery relay %q", net.JoinHostPort(relay.HostName, strconv.Itoa(relay.DERPPort)))
+		sender.onCapabilities = func(caps []string) {
+			supported := slices.Contains(caps, contracts.CapabilityComponentPartNumber)
+			if prev := emitComponents.Swap(supported); prev != supported {
+				logf("controller component_part_number capability=%v", supported)
+			}
+			_ = store.saveControllerCapabilities(caps)
+		}
 		if cfg.PeripheralSurveys && cfg.upgradeToken == "" {
 			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender)
 			if err != nil {
@@ -396,6 +410,7 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 	// telemetry.InventoryInterval and signed only into the first sample after
 	// each read; the spool keeps that sample until it is delivered.
 	conditionFailed := false
+	componentsFailed := false
 	errorPoller := newServiceErrorPoller(store, errorCollector)
 	report, err := newScheduler(sampling).Run(ctx, func(sample telemetry.SensorSample) error {
 		block, conditionErr := condition.Current(ctx)
@@ -404,12 +419,18 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			reason, detail := telemetry.ClassifySensorError(conditionErr)
 			logf("condition block not read (%s, %s); samples are signed without it", reason, detail)
 		}
-		var hardware *contracts.InventoryV2
-		if read, fresh, _ := inventory.Current(ctx); fresh {
-			hardware = read
+		allowComponents := emitComponents.Load()
+		var collectedComponents []contracts.ComponentV2
+		if allowComponents && components != nil {
+			var compErr error
+			collectedComponents, compErr = components.Current(ctx)
+			if compErr != nil && !componentsFailed {
+				componentsFailed = true
+				logf("hardware components not read (%s); samples are signed without them", compErr)
+			}
 		}
 		errorSummaries, commitErrors := errorPoller.poll(ctx, logf)
-		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries, hardware)
+		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries, telemetry.WithComponents(collectedComponents, allowComponents))
 		if err != nil {
 			// A snapshot with no known metric is not valid telemetry v2. It is
 			// counted rather than padded; sampling continues.

@@ -23,32 +23,40 @@ import (
 // creates keys. Mesh address secrets use the same protected directory ACLs.
 // It returns the verified controller acknowledgement; a rejected one is also an error.
 func sendMeshEvidence(ctx context.Context, stateDir, serverKey string, controllerKey ed25519.PublicKey, regionFile string, input io.Reader) (contracts.AcknowledgementV1, error) {
+	ack, _, err := sendMeshEvidenceWithCaps(ctx, stateDir, serverKey, controllerKey, regionFile, input)
+	return ack, err
+}
+
+func sendMeshEvidenceWithCaps(ctx context.Context, stateDir, serverKey string, controllerKey ed25519.PublicKey, regionFile string, input io.Reader) (contracts.AcknowledgementV1, []string, error) {
 	s, err := openIdentityStore(stateDir, false)
 	if err != nil {
-		return contracts.AcknowledgementV1{}, err
+		return contracts.AcknowledgementV1{}, nil, err
 	}
 	defer s.close()
 	if err := s.requireNoDiagnosticJob(); err != nil {
-		return contracts.AcknowledgementV1{}, err
+		return contracts.AcknowledgementV1{}, nil, err
 	}
 	i, receipt, err := s.admitted()
 	if err != nil {
-		return contracts.AcknowledgementV1{}, err
+		return contracts.AcknowledgementV1{}, nil, err
 	}
 	var envelope contracts.EvidenceEnvelopeV1
 	data, readErr := io.ReadAll(io.LimitReader(input, maxSpoolRecordBytes+1))
 	if readErr != nil || len(data) > maxSpoolRecordBytes || json.Unmarshal(data, &envelope) != nil || envelope.VerifySignature(i.signing.Public().(ed25519.PublicKey)) != nil {
-		return contracts.AcknowledgementV1{}, errors.New("valid locally signed CT04 evidence required on stdin")
+		return contracts.AcknowledgementV1{}, nil, errors.New("valid locally signed CT04 evidence required on stdin")
 	}
 	if envelope.DeploymentID != receipt.DeploymentID || envelope.DeviceID != receipt.DeviceID || envelope.SigningKeyID != receipt.SigningKeyID {
-		return contracts.AcknowledgementV1{}, errors.New("evidence does not match stored admission")
+		return contracts.AcknowledgementV1{}, nil, errors.New("evidence does not match stored admission")
 	}
 	sender, err := newMeshEvidenceSender(s, i, serverKey, regionFile, controllerKey)
 	if err != nil {
-		return contracts.AcknowledgementV1{}, err
+		return contracts.AcknowledgementV1{}, nil, err
 	}
 	defer sender.close()
-	return sender.send(ctx, data, envelope)
+	var observedCaps []string
+	sender.onCapabilities = func(caps []string) { observedCaps = caps }
+	ack, err := sender.send(ctx, data, envelope)
+	return ack, observedCaps, err
 }
 
 var (
@@ -63,14 +71,15 @@ var (
 // The sender owns a single Tailcat session. A failed request drops that
 // session so retry can rediscover the peer after a controller restart.
 type meshEvidenceSender struct {
-	mu            sync.Mutex
-	closed        bool
-	config        mesh.ClientConfig
-	controllerKey ed25519.PublicKey
-	client        mesh.Client
-	preflight     bool
-	keys          [][]byte
-	keyIndex      int
+	mu             sync.Mutex
+	closed         bool
+	config         mesh.ClientConfig
+	controllerKey  ed25519.PublicKey
+	client         mesh.Client
+	preflight      bool
+	keys           [][]byte
+	keyIndex       int
+	onCapabilities func([]string)
 }
 
 func newMeshEvidenceSender(store *identityStore, id *identity, serverKey, regionFile string, controllerKey ed25519.PublicKey) (*meshEvidenceSender, error) {
@@ -159,7 +168,10 @@ func (s *meshEvidenceSender) sendOnce(ctx context.Context, data []byte, envelope
 	if err := s.connect(ctx); err != nil {
 		return contracts.AcknowledgementV1{}, err
 	}
-	ack, err := postMeshEvidence(ctx, s.client.HTTPClient(), s.controllerKey, data, envelope)
+	ack, caps, err := postMeshEvidenceWithCaps(ctx, s.client.HTTPClient(), s.controllerKey, data, envelope)
+	if err == nil && s.onCapabilities != nil {
+		s.onCapabilities(caps)
+	}
 	s.resetOnRetry(err)
 	return ack, err
 }
@@ -193,42 +205,48 @@ func (s *meshEvidenceSender) resetOnRetry(err error) {
 }
 
 func postMeshEvidence(ctx context.Context, client *http.Client, key ed25519.PublicKey, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+	ack, _, err := postMeshEvidenceWithCaps(ctx, client, key, data, envelope)
+	return ack, err
+}
+
+func postMeshEvidenceWithCaps(ctx context.Context, client *http.Client, key ed25519.PublicKey, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, []string, error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+mesh.ApplicationHost+"/v1/evidence", bytes.NewReader(data))
 	if err != nil {
-		return contracts.AcknowledgementV1{}, errors.New("create mesh evidence request")
+		return contracts.AcknowledgementV1{}, nil, errors.New("create mesh evidence request")
 	}
 	r.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(r)
 	if err != nil {
-		return contracts.AcknowledgementV1{}, fmt.Errorf("%w: mesh request failed; commit outcome may be uncertain", errDeliveryRetry)
+		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: mesh request failed; commit outcome may be uncertain", errDeliveryRetry)
 	}
 	defer response.Body.Close()
 	status := response.StatusCode
 	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 {
-		return contracts.AcknowledgementV1{}, fmt.Errorf("%w: controller returned HTTP %d", errDeliveryRetry, status)
+		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: controller returned HTTP %d", errDeliveryRetry, status)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxSpoolAckBytes+1))
 	if err != nil {
-		return contracts.AcknowledgementV1{}, fmt.Errorf("%w: mesh response was interrupted; commit outcome may be uncertain", errDeliveryRetry)
+		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: mesh response was interrupted; commit outcome may be uncertain", errDeliveryRetry)
 	}
 	var ack contracts.AcknowledgementV1
 	if parseSpoolAck(body, &ack) != nil || ack.VerifyForEvidence(key, envelope) != nil {
 		if status == http.StatusForbidden {
-			return contracts.AcknowledgementV1{}, fmt.Errorf("%w: mesh admission denied (HTTP 403); check device admission or revocation", errDeliveryBlocked)
+			return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: mesh admission denied (HTTP 403); check device admission or revocation", errDeliveryBlocked)
 		}
-		return contracts.AcknowledgementV1{}, fmt.Errorf("%w: missing or invalid controller acknowledgement (HTTP %d)", errDeliveryBlocked, status)
+		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: missing or invalid controller acknowledgement (HTTP %d)", errDeliveryBlocked, status)
 	}
 	if ack.Status != "accepted" {
 		base := errDeliveryBlocked
 		if ack.RejectionReason != nil && *ack.RejectionReason == contracts.EnvelopeRejectionRevokedKey {
 			base = errAdmissionEnded
 		}
-		return ack, fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason)
+		return ack, nil, fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason)
 	}
 	if status != http.StatusOK {
-		return contracts.AcknowledgementV1{}, fmt.Errorf("%w: accepted acknowledgement with unexpected HTTP %d", errDeliveryBlocked, status)
+		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: accepted acknowledgement with unexpected HTTP %d", errDeliveryBlocked, status)
 	}
-	return ack, nil
+	caps := contracts.ParseCapabilitiesHeader(response.Header.Get(contracts.ControllerCapabilitiesHeader))
+	return ack, caps, nil
 }
 
 func loadControllerPublicKey(path string) (ed25519.PublicKey, error) {

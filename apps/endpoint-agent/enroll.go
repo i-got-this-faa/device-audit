@@ -85,28 +85,33 @@ func readBootstrap(r io.Reader) (contracts.BootstrapTokenV1, error) {
 // the other delivery fields. Bound the wire object, not just the region.
 const maxMeshEnrollmentResponseBytes = 64 << 10
 
-func postEnrollment(ctx context.Context, client *http.Client, endpoint, token string, status int, input, output interface{ Validate() error }) error {
+func postEnrollment(ctx context.Context, client *http.Client, endpoint, token string, status int, input, output interface{ Validate() error }) (http.Header, error) {
 	limit := int64(16 << 10)
 	if _, ok := output.(*contracts.EnrollmentAcceptedV1); ok {
 		limit = maxMeshEnrollmentResponseBytes
 	}
-	got, body, _, err := enrollmentHTTP(ctx, client, endpoint, token, input, limit)
+	got, body, headers, err := enrollmentHTTP(ctx, client, endpoint, token, input, limit)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer clear(body)
 	if got != status || json.Unmarshal(body, output) != nil || output.Validate() != nil {
-		return errors.New("invalid enrollment response, admission uncertain. Retry with the same identity")
+		return nil, errors.New("invalid enrollment response, admission uncertain. Retry with the same identity")
 	}
-	return nil
+	return headers.Clone(), nil
 }
 
 func enroll(ctx context.Context, s *identityStore, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, error) {
+	accepted, _, err := enrollWithCapabilities(ctx, s, client, origin, token)
+	return accepted, err
+}
+
+func enrollWithCapabilities(ctx context.Context, s *identityStore, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, []string, error) {
 	i, err := s.pendingIdentity()
 	if err != nil {
-		return contracts.EnrollmentAcceptedV1{}, err
+		return contracts.EnrollmentAcceptedV1{}, nil, err
 	}
-	return enrollIdentity(ctx, s, i, client, origin, token)
+	return enrollIdentityWithCapabilities(ctx, s, i, client, origin, token)
 }
 
 // pendingIdentity loads the identity to enroll, creating keys on first use.
@@ -146,32 +151,43 @@ func (s *identityStore) pinScope(start contracts.EnrollmentStartV1) error {
 }
 
 func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, error) {
+	accepted, _, err := enrollIdentityWithCapabilities(ctx, s, i, client, origin, token)
+	return accepted, err
+}
+
+func enrollIdentityWithCapabilities(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, []string, error) {
 	var accepted contracts.EnrollmentAcceptedV1
 	start := i.start(token.DeploymentID, token.DeviceID)
 	if err := start.Validate(); err != nil {
-		return accepted, errors.New("invalid enrollment scope. Supply the credential for the retained device")
+		return accepted, nil, errors.New("invalid enrollment scope. Supply the credential for the retained device")
 	}
 	if receipt, err := s.receipt(i, token.DeploymentID, token.DeviceID); err == nil {
-		return receipt, nil
+		return receipt, nil, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return accepted, errors.New("invalid stored receipt. Restore the matching admission state from backup")
+		return accepted, nil, errors.New("invalid stored receipt. Restore the matching admission state from backup")
 	}
 	if err := s.pinScope(start); err != nil {
-		return accepted, err
+		return accepted, nil, err
 	}
 	var challenge contracts.EnrollmentChallengeV1
-	if err := postEnrollment(ctx, client, origin+"/v1/enrollment/challenges", token.Token, http.StatusOK, start, &challenge); err != nil {
-		return accepted, err
+	if _, err := postEnrollment(ctx, client, origin+"/v1/enrollment/challenges", token.Token, http.StatusOK, start, &challenge); err != nil {
+		return accepted, nil, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	admission, err := i.admission(start, challenge, token.ExpiresAt, now, detectHardware(now))
 	if err != nil {
-		return accepted, err
+		return accepted, nil, err
 	}
-	if err := postEnrollment(ctx, client, origin+"/v1/enrollment", token.Token, http.StatusCreated, admission, &accepted); err != nil {
-		return accepted, err
+	headers, err := postEnrollment(ctx, client, origin+"/v1/enrollment", token.Token, http.StatusCreated, admission, &accepted)
+	if err != nil {
+		return accepted, nil, err
 	}
-	return s.saveAcceptance(start, accepted)
+	saved, err := s.saveAcceptance(start, accepted)
+	if err != nil {
+		return saved, nil, err
+	}
+	caps := contracts.ParseCapabilitiesHeader(headers.Values(contracts.ControllerCapabilitiesHeader)...)
+	return saved, caps, nil
 }
 
 func (s *identityStore) saveAcceptance(start contracts.EnrollmentStartV1, accepted contracts.EnrollmentAcceptedV1) (contracts.EnrollmentAcceptedV1, error) {

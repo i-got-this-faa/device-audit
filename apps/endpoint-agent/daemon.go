@@ -114,18 +114,16 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			defer stop()
 		}
 	}
-	// The hardware inventory is read at most once per InventoryInterval. A
-	// newly read inventory rides on every report until one is delivered, so
-	// a failed delivery does not lose it until the next read.
-	inventoryReader := telemetry.NewInventoryReader()
-	var pendingInventory *contracts.InventoryV2
+	components := telemetry.NewComponentReader()
 	reportOnce := func() {
 		sampleCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if inventory, fresh, _ := inventoryReader.Current(sampleCtx); fresh {
-			pendingInventory = inventory
+		allowPartNumber := false
+		if capStore, err := openIdentityStore(stateDir, false); err == nil {
+			allowPartNumber = capStore.hasControllerCapability(contracts.CapabilityComponentPartNumber)
+			capStore.close()
 		}
-		payload, err := collectEndpointTelemetry(sampleCtx, receipt.DeviceID, pendingInventory)
+		payload, err := collectEndpointTelemetryWithComponents(sampleCtx, receipt.DeviceID, components, allowPartNumber)
 		if err != nil {
 			logf("telemetry collection failed: %v", err)
 			return
@@ -152,13 +150,17 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			return
 		}
 		meshTransport.Lock()
-		ack, err := sendMeshEvidence(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
+		ack, caps, err := sendMeshEvidenceWithCaps(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
 		meshTransport.Unlock()
 		if err != nil {
 			logf("mesh delivery failed: %v", err)
 			return
 		}
 		pendingInventory = nil
+		if capStore, err := openIdentityStore(stateDir, false); err == nil {
+			_ = capStore.saveControllerCapabilities(caps)
+			capStore.close()
+		}
 		logf("telemetry delivered: status=%s sequence=%d", ack.Status, ack.LastSequence)
 	}
 

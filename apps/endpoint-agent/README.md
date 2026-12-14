@@ -842,3 +842,21 @@ For provenance verification and a clean Windows install, see the
 [Windows package runbook](../../packaging/windows/README.md).
 `--check-service-config --service-config <path>` performs the install-time
 configuration and bundled model validation without starting the service.
+
+## Component part numbers and compatibility gate
+
+Because strict `ComponentV2` decoders reject unknown JSON fields, rollout of
+`ComponentV2.part_number` is controller-first. Upgraded controllers advertise
+`X-Device-Audit-Capabilities: component_part_number` on enrollment discovery
+(`GET /v1/enrollment/discovery`), admission (`POST /v1/enrollment`), and
+accepted mesh evidence responses (`POST /v1/evidence`). The endpoint agent
+persists observed controller capabilities in `state_dir/controller-capabilities.json`
+only after TLS-verified enrollment or a signature-verified accepted evidence
+acknowledgement.
+
+The service and daemon emit collected hardware components (with `part_number`
+populated strictly from SMBIOS type 17 `PartNumber` for RAM and storage
+`ProductId`/model for disks) only when `component_part_number` is advertised.
+Against an older controller that does not send the header, or in standalone
+offline modes (`--collect-telemetry`, `--sample`), the agent emits
+`inventory.components: []` exactly as before.
