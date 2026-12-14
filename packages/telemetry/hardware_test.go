@@ -40,6 +40,11 @@ func TestParseSMBIOSReadsBIOSSystemAndChassis(t *testing.T) {
 			t.Fatalf("malformed table %v parsed", bad)
 		}
 	}
+	// Type 1 where Product index aliases SerialNumber index (both index 2) must drop Product.
+	aliased := append(smbiosStructure(1, []byte{1, 2, 0, 2}, "Dell Inc.", "SER-ALIASED-123"), smbiosStructure(127, nil)...)
+	if got, err := ParseSMBIOS(aliased); err != nil || got.Manufacturer != "Dell Inc." || got.Product != "" {
+		t.Fatalf("aliased Type 1 = (%+v, %v), want empty Product", got, err)
+	}
 }
 
 func TestEDIDYear(t *testing.T) {
@@ -76,7 +81,10 @@ func TestProfileFromSMBIOSNormalizesCatalogLabels(t *testing.T) {
 		{"alias and desktop", SMBIOSSystem{Manufacturer: "Hewlett-Packard", Product: "HP Z240 Tower Workstation", Chassis: 7},
 			&contracts.HardwareProfileV1{Manufacturer: "hp", Model: "z240 tower workstation", HardwareClass: "desktop"}},
 		{"placeholders", SMBIOSSystem{Manufacturer: "To Be Filled By O.E.M.", Product: "System Product Name", BIOSDate: "13/45/2099", Chassis: 2}, nil},
+		{"padded undefined placeholders", SMBIOSSystem{Manufacturer: "  Undefined   ", Product: "  UNDEFINED-1  "}, nil},
 		{"identifier-like model is dropped", SMBIOSSystem{Manufacturer: "Acme", Product: "DESKTOP-4F2K9QZ"},
+			&contracts.HardwareProfileV1{Manufacturer: "acme"}},
+		{"dotted MAC model is dropped", SMBIOSSystem{Manufacturer: "Acme", Product: "AB.CD.EF.01.23.45"},
 			&contracts.HardwareProfileV1{Manufacturer: "acme"}},
 		{"future firmware year is dropped", SMBIOSSystem{Manufacturer: "Dell Inc.", BIOSDate: "01/01/2030"},
 			&contracts.HardwareProfileV1{Manufacturer: "dell"}},

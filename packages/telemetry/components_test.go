@@ -256,12 +256,18 @@ func TestCollectLinuxComponentsFakeRoot(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dmiPath, 0o644) })
 
 	// NVMe controller + matching block namespace (must deduplicate to one storage:nvme0 entry).
+	// Include PCI vendor ID 0x144d (Samsung) so manufacturer resolves from trusted catalog metadata.
 	write("class/nvme/nvme0/model", "MZVL2512HCJQ-00B00\n")
+	write("class/nvme/nvme0/device/vendor", "0x144d\n")
 	write("class/nvme/nvme0/serial", "NVME-SECRET-SERIAL-001\n")
 	write("block/nvme0n1/removable", "0\n")
 	write("block/nvme0n1/device/model", "MZVL2512HCJQ-00B00\n")
 
-	// SATA block disk with vendor + model.
+	// NVMe controller with unknown PCI vendor ID and non-prefix MPN leaves manufacturer empty (never guesses).
+	write("class/nvme/nvme1/model", "PM9A3\n")
+	write("class/nvme/nvme1/device/vendor", "0x9999\n")
+
+	// SATA block disk with libata bus placeholder "ATA     " + Seagate model prefix.
 	write("block/sda/removable", "0\n")
 	write("block/sda/device/vendor", "ATA     \n")
 	write("block/sda/device/model", "ST1000LM048-2E7172\n")
@@ -301,11 +307,15 @@ func TestCollectLinuxComponentsFakeRoot(t *testing.T) {
 		t.Fatalf("nvme0n1 should be deduplicated with nvme0: %+v", got)
 	}
 	nvme, ok := byID["storage:nvme0"]
-	if !ok || nvme.Type != "storage" || nvme.PartNumber != "MZVL2512HCJQ-00B00" {
+	if !ok || nvme.Type != "storage" || nvme.Manufacturer != "samsung" || nvme.PartNumber != "MZVL2512HCJQ-00B00" {
 		t.Fatalf("storage:nvme0 = %+v ok=%v", nvme, ok)
 	}
+	nvme1, ok := byID["storage:nvme1"]
+	if !ok || nvme1.Type != "storage" || nvme1.Manufacturer != "" || nvme1.PartNumber != "PM9A3" {
+		t.Fatalf("storage:nvme1 = %+v ok=%v (unknown PCI vendor should leave manufacturer empty)", nvme1, ok)
+	}
 	sda, ok := byID["storage:sda"]
-	if !ok || sda.Type != "storage" || sda.Manufacturer != "ata" || sda.PartNumber != "ST1000LM048-2E7172" {
+	if !ok || sda.Type != "storage" || sda.Manufacturer != "seagate" || sda.PartNumber != "ST1000LM048-2E7172" {
 		t.Fatalf("storage:sda = %+v ok=%v", sda, ok)
 	}
 	bat, ok := byID["battery:BAT0"]
@@ -390,5 +400,251 @@ func TestEndpointTelemetryV2ComponentCapabilityGate(t *testing.T) {
 	second, err := reader.Current(context.Background())
 	if err != nil || len(second) != 2 || calls != 1 {
 		t.Fatalf("expected cached read, calls=%d, second=%+v, err=%v", calls, second, err)
+	}
+}
+
+func TestAdversarialSourceValuesNeverLeakIntoSerializedComponents(t *testing.T) {
+	adversarial := []struct {
+		raw       string
+		forbidden []string
+	}{
+		{raw: "AB.CD.EF.01.23.45", forbidden: []string{"AB.CD.EF.01.23.45", "ab cd ef 01 23 45"}},
+		{raw: "AB:CD:EF:01:23:45", forbidden: []string{"AB:CD:EF:01:23:45", "ab cd ef 01 23 45"}},
+		{raw: "SN5ZX9K2", forbidden: []string{"SN5ZX9K2", "sn5zx9k2"}},
+		{raw: "S/N5ZX9K2", forbidden: []string{"S/N5ZX9K2", "s n5zx9k2"}},
+		{raw: "UNDEFINED-1", forbidden: []string{"UNDEFINED-1", "undefined-1", "undefined"}},
+		{raw: "550E8400.E29B.41D4.A716.446655440000", forbidden: []string{"550E8400", "550e8400"}},
+		{raw: "P-123.456.7890", forbidden: []string{"123.456.7890", "123 456 7890"}},
+		{raw: "DESKTOP.4F2K9QZ", forbidden: []string{"4F2K9QZ", "4f2k9qz"}},
+		{raw: "S.E.R.I.A.L-123", forbidden: []string{"S.E.R.I.A.L", "s e r i a l"}},
+		{raw: "10DE:25A2", forbidden: []string{"10DE", "10de", "25a2"}},
+	}
+
+	var serialized []contracts.ComponentV2
+	for _, tc := range adversarial {
+		if c, ok := ComponentFromStorage("storage:disk-0", StorageIdentity{Vendor: "Samsung", Product: tc.raw, BusType: BusTypeNVMe}); ok {
+			if c.Model != "" || c.PartNumber != "" {
+				t.Fatalf("ComponentFromStorage(Product=%q) leaked model=%q part_number=%q", tc.raw, c.Model, c.PartNumber)
+			}
+			serialized = append(serialized, c)
+		}
+		if c, ok := ComponentFromStorage("storage:disk-1", StorageIdentity{Vendor: tc.raw, Product: tc.raw, BusType: BusTypeNVMe}); ok {
+			t.Fatalf("ComponentFromStorage(Vendor=%q, Product=%q) should be dropped, got %+v", tc.raw, tc.raw, c)
+		}
+		memComps := ComponentsFromSMBIOSMemory([]SMBIOSMemoryDevice{{
+			Manufacturer: tc.raw,
+			PartNumber:   tc.raw,
+			SizeMiB:      16384,
+			MemoryType:   "ddr4",
+			SpeedMTs:     3200,
+		}})
+		for _, mc := range memComps {
+			if mc.Manufacturer != "" || mc.PartNumber != "" {
+				t.Fatalf("ComponentsFromSMBIOSMemory(%q) leaked mfg=%q part_number=%q", tc.raw, mc.Manufacturer, mc.PartNumber)
+			}
+			serialized = append(serialized, mc)
+		}
+	}
+
+	rawJSON, err := json.Marshal(serialized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := string(rawJSON)
+	for _, tc := range adversarial {
+		for _, needle := range tc.forbidden {
+			if strings.Contains(wire, needle) {
+				t.Fatalf("serialized components leaked %q from source %q: %s", needle, tc.raw, wire)
+			}
+		}
+	}
+}
+
+func TestMalformedFirmwareAliasingAndUnterminatedDescriptors(t *testing.T) {
+	// 1. SMBIOS Type 17 where PartNumber string index aliases SerialNumber index.
+	buildAliasedType17 := func(mfgIdx, serialIdx, assetIdx, partIdx byte, strs ...string) []byte {
+		const length = 0x22
+		formatted := make([]byte, length)
+		formatted[0] = 17
+		formatted[1] = length
+		binary.LittleEndian.PutUint16(formatted[0x0C:0x0E], 16384)
+		formatted[0x12] = 0x1A
+		binary.LittleEndian.PutUint16(formatted[0x15:0x17], 3200)
+		formatted[0x17] = mfgIdx
+		formatted[0x18] = serialIdx
+		formatted[0x19] = assetIdx
+		formatted[0x1A] = partIdx
+		out := append([]byte(nil), formatted...)
+		for _, s := range strs {
+			out = append(out, s...)
+			out = append(out, 0)
+		}
+		out = append(out, 0)
+		return append(out, smbiosEndOfTable()...)
+	}
+
+	// PartNumber aliases SerialNumber (both index 2 -> "M471A1K43DB1-CWE" masquerading as serial).
+	aliasedPart := buildAliasedType17(1, 2, 3, 2, "Samsung", "M471A1K43DB1-CWE", "TAG-1")
+	devs, err := ParseSMBIOSMemoryDevices(aliasedPart)
+	if err != nil || len(devs) != 1 {
+		t.Fatalf("ParseSMBIOSMemoryDevices(aliased part) = (%+v, %v)", devs, err)
+	}
+	if devs[0].PartNumber != "" {
+		t.Fatalf("aliased PartNumber leaked serial: %q", devs[0].PartNumber)
+	}
+	if devs[0].Manufacturer != "Samsung" {
+		t.Fatalf("non-aliased Manufacturer lost: %q", devs[0].Manufacturer)
+	}
+
+	// Manufacturer aliases AssetTag (both index 3).
+	aliasedMfg := buildAliasedType17(3, 2, 3, 4, "Unused", "SER-999", "ASSET-CORP", "KVR32S22S8/16")
+	devs2, err := ParseSMBIOSMemoryDevices(aliasedMfg)
+	if err != nil || len(devs2) != 1 {
+		t.Fatalf("ParseSMBIOSMemoryDevices(aliased mfg) = (%+v, %v)", devs2, err)
+	}
+	if devs2[0].Manufacturer != "" {
+		t.Fatalf("aliased Manufacturer leaked asset tag: %q", devs2[0].Manufacturer)
+	}
+	if devs2[0].PartNumber != "KVR32S22S8/16" {
+		t.Fatalf("non-aliased PartNumber lost: %q", devs2[0].PartNumber)
+	}
+
+	// Empty string-set missing second NUL terminator must fail.
+	badEmptyStrs := make([]byte, 0x22)
+	badEmptyStrs[0] = 17
+	badEmptyStrs[1] = 0x22
+	badEmptyStrs = append(badEmptyStrs, 0) // only one NUL instead of two
+	if _, err := ParseSMBIOSMemoryDevices(badEmptyStrs); err == nil {
+		t.Fatal("accepted SMBIOS type 17 missing double-NUL terminator")
+	}
+
+	// 2. Malformed STORAGE_DEVICE_DESCRIPTOR fixtures.
+	// 2a. ProductIdOffset == SerialNumberOffset.
+	descAliasExact := storageDescriptorFixture(BusTypeNVMe, false, "SAMSUNG", "MZVL2512HCJQ-00B00", "REV1", "S64GNE0R123456")
+	serialOff := binary.LittleEndian.Uint32(descAliasExact[24:28])
+	binary.LittleEndian.PutUint32(descAliasExact[16:20], serialOff)
+	if _, err := ParseStorageDeviceIdentity(descAliasExact); err == nil {
+		t.Fatal("accepted storage descriptor where ProductIdOffset == SerialNumberOffset")
+	}
+
+	// 2b. ProductIdOffset points into the middle of SerialNumber bytes.
+	descAliasMid := storageDescriptorFixture(BusTypeNVMe, false, "SAMSUNG", "MZVL2512HCJQ-00B00", "REV1", "S64GNE0R123456")
+	serialOffMid := binary.LittleEndian.Uint32(descAliasMid[24:28])
+	binary.LittleEndian.PutUint32(descAliasMid[16:20], serialOffMid+3)
+	if _, err := ParseStorageDeviceIdentity(descAliasMid); err == nil {
+		t.Fatal("accepted storage descriptor where ProductIdOffset points inside serial bytes")
+	}
+
+	// 2c. VendorIdOffset overlaps ProductRevisionOffset.
+	descAliasRev := storageDescriptorFixture(BusTypeNVMe, false, "SAMSUNG", "MZVL2512HCJQ-00B00", "GXA7601Q", "S64GNE0R123456")
+	revOff := binary.LittleEndian.Uint32(descAliasRev[20:24])
+	binary.LittleEndian.PutUint32(descAliasRev[12:16], revOff)
+	if _, err := ParseStorageDeviceIdentity(descAliasRev); err == nil {
+		t.Fatal("accepted storage descriptor where VendorIdOffset == ProductRevisionOffset")
+	}
+
+	// 2d. Missing NUL terminator between ProductId and SerialNumber (runs into serial).
+	bufRunIntoSerial := make([]byte, 36)
+	binary.LittleEndian.PutUint32(bufRunIntoSerial[storageDescriptorBusTypeOffset:], BusTypeNVMe)
+	binary.LittleEndian.PutUint32(bufRunIntoSerial[16:20], 36)
+	bufRunIntoSerial = append(bufRunIntoSerial, "MZVL2512"...)
+	binary.LittleEndian.PutUint32(bufRunIntoSerial[24:28], uint32(len(bufRunIntoSerial)))
+	bufRunIntoSerial = append(bufRunIntoSerial, "SECRET999\x00"...)
+	binary.LittleEndian.PutUint32(bufRunIntoSerial[0:4], 36)
+	binary.LittleEndian.PutUint32(bufRunIntoSerial[4:8], uint32(len(bufRunIntoSerial)))
+	if _, err := ParseStorageDeviceIdentity(bufRunIntoSerial); err == nil {
+		t.Fatal("accepted storage descriptor where unterminated ProductId ran into SerialNumber")
+	}
+
+	// 2e. Unterminated ProductId at end of buffer.
+	bufUnterm := make([]byte, 36)
+	binary.LittleEndian.PutUint32(bufUnterm[storageDescriptorBusTypeOffset:], BusTypeNVMe)
+	binary.LittleEndian.PutUint32(bufUnterm[16:20], 36)
+	bufUnterm = append(bufUnterm, "MZVL2512HCJQ-00B00"...) // no trailing NUL
+	binary.LittleEndian.PutUint32(bufUnterm[0:4], 36)
+	binary.LittleEndian.PutUint32(bufUnterm[4:8], uint32(len(bufUnterm)))
+	if _, err := ParseStorageDeviceIdentity(bufUnterm); err == nil {
+		t.Fatal("accepted storage descriptor with unterminated ProductId")
+	}
+
+	// 2f. ProductIdOffset pointing into fixed header (< 36).
+	descHeaderPtr := storageDescriptorFixture(BusTypeNVMe, false, "SAMSUNG", "MZVL2512HCJQ-00B00", "", "")
+	binary.LittleEndian.PutUint32(descHeaderPtr[16:20], 8)
+	if _, err := ParseStorageDeviceIdentity(descHeaderPtr); err == nil {
+		t.Fatal("accepted storage descriptor with ProductIdOffset pointing into fixed header")
+	}
+}
+
+func TestPaddedPlaceholdersAndMakerResolution(t *testing.T) {
+	// Padded placeholder vendor values must be dropped across memory and storage.
+	for _, padded := range []string{
+		"  Undefined   ",
+		"  UNDEFINED-1  ",
+		"  Not Specified   ",
+		"  NO DIMM  ",
+		"  Manufacturer01  ",
+		"  Generic   ",
+		"  N/A   ",
+		"  0x0000  ",
+		"  To Be Filled By O.E.M.  ",
+	} {
+		if got := normalizeMemoryManufacturer(padded); got != "" {
+			t.Errorf("normalizeMemoryManufacturer(%q) = %q, want empty", padded, got)
+		}
+		if c, ok := ComponentFromStorage("storage:disk-0", StorageIdentity{Vendor: padded, Product: padded, BusType: BusTypeNVMe}); ok {
+			t.Errorf("ComponentFromStorage(Vendor=%q, Product=%q) = %+v, want dropped", padded, padded, c)
+		}
+	}
+
+	// Padded valid JEDEC hex and vendor names still resolve cleanly.
+	if got := normalizeMemoryManufacturer("  0x80CE  "); got != "samsung" {
+		t.Fatalf("normalizeMemoryManufacturer(padded 0x80CE) = %q, want samsung", got)
+	}
+	if got := normalizeMemoryManufacturer("  Crucial Technology   "); got != "crucial" {
+		t.Fatalf("normalizeMemoryManufacturer(padded Crucial) = %q, want crucial", got)
+	}
+
+	// Windows NVMe often leaves VendorId empty while ProductId has leading vendor + MPN.
+	cWin, ok := ComponentFromStorage("storage:disk-0", StorageIdentity{
+		Vendor:  "",
+		Product: "SAMSUNG MZVL2512HCJQ-00B00",
+		BusType: BusTypeNVMe,
+	})
+	if !ok || cWin.Manufacturer != "samsung" || cWin.PartNumber != "MZVL2512HCJQ-00B00" {
+		t.Fatalf("Windows NVMe component = %+v ok=%v", cWin, ok)
+	}
+
+	// Linux NVMe with empty vendor and PCI vendor ID 0x1c5c (SK Hynix) resolves maker without emitting PCI ID.
+	cPCI, ok := ComponentFromStorage("storage:nvme0", StorageIdentity{
+		Product:     "BC711-NVMe-512G",
+		PCIVendorID: "0x1c5c",
+		BusType:     BusTypeNVMe,
+	})
+	if !ok || cPCI.Manufacturer != "sk hynix" || cPCI.PartNumber != "BC711-NVME-512G" {
+		t.Fatalf("PCI-resolved NVMe component = %+v ok=%v", cPCI, ok)
+	}
+	if raw, _ := json.Marshal(cPCI); strings.Contains(strings.ToLower(string(raw)), "1c5c") {
+		t.Fatalf("PCI vendor ID leaked onto wire: %s", raw)
+	}
+
+	// Memory DIMM with placeholder manufacturer ("Undefined") resolves maker from unambiguous MPN prefix.
+	mems := ComponentsFromSMBIOSMemory([]SMBIOSMemoryDevice{{
+		Manufacturer: "  Undefined  ",
+		PartNumber:   "CT16G4SFRA32A.M8FR",
+		SizeMiB:      16384,
+		MemoryType:   "ddr4",
+		SpeedMTs:     3200,
+	}})
+	if len(mems) != 1 || mems[0].Manufacturer != "crucial" || mems[0].PartNumber != "CT16G4SFRA32A.M8FR" {
+		t.Fatalf("DIMM prefix fallback = %+v", mems)
+	}
+
+	// Ambiguous MPN with no vendor or PCI metadata leaves manufacturer empty (never guesses).
+	cAmb, ok := ComponentFromStorage("storage:nvme2", StorageIdentity{
+		Product: "SSDPFKNU010TZ",
+		BusType: BusTypeNVMe,
+	})
+	if !ok || cAmb.Manufacturer != "" || cAmb.PartNumber != "SSDPFKNU010TZ" {
+		t.Fatalf("ambiguous NVMe component = %+v ok=%v (must not guess manufacturer)", cAmb, ok)
 	}
 }

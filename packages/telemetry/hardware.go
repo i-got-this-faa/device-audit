@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,9 +36,68 @@ func HardwareProfile(now time.Time) *contracts.HardwareProfileV1 {
 }
 
 var placeholderLabels = map[string]bool{
-	"": true, "to be filled by o e m": true, "system manufacturer": true, "system product name": true,
-	"system version": true, "default string": true, "not applicable": true, "not specified": true,
-	"none": true, "oem": true, "o e m": true, "unknown": true, "invalid": true, "x x": true,
+	"": true, "to be filled by o e m": true, "filled by o e m": true, "to be filled": true,
+	"system manufacturer": true, "system product name": true, "system version": true,
+	"chassis manufacturer": true, "baseboard manufacturer": true,
+	"module manufacturer": true, "dimm manufacturer": true, "manufacturer": true,
+	"product name": true, "model name": true, "part number": true, "partnum": true,
+	"default string": true, "default": true, "not applicable": true, "not specified": true,
+	"not present": true, "not available": true, "no dimm": true, "n a": true, "na": true,
+	"none": true, "null": true, "nil": true, "oem": true, "o e m": true,
+	"unknown": true, "undefined": true, "unspecified": true, "unavailable": true,
+	"unassigned": true, "unpopulated": true, "invalid": true, "empty": true,
+	"dummy": true, "placeholder": true, "generic": true, "tbd": true, "tba": true,
+	"x x": true,
+}
+
+var (
+	placeholderPattern = regexp.MustCompile(`^(undefined|unspecified|unavailable|unassigned|unpopulated|unknown|default|placeholder|generic|oem|o e m|none|invalid|empty|dummy|manufacturer|partnum|part number|no dimm|n a|tbd|tba)([ -]?[0-9]+)?$`)
+
+	// Raw source identifier checks run BEFORE cleanLabel strips punctuation
+	// (such as ':', '.', '/', '_') so identifier-shaped firmware strings like
+	// AB.CD.EF.01.23.45, AB:CD:EF:01:23:45, SN5ZX9K2, S/N5ZX9K2, UNDEFINED-1,
+	// UUIDs or PCI IDs cannot leak into either part_number or model.
+	sourceHexLiteral      = regexp.MustCompile(`(?i)^0x[0-9a-f]+$`)
+	sourcePureHex         = regexp.MustCompile(`(?i)^[0-9a-f]([:./_-]?[0-9a-f]){7,}$`)
+	sourceLongHexRun      = regexp.MustCompile(`(?i)[0-9a-f]([:./_-]?[0-9a-f]){9}`)
+	sourceHexToken        = regexp.MustCompile(`(?i)(^|[\s:./_-])[0-9a-f]{8,}([\s:./_-]|$)`)
+	sourceHexPair         = regexp.MustCompile(`(?i)(^|[\s:./_-])[0-9a-f]{4,}[:./_-][0-9a-f]{4,}([\s:./_-]|$)`)
+	sourceHexQuad         = regexp.MustCompile(`(?i)(^|[\s:./_-])([0-9a-f]{2,}[:./_-]){3}[0-9a-f]{2,}([\s:./_-]|$)`)
+	sourceHexSextet       = regexp.MustCompile(`(?i)(^|[\s:./_-])([0-9a-f]{1,2}[:./_-]){5}[0-9a-f]{1,2}([\s:./_-]|$)`)
+	sourceUUIDShape       = regexp.MustCompile(`(?i)(^|[\s:./_-])[a-z0-9]{8}[:./_-][a-z0-9]{4}[:./_-][a-z0-9]{4}[:./_-][a-z0-9]{4}[:./_-][a-z0-9]{12}([\s:./_-]|$)`)
+	sourceDigitRun        = regexp.MustCompile(`[0-9]([:./_-]?[0-9]){6}`)
+	sourceIdentifierToken = regexp.MustCompile(`(?i)(^|[\s:./_\\-])((desktop|laptop|workstation|host|pc|win)[:./_-][a-z0-9]+|serial|uuid|guid|mac|hostname|asset|service[\s:./_-]?tag|s[:./_-]n[a-z0-9]*|sn([a-z0-9]*[0-9][a-z0-9]*)?|(imei|meid|udid|wwid|wwn)[a-z0-9]*|eui|naa|nqn|iqn|pci|ven|vid|pid|subsys|acpi|pnp)([\s:./_\\-]|$)`)
+	sourceIdentifierWord  = regexp.MustCompile(`(?i)(s[:./_-]?e[:./_-]?r[:./_-]?i[:./_-]?a[:./_-]?l|u[:./_-]?u[:./_-]?i[:./_-]?d|g[:./_-]?u[:./_-]?i[:./_-]?d|h[:./_-]?o[:./_-]?s[:./_-]?t[:./_-]?n[:./_-]?a[:./_-]?m[:./_-]?e|a[:./_-]?s[:./_-]?s[:./_-]?e[:./_-]?t|s[:./_-]?e[:./_-]?r[:./_-]?v[:./_-]?i[:./_-]?c[:./_-]?e[:./_-]?t[:./_-]?a[:./_-]?g|p[:./_-]?a[:./_-]?r[:./_-]?t[:./_-]?n[:./_-]?u[:./_-]?m|t[:./_-]?o[:./_-]?b[:./_-]?e[:./_-]?f[:./_-]?i[:./_-]?l[:./_-]?l[:./_-]?e[:./_-]?d)`)
+)
+
+// isIdentifierShapedSource reports whether a raw catalog source string carries
+// a serial, MAC, UUID, hardware bus ID, or punctuated identifier shape. Callers
+// must reject matching source values before deriving part_number, model, or
+// manufacturer so punctuation normalization cannot mask an identifier.
+func isIdentifierShapedSource(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if strings.Contains(trimmed, "@") || strings.Contains(trimmed, "://") {
+		return true
+	}
+	return sourceHexLiteral.MatchString(trimmed) ||
+		sourcePureHex.MatchString(trimmed) ||
+		sourceLongHexRun.MatchString(trimmed) ||
+		sourceHexToken.MatchString(trimmed) ||
+		sourceHexPair.MatchString(trimmed) ||
+		sourceHexQuad.MatchString(trimmed) ||
+		sourceHexSextet.MatchString(trimmed) ||
+		sourceUUIDShape.MatchString(trimmed) ||
+		sourceDigitRun.MatchString(trimmed) ||
+		sourceIdentifierToken.MatchString(trimmed) ||
+		sourceIdentifierWord.MatchString(trimmed)
+}
+
+func isPlaceholderLabel(cleaned string) bool {
+	normalized := strings.ReplaceAll(cleaned, "-", " ")
+	return placeholderLabels[normalized] || placeholderPattern.MatchString(normalized)
 }
 
 var makerSuffixes = map[string]bool{
@@ -48,9 +108,12 @@ var makerSuffixes = map[string]bool{
 var makerAliases = map[string]string{"hewlett packard": "hp", "asustek": "asus", "micro star": "msi"}
 
 // cleanLabel lowercases and keeps letters, digits and inner hyphens, with
-// other punctuation as single spaces. Hyphens stay so the contract still sees
-// hostname-shaped values such as desktop-4f2k9qz.
+// other punctuation as single spaces. Identifier-shaped raw source values and
+// firmware placeholders are rejected before normalization.
 func cleanLabel(value string) string {
+	if isIdentifierShapedSource(value) {
+		return ""
+	}
 	value = strings.Map(func(r rune) rune {
 		switch {
 		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-':
@@ -67,7 +130,7 @@ func cleanLabel(value string) string {
 		}
 	}
 	value = strings.Join(words, " ")
-	if placeholderLabels[strings.ReplaceAll(value, "-", " ")] {
+	if isPlaceholderLabel(value) {
 		return ""
 	}
 	return value
@@ -249,7 +312,10 @@ func walkSMBIOS(table []byte, visit func(smbiosStructure)) error {
 			}
 			if next == end {
 				// An empty string ends the set; a set with no strings is two zeros.
-				if len(strs) == 0 && next+1 < len(table) && table[next+1] == 0 {
+				if len(strs) == 0 {
+					if next+1 >= len(table) || table[next+1] != 0 {
+						return system, errSMBIOSTable
+					}
 					end = next + 2
 				} else {
 					end = next + 1
