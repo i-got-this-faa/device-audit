@@ -40,10 +40,10 @@ var (
 	// Reject non-hex UUID 8-4-4-4-12 shapes across any allowed separator.
 	partNumberUUIDShape = regexp.MustCompile(`(^|[./-])[A-Z0-9]{8}[./-][A-Z0-9]{4}[./-][A-Z0-9]{4}[./-][A-Z0-9]{4}[./-][A-Z0-9]{12}([./-]|$)`)
 	// Reject hostnames, identifier prefixes, hardware bus IDs and placeholders.
-	partNumberIdentifierToken = regexp.MustCompile(`(^|[./-])((DESKTOP|LAPTOP|WORKSTATION|HOST|PC|WIN)[./-][A-Z0-9]+|SERIAL|UUID|GUID|MAC|HOSTNAME|ASSET|SERVICE[./-]?TAG|S[./-]?N|IMEI|MEID|UDID|WWID|WWN|EUI|NAA|NQN|IQN|PCI|VEN|VID|PID|SUBSYS|ACPI|PNP|UNKNOWN|DEFAULT|NONE|INVALID|OEM|PLACEHOLDER|GENERIC|TBD)([./-]|$)`)
+	partNumberIdentifierToken = regexp.MustCompile(`(^|[./-])((DESKTOP|LAPTOP|WORKSTATION|HOST|PC|WIN)[./-][A-Z0-9]+|SERIAL|UUID|GUID|MAC|HOSTNAME|ASSET|SERVICE[./-]?TAG|S[./-]N[A-Z0-9]*|SN([A-Z0-9]*[0-9][A-Z0-9]*)?|(IMEI|MEID|UDID|WWID|WWN)[A-Z0-9]*|EUI|NAA|NQN|IQN|PCI|VEN|VID|PID|SUBSYS|ACPI|PNP|UNKNOWN|DEFAULT|NONE|INVALID|OEM|PLACEHOLDER|GENERIC|TBD|TBA|UNDEFINED|UNSPECIFIED|UNAVAILABLE|UNASSIGNED|EMPTY|DUMMY|NULL|NIL|NOT[./-]?APPLICABLE|NOT[./-]?SPECIFIED|N[./-]A|NO[./-]?DIMM)([./-]|$)`)
 	// Reject identifier/placeholder words even when concatenated or split by
-	// punctuation (such as PARTNUM0 or S.E.R.I.A.L-123).
-	partNumberIdentifierWord = regexp.MustCompile(`(S[./-]?E[./-]?R[./-]?I[./-]?A[./-]?L|U[./-]?U[./-]?I[./-]?D|G[./-]?U[./-]?I[./-]?D|H[./-]?O[./-]?S[./-]?T[./-]?N[./-]?A[./-]?M[./-]?E|A[./-]?S[./-]?S[./-]?E[./-]?T|S[./-]?E[./-]?R[./-]?V[./-]?I[./-]?C[./-]?E[./-]?T[./-]?A[./-]?G|P[./-]?A[./-]?R[./-]?T[./-]?N[./-]?U[./-]?M|U[./-]?N[./-]?K[./-]?N[./-]?O[./-]?W[./-]?N|D[./-]?E[./-]?F[./-]?A[./-]?U[./-]?L[./-]?T|P[./-]?L[./-]?A[./-]?C[./-]?E[./-]?H[./-]?O[./-]?L[./-]?D[./-]?E[./-]?R|T[./-]?O[./-]?B[./-]?E[./-]?F[./-]?I[./-]?L[./-]?L[./-]?E[./-]?D)`)
+	// punctuation (such as PARTNUM0, UNDEFINED1 or S.E.R.I.A.L-123).
+	partNumberIdentifierWord = regexp.MustCompile(`(S[./-]?E[./-]?R[./-]?I[./-]?A[./-]?L|U[./-]?U[./-]?I[./-]?D|G[./-]?U[./-]?I[./-]?D|H[./-]?O[./-]?S[./-]?T[./-]?N[./-]?A[./-]?M[./-]?E|A[./-]?S[./-]?S[./-]?E[./-]?T|S[./-]?E[./-]?R[./-]?V[./-]?I[./-]?C[./-]?E[./-]?T[./-]?A[./-]?G|P[./-]?A[./-]?R[./-]?T[./-]?N[./-]?U[./-]?M|U[./-]?N[./-]?K[./-]?N[./-]?O[./-]?W[./-]?N|U[./-]?N[./-]?D[./-]?E[./-]?F[./-]?I[./-]?N[./-]?E[./-]?D|U[./-]?N[./-]?S[./-]?P[./-]?E[./-]?C[./-]?I[./-]?F[./-]?I[./-]?E[./-]?D|I[./-]?N[./-]?V[./-]?A[./-]?L[./-]?I[./-]?D|D[./-]?E[./-]?F[./-]?A[./-]?U[./-]?L[./-]?T|P[./-]?L[./-]?A[./-]?C[./-]?E[./-]?H[./-]?O[./-]?L[./-]?D[./-]?E[./-]?R|T[./-]?O[./-]?B[./-]?E[./-]?F[./-]?I[./-]?L[./-]?L[./-]?E[./-]?D)`)
 )
 
 // NormalizePartNumber canonicalizes a manufacturer part number sourced strictly
