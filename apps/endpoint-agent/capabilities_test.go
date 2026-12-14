@@ -40,7 +40,7 @@ func TestServicePipelineComponentPartNumberCompatibilityGate(t *testing.T) {
 		{ID: "battery:0", Type: "battery", Manufacturer: "hp", Model: "wk04070xl"},
 	}
 
-	runOnce := func(t *testing.T, advertiseDiscovery bool, plantStaleDiskCap bool) contracts.TelemetryV2 {
+	runOnce := func(t *testing.T, discoveryHeader string, plantStaleDiskCap bool) contracts.TelemetryV2 {
 		t.Helper()
 		s, stateDir, i, receipt := admittedStore(t)
 		if plantStaleDiskCap {
@@ -58,8 +58,8 @@ func TestServicePipelineComponentPartNumberCompatibilityGate(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			if advertiseDiscovery {
-				w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
+			if discoveryHeader != "" {
+				w.Header().Set(contracts.ControllerCapabilitiesHeader, discoveryHeader)
 			}
 			_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{
 				SchemaVersion:    contracts.EnrollmentDiscoveryV1Version,
@@ -112,7 +112,7 @@ func TestServicePipelineComponentPartNumberCompatibilityGate(t *testing.T) {
 
 	// Downgraded controller omits header on discovery: even with a stale disk
 	// capabilities file present, startup drops the capability before signing.
-	withoutCap := runOnce(t, false, true)
+	withoutCap := runOnce(t, "", true)
 	if len(withoutCap.Inventory.Components) != 0 {
 		t.Fatalf("without capability emitted %d components, want 0: %+v", len(withoutCap.Inventory.Components), withoutCap.Inventory.Components)
 	}
@@ -121,8 +121,15 @@ func TestServicePipelineComponentPartNumberCompatibilityGate(t *testing.T) {
 		t.Fatalf("without capability leaked part_number: %s", wireWithout)
 	}
 
+	// Controller advertising only installer_token_request_v2 must NOT enable
+	// component_part_number emission.
+	installerOnly := runOnce(t, contracts.CapabilityInstallerTokenRequestV2, false)
+	if len(installerOnly.Inventory.Components) != 0 {
+		t.Fatalf("installer-only capability emitted %d components, want 0: %+v", len(installerOnly.Inventory.Components), installerOnly.Inventory.Components)
+	}
+
 	// Upgraded controller advertises component_part_number on TLS-verified discovery.
-	withCap := runOnce(t, true, false)
+	withCap := runOnce(t, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...), false)
 	if len(withCap.Inventory.Components) != 3 {
 		t.Fatalf("with capability emitted %d components, want 3: %+v", len(withCap.Inventory.Components), withCap.Inventory.Components)
 	}
@@ -152,8 +159,8 @@ func TestMeshEvidenceAndDiscoveryCapabilityLearning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("probeControllerWithCapabilities: %v", err)
 	}
-	if len(caps) != 1 || caps[0] != contracts.CapabilityComponentPartNumber {
-		t.Fatalf("discovered caps = %v, want [%s]", caps, contracts.CapabilityComponentPartNumber)
+	if len(caps) != 2 || caps[0] != contracts.CapabilityComponentPartNumber || caps[1] != contracts.CapabilityInstallerTokenRequestV2 {
+		t.Fatalf("discovered caps = %v, want [%s %s]", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
 	}
 
 	// 2. Mesh evidence ack header only trusted when signature verifies.

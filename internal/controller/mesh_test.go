@@ -571,14 +571,19 @@ func TestMeshEvidenceAdvertisesCapabilitiesAndValidatesPartNumber(t *testing.T) 
 		t.Fatalf("rejected evidence should not advertise capabilities: %q", wBad.Header().Get(contracts.ControllerCapabilitiesHeader))
 	}
 
-	// Enrollment discovery also advertises component_part_number.
+	// Enrollment discovery advertises both component_part_number and installer_token_request_v2
+	// via the unified X-Device-Audit-Capabilities header and does not send the dropped legacy header.
 	enrollment := &EnrollmentService{repository: &PostgresRepository{deploymentID: "deployment:cap"}}
 	discW := httptest.NewRecorder()
 	enrollment.discovery(discW, httptest.NewRequest(http.MethodGet, "/v1/enrollment/discovery", nil))
 	if discW.Code != http.StatusOK {
 		t.Fatalf("discovery status=%d", discW.Code)
 	}
-	if !contracts.HasCapabilityHeader(discW.Header().Get(contracts.ControllerCapabilitiesHeader), contracts.CapabilityComponentPartNumber) {
-		t.Fatalf("discovery missing capability header: %q", discW.Header().Get(contracts.ControllerCapabilitiesHeader))
+	discCaps := discW.Header().Get(contracts.ControllerCapabilitiesHeader)
+	if !contracts.HasCapabilityHeader(discCaps, contracts.CapabilityComponentPartNumber) || !contracts.HasCapabilityHeader(discCaps, contracts.CapabilityInstallerTokenRequestV2) {
+		t.Fatalf("discovery missing capability tokens: %q", discCaps)
+	}
+	if got := discW.Header().Get("Device-Audit-Installer-Token-Request"); got != "" {
+		t.Fatalf("discovery still emitted dropped header: %q", got)
 	}
 }

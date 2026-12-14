@@ -52,7 +52,6 @@ func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 }
 
 func (s *EnrollmentService) discovery(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set(contracts.InstallerTokenRequestHeader, contracts.InstallerTokenRequestV2Version)
 	w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
 	writeJSON(w, http.StatusOK, contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version, DeploymentSHA256: contracts.DeploymentDigestV1(s.repository.deploymentID)})
 }

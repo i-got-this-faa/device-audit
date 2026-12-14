@@ -111,10 +111,11 @@ issued from an installer appear in `bootstrap_tokens` with issuer
 
 Migration 030 adds a unique current reservation per deployment, installer and
 full signing key ID. Upgrade the controller first. Preserve the
-`Device-Audit-Installer-Token-Request` response header on discovery through
-any proxy. New agents require v2 before exchanging credentials. Earlier
-uses stay counted. Existing installer configs and admitted devices need
-no replacement.
+`X-Device-Audit-Capabilities` response header on discovery, admission, and
+evidence responses through any proxy. New agents require
+`installer_token_request_v2` in that header before exchanging installer
+credentials. Earlier uses stay counted. Existing installer configs and admitted
+devices need no replacement.
 
 During rollout, legacy v1 agents spend one use per successful exchange,
 including retries. Each successful exchange logs a deprecation warning and

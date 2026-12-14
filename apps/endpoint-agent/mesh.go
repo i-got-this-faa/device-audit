@@ -235,7 +235,7 @@ func postMeshEvidenceWithCaps(ctx context.Context, client *http.Client, key ed25
 		}
 		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: missing or invalid controller acknowledgement (HTTP %d)", errDeliveryBlocked, status)
 	}
-	caps := contracts.ParseCapabilitiesHeader(response.Header.Get(contracts.ControllerCapabilitiesHeader))
+	caps := contracts.ParseCapabilitiesHeader(response.Header.Values(contracts.ControllerCapabilitiesHeader)...)
 	if ack.Status != "accepted" {
 		base := errDeliveryBlocked
 		if ack.RejectionReason != nil && *ack.RejectionReason == contracts.EnvelopeRejectionRevokedKey {

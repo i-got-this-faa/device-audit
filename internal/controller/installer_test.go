@@ -414,9 +414,19 @@ func TestInstallerLegacyUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var discovery c.EnrollmentDiscoveryV1
+	dec := json.NewDecoder(resp.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&discovery); err != nil || discovery.Validate() != nil {
+		t.Fatalf("strict discovery v1 decode failed for old agent: err=%v discovery=%+v", err, discovery)
+	}
 	resp.Body.Close()
-	if resp.Header.Get(c.InstallerTokenRequestHeader) != c.InstallerTokenRequestV2Version {
-		t.Fatal("discovery must advertise signed redemption")
+	if got := resp.Header.Get("Device-Audit-Installer-Token-Request"); got != "" {
+		t.Fatalf("deprecated discovery header still sent: %q", got)
+	}
+	capsHeader := resp.Header.Get(c.ControllerCapabilitiesHeader)
+	if !c.HasCapabilityHeader(capsHeader, c.CapabilityInstallerTokenRequestV2) || !c.HasCapabilityHeader(capsHeader, c.CapabilityComponentPartNumber) {
+		t.Fatalf("discovery missing unified capabilities: %q", capsHeader)
 	}
 	b.saveSettings(t, "https://audit.example.org")
 	cfg := b.createInstaller(t, "legacy-lab", 3, 1).Config
@@ -457,6 +467,14 @@ func TestInstallerLegacyUpgrade(t *testing.T) {
 	service.Register(mux)
 	b.server = httptest.NewTLSServer(mux)
 	t.Cleanup(b.server.Close)
+	optOutDisc, err := b.server.Client().Get(b.server.URL + "/v1/enrollment/discovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	optOutDisc.Body.Close()
+	if !c.HasCapabilityHeader(optOutDisc.Header.Get(c.ControllerCapabilitiesHeader), c.CapabilityInstallerTokenRequestV2) {
+		t.Fatalf("v2-only discovery must still advertise %s: %q", c.CapabilityInstallerTokenRequestV2, optOutDisc.Header.Get(c.ControllerCapabilitiesHeader))
+	}
 	if status, _ := b.do(t, http.MethodPost, path, request, headers); status != http.StatusBadRequest {
 		t.Fatalf("legacy exchange after opt-out status=%d", status)
 	}

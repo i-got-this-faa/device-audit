@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -104,9 +105,12 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 
 	s, _ := testStore(t)
 	log := &testLog{}
-	accepted, err := installerEnroll(ctx, s, cfg, log.logf)
+	accepted, caps, err := installerEnrollWithCapabilities(ctx, s, cfg, log.logf)
 	if err != nil {
 		t.Fatalf("installer enrollment: %v\n%s", err, log)
+	}
+	if !slices.Contains(caps, contracts.CapabilityComponentPartNumber) || !slices.Contains(caps, contracts.CapabilityInstallerTokenRequestV2) {
+		t.Fatalf("installer enrollment caps = %v, want %s and %s", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
 	}
 	if !strings.HasPrefix(accepted.DeviceID, "lab-") || accepted.DeploymentID != "deployment:installer-test" {
 		t.Fatalf("receipt %+v", accepted)
@@ -333,7 +337,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set(contracts.InstallerTokenRequestHeader, contracts.InstallerTokenRequestV2Version)
+		w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
 		_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{
 			SchemaVersion:    contracts.EnrollmentDiscoveryV1Version,
 			DeploymentSHA256: contracts.DeploymentDigestV1(deploymentID),
@@ -519,7 +523,7 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 			}
 			store, path := testStore(t)
 			log := &testLog{}
-			accepted, err := installerEnroll(ctx, store, issued.Config, log.logf)
+			accepted, caps, err := installerEnrollWithCapabilities(ctx, store, issued.Config, log.logf)
 			if restart {
 				if err == nil {
 					t.Fatal("fabricated receipt during outage")
@@ -537,7 +541,7 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer store.close()
-				accepted, err = installerEnroll(ctx, store, issued.Config, log.logf)
+				accepted, caps, err = installerEnrollWithCapabilities(ctx, store, issued.Config, log.logf)
 				after, readErr := store.read(keyFile)
 				if readErr != nil || !bytes.Equal(before, after) {
 					t.Fatal("identity changed on retry")
@@ -545,6 +549,9 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 			}
 			if err != nil || accepted.Validate() != nil || accepted.MeshDelivery != nil || !store.hasMeshDelivery() {
 				t.Fatalf("failed to recover receipt and delivery: %v", err)
+			}
+			if !slices.Contains(caps, contracts.CapabilityComponentPartNumber) || !slices.Contains(caps, contracts.CapabilityInstallerTokenRequestV2) {
+				t.Fatalf("recovered installer caps = %v, want %s and %s", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
 			}
 			var uses, bindings, tokenRows int
 			if err := db.QueryRow(`SELECT uses,(SELECT count(*) FROM device_network_bindings),(SELECT count(*) FROM bootstrap_tokens) FROM enrollment_installers`).Scan(&uses, &bindings, &tokenRows); err != nil || uses != 1 || bindings != 1 || tokenRows != 1 {
@@ -568,28 +575,80 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 
 func TestInstallerRequiresV2BeforeSendingKey(t *testing.T) {
 	const deployment = "deployment:legacy"
-	server, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/enrollment/discovery" || r.Header.Get("Authorization") != "" {
-			t.Error("sent credentials or attempted redemption against an old controller")
-			http.Error(w, "unexpected", 400)
-			return
-		}
-		json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version, DeploymentSHA256: contracts.DeploymentDigestV1(deployment)})
-	}))
-	caText := string(ca)
-	cfg := contracts.EnrollmentConfigV1{SchemaVersion: contracts.EnrollmentConfigV1Version, DeploymentID: deployment, InstallerID: strings.Repeat("ab", 16), Origins: []string{server.URL}, CAPEM: &caText, DevicePrefix: "lab", InstallerKey: strings.Repeat("cd", 32), ExpiresAt: time.Now().UTC().Add(time.Hour).Format(time.RFC3339)}
-	store, _ := testStore(t)
-	log := &testLog{}
-	_, err := installerEnroll(t.Context(), store, cfg, log.logf)
-	if err == nil || !strings.Contains(err.Error(), "Upgrade the controller") || !strings.Contains(err.Error(), "installer-token-request.v2") {
-		t.Fatalf("missing upgrade action: %v", err)
+	for _, tc := range []struct {
+		name      string
+		setHeader func(http.Header)
+		wantV2    bool
+	}{
+		{
+			name:      "no capability header (old controller)",
+			setHeader: func(http.Header) {},
+		},
+		{
+			name: "other capability without installer_token_request_v2",
+			setHeader: func(h http.Header) {
+				h.Set(contracts.ControllerCapabilitiesHeader, contracts.CapabilityComponentPartNumber)
+			},
+		},
+		{
+			name: "dropped Device-Audit-Installer-Token-Request header only",
+			setHeader: func(h http.Header) {
+				h.Set("Device-Audit-Installer-Token-Request", contracts.InstallerTokenRequestV2Version)
+			},
+		},
+		{
+			name: "unified multi-token capability header",
+			setHeader: func(h http.Header) {
+				h.Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
+			},
+			wantV2: true,
+		},
+		{
+			name: "repeated X-Device-Audit-Capabilities headers from proxy",
+			setHeader: func(h http.Header) {
+				h.Add(contracts.ControllerCapabilitiesHeader, contracts.CapabilityComponentPartNumber)
+				h.Add(contracts.ControllerCapabilitiesHeader, contracts.CapabilityInstallerTokenRequestV2)
+			},
+			wantV2: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/enrollment/discovery" || r.Header.Get("Authorization") != "" {
+					t.Error("sent credentials or attempted redemption against an incompatible controller")
+					http.Error(w, "unexpected", 400)
+					return
+				}
+				tc.setHeader(w.Header())
+				_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version, DeploymentSHA256: contracts.DeploymentDigestV1(deployment)})
+			}))
+			caText := string(ca)
+			cfg := contracts.EnrollmentConfigV1{SchemaVersion: contracts.EnrollmentConfigV1Version, DeploymentID: deployment, InstallerID: strings.Repeat("ab", 16), Origins: []string{server.URL}, CAPEM: &caText, DevicePrefix: "lab", InstallerKey: strings.Repeat("cd", 32), ExpiresAt: time.Now().UTC().Add(time.Hour).Format(time.RFC3339)}
+			log := &testLog{}
+			if !tc.wantV2 {
+				store, _ := testStore(t)
+				_, err := installerEnroll(t.Context(), store, cfg, log.logf)
+				if err == nil || !strings.Contains(err.Error(), "Upgrade the controller") || !strings.Contains(err.Error(), "installer-token-request.v2") || !strings.Contains(err.Error(), contracts.ControllerCapabilitiesHeader) {
+					t.Fatalf("missing upgrade action: %v", err)
+				}
+				// Existing admissions can still retrieve delivery settings on old controllers.
+				client, _, err := discoverController(t.Context(), cfg, ca, false, log.logf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.CloseIdleConnections()
+				return
+			}
+			client, _, caps, err := discoverControllerWithCapabilities(t.Context(), cfg, ca, true, log.logf)
+			if err != nil {
+				t.Fatalf("expected compatible controller to pass v2 discovery: %v", err)
+			}
+			client.CloseIdleConnections()
+			if len(caps) != 2 || caps[0] != contracts.CapabilityComponentPartNumber || caps[1] != contracts.CapabilityInstallerTokenRequestV2 {
+				t.Fatalf("discovered caps = %v, want [%s %s]", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
+			}
+		})
 	}
-	// Existing admissions can still retrieve delivery settings on old controllers.
-	client, _, err := discoverController(t.Context(), cfg, ca, false, log.logf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.CloseIdleConnections()
 }
 
 func TestInstallerExpiredTokenRetryPostgres(t *testing.T) {

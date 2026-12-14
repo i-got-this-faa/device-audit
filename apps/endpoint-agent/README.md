@@ -48,8 +48,8 @@ endpoint-agent --enroll --state-dir /private/parent/endpoint-identity \
 on standard input. The agent probes each origin's discovery route for up to 5
 seconds, in order. It uses the first controller that passes TLS verification
 and serves the configured deployment with signed v2 redemption. If discovery
-lacks the `Device-Audit-Installer-Token-Request` header, upgrade the controller
-or configure the proxy to forward it. The endpoint never falls back to a
+lacks `installer_token_request_v2` in `X-Device-Audit-Capabilities`, upgrade
+the controller or configure the proxy to forward that header. The endpoint never falls back to a
 legacy exchange that could spend another use. It signs the deployment, installer,
 device and both public keys to obtain a one-use bootstrap token. It pins
 its keys and device ID before it uses the network, so rerunning after an
@@ -847,7 +847,7 @@ configuration and bundled model validation without starting the service.
 
 Because strict `ComponentV2` decoders reject unknown JSON fields, rollout of
 `ComponentV2.part_number` is controller-first. Upgraded controllers advertise
-`X-Device-Audit-Capabilities: component_part_number` on enrollment discovery
+`component_part_number` in `X-Device-Audit-Capabilities` on enrollment discovery
 (`GET /v1/enrollment/discovery`), admission (`POST /v1/enrollment`), and
 accepted mesh evidence responses (`POST /v1/evidence`). The endpoint agent
 keeps controller capabilities strictly in memory (never trusting persisted
