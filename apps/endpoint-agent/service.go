@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -351,6 +353,10 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 		if err != nil {
 			return fmt.Errorf("configure spool delivery: %w", err)
 		}
+		// Setup can read the public relay address here even when the
+		// provisioned delivery files are private to the service.
+		relay := sender.config.DERP.Region.Nodes[0]
+		logf("delivery relay %q", net.JoinHostPort(relay.HostName, strconv.Itoa(relay.DERPPort)))
 		if cfg.PeripheralSurveys && cfg.upgradeToken == "" {
 			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender)
 			if err != nil {

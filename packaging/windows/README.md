@@ -130,15 +130,19 @@ acknowledgement public key PEM) together. For assigned diagnostics add
 `-DiagnosticControllerKeyFile`. The service can also receive mesh settings during enrollment.
 When delivery is configured by either route, Setup waits for a verified
 controller acknowledgement covering the first signed sample from this
-service start. With delivery disabled, Setup confirms only local queuing.
+service start. If the device is enrolled and the report is queued but
+confirmation times out, Setup shows **Report confirmation pending** and
+exits with code 10. The running service keeps retrying with automatic startup
+and recovery enabled. Check connectivity to the relay shown by Setup and
+verify the device in the console. Code 10 also covers an unreadable Setup
+report file. With delivery disabled, Setup confirms only local queuing.
 
 The installer verifies the release signature, expected source and archive
 digest before extracting or invoking package code. The service starts as
 LocalSystem with a per-service SID and only `SeChangeNotifyPrivilege`.
 The service can read the installed image and config and write its evidence
 and identity state. It gets automatic startup and restart recovery after it
-enrolls, removes the provisioned credential and confirms the report as
-described above. The signed release provenance is retained under
+enrolls, removes the provisioned credential and queues the first report. The signed release provenance is retained under
 `%ProgramFiles%\DeviceAudit`. The package release signer, model publisher,
 mesh identity, application signing and chain commitments have separate
 trust roles.

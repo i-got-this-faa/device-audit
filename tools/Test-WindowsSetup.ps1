@@ -30,6 +30,10 @@ try {
     foreach ($explicit in $true, $false) {
         Remove-Item $retired -ErrorAction SilentlyContinue
         if (Get-EndpointReport $online $evidence $explicit) { throw 'Wait for controller acceptance before completing Setup.' }
+        foreach ($bad in '{"seq', '{}', '{"sequence":null}', '{"sequence":-1}') {
+            Set-Content $retired $bad
+            if (Get-EndpointReport $online $evidence $explicit) { throw 'Retry an unreadable acknowledgement.' }
+        }
         Set-Content $retired '{"sequence":41}'
         if (Get-EndpointReport $online $evidence $explicit) { throw 'Ignore acknowledgements from before this service start.' }
         Set-Content $retired '{"sequence":42}'
@@ -41,7 +45,8 @@ try {
     # A retained log and acknowledgement must never confirm another start.
     $log = Join-Path $evidence 'service.log'
     Set-Content $log $offline
-    function Start-Service { Add-Content $log ($online -replace '42$', '43') }
+    function Start-Service {}
+
     function Get-Service { return @{ Status = 'Running' } }
     try {
         $null = Start-EndpointAndConfirm 'fixture' $root $false 0
@@ -50,6 +55,24 @@ try {
         if ($_.Exception.Message -notlike 'Telemetry confirmation timed out*') { throw }
     }
 
+    function Start-Service {
+        Add-Content $log 'UTC delivery relay "relay.example:443"'
+        Add-Content $log ($online -replace '42$', '43')
+    }
+    $result = Start-EndpointAndConfirm 'fixture' $root $false 0
+    if ($result -notlike 'Installed and enrolled.*queued*relay.example:443*' -or $result -like '*accepted*') {
+        throw 'Keep a running admitted device pending while waiting for its first acknowledgement.'
+    }
+    Remove-Item (Join-Path $root 'identity/admission.json')
+    try {
+        $null = Start-EndpointAndConfirm 'fixture' $root $true 0
+        throw 'Never claim enrollment when admission is missing.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Telemetry confirmation timed out*') { throw }
+    }
+    Set-Content (Join-Path $root 'identity/admission.json') '{}'
+    # Truncation can preserve file creation time on Windows.
+    function Start-Service { Set-Content $log ($online -replace '42$', '43') }
     Set-Content $retired '{"sequence":43}'
     if ((Start-EndpointAndConfirm 'fixture' $root $false 0) -notlike '*controller accepted*') {
         throw 'Confirm the fresh report after its controller acknowledgement arrives.'

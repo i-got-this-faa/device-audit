@@ -160,13 +160,19 @@ function Get-EndpointReport([string]$LogText, [string]$EvidenceDir, [bool]$Deliv
     if ($LogText -match '(?m) first endpoint telemetry snapshot queued for controller delivery sequence ([0-9]+)\r?$') {
         $sequence = [uint64]$Matches[1]
         $retired = Join-Path $EvidenceDir 'spool.acknowledged'
-        if (Test-Path -LiteralPath $retired -PathType Leaf) {
+        try {
             $stream = [IO.File]::Open($retired, 'Open', 'Read', 'ReadWrite, Delete')
             try {
-                $reader = [IO.StreamReader]::new($stream)
-                $record = $reader.ReadToEnd() | ConvertFrom-Json
-                if ([uint64]$record.sequence -ge $sequence) { return 'The controller accepted a signed telemetry report.' }
+                $record = [Text.Json.JsonDocument]::Parse($stream)
+                try {
+                    $ack = $record.RootElement.GetProperty('sequence').GetUInt64()
+                    if ($ack -ge $sequence) { return 'The controller accepted a signed telemetry report.' }
+                } finally { $record.Dispose() }
             } finally { $stream.Dispose() }
+        } catch [IO.IOException], [Text.Json.JsonException], [Collections.Generic.KeyNotFoundException],
+                [InvalidOperationException], [FormatException] {
+            # A replacement may be in flight. Only a readable sequence confirms delivery.
+            return $null
         }
     } elseif (-not $Delivery -and $LogText -notmatch ' mesh delivery configured from enrollment' -and
         $LogText -match '(?m) first endpoint telemetry snapshot signed and queued\r?$') {
@@ -180,6 +186,7 @@ function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery,
     $before = [IO.FileInfo]::new($log)
     $offset = if ($before.Exists) { $before.Length } else { 0 }
     try { Start-Service -Name $Name } catch { throw 'The endpoint could not start. Check the Windows System event log and retry Setup.' }
+    $pending = $null
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ((Get-Service -Name $Name).Status -ne 'Running') { throw 'The endpoint stopped. Resolve the error in evidence/service.log and retry Setup.' }
@@ -188,14 +195,20 @@ function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery,
             -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/installer.json'))) {
             $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite, Delete')
             try {
-                if ($offset -and [IO.File]::GetCreationTimeUtc($log) -eq $before.CreationTimeUtc) { $stream.Position = $offset }
+                if ($offset -and $offset -le $stream.Length -and [IO.File]::GetCreationTimeUtc($log) -eq $before.CreationTimeUtc) { $stream.Position = $offset }
                 $reader = [IO.StreamReader]::new($stream)
-                $report = Get-EndpointReport $reader.ReadToEnd() $evidence $Delivery
+                $text = $reader.ReadToEnd()
+                $report = Get-EndpointReport $text $evidence $Delivery
                 if ($report) { return $report }
+                if ($text -match '(?m) first endpoint telemetry snapshot queued for controller delivery sequence [0-9]+\r?$') {
+                    $relay = if ($text -match '(?m) delivery relay "([a-zA-Z0-9.:\[\]%-]+)"\r?$') { $Matches[1] } else { 'the configured relay' }
+                    $pending = "Installed and enrolled. The first report is queued. The controller has not confirmed receipt yet. Check that this machine can reach $relay. The console shows the device once the report arrives."
+                }
             } finally { $stream.Dispose() }
         }
         Start-Sleep -Milliseconds 500
     } while ($deadline.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    if ($pending -and (Test-EndpointAdmission $Root)) { return $pending }
     throw 'Telemetry confirmation timed out. Check evidence/service.log and controller connectivity, then retry Setup.'
 }
 
@@ -218,7 +231,7 @@ function Undo-EndpointInstall([switch]$Repair) {
     $uninstall = Join-Path $stage 'Uninstall-EndpointService.ps1'
     if ($Repair -or (Test-EndpointAdmission $root)) {
         & $uninstall -Root $root -InstallDir $installDir -Retention keep | Out-Null
-        return 'This device is enrolled and its identity was kept, so run DeviceAuditSetup.exe again to repair it without using another installer slot.'
+        return 'This device is enrolled and its identity was kept. Resolve the error in evidence/service.log, then run DeviceAuditSetup.exe again to repair it without using another installer slot.'
     }
     & $uninstall -Root $root -InstallDir $installDir -PurgeState | Out-Null
     Remove-Item -LiteralPath $installDir -Recurse -Force

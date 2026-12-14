@@ -121,7 +121,7 @@ try {
             $null = Undo-EndpointInstall -Repair
             $message += ' Resolve the service error in evidence/service.log, then run DeviceAuditSetup.exe again with the retained identity.'
         } catch {
-            $message = "Run Uninstall-EndpointService.ps1 -Retention keep before retrying Setup. $($_.Exception.Message)"
+            $message += " Run Uninstall-EndpointService.ps1 -Retention keep before retrying Setup. $($_.Exception.Message)"
         }
     }
     Write-SetupMessage $ErrorLog $message

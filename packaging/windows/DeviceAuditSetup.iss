@@ -80,7 +80,7 @@ Source: "{#DiagnosticControllerKeyFile}"; DestDir: "{tmp}"; DestName: "diagnosti
 const
   AlreadyInstalled = 'Device Audit is already installed on this machine. Nothing to change.';
 var
-  Repair: Boolean;
+  Repair, Pending: Boolean;
   Report: String;
   ConfigPath: String;
   PwshPath: String;
@@ -154,7 +154,7 @@ begin
     end;
     12: Result := AlreadyInstalled;
     13: Result := 'The Device Audit service needs repair. Check ProgramData\DeviceAudit\Endpoint\evidence\service.log. Run the trusted Uninstall-EndpointService.ps1 -Retention keep as administrator, then rerun Setup.';
-    14: Result := 'Device Audit files are incomplete. Follow the failed install recovery instructions to restore the retained files or remove empty installation directories before retrying Setup.';
+    14: Result := 'Device Audit files are incomplete. Check C:\ProgramData\DeviceAudit and C:\Program Files\DeviceAudit. If the service remains, run .\Uninstall-EndpointService.ps1 -Retention keep in elevated PowerShell from a trusted release. Restore missing files from backup or remove only empty installation directories, then retry Setup.';
     15: Result := 'An upgrade was interrupted. Run Update-DeviceAudit.ps1 -Recover as administrator before retrying Setup.';
     16: Result := 'This admission has ended. Ask the controller administrator to arrange a new enrollment.';
   end;
@@ -328,8 +328,15 @@ begin
       else
         Result := 'Device Audit could not install or enroll (exit code ' + IntToStr(ResultCode) + '). ' +
           'Check the controller addresses in the console and that the installer is not revoked, expired or used up.';
-    end else if LoadStringFromFile(ReportPath, ErrorDetail) then
-      Report := Trim(String(ErrorDetail));
+    end else begin
+      Report := '';
+      if LoadStringFromFile(ReportPath, ErrorDetail) then
+        Report := Trim(String(ErrorDetail));
+      Pending := (Report = '') or (Pos('Installed and enrolled.', Report) = 1);
+      if Report = '' then
+        Report := 'Installed. Report status unavailable. Check evidence\service.log and the console.';
+      Log(Report);
+    end;
   finally
     Progress.Hide;
   end;
@@ -337,6 +344,13 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if (CurPageID = wpFinished) and (Report <> '') then
+  if (CurPageID = wpFinished) and (Report <> '') then begin
+    if Pending then WizardForm.FinishedHeadingLabel.Caption := 'Report confirmation pending';
     WizardForm.FinishedLabel.Caption := Report;
+  end;
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  if Pending then Result := 10 else Result := 0;
 end;

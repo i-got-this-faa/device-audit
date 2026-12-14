@@ -148,9 +148,9 @@ try {
     if ($installOwned) {
         try {
             $retained = Undo-EndpointInstall
-            if ($retained) { $message = $retained }
+            if ($retained) { $message += " $retained" }
         } catch {
-            $message = "Rollback was incomplete. Run Uninstall-EndpointService.ps1 -Retention keep from a trusted release before retrying Setup. $($_.Exception.Message)"
+            $message += " Rollback was incomplete. Run Uninstall-EndpointService.ps1 -Retention keep from a trusted release before retrying Setup. $($_.Exception.Message)"
         }
         # Even a failed stop must not strand a provisioned credential.
         foreach ($secret in (Join-Path $root 'enrollment/bootstrap.json'), (Join-Path $root 'enrollment/installer.json')) {

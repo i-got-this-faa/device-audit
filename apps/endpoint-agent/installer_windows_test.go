@@ -217,7 +217,9 @@ $cpu = Get-CimInstance Win32_Processor
 		out, err := launch(pkg, pin, commit, modelPin, "-ErrorLog", errorLog,
 			"-MeshServerKey", mesh.MeshServerKey, "-DERPRegionFile", region, "-ControllerAckKeyFile", ack)
 		detail, readErr := os.ReadFile(errorLog)
-		if err == nil || readErr != nil || !strings.Contains(string(detail), "DeviceAuditSetup.exe again to repair it without using another installer slot") {
+		if err == nil || readErr != nil || !strings.HasPrefix(string(detail), "The endpoint ") ||
+			!strings.Contains(string(detail), "service.log") ||
+			!strings.Contains(string(detail), "DeviceAuditSetup.exe again to repair it without using another installer slot") {
 			t.Fatalf("missing post-admission repair guidance: %s %s (%v, %v)", out, detail, err, readErr)
 		}
 		checkState("retained")
