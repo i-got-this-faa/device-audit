@@ -49,6 +49,9 @@ type Lead struct {
 	URL          string `json:"url"`
 	Currency     string `json:"currency"`
 	PriceMinor   int64  `json:"price_minor"`
+	// Condition is "new", "refurbished" or "used" when the provider states it,
+	// and empty when unknown.
+	Condition string `json:"condition,omitempty"`
 }
 
 // SearchResult is a point-in-time collection of title-matched leads, not a

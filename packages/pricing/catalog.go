@@ -26,8 +26,13 @@ func NewProvider(name, key string) (Provider, error) {
 		return NewShopping(key), nil
 	case "firecrawl":
 		return NewFirecrawl(key), nil
+	case "ebay":
+		if id, secret, ok := strings.Cut(strings.TrimSpace(key), ":"); !ok || id == "" || secret == "" {
+			return nil, errors.New("the ebay provider key must be the application keyset as client_id:client_secret")
+		}
+		return NewEBay(key), nil
 	default:
-		return nil, errors.New("invalid part-price provider: choose serpapi or firecrawl")
+		return nil, errors.New("invalid part-price provider: choose serpapi, ebay or firecrawl")
 	}
 }
 
