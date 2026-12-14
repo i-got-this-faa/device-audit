@@ -31,11 +31,11 @@ func enrollmentClient(origin, caFile string) (*http.Client, string, error) {
 	if caFile != "" {
 		var err error
 		if pem, err = os.ReadFile(caFile); err != nil {
-			return nil, "", errors.New("read enrollment CA")
+			return nil, "", errors.New("cannot read enrollment CA. Grant the endpoint read access to the CA file")
 		}
 		// An empty file must not fall back to the system roots.
 		if len(pem) == 0 {
-			return nil, "", errors.New("invalid enrollment CA")
+			return nil, "", errors.New("invalid enrollment CA. Supply a PEM certificate from the controller administrator")
 		}
 	}
 	return enrollmentClientPEM(origin, pem)
@@ -48,7 +48,7 @@ func enrollmentClientPEM(origin string, caPEM []byte) (*http.Client, string, err
 	if len(caPEM) > 0 {
 		pool = x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, "", errors.New("invalid enrollment CA")
+			return nil, "", errors.New("invalid enrollment CA. Supply a PEM certificate from the controller administrator")
 		}
 	}
 	return enrollmentClientWithPool(origin, pool)
@@ -57,7 +57,7 @@ func enrollmentClientPEM(origin string, caPEM []byte) (*http.Client, string, err
 func enrollmentClientWithPool(origin string, roots *x509.CertPool) (*http.Client, string, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return nil, "", errors.New("enrollment requires a trusted HTTPS origin")
+		return nil, "", errors.New("invalid enrollment origin. Configure an HTTPS hostname and optional port without a path or credentials")
 	}
 	config := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: config}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -68,24 +68,17 @@ func readBootstrap(r io.Reader) (contracts.BootstrapTokenV1, error) {
 	var token contracts.BootstrapTokenV1
 	data, err := io.ReadAll(io.LimitReader(r, 16385))
 	if err != nil || len(data) > 16384 {
-		return token, errors.New("read bootstrap credential")
+		return token, errors.New("cannot read bootstrap credential. Provide the complete token file")
 	}
 	defer clear(data)
 	if json.Unmarshal(data, &token) != nil || token.Validate() != nil {
-		return token, errors.New("invalid bootstrap credential")
+		return token, errors.New("invalid bootstrap credential. Supply the original token JSON from the console")
 	}
 	expires, _ := time.Parse(time.RFC3339, token.ExpiresAt)
 	if !expires.After(time.Now()) {
-		return token, errors.New("bootstrap credential expired")
+		return token, errors.New("bootstrap credential expired. Request a fresh token for this device in the console")
 	}
 	return token, nil
-}
-
-// enrollmentRejection is a definite 4xx answer from the controller.
-type enrollmentRejection struct{ status int }
-
-func (*enrollmentRejection) Error() string {
-	return "enrollment rejected; retained identity is unchanged"
 }
 
 // A contract-valid receipt can contain a complete 16 KiB relay region plus
@@ -93,37 +86,17 @@ func (*enrollmentRejection) Error() string {
 const maxMeshEnrollmentResponseBytes = 64 << 10
 
 func postEnrollment(ctx context.Context, client *http.Client, endpoint, token string, status int, input, output interface{ Validate() error }) error {
-	data, err := json.Marshal(input)
-	if err != nil {
-		return errors.New("encode enrollment request")
-	}
-	// net/http may finish reading a request body after Do returns. Do not
-	// overwrite its backing bytes while the transport still owns the body.
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
-	if err != nil {
-		return errors.New("create enrollment request")
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	response, err := client.Do(req)
-	if err != nil {
-		return errors.New("enrollment transport failed; admission may be uncertain")
-	}
-	defer response.Body.Close()
-	if response.StatusCode != status {
-		if response.StatusCode >= http.StatusInternalServerError {
-			return errors.New("enrollment server error; admission may be uncertain; preserve identity and reconcile with operator")
-		}
-		return &enrollmentRejection{status: response.StatusCode}
-	}
 	limit := int64(16 << 10)
 	if _, ok := output.(*contracts.EnrollmentAcceptedV1); ok {
 		limit = maxMeshEnrollmentResponseBytes
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	got, body, err := enrollmentHTTP(ctx, client, endpoint, token, input, limit)
+	if err != nil {
+		return err
+	}
 	defer clear(body)
-	if err != nil || int64(len(body)) > limit || json.Unmarshal(body, output) != nil || output.Validate() != nil {
-		return errors.New("invalid enrollment response; admission may be uncertain")
+	if got != status || json.Unmarshal(body, output) != nil || output.Validate() != nil {
+		return errors.New("invalid enrollment response, admission uncertain. Retry with the same identity")
 	}
 	return nil
 }
@@ -142,15 +115,19 @@ func (s *identityStore) pendingIdentity() (*identity, error) {
 	_, keyErr := s.root.Lstat(keyFile)
 	_, scopeErr := s.root.Lstat("scope.json")
 	if (keyErr == nil) != (scopeErr == nil) {
-		return nil, errors.New("incomplete identity provisioning; preserve state for operator recovery")
+		return nil, errors.New("incomplete identity provisioning. Restore the matching keys and scope from the protected state backup")
 	}
 	if keyErr != nil && !errors.Is(keyErr, os.ErrNotExist) {
-		return nil, errors.New("inspect identity keys")
+		return nil, errors.New("cannot inspect identity keys. Restore read access to the identity directory")
 	}
 	if scopeErr != nil && !errors.Is(scopeErr, os.ErrNotExist) {
-		return nil, errors.New("inspect identity scope")
+		return nil, errors.New("cannot inspect identity scope. Restore read access to the identity directory")
 	}
-	return s.load(true)
+	i, err := s.load(true)
+	if err != nil {
+		return nil, errors.New("identity keys unavailable. Verify the protected identity directory and service account")
+	}
+	return i, nil
 }
 
 // pinScope binds pending keys to one deployment and device before any proof
@@ -158,9 +135,12 @@ func (s *identityStore) pendingIdentity() (*identity, error) {
 func (s *identityStore) pinScope(start contracts.EnrollmentStartV1) error {
 	scope, _ := json.Marshal(start)
 	if existing, err := s.read("scope.json"); errors.Is(err, os.ErrNotExist) {
-		return s.write("scope.json", scope)
+		if err := s.write("scope.json", scope); err != nil {
+			return errors.New("cannot pin identity scope. Restore write access to the identity directory")
+		}
+		return nil
 	} else if err != nil || !bytes.Equal(existing, scope) {
-		return errors.New("pending identity has another scope or damaged state")
+		return errors.New("pending identity has another scope or damaged state. Restore the original deployment and device prefix")
 	}
 	return nil
 }
@@ -169,12 +149,12 @@ func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *
 	var accepted contracts.EnrollmentAcceptedV1
 	start := i.start(token.DeploymentID, token.DeviceID)
 	if err := start.Validate(); err != nil {
-		return accepted, errors.New("invalid enrollment scope")
+		return accepted, errors.New("invalid enrollment scope. Supply the credential for the retained device")
 	}
 	if receipt, err := s.receipt(i, token.DeploymentID, token.DeviceID); err == nil {
 		return receipt, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return accepted, err
+		return accepted, errors.New("invalid stored receipt. Restore the matching admission state from backup")
 	}
 	if err := s.pinScope(start); err != nil {
 		return accepted, err
@@ -191,12 +171,16 @@ func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *
 	if err := postEnrollment(ctx, client, origin+"/v1/enrollment", token.Token, http.StatusCreated, admission, &accepted); err != nil {
 		return accepted, err
 	}
+	return s.saveAcceptance(start, accepted)
+}
+
+func (s *identityStore) saveAcceptance(start contracts.EnrollmentStartV1, accepted contracts.EnrollmentAcceptedV1) (contracts.EnrollmentAcceptedV1, error) {
 	if err := verifyAcceptance(accepted, start); err != nil {
-		return accepted, err
+		return contracts.EnrollmentAcceptedV1{}, errors.New("admission receipt does not match the retained identity. Reconcile both keys with the controller administrator")
 	}
 	if accepted.MeshDelivery != nil {
 		if err := s.saveMeshDelivery(*accepted.MeshDelivery); err != nil {
-			return accepted, errors.New("admission committed but mesh delivery files were not saved; keep identity and reconcile with operator")
+			return contracts.EnrollmentAcceptedV1{}, err
 		}
 		// Never persist or print the mesh PSK in the public receipt.
 		accepted.MeshDelivery = nil
@@ -204,11 +188,11 @@ func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *
 	// Sequence state precedes the receipt: an admitted identity can never
 	// sign evidence from a silently reset high-water mark.
 	if err := s.initSequence(accepted); err != nil {
-		return accepted, errors.New("admission may have committed but sequence state was not saved; keep identity and reconcile with operator")
+		return accepted, errors.New("admission committed but sequence state was not saved. Reconcile the retained sequence with the operator")
 	}
 	data, _ := json.Marshal(accepted)
 	if err := s.write(receiptFile, data); err != nil {
-		return accepted, errors.New("admission may have committed but local receipt was not saved; keep identity and reconcile with operator")
+		return accepted, errors.New("admission committed but the receipt was not saved. Restore write access to the identity directory")
 	}
 	return accepted, nil
 }
@@ -241,17 +225,17 @@ func (s *identityStore) saveMeshDelivery(cfg contracts.MeshDeliveryConfigV1) err
 		existing, err := s.readBounded(f.name, limit)
 		if err == nil && len(existing) != 0 {
 			if !bytes.Equal(existing, f.data) {
-				return fmt.Errorf("%s differs from the controller's mesh delivery; remove it to accept the controller's", f.name)
+				return fmt.Errorf("%s differs from the controller's mesh delivery. Verify the existing file with the controller administrator", f.name)
 			}
 			continue
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return fmt.Errorf("cannot read %s. Restore read access to the protected delivery files", f.name)
 		}
 		// Leave either the old file or the full replacement visible. Empty
 		// files may be left by the former non-atomic writer.
 		if err := s.replace(f.name, f.name+".provisioning", f.data); err != nil {
-			return err
+			return fmt.Errorf("cannot save %s. Restore write access to the identity directory", f.name)
 		}
 	}
 	return nil
@@ -265,7 +249,7 @@ func (i *identity) admission(start contracts.EnrollmentStartV1, challenge contra
 	expires, _ := time.Parse(time.RFC3339, challenge.ExpiresAt)
 	tokenExpires, _ := time.Parse(time.RFC3339, tokenExpiry)
 	if challenge.Validate() != nil || challenge.DeploymentID != start.DeploymentID || challenge.DeviceID != start.DeviceID || challenge.SigningKeyID != id || challenge.NetworkPublicKey != start.NetworkPublicKey || !expires.After(now) || expires.After(tokenExpires) || expires.After(now.Add(contracts.EnrollmentMaxLifetimeV1)) {
-		return result, errors.New("challenge does not match identity, scope or expiry")
+		return result, errors.New("challenge does not match identity, scope or expiry. Retry with the original controller and retained keys")
 	}
 	sealed, _ := base64.StdEncoding.DecodeString(challenge.NetworkChallenge)
 	public := [32]byte(i.network.PublicKey().Bytes())
@@ -273,19 +257,19 @@ func (i *identity) admission(start contracts.EnrollmentStartV1, challenge contra
 	defer clear(private[:])
 	proof, ok := box.OpenAnonymous(nil, sealed, &public, &private)
 	if !ok || len(proof) != 32 {
-		return result, errors.New("network possession challenge failed")
+		return result, errors.New("network possession challenge failed. Restore the matching network key")
 	}
 	defer clear(proof)
 	inner := contracts.EnrollmentEnvelopeV1{EnvelopeHeaderV1: contracts.EnvelopeHeaderV1{SchemaVersion: contracts.EnrollmentV1Version, DeploymentID: start.DeploymentID, DeviceID: start.DeviceID, SigningKeyID: id, Sequence: contracts.EnrollmentSequenceV1, IssuedAt: now.Format(time.RFC3339), ExpiresAt: challenge.ExpiresAt}, PublicKey: start.PublicKey, ChallengeID: challenge.ChallengeID}
 	message, err := inner.SigningBytes()
 	if err != nil {
-		return result, errors.New("build enrollment proof")
+		return result, errors.New("cannot build enrollment proof. Verify the deployment and device ID with the operator")
 	}
 	inner.Signature = hex.EncodeToString(ed25519.Sign(i.signing, message))
 	result = contracts.EnrollmentAdmissionV1{SchemaVersion: contracts.EnrollmentAdmissionV1Version, Enrollment: inner, NetworkPublicKey: start.NetworkPublicKey, NetworkProof: hex.EncodeToString(proof), Hardware: hardware}
 	message, err = result.SigningBytes()
 	if err != nil {
-		return result, errors.New("build network admission proof")
+		return result, errors.New("cannot build network admission proof. Verify the network key with the operator")
 	}
 	result.Signature = hex.EncodeToString(ed25519.Sign(i.signing, message))
 	return result, nil

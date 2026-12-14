@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,9 +232,8 @@ func preflightInstallerConfig(path string) error {
 	if err != nil {
 		return err
 	}
-	if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
-		return errors.New("installer has expired; download a new one from the console")
-	}
+	// The authenticated controller clock decides expiry. A fast endpoint
+	// clock must not cause deletion of a still-valid credential.
 	var ca []byte
 	if installer.CAPEM != nil {
 		ca = []byte(*installer.CAPEM)
@@ -542,11 +542,6 @@ func admitService(ctx context.Context, store *identityStore, cfg serviceConfig, 
 func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceConfig, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, error) {
 	path := cfg.Enrollment.ConfigFile
 	installer, err := readEnrollmentConfig(path)
-	if err == nil {
-		if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
-			err = errors.New("installer has expired; download a new one from the console")
-		}
-	}
 	if err != nil {
 		removeBootstrap(path, cfg.StateDir, logf, "installer config unusable")
 		return contracts.EnrollmentAcceptedV1{}, err
@@ -554,7 +549,13 @@ func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceCo
 	logf("enrolling with the provisioned installer config")
 	receipt, err := installerEnroll(ctx, store, installer, logf)
 	if err != nil {
-		logf("installer config kept for retry after a failed enrollment")
+		var rejection *enrollmentRejection
+		if errors.As(err, &rejection) && rejection.installerExchange && rejection.status == http.StatusForbidden &&
+			(rejection.reason == contracts.EnrollmentRejectionInstallerExpired || rejection.reason == contracts.EnrollmentRejectionInstallerRevoked) {
+			removeBootstrap(path, cfg.StateDir, logf, "controller confirmed unusable installer")
+		} else {
+			logf("installer config kept for retry after a failed enrollment")
+		}
 		return receipt, err
 	}
 	removeBootstrap(path, cfg.StateDir, logf, "identity admitted")

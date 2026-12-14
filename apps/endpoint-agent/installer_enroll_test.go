@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
@@ -13,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -22,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -459,5 +462,105 @@ func TestSaveMaximumSizeProvisionedRelayIsIdempotent(t *testing.T) {
 		if err := store.saveMeshDelivery(cfg); err != nil {
 			t.Fatalf("save %d: %v", i, err)
 		}
+	}
+}
+
+// Drop responses after the real handler has committed. The first device
+// reconciles in-process, the second must recover after a store reopen.
+func TestInstallerLostResponsesPostgres(t *testing.T) {
+	configured := os.Getenv("TEST_DATABASE_URL")
+	if configured == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			ctx := t.Context()
+			server, _, repo, db, service := postgresEnrollment(t, configured, "deployment:lost-reply")
+			delivery := testMeshDelivery(t)
+			if err := service.SetMeshDelivery(&delivery); err != nil {
+				t.Fatal(err)
+			}
+			var tokens, admissions atomic.Int32
+			var lostToken atomic.Value
+			proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				drop := false
+				switch r.URL.Path {
+				case "/v1/enrollment/installer-tokens":
+					drop = tokens.Add(1) == 1
+				case "/v1/enrollment":
+					drop = admissions.Add(1) == 1 || restart
+				}
+				if !drop {
+					server.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				recorded := httptest.NewRecorder()
+				server.Config.Handler.ServeHTTP(recorded, r)
+				if r.URL.Path == "/v1/enrollment/installer-tokens" {
+					var token contracts.BootstrapTokenV1
+					if json.Unmarshal(recorded.Body.Bytes(), &token) != nil || token.Validate() != nil {
+						t.Error("expected committed bootstrap token")
+					}
+					lostToken.Store(token.Token)
+				}
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				conn.Close()
+			}))
+			caText := string(ca)
+			settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{proxy.URL}, CAPEM: &caText}
+			issued, err := repo.CreateInstaller(ctx, contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Lost response", DevicePrefix: "lab", MaxUses: 1, LifetimeHours: 1}, settings, "https://id.example.test", "admin:test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, path := testStore(t)
+			log := &testLog{}
+			accepted, err := installerEnroll(ctx, store, issued.Config, log.logf)
+			if restart {
+				if err == nil {
+					t.Fatal("fabricated receipt during outage")
+				}
+				if _, readErr := store.read(receiptFile); !errors.Is(readErr, os.ErrNotExist) {
+					t.Fatal("unexpected receipt during outage")
+				}
+				before, readErr := store.read(keyFile)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				store.close()
+				store, err = openIdentityStore(path, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.close()
+				accepted, err = installerEnroll(ctx, store, issued.Config, log.logf)
+				after, readErr := store.read(keyFile)
+				if readErr != nil || !bytes.Equal(before, after) {
+					t.Fatal("identity changed on retry")
+				}
+			}
+			if err != nil || accepted.Validate() != nil || accepted.MeshDelivery != nil || !store.hasMeshDelivery() {
+				t.Fatalf("failed to recover receipt and delivery: %v", err)
+			}
+			var uses, bindings, tokenRows int
+			if err := db.QueryRow(`SELECT uses,(SELECT count(*) FROM device_network_bindings),(SELECT count(*) FROM bootstrap_tokens) FROM enrollment_installers`).Scan(&uses, &bindings, &tokenRows); err != nil || uses != 1 || bindings != 1 || tokenRows != 1 {
+				t.Fatalf("uses=%d bindings=%d rows=%d error=%v", uses, bindings, tokenRows, err)
+			}
+			if tokens.Load() != 3 || admissions.Load() < 2 {
+				t.Fatalf("tokens=%d admissions=%d", tokens.Load(), admissions.Load())
+			}
+			receipt, err := store.read(receiptFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, secret := range []string{issued.Config.InstallerKey, lostToken.Load().(string), delivery.MeshAddress} {
+				if strings.Contains(log.String(), secret) || bytes.Contains(receipt, []byte(secret)) {
+					t.Fatal("secret in log or receipt")
+				}
+			}
+		})
 	}
 }
