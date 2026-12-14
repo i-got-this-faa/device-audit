@@ -178,7 +178,7 @@ func TestInstallerProofBindsScopeAndKeys(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, 32))
 	pub := key.Public().(ed25519.PublicKey)
 	start := EnrollmentStartV1{SchemaVersion: EnrollmentStartV1Version, DeploymentID: "deployment:test", DeviceID: "device:test", PublicKey: hex.EncodeToString(pub), NetworkPublicKey: "09" + strings.Repeat("00", 31)}
-	v, err := NewInstallerTokenRequestV1(start, strings.Repeat("ab", 16), key)
+	v, err := NewInstallerTokenRequestV2(start, strings.Repeat("ab", 16), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestInstallerProofBindsScopeAndKeys(t *testing.T) {
 		if field == "installer_id" {
 			fields[field] = strings.Repeat("cd", 16)
 		}
-		var request InstallerTokenRequestV1
+		var request InstallerTokenRequestV2
 		if err := json.Unmarshal([]byte(mustJSON(t, fields)), &request); err != nil {
 			t.Fatal(err)
 		}

@@ -25,6 +25,7 @@ import (
 
 // storageErrors counts failed repository calls since process start.
 var storageErrors atomic.Uint64
+var deprecatedInstallerRedemptions atomic.Uint64
 
 // Dependency names, the only values of the dependency label.
 const (
@@ -495,6 +496,7 @@ func (s *OpsHealthService) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fmt.Fprintf(&b, "# HELP device_audit_storage_errors_total Failed repository calls since process start.\n# TYPE device_audit_storage_errors_total counter\ndevice_audit_storage_errors_total %d\n", snap.StorageErrorsTotal)
+	fmt.Fprintf(&b, "# HELP device_audit_deprecated_installer_redemptions_total Successful installer-token-request.v1 exchanges since process start.\n# TYPE device_audit_deprecated_installer_redemptions_total counter\ndevice_audit_deprecated_installer_redemptions_total %d\n", deprecatedInstallerRedemptions.Load())
 	if snap.NewestSampleAgeSeconds != nil {
 		gauge("device_audit_ingestion_newest_sample_age_seconds", "Age of the newest accepted telemetry sample. Omitted when the database cannot be read or no sample exists.")
 		fmt.Fprintf(&b, "device_audit_ingestion_newest_sample_age_seconds %g\n", *snap.NewestSampleAgeSeconds)

@@ -110,12 +110,20 @@ issued from an installer appear in `bootstrap_tokens` with issuer
 `device-audit:installer` and the installer ID as subject.
 
 Migration 030 adds a unique current reservation per deployment, installer and
-full signing key ID. Coordinate the controller and endpoint upgrade. Legacy
-unsigned requests and new challenge starts with unbound legacy installer
-tokens are refused. Earlier uses stay counted. Existing installer configs
-and admitted devices need no replacement.
+full signing key ID. Upgrade the controller first. Preserve the
+`Device-Audit-Installer-Token-Request` response header on discovery through
+any proxy. New agents require v2 before exchanging credentials. Earlier
+uses stay counted. Existing installer configs and admitted devices need
+no replacement.
 
-After an interrupted installation, keep the keys and scope. Rerun with the
+During rollout, legacy v1 agents spend one use per successful exchange,
+including retries. Each successful exchange logs a deprecation warning and
+increments `device_audit_deprecated_installer_redemptions_total` on the
+authenticated metrics endpoint. Once the fleet has upgraded, start the
+controller with `--refuse-legacy-installer-tokens`. Live tokens issued before
+the switch or migration can still complete admission until expiry or revocation.
+
+After an interrupted v2 installation, keep the keys and scope. Rerun with the
 same live installer. A retry spends no extra use even at the device limit.
 For a lost admission reply the controller verifies the committed challenge,
 both keys and sequence 1 before returning a receipt. A 409 needs operator

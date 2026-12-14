@@ -126,6 +126,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	auditKeyFile := flags.String("audit-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs off-chain audit manifests; enables audit manifests")
 	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
 	chainDescriptorFile := flags.String("chain-descriptor-file", defaults.ChainDescriptorFile, "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
+	refuseLegacyInstallerTokens := flags.Bool("refuse-legacy-installer-tokens", false, "reject deprecated unsigned installer-token-request.v1 exchanges")
 	windowsSetupFile := flags.String("windows-setup-file", defaults.WindowsSetupFile, "optional local DeviceAuditSetup.exe file served at /admin/enrollment-setup/windows")
 	windowsSetupURL := flags.String("windows-setup-url", defaults.WindowsSetupURL, "optional HTTPS URL redirected from /admin/enrollment-setup/windows when no local file is set")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
@@ -398,6 +399,9 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		enrollment, err = controller.NewEnrollmentService(repository, consoleAuth)
 		if err != nil {
 			return err
+		}
+		if *refuseLegacyInstallerTokens {
+			enrollment.RefuseLegacyInstallerTokens()
 		}
 		if err := enrollment.SetWindowsSetup(*windowsSetupFile, *windowsSetupURL); err != nil {
 			return err

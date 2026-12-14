@@ -120,7 +120,7 @@ func enrollmentRetryDelay(header string, attempt int, now time.Time) time.Durati
 
 // enrollmentHTTP retries identical wire bytes, including the signed admission.
 // A nil input selects GET. Callers validate the success status and wire type.
-func enrollmentHTTP(ctx context.Context, client *http.Client, endpoint, token string, input any, limit int64) (int, []byte, error) {
+func enrollmentHTTP(ctx context.Context, client *http.Client, endpoint, token string, input any, limit int64) (int, []byte, http.Header, error) {
 	var data []byte
 	method := http.MethodGet
 	if input != nil {
@@ -128,16 +128,16 @@ func enrollmentHTTP(ctx context.Context, client *http.Client, endpoint, token st
 		var err error
 		data, err = json.Marshal(input)
 		if err != nil {
-			return 0, nil, errors.New("cannot encode enrollment. Reinstall the endpoint agent")
+			return 0, nil, nil, errors.New("cannot encode enrollment. Reinstall the endpoint agent")
 		}
 	}
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
-			return 0, nil, fmt.Errorf("%w. Retry enrollment with the retained identity", ctx.Err())
+			return 0, nil, nil, fmt.Errorf("%w. Retry enrollment with the retained identity", ctx.Err())
 		}
 		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(data))
 		if err != nil {
-			return 0, nil, errors.New("invalid enrollment address. Correct the controller origin in Onboarding")
+			return 0, nil, nil, errors.New("invalid enrollment address. Correct the controller origin in Onboarding")
 		}
 		req.Header.Set("Accept", "application/json")
 		if token != "" {
@@ -146,20 +146,20 @@ func enrollmentHTTP(ctx context.Context, client *http.Client, endpoint, token st
 		if input != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		status, body, retryAfter, retry, err := enrollmentAttempt(client, req, limit)
+		status, body, headers, retry, err := enrollmentAttempt(client, req, limit)
 		if ctx.Err() != nil {
 			clear(body)
-			return 0, nil, fmt.Errorf("%w. Retry enrollment with the retained identity", ctx.Err())
+			return 0, nil, nil, fmt.Errorf("%w. Retry enrollment with the retained identity", ctx.Err())
 		}
 		if !retry || attempt+1 >= enrollmentAttempts {
-			return status, body, err
+			return status, body, headers, err
 		}
-		delay := enrollmentRetryDelay(retryAfter, attempt, time.Now())
+		delay := enrollmentRetryDelay(headers.Get("Retry-After"), attempt, time.Now())
 		if delay > maxEnrollmentWait {
-			return status, nil, err
+			return status, nil, headers, err
 		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
-			return status, nil, err
+			return status, nil, headers, err
 		}
 		select {
 		case <-ctx.Done():
@@ -169,18 +169,17 @@ func enrollmentHTTP(ctx context.Context, client *http.Client, endpoint, token st
 	}
 }
 
-func enrollmentAttempt(client *http.Client, req *http.Request, limit int64) (status int, body []byte, retryAfter string, retry bool, err error) {
+func enrollmentAttempt(client *http.Client, req *http.Request, limit int64) (status int, body []byte, headers http.Header, retry bool, err error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		failure, temporary := enrollmentTransportError(err)
-		return 0, nil, "", temporary, failure
+		return 0, nil, nil, temporary, failure
 	}
 	defer resp.Body.Close()
 	if server, parseErr := http.ParseTime(resp.Header.Get("Date")); parseErr == nil && time.Since(server).Abs() > contracts.EnvelopeMaxFutureSkewV1 {
-		return resp.StatusCode, nil, "", false, errors.New("controller Date differs by more than five minutes. " + clockFix)
+		return resp.StatusCode, nil, nil, false, errors.New("controller Date differs by more than five minutes. " + clockFix)
 	}
 	status = resp.StatusCode
-	retryAfter = resp.Header.Get("Retry-After")
 	body, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if status != http.StatusOK && status != http.StatusCreated {
 		defer clear(body)
@@ -189,11 +188,11 @@ func enrollmentAttempt(client *http.Client, req *http.Request, limit int64) (sta
 		if status >= 400 && status < 500 && err == nil && int64(len(body)) <= limit && json.Unmarshal(body, &failure) == nil && failure.Validate() == nil {
 			rejected.reason = failure.Reason
 		}
-		return status, nil, retryAfter, status == 408 || status == 429 || status >= 500, rejected
+		return status, nil, resp.Header, status == 408 || status == 429 || status >= 500, rejected
 	}
 	if err != nil || int64(len(body)) > limit || len(body) == 0 {
 		clear(body)
-		return status, nil, retryAfter, err != nil || len(body) == 0, errors.New("incomplete enrollment response, admission uncertain. Retry with the same identity")
+		return status, nil, resp.Header, err != nil || len(body) == 0, errors.New("incomplete enrollment response, admission uncertain. Retry with the same identity")
 	}
-	return status, body, "", false, nil
+	return status, body, resp.Header, false, nil
 }

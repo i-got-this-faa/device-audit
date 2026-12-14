@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -120,9 +121,16 @@ func (s *PostgresRepository) StartEnrollment(ctx context.Context, token string, 
 	public, _ := hex.DecodeString(request.PublicKey)
 	keyID, _ := contracts.SigningKeyIDV1(public)
 	network, _ := contracts.NetworkPublicKeyV1(request.NetworkPublicKey)
-	// Legacy installer tokens without proof-bound keys cannot start new challenges.
-	if authorization.Issuer == contracts.InstallerTokenIssuerV1 && (authorization.InstallerSigningKeyID != keyID || !hmac.Equal(authorization.InstallerNetworkKey, network[:])) {
-		return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+	if authorization.Issuer == contracts.InstallerTokenIssuerV1 {
+		// V1 and pre-migration tokens bind the device suffix at challenge
+		// time. V2 additionally pins both complete keys at redemption.
+		prefix := request.DeviceID[:max(strings.LastIndexByte(request.DeviceID, '-'), 0)]
+		if derived, err := contracts.InstallerDeviceIDV1(prefix, keyID); err != nil || derived != request.DeviceID {
+			return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+		}
+		if authorization.InstallerSigningKeyID != "" && (authorization.InstallerSigningKeyID != keyID || !hmac.Equal(authorization.InstallerNetworkKey, network[:])) {
+			return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+		}
 	}
 	var storedKey string
 	var storedNetwork, sealed []byte

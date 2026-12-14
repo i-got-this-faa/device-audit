@@ -333,6 +333,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(contracts.InstallerTokenRequestHeader, contracts.InstallerTokenRequestV2Version)
 		_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{
 			SchemaVersion:    contracts.EnrollmentDiscoveryV1Version,
 			DeploymentSHA256: contracts.DeploymentDigestV1(deploymentID),
@@ -355,7 +356,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 		Origins:      []string{closedOrigin(t), publicServer.URL},
 	}
 	log := &testLog{}
-	client, origin, err := discoverController(context.Background(), cfg, privateCAPEM, log.logf)
+	client, origin, err := discoverController(context.Background(), cfg, privateCAPEM, true, log.logf)
 	if err != nil {
 		t.Fatalf("expected public-CA fallback to succeed: %v\n%s", err, log)
 	}
@@ -366,7 +367,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 
 	// Untrusted cert is rejected even with system-root fallback enabled.
 	cfg.Origins = []string{untrustedServer.URL}
-	if client, _, err := discoverController(context.Background(), cfg, privateCAPEM, log.logf); err == nil {
+	if client, _, err := discoverController(context.Background(), cfg, privateCAPEM, true, log.logf); err == nil {
 		client.CloseIdleConnections()
 		t.Fatal("untrusted origin was accepted")
 	}
@@ -560,6 +561,74 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 				if strings.Contains(log.String(), secret) || bytes.Contains(receipt, []byte(secret)) {
 					t.Fatal("secret in log or receipt")
 				}
+			}
+		})
+	}
+}
+
+func TestInstallerRequiresV2BeforeSendingKey(t *testing.T) {
+	const deployment = "deployment:legacy"
+	server, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/enrollment/discovery" || r.Header.Get("Authorization") != "" {
+			t.Error("sent credentials or attempted redemption against an old controller")
+			http.Error(w, "unexpected", 400)
+			return
+		}
+		json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version, DeploymentSHA256: contracts.DeploymentDigestV1(deployment)})
+	}))
+	caText := string(ca)
+	cfg := contracts.EnrollmentConfigV1{SchemaVersion: contracts.EnrollmentConfigV1Version, DeploymentID: deployment, InstallerID: strings.Repeat("ab", 16), Origins: []string{server.URL}, CAPEM: &caText, DevicePrefix: "lab", InstallerKey: strings.Repeat("cd", 32), ExpiresAt: time.Now().UTC().Add(time.Hour).Format(time.RFC3339)}
+	store, _ := testStore(t)
+	log := &testLog{}
+	_, err := installerEnroll(t.Context(), store, cfg, log.logf)
+	if err == nil || !strings.Contains(err.Error(), "Upgrade the controller") || !strings.Contains(err.Error(), "installer-token-request.v2") {
+		t.Fatalf("missing upgrade action: %v", err)
+	}
+	// Existing admissions can still retrieve delivery settings on old controllers.
+	client, _, err := discoverController(t.Context(), cfg, ca, false, log.logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.CloseIdleConnections()
+}
+
+func TestInstallerExpiredTokenRetryPostgres(t *testing.T) {
+	configured := os.Getenv("TEST_DATABASE_URL")
+	if configured == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	for _, expireAgain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("expireAgain=%t", expireAgain), func(t *testing.T) {
+			server, _, repo, db, _ := postgresEnrollment(t, configured, "deployment:expiry")
+			var challenges, exchanges atomic.Int32
+			proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/enrollment/installer-tokens":
+					exchanges.Add(1)
+				case "/v1/enrollment/challenges":
+					if count := challenges.Add(1); count == 1 || expireAgain {
+						if _, err := db.Exec(`UPDATE bootstrap_tokens SET created_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' WHERE NOT superseded`); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				server.Config.Handler.ServeHTTP(w, r)
+			}))
+			caText := string(ca)
+			settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{proxy.URL}, CAPEM: &caText}
+			issued, err := repo.CreateInstaller(t.Context(), contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Expiry", DevicePrefix: "lab", MaxUses: 1, LifetimeHours: 1}, settings, "https://id.example.test", "admin:test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, _ := testStore(t)
+			log := &testLog{}
+			accepted, err := installerEnroll(t.Context(), store, issued.Config, log.logf)
+			if (err != nil) != expireAgain || (!expireAgain && accepted.Validate() != nil) || exchanges.Load() != 2 || challenges.Load() != 2 {
+				t.Fatalf("expected one replacement attempt, exchanges=%d challenges=%d err=%v", exchanges.Load(), challenges.Load(), err)
+			}
+			var uses int
+			if err := db.QueryRow("SELECT uses FROM enrollment_installers").Scan(&uses); err != nil || uses != 1 {
+				t.Fatalf("uses=%d err=%v", uses, err)
 			}
 		})
 	}

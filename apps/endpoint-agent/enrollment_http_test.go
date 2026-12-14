@@ -55,7 +55,7 @@ func TestEnrollmentHTTPRejections(t *testing.T) {
 				json.NewEncoder(w).Encode(contracts.EnrollmentErrorV1{SchemaVersion: contracts.EnrollmentErrorV1Version, Reason: reason})
 			}))
 			defer server.Close()
-			_, _, err := postInstallerToken(t.Context(), server.Client(), server.URL, key, contracts.InstallerTokenRequestV1{})
+			_, _, err := postInstallerToken(t.Context(), server.Client(), server.URL, key, contracts.InstallerTokenRequestV2{})
 			if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), key) || requests.Load() != 1 {
 				t.Fatalf("unexpected error %v, requests=%d", err, requests.Load())
 			}
@@ -79,7 +79,7 @@ func TestEnrollmentDiscoverySkewHTTPAndRedaction(t *testing.T) {
 		}))
 		cfg := contracts.EnrollmentConfigV1{Origins: []string{closedOrigin(t), server.URL}}
 		log := &testLog{}
-		_, _, err := discoverController(t.Context(), cfg, ca, log.logf)
+		_, _, err := discoverController(t.Context(), cfg, ca, true, log.logf)
 		want := clockFix
 		if offset == 0 {
 			want = "HTTP 404"
@@ -110,7 +110,7 @@ func TestEnrollmentRetryAfter(t *testing.T) {
 			w.Header().Set("Retry-After", test.header)
 			w.WriteHeader(test.status)
 		}))
-		_, _, err := enrollmentHTTP(t.Context(), server.Client(), server.URL, "", nil, 4096)
+		_, _, _, err := enrollmentHTTP(t.Context(), server.Client(), server.URL, "", nil, 4096)
 		server.Close()
 		if err == nil || int(count.Load()) != test.want {
 			t.Errorf("HTTP %d: attempts=%d err=%v", test.status, count.Load(), err)
@@ -130,7 +130,7 @@ func TestEnrollmentRetryCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 	start := time.Now()
-	_, _, err := enrollmentHTTP(ctx, server.Client(), server.URL, "", nil, 4096)
+	_, _, _, err := enrollmentHTTP(ctx, server.Client(), server.URL, "", nil, 4096)
 	if !errors.Is(err, context.Canceled) || count.Load() != 1 || time.Since(start) > 2*time.Second {
 		t.Fatalf("cancellation failed: %v", err)
 	}

@@ -79,7 +79,7 @@ func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.Enroll
 		// has a receipt but no delivery files. Admission cannot run twice, so
 		// fetch them separately with the installer key, which spends no use.
 		if !s.hasMeshDelivery() {
-			if client, origin, err := discoverController(ctx, cfg, caPEM, logf); err == nil {
+			if client, origin, err := discoverController(ctx, cfg, caPEM, false, logf); err == nil {
 				provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf)
 				client.CloseIdleConnections()
 			}
@@ -94,13 +94,13 @@ func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.Enroll
 	if err := s.pinScope(start); err != nil {
 		return accepted, err
 	}
-	client, origin, err := discoverController(ctx, cfg, caPEM, logf)
+	client, origin, err := discoverController(ctx, cfg, caPEM, true, logf)
 	if err != nil {
 		return accepted, err
 	}
 	defer client.CloseIdleConnections()
 	logf("requesting a one-use enrollment token from %s for %s", origin, deviceID)
-	request, err := contracts.NewInstallerTokenRequestV1(start, cfg.InstallerID, i.signing)
+	request, err := contracts.NewInstallerTokenRequestV2(start, cfg.InstallerID, i.signing)
 	if err != nil {
 		return accepted, err
 	}
@@ -116,12 +116,15 @@ func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.Enroll
 		// matching committed receipt, never a 403, establishes success.
 		var rejected *enrollmentRejection
 		if errors.As(err, &rejected) && rejected.reason == contracts.EnvelopeRejectionBootstrapInvalid {
-			_, receipt, recoveryErr := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
+			refreshed, receipt, recoveryErr := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
 			if recoveryErr != nil {
 				return accepted, recoveryErr
 			}
 			if receipt != nil {
 				accepted, err = s.saveAcceptance(start, *receipt)
+			} else {
+				// The token expired before admission. Try its replacement once.
+				accepted, err = enrollIdentity(ctx, s, i, client, origin, refreshed)
 			}
 		}
 	}
@@ -153,7 +156,7 @@ func provisionMeshDelivery(ctx context.Context, s *identityStore, client *http.C
 
 func fetchMeshDelivery(ctx context.Context, client *http.Client, origin, installerKey string) (contracts.MeshDeliveryConfigV1, error) {
 	var cfg contracts.MeshDeliveryConfigV1
-	status, body, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/mesh-delivery", installerKey, nil, maxMeshEnrollmentResponseBytes)
+	status, body, _, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/mesh-delivery", installerKey, nil, maxMeshEnrollmentResponseBytes)
 	if err != nil {
 		return cfg, err
 	}
@@ -169,7 +172,7 @@ func fetchMeshDelivery(ctx context.Context, client *http.Client, origin, install
 // set, each origin is verified against caPEM first and then against system
 // roots if TLS verification fails, so mixed private-CA (LAN/localhost) and
 // public-CA (domain/tunnel) priority lists work together.
-func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, caPEM []byte, logf func(string, ...any)) (*http.Client, string, error) {
+func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, caPEM []byte, requireV2 bool, logf func(string, ...any)) (*http.Client, string, error) {
 	var failures []error
 	for _, candidate := range cfg.Origins {
 		if ctx.Err() != nil {
@@ -179,7 +182,7 @@ func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, c
 		if err != nil {
 			return nil, "", err
 		}
-		err = probeController(ctx, client, origin, cfg.DeploymentID)
+		err = probeController(ctx, client, origin, cfg.DeploymentID, requireV2)
 		if err == nil {
 			logf("controller %s is live", origin)
 			return client, origin, nil
@@ -188,7 +191,7 @@ func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, c
 		if len(caPEM) > 0 && errors.Is(err, errUntrustedEnrollmentCA) {
 			sysClient, sysOrigin, sysErr := enrollmentClientWithPool(candidate, systemRootCAs())
 			if sysErr == nil {
-				if probeErr := probeController(ctx, sysClient, sysOrigin, cfg.DeploymentID); probeErr == nil {
+				if probeErr := probeController(ctx, sysClient, sysOrigin, cfg.DeploymentID, requireV2); probeErr == nil {
 					logf("controller %s is live (verified via system roots)", sysOrigin)
 					return sysClient, sysOrigin, nil
 				} else {
@@ -206,10 +209,10 @@ func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, c
 	return nil, "", errors.Join(failures...)
 }
 
-func probeController(ctx context.Context, client *http.Client, origin, deploymentID string) error {
+func probeController(ctx context.Context, client *http.Client, origin, deploymentID string, requireV2 bool) error {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	status, body, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/discovery", "", nil, 4096)
+	status, body, headers, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/discovery", "", nil, 4096)
 	if err != nil {
 		return err
 	}
@@ -221,12 +224,15 @@ func probeController(ctx context.Context, client *http.Client, origin, deploymen
 	if discovery.DeploymentSHA256 != contracts.DeploymentDigestV1(deploymentID) {
 		return errors.New("controller serves another deployment. Download the installer from the intended controller's Onboarding page")
 	}
+	if requireV2 && headers.Get(contracts.InstallerTokenRequestHeader) != contracts.InstallerTokenRequestV2Version {
+		return errors.New("signed installer redemption unavailable. Upgrade the controller to support installer-token-request.v2 and forward the Device-Audit-Installer-Token-Request discovery header")
+	}
 	return nil
 }
 
-func postInstallerToken(ctx context.Context, client *http.Client, origin, key string, request contracts.InstallerTokenRequestV1) (contracts.BootstrapTokenV1, *contracts.EnrollmentAcceptedV1, error) {
+func postInstallerToken(ctx context.Context, client *http.Client, origin, key string, request contracts.InstallerTokenRequestV2) (contracts.BootstrapTokenV1, *contracts.EnrollmentAcceptedV1, error) {
 	var token contracts.BootstrapTokenV1
-	status, body, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/installer-tokens", key, request, maxMeshEnrollmentResponseBytes)
+	status, body, _, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/installer-tokens", key, request, maxMeshEnrollmentResponseBytes)
 	if err != nil {
 		return token, nil, err
 	}

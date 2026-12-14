@@ -55,7 +55,7 @@ func readContractWire(vector contractWireVector) (string, error) {
 		value = &DeviceLifecycleEventV1{}
 	case DeviceLifecycleHistoryV1Version:
 		value = &DeviceLifecycleHistoryV1{}
-	case InstallerTokenRequestV1Version, BootstrapTokenRequestV1Version, BootstrapTokenV1Version, EnrollmentStartV1Version, EnrollmentChallengeV1Version, EnrollmentAdmissionV1Version, EnrollmentAcceptedV1Version, EnrollmentErrorV1Version:
+	case InstallerTokenRequestV1Version, InstallerTokenRequestV2Version, BootstrapTokenRequestV1Version, BootstrapTokenV1Version, EnrollmentStartV1Version, EnrollmentChallengeV1Version, EnrollmentAdmissionV1Version, EnrollmentAcceptedV1Version, EnrollmentErrorV1Version:
 		value = bootstrapReader(vector.ReaderVersion)
 	case Version:
 		value = &Telemetry{}

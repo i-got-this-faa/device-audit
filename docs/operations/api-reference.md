@@ -131,7 +131,9 @@ text and the device must keep its signed envelope and retry.
 
 - Every JSON body names a `schema_version` such as `device-audit.device-state.v1`.
   The suffix is the major version. A reader accepts only versions it knows and
-  refuses the rest; there is no negotiation header and no implicit upgrade.
+  refuses the rest. Enrollment discovery advertises signed v2 redemption in
+  the `Device-Audit-Installer-Token-Request` response header. Its JSON body
+  stays at v1 for existing readers.
 - The fixture API accepts `device-audit.v1` only (see `telemetry-invalid`).
   Device telemetry on the wire is `device-audit.telemetry.v2`, inside a signed
   evidence envelope.
@@ -370,8 +372,8 @@ Installer onboarding is described in the
 | POST | `/admin/bootstrap-tokens` | console | fresh admin | 201 token | 400 `invalid_payload`; 403 other rejections including `tls_required`; 409 `enrollment_conflict`; 503 | executed: 400 401 403 |
 | POST | `/v1/enrollment/challenges` | console | bootstrap bearer | 200 challenge | 400 `invalid_payload`; 403 `bootstrap_invalid` and other rejections, including a device ID that does not match an installer token's key; 409; 503 | executed: 403 |
 | POST | `/v1/enrollment` | console | bootstrap bearer | 201 accepted | 400 `invalid_payload`; 403 including `challenge_expired` and signature failures; 409 `challenge_reused` or `enrollment_conflict`; 503 | executed: 403 |
-| GET | `/v1/enrollment/discovery` | console | none | 200 `enrollment-discovery.v1` with the deployment's SHA-256 | 400 query string; 403 `tls_required` | executed: 200 |
-| POST | `/v1/enrollment/installer-tokens` | console | installer bearer and signed key proof | 201 one-use `bootstrap-token.v1` or 200 recovered `enrollment-accepted.v1` | 400 `invalid_payload`, 403 `bootstrap_invalid`, `invalid_signature`, `deployment_mismatch`, `installer_revoked`, `installer_expired` or `installer_exhausted`, 409 `enrollment_conflict`, 503 | executed: 403 |
+| GET | `/v1/enrollment/discovery` | console | none | 200 `enrollment-discovery.v1` with the deployment's SHA-256 and a v2 capability header | 400 query string; 403 `tls_required` | executed: 200 |
+| POST | `/v1/enrollment/installer-tokens` | console | installer bearer and signed v2 key proof, or deprecated v1 with bearer only unless disabled | 201 one-use `bootstrap-token.v1` or (v2 only) 200 recovered `enrollment-accepted.v1` | 400 `invalid_payload`, 403 `bootstrap_invalid`, `invalid_signature`, `deployment_mismatch`, `installer_revoked`, `installer_expired` or `installer_exhausted`, 409 `enrollment_conflict`, 503 | executed: 403 |
 | GET | `/v1/enrollment/mesh-delivery` | console | installer bearer | 200 the `mesh_delivery` object that `enrollment-accepted.v1` carries, for an identity admitted without it. Its address holds the mesh PSK | 403 `bootstrap_invalid`, `installer_revoked` or `installer_expired` (spends no use, so a used-up installer still answers); 404 `mesh_delivery_unavailable` when the controller runs without a mesh server; 503 | executed: 403 |
 | GET | `/admin/enrollment-settings` | console | admin | 200 `enrollment-settings.v1` | 404 `enrollment_settings_required` until saved | executed: 401 403 404 |
 | PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload`; 503 | executed: 400 401 403 |

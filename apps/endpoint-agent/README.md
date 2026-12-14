@@ -47,7 +47,10 @@ endpoint-agent --enroll --state-dir /private/parent/endpoint-identity \
 `--enrollment-config` replaces `--enrollment-origin`, `--ca-file` and the token
 on standard input. The agent probes each origin's discovery route for up to 5
 seconds, in order. It uses the first controller that passes TLS verification
-and serves the configured deployment. It signs the deployment, installer,
+and serves the configured deployment with signed v2 redemption. If discovery
+lacks the `Device-Audit-Installer-Token-Request` header, upgrade the controller
+or configure the proxy to forward it. The endpoint never falls back to a
+legacy exchange that could spend another use. It signs the deployment, installer,
 device and both public keys to obtain a one-use bootstrap token. It pins
 its keys and device ID before it uses the network, so rerunning after an
 outage or after success is safe. A rerun after success prints the stored
@@ -108,7 +111,9 @@ After a lost installer response, rerun with the same installer and protected
 state directory. The controller can return the live token, refresh an expired
 unused token within the same reservation, or recover a matching admission
 receipt while the installer is live and the sequence is still 1. The endpoint
-checks the receipt against both retained keys. A consumed-token rejection
+checks the receipt against both retained keys. If admission rejects a token
+and redemption returns a replacement, the agent retries admission once.
+A consumed-token rejection
 alone cannot confirm admission. For a standalone administrator-issued token
 or a conflicting binding, keep all state and have the operator reconcile the
 keys with the controller before retrying.

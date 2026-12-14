@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -75,10 +76,10 @@ func (b *enrollmentTestBed) createInstaller(t *testing.T, prefix string, uses, h
 	return issued
 }
 
-func installerRequest(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys, device string) c.InstallerTokenRequestV1 {
+func installerRequest(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys, device string) c.InstallerTokenRequestV2 {
 	t.Helper()
 	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(keys.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(keys.networkPublic[:])}
-	request, err := c.NewInstallerTokenRequestV1(start, cfg.InstallerID, keys.signing)
+	request, err := c.NewInstallerTokenRequestV2(start, cfg.InstallerID, keys.signing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func TestInstallerReservationConcurrentRetries(t *testing.T) {
 	keys := newEnrollmentKeys(t)
 	device := installerDevice(t, cfg.DevicePrefix, keys)
 	request := installerRequest(t, cfg, keys, device)
-	reject := func(req c.InstallerTokenRequestV1, reason string) {
+	reject := func(req c.InstallerTokenRequestV2, reason string) {
 		t.Helper()
 		_, err := b.repo.RedeemInstaller(t.Context(), cfg.InstallerKey, req)
 		var rejected *RepositoryRejection
@@ -405,4 +406,92 @@ func TestInstallerReservationConcurrentRetries(t *testing.T) {
 	b.challenge(t, renewed.Token, keys)
 	b.clock.Advance(50 * time.Minute)
 	reject(request, c.EnrollmentRejectionInstallerExpired)
+}
+
+func TestInstallerLegacyUpgrade(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	resp, err := b.server.Client().Get(b.server.URL + "/v1/enrollment/discovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get(c.InstallerTokenRequestHeader) != c.InstallerTokenRequestV2Version {
+		t.Fatal("discovery must advertise signed redemption")
+	}
+	b.saveSettings(t, "https://audit.example.org")
+	cfg := b.createInstaller(t, "legacy-lab", 3, 1).Config
+	headers := map[string]string{"Authorization": "Bearer " + cfg.InstallerKey}
+	keys := newEnrollmentKeys(t)
+	device := installerDevice(t, cfg.DevicePrefix, keys)
+	request := c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV1Version, DeviceID: device}
+	const path = "/v1/enrollment/installer-tokens"
+	before := deprecatedInstallerRedemptions.Load()
+	for _, invalid := range []any{
+		c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV2Version, DeviceID: device},
+		c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV1Version, DeviceID: "bad-prefix"},
+		map[string]string{"schema_version": c.InstallerTokenRequestV1Version, "device_id": device, "signature": "invalid"},
+	} {
+		if status, _ := b.do(t, http.MethodPost, path, invalid, headers); status != http.StatusBadRequest {
+			t.Fatalf("invalid request reached legacy path, status=%d", status)
+		}
+	}
+	var token c.BootstrapTokenV1
+	for range 2 {
+		previous := token.Token
+		status, data := b.do(t, http.MethodPost, path, request, headers)
+		if status != http.StatusCreated || json.Unmarshal(data, &token) != nil || token.Validate() != nil || token.Token == previous {
+			t.Fatalf("expected a fresh legacy token, status=%d", status)
+		}
+	}
+	var uses, unbound int
+	if err := b.db.QueryRow(`SELECT uses,(SELECT count(*) FROM bootstrap_tokens WHERE installer_signing_key_id IS NULL AND installer_network_key IS NULL) FROM enrollment_installers`).Scan(&uses, &unbound); err != nil || uses != 2 || unbound != 2 || deprecatedInstallerRedemptions.Load() != before+2 {
+		t.Fatalf("legacy accounting uses=%d unbound=%d err=%v", uses, unbound, err)
+	}
+	// Upgrade to a v2-only controller with v1 tokens still in flight.
+	service, err := NewEnrollmentService(b.repo, b.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.RefuseLegacyInstallerTokens()
+	mux := http.NewServeMux()
+	service.Register(mux)
+	b.server = httptest.NewTLSServer(mux)
+	t.Cleanup(b.server.Close)
+	if status, _ := b.do(t, http.MethodPost, path, request, headers); status != http.StatusBadRequest {
+		t.Fatalf("legacy exchange after opt-out status=%d", status)
+	}
+	other := newEnrollmentKeys(t)
+	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(other.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(other.networkPublic[:])}
+	if status, _ := b.do(t, http.MethodPost, "/v1/enrollment/challenges", start, map[string]string{"Authorization": "Bearer " + token.Token}); status != http.StatusForbidden {
+		t.Fatal("legacy challenge accepted a mismatched signing key")
+	}
+	challenge := b.challenge(t, token, keys)
+	b.submit(t, token, admissionForChallenge(t, b.clock, challenge, keys), http.StatusCreated)
+	if status, _ := b.redeem(t, cfg, other); status != http.StatusCreated {
+		t.Fatalf("legacy opt-out affected v2, status=%d", status)
+	}
+	if status, _ := b.redeem(t, cfg, newEnrollmentKeys(t)); status != http.StatusForbidden {
+		t.Fatalf("legacy and signed redemptions must share a limit, status=%d", status)
+	}
+}
+
+func TestInstallerBootstrapTokenScope(t *testing.T) {
+	request := c.InstallerTokenRequestV2{DeploymentID: "deployment", InstallerID: "installer", NetworkPublicKey: "network"}
+	token := func(r c.InstallerTokenRequestV2, signing, row string) string {
+		return installerBootstrapToken(r, []byte("test"), signing, row, time.Unix(0, 0)).Token
+	}
+	base := token(request, "signing", "row")
+	changed := request
+	changed.DeploymentID += "2"
+	deployment := token(changed, "signing", "row")
+	changed = request
+	changed.InstallerID += "2"
+	installer := token(changed, "signing", "row")
+	changed = request
+	changed.NetworkPublicKey += "2"
+	for _, got := range []string{deployment, installer, token(changed, "signing", "row"), token(request, "signing2", "row"), token(request, "signing", "row2")} {
+		if got == base {
+			t.Fatal("token derivation ignored a scope field")
+		}
+	}
 }

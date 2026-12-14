@@ -635,15 +635,34 @@
     {
       "contract_valid": true,
       "message": {
+        "device_id": "lab-139e3940e64b54917220",
+        "schema_version": "device-audit.installer-token-request.v1"
+      },
+      "name": "valid/device-audit.installer-token-request.v1",
+      "schema_valid": true
+    },
+    {
+      "contract_valid": false,
+      "message": {
+        "device_id": "lab-139e3940e64b54917220",
+        "schema_version": "device-audit.installer-token-request.v1",
+        "signature": "dd379d53776339bb4742e13698f5bb7750dc511cdb42da88ee77027d7561ef5bd42c4661f88e5e4c8331b94a34b5f928ab61c8d96f9df2c81d6d0eaa3d8b870d"
+      },
+      "name": "unexpected-signature/device-audit.installer-token-request.v1",
+      "schema_valid": false
+    },
+    {
+      "contract_valid": true,
+      "message": {
         "deployment_id": "deployment:fixture",
         "device_id": "lab-139e3940e64b54917220",
         "installer_id": "abababababababababababababababab",
         "network_public_key": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
         "public_key": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
-        "schema_version": "device-audit.installer-token-request.v1",
-        "signature": "9e49e3a30dc1fdfeff489d42a0c2ec92d4c94057fa9274c808c622b7a00e5f36eb6f0135689f8b88b630a0abab06d6dfe98a716ef73ba09998894a250ec8d108"
+        "schema_version": "device-audit.installer-token-request.v2",
+        "signature": "dd379d53776339bb4742e13698f5bb7750dc511cdb42da88ee77027d7561ef5bd42c4661f88e5e4c8331b94a34b5f928ab61c8d96f9df2c81d6d0eaa3d8b870d"
       },
-      "name": "valid/device-audit.installer-token-request.v1",
+      "name": "valid/device-audit.installer-token-request.v2",
       "schema_valid": true,
       "signature_valid": true
     },
@@ -651,9 +670,9 @@
       "contract_valid": false,
       "message": {
         "device_id": "lab-139e3940e64b54917220",
-        "schema_version": "device-audit.installer-token-request.v1"
+        "schema_version": "device-audit.installer-token-request.v2"
       },
-      "name": "unsigned/device-audit.installer-token-request.v1",
+      "name": "unsigned/device-audit.installer-token-request.v2",
       "schema_valid": false,
       "signature_valid": false
     },
@@ -665,10 +684,10 @@
         "installer_id": "ffffffffffffffffffffffffffffffff",
         "network_public_key": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
         "public_key": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
-        "schema_version": "device-audit.installer-token-request.v1",
-        "signature": "9e49e3a30dc1fdfeff489d42a0c2ec92d4c94057fa9274c808c622b7a00e5f36eb6f0135689f8b88b630a0abab06d6dfe98a716ef73ba09998894a250ec8d108"
+        "schema_version": "device-audit.installer-token-request.v2",
+        "signature": "dd379d53776339bb4742e13698f5bb7750dc511cdb42da88ee77027d7561ef5bd42c4661f88e5e4c8331b94a34b5f928ab61c8d96f9df2c81d6d0eaa3d8b870d"
       },
-      "name": "tampered/device-audit.installer-token-request.v1",
+      "name": "tampered/device-audit.installer-token-request.v2",
       "schema_valid": true,
       "signature_valid": false
     },

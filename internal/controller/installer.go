@@ -2,7 +2,9 @@ package controller
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -50,7 +52,42 @@ func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 }
 
 func (s *EnrollmentService) discovery(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set(contracts.InstallerTokenRequestHeader, contracts.InstallerTokenRequestV2Version)
 	writeJSON(w, http.StatusOK, contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version, DeploymentSHA256: contracts.DeploymentDigestV1(s.repository.deploymentID)})
+}
+
+// RefuseLegacyInstallerTokens disables new v1 exchanges before serving.
+// Previously issued tokens remain usable until expiry or revocation.
+func (s *EnrollmentService) RefuseLegacyInstallerTokens() {
+	s.refuseLegacyInstallerTokens = true
+}
+
+type installerTokenRequest struct {
+	legacy *contracts.InstallerTokenRequestV1
+	signed contracts.InstallerTokenRequestV2
+}
+
+func (v *installerTokenRequest) UnmarshalJSON(data []byte) error {
+	var version struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(data, &version); err != nil {
+		return err
+	}
+	// Both readers reject duplicate, missing and unknown fields. Never
+	// retry a malformed signed request as an unsigned exchange.
+	if version.SchemaVersion == contracts.InstallerTokenRequestV1Version {
+		v.legacy = new(contracts.InstallerTokenRequestV1)
+		return json.Unmarshal(data, v.legacy)
+	}
+	return json.Unmarshal(data, &v.signed)
+}
+
+func (v installerTokenRequest) Validate() error {
+	if v.legacy != nil {
+		return v.legacy.Validate()
+	}
+	return v.signed.Validate()
 }
 
 func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Request) {
@@ -59,11 +96,25 @@ func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Reque
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
 		return
 	}
-	var request contracts.InstallerTokenRequestV1
+	var request installerTokenRequest
 	if !decodeEnrollmentBody(w, r, &request, maxEnrollmentBodyBytes) {
 		return
 	}
-	result, err := s.repository.RedeemInstaller(r.Context(), key, request)
+	if request.legacy != nil {
+		if s.refuseLegacyInstallerTokens {
+			enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
+			return
+		}
+		token, err := s.repository.redeemLegacyInstaller(r.Context(), key, *request.legacy)
+		if err != nil {
+			enrollmentRepositoryError(w, err)
+			return
+		}
+		slog.Warn("deprecated installer-token-request.v1 redeemed, upgrade the endpoint agent", "total", deprecatedInstallerRedemptions.Add(1))
+		writeJSON(w, http.StatusCreated, token)
+		return
+	}
+	result, err := s.repository.RedeemInstaller(r.Context(), key, request.signed)
 	if err != nil {
 		enrollmentRepositoryError(w, err)
 		return

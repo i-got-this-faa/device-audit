@@ -32,7 +32,7 @@ checks and a sign-in from the last five minutes.
    answer is 409 `enrollment_settings_required`.
 3. `GET /admin/enrollment-installers` returns `enrollment-installer-list.v1`,
    newest first, without keys. Each new signing-key reservation spends one
-   use. Previous releases counted each exchange.
+   use. Each successful legacy v1 exchange also spends one use.
 4. `POST /admin/enrollment-installers/{id}/revocation` revokes the installer.
    Unconsumed bootstrap tokens it issued expire at the same moment, so
    revocation takes effect before those tokens would have expired. Revoking
@@ -44,8 +44,11 @@ checks and a sign-in from the last five minutes.
 
 1. `GET /v1/enrollment/discovery` needs no credential. It returns
    `enrollment-discovery.v1` with `deployment_sha256`, the lowercase hex
-   SHA-256 of the deployment ID. The raw ID is never public.
-2. `POST /v1/enrollment/installer-tokens` takes `installer-token-request.v1`
+   SHA-256 of the deployment ID. The raw ID is never public. Controllers
+   supporting signed redemption send the response header
+   `Device-Audit-Installer-Token-Request: device-audit.installer-token-request.v2`.
+   The JSON stays unchanged for strict v1 readers.
+2. `POST /v1/enrollment/installer-tokens` takes `installer-token-request.v2`
    with `Authorization: Bearer <installer_key>`. The strict request requires
    `schema_version`, `deployment_id`, `installer_id` (32 lowercase hex digits),
    `device_id`, `public_key` (Ed25519), `network_public_key` (X25519) and
@@ -54,7 +57,7 @@ checks and a sign-in from the last five minutes.
    Ed25519 signature as lowercase hex. The controller derives the **full**
    signing key ID from the verified public key. Only the display ID is short,
    `<prefix>-<first 20 hex digits of the signing key ID>`.
-   Both sides must upgrade together. Unsigned requests fail closed.
+   Missing or invalid proof fails the v2 request.
 
    The controller serializes reservations by installer. Each unique
    (deployment, installer, full signing key ID) pins the network key and
@@ -63,8 +66,10 @@ checks and a sign-in from the last five minutes.
    whichever comes first. Its issuer is `device-audit:installer` and subject
    is the installer ID. While live, retries return the identical token and
    expiry. The controller reconstructs the token with HMAC-SHA-256 using
-   the presented installer secret and a domain-separated random token row
-   ID. Only the token digest is stored. An expired, unused token is superseded
+   the decoded installer secret as key. The input is the NUL-terminated
+   ASCII fields `device-audit/installer-bootstrap/v2`, deployment ID, installer
+   ID, full signing key ID, network public key and random row ID, in order.
+   Only the token digest is stored. An expired, unused token is superseded
    atomically within the same reservation. The use limit only blocks new
    reservations.
 
@@ -78,6 +83,14 @@ checks and a sign-in from the last five minutes.
    `bootstrap_invalid`, another deployment gets 403 `deployment_mismatch`,
    invalid proof gets 403 `invalid_signature` and malformed requests or
    incorrect device IDs get 400 `invalid_payload`.
+
+   During rollout the same route accepts the deprecated
+   `installer-token-request.v1` with exactly `schema_version` and `device_id`
+   and the same installer bearer. A successful exchange always issues a
+   fresh 201 token and spends a use, including on retry. There is no v1
+   receipt recovery. The installer lifetime, revocation and shared use
+   limit still apply. With `--refuse-legacy-installer-tokens`, new v1
+   requests get 400 `invalid_payload`. Existing tokens can finish admission.
 3. `GET /v1/enrollment/mesh-delivery` takes the same installer bearer. It
    returns the `mesh_delivery` object that admission returns: the controller's
    mesh key and address, acknowledgement key and DERP region. The address holds
@@ -87,7 +100,9 @@ checks and a sign-in from the last five minutes.
    server answers 404 `mesh_delivery_unavailable`.
 
 `POST /v1/enrollment/challenges` checks the full signing key ID and
-network key against the reservation for installer tokens. A leaked installer
+network key against the reservation for v2 installer tokens. All installer
+tokens, including unbound v1 tokens issued before migration 030, require
+the device ID derived from the presented signing key. A leaked installer
 key therefore cannot enroll under a device ID chosen by the attacker, and it
 cannot take over an existing device. It can still enroll new devices until the
 installer is revoked, used up or expired. These bounds are why installers have
@@ -102,14 +117,19 @@ The endpoint reads `enrollment-config.v1` and then:
    ID. An existing matching receipt skips to step 5.
 2. Probes the origins in order, for up to 5 seconds each. It uses the first one
    that passes TLS 1.3 verification and answers discovery with the configured
-   deployment's digest. It sends the installer key only to that origin.
+   deployment's digest and advertises v2. If no compatible origin answers,
+   upgrade the controller and ensure the proxy forwards the header.
+   A previously admitted endpoint can still fetch mesh settings from an
+   older controller serving the configured deployment.
 3. Exchanges the key for a bootstrap token. It checks the returned deployment,
    device ID and expiry. On a recovered receipt it verifies both keys and
    scope and resumes local persistence without resetting sequence state.
 4. Runs bootstrap admission v1 against the same origin, with the hardware
    profile it reads from firmware. A lost response can be reconciled by
    repeating step 3 with the retained keys and scope. A consumed-token
-   rejection alone never proves admission.
+   rejection alone never proves admission. On `bootstrap_invalid`, the
+   endpoint repeats step 3 once. If it receives a token it retries admission
+   once with that token.
 5. Saves the `mesh_delivery` files beside the identity. If admission returned
    none, or an earlier run ended with a receipt but without those files, it
    fetches them from `GET /v1/enrollment/mesh-delivery`. A file that already

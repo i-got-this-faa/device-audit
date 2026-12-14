@@ -90,7 +90,7 @@ func postEnrollment(ctx context.Context, client *http.Client, endpoint, token st
 	if _, ok := output.(*contracts.EnrollmentAcceptedV1); ok {
 		limit = maxMeshEnrollmentResponseBytes
 	}
-	got, body, err := enrollmentHTTP(ctx, client, endpoint, token, input, limit)
+	got, body, _, err := enrollmentHTTP(ctx, client, endpoint, token, input, limit)
 	if err != nil {
 		return err
 	}

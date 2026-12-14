@@ -282,7 +282,7 @@ func TestRestoreReappliesAnInstallerRevocation(t *testing.T) {
 	}
 	signingID, _ := contracts.SigningKeyIDV1(public)
 	device, _ := contracts.InstallerDeviceIDV1(f.installer.Config.DevicePrefix, signingID)
-	request, err := contracts.NewInstallerTokenRequestV1(contracts.EnrollmentStartV1{SchemaVersion: contracts.EnrollmentStartV1Version, DeploymentID: f.installer.Config.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(public), NetworkPublicKey: "09" + strings.Repeat("00", 31)}, f.installer.Config.InstallerID, private)
+	request, err := contracts.NewInstallerTokenRequestV2(contracts.EnrollmentStartV1{SchemaVersion: contracts.EnrollmentStartV1Version, DeploymentID: f.installer.Config.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(public), NetworkPublicKey: "09" + strings.Repeat("00", 31)}, f.installer.Config.InstallerID, private)
 	if err != nil {
 		t.Fatal(err)
 	}

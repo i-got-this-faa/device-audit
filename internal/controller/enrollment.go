@@ -15,11 +15,12 @@ import (
 const maxEnrollmentBodyBytes = 16 << 10
 
 type EnrollmentService struct {
-	repository       *PostgresRepository
-	admin            *auth.Service
-	windowsSetupFile string
-	windowsSetupURL  string
-	meshDelivery     *contracts.MeshDeliveryConfigV1
+	repository                  *PostgresRepository
+	admin                       *auth.Service
+	refuseLegacyInstallerTokens bool
+	windowsSetupFile            string
+	windowsSetupURL             string
+	meshDelivery                *contracts.MeshDeliveryConfigV1
 }
 
 // SetMeshDelivery configures the admitted mesh delivery parameters returned in

@@ -234,9 +234,81 @@ type InstallerRedemption struct {
 	Receipt *contracts.EnrollmentAcceptedV1
 }
 
+type lockedInstaller struct {
+	id, prefix    string
+	uses, maxUses int
+	expires       time.Time
+	revoked       *time.Time
+	raw           []byte
+}
+
+// Both request versions serialize use accounting and revocation on this row.
+func (s *PostgresRepository) lockInstaller(ctx context.Context, tx *sql.Tx, key string) (lockedInstaller, error) {
+	var installer lockedInstaller
+	raw, err := hex.DecodeString(key)
+	if err != nil || len(raw) != contracts.BootstrapSecretBytes || hex.EncodeToString(raw) != key {
+		return installer, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+	}
+	digest := sha256.Sum256([]byte(key))
+	err = tx.QueryRowContext(ctx, `SELECT id,device_prefix,uses,max_uses,expires_at,revoked_at FROM enrollment_installers
+		WHERE deployment_id=$1 AND key_sha256=$2 FOR UPDATE`, s.deploymentID, digest[:]).Scan(&installer.id, &installer.prefix, &installer.uses, &installer.maxUses, &installer.expires, &installer.revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return installer, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+	}
+	if err != nil {
+		return installer, repositoryUnavailable(err)
+	}
+	installer.raw = raw
+	return installer, nil
+}
+
+// Legacy clients provide no key proof until admission. Each successful
+// exchange consumes a use and issues an independent, short-lived token.
+func (s *PostgresRepository) redeemLegacyInstaller(ctx context.Context, key string, request contracts.InstallerTokenRequestV1) (contracts.BootstrapTokenV1, error) {
+	var empty contracts.BootstrapTokenV1
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback()
+	installer, err := s.lockInstaller(ctx, tx, key)
+	if err != nil {
+		return empty, err
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	if installer.revoked != nil || installer.uses >= installer.maxUses || !now.Before(installer.expires) {
+		return empty, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+	}
+	if !contracts.InstallerDeviceIDShapeV1(installer.prefix, request.DeviceID) {
+		return empty, &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
+	}
+	var enrolled bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2)`, s.deploymentID, request.DeviceID).Scan(&enrolled); err != nil {
+		return empty, repositoryUnavailable(err)
+	}
+	if enrolled {
+		return empty, &RepositoryRejection{Reason: contracts.EnvelopeRejectionEnrollmentConflict}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE enrollment_installers SET uses=uses+1 WHERE deployment_id=$1 AND id=$2`, s.deploymentID, installer.id); err != nil {
+		return empty, repositoryUnavailable(err)
+	}
+	expires := now.Add(contracts.EnrollmentMaxLifetimeV1)
+	if installer.expires.Before(expires) {
+		expires = installer.expires
+	}
+	token, err := s.insertBootstrapToken(ctx, tx, request.DeviceID, contracts.InstallerTokenIssuerV1, installer.id, now, expires)
+	if err != nil {
+		return empty, err
+	}
+	if err := repositoryCommit(tx); err != nil {
+		return empty, err
+	}
+	return token, nil
+}
+
 // RedeemInstaller serializes use accounting and revocation on the installer
 // row, then locks the token against concurrent challenge/admission transactions.
-func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, request contracts.InstallerTokenRequestV1) (InstallerRedemption, error) {
+func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, request contracts.InstallerTokenRequestV2) (InstallerRedemption, error) {
 	var result InstallerRedemption
 	signingID, err := request.VerifiedSigningKeyID()
 	if err != nil {
@@ -245,29 +317,19 @@ func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, re
 	if request.DeploymentID != s.deploymentID {
 		return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionDeploymentMismatch}
 	}
-	raw, err := hex.DecodeString(key)
-	if err != nil || len(raw) != contracts.BootstrapSecretBytes || hex.EncodeToString(raw) != key {
-		return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
-	}
-	digest := sha256.Sum256([]byte(key))
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer tx.Rollback()
-	var prefix string
-	var uses, maxUses int
-	var expires time.Time
-	var revoked *time.Time
-	err = tx.QueryRowContext(ctx, `SELECT device_prefix,uses,max_uses,expires_at,revoked_at FROM enrollment_installers
-		WHERE deployment_id=$1 AND id=$2 AND key_sha256=$3 FOR UPDATE`, s.deploymentID, request.InstallerID, digest[:]).Scan(&prefix, &uses, &maxUses, &expires, &revoked)
-	if errors.Is(err, sql.ErrNoRows) {
+	installer, err := s.lockInstaller(ctx, tx, key)
+	if err != nil {
+		return result, err
+	}
+	if installer.id != request.InstallerID {
 		return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
 	}
-	if err != nil {
-		return result, repositoryUnavailable(err)
-	}
-	if device, err := contracts.InstallerDeviceIDV1(prefix, signingID); err != nil || device != request.DeviceID {
+	if device, err := contracts.InstallerDeviceIDV1(installer.prefix, signingID); err != nil || device != request.DeviceID {
 		return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
 	}
 
@@ -282,7 +344,7 @@ func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, re
 		return result, repositoryUnavailable(err)
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	if err := installerValidity(revoked, expires, now); err != nil {
+	if err := installerValidity(installer.revoked, installer.expires, now); err != nil {
 		return result, err
 	}
 	if reserved && networkKey != request.NetworkPublicKey {
@@ -300,7 +362,7 @@ func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, re
 	}
 
 	if reserved && now.Before(tokenExpiry) {
-		token := installerBootstrapToken(request, raw, tokenID, tokenExpiry)
+		token := installerBootstrapToken(request, installer.raw, signingID, tokenID, tokenExpiry)
 		check := sha256.Sum256([]byte(token.Token))
 		if !hmac.Equal(check[:], storedDigest) {
 			return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionStorageUnavailable}
@@ -310,7 +372,7 @@ func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, re
 	if reserved {
 		_, err = tx.ExecContext(ctx, `UPDATE bootstrap_tokens SET superseded=true WHERE deployment_id=$1 AND id=$2`, s.deploymentID, tokenID)
 	} else {
-		if uses >= maxUses {
+		if installer.uses >= installer.maxUses {
 			return result, &RepositoryRejection{Reason: contracts.EnrollmentRejectionInstallerExhausted}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE enrollment_installers SET uses=uses+1 WHERE deployment_id=$1 AND id=$2`, s.deploymentID, request.InstallerID)
@@ -324,10 +386,10 @@ func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, re
 	}
 	tokenID = hex.EncodeToString(id[:])
 	tokenExpiry = now.Add(contracts.EnrollmentMaxLifetimeV1)
-	if expires.Before(tokenExpiry) {
-		tokenExpiry = expires
+	if installer.expires.Before(tokenExpiry) {
+		tokenExpiry = installer.expires
 	}
-	token := installerBootstrapToken(request, raw, tokenID, tokenExpiry)
+	token := installerBootstrapToken(request, installer.raw, signingID, tokenID, tokenExpiry)
 	tokenDigest := sha256.Sum256([]byte(token.Token))
 	_, err = tx.ExecContext(ctx, `INSERT INTO bootstrap_tokens
 		(deployment_id,id,device_id,token_sha256,issued_by_issuer,issued_by_subject,created_at,expires_at,installer_signing_key_id,installer_network_key)
@@ -343,14 +405,18 @@ func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, re
 
 // The random row ID stays server-side. Neither the stored installer digest
 // nor the bootstrap digest can reproduce this token without the bearer.
-func installerBootstrapToken(request contracts.InstallerTokenRequestV1, key []byte, id string, expiry time.Time) contracts.BootstrapTokenV1 {
+func installerBootstrapToken(request contracts.InstallerTokenRequestV2, key []byte, signingID, id string, expiry time.Time) contracts.BootstrapTokenV1 {
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("device-audit/installer-bootstrap/v1\x00" + id))
+	// All fields are validated ASCII identifiers or hex and cannot contain NUL.
+	for _, field := range []string{"device-audit/installer-bootstrap/v2", request.DeploymentID, request.InstallerID, signingID, request.NetworkPublicKey, id} {
+		mac.Write([]byte(field))
+		mac.Write([]byte{0})
+	}
 	return contracts.BootstrapTokenV1{SchemaVersion: contracts.BootstrapTokenV1Version, DeploymentID: request.DeploymentID, DeviceID: request.DeviceID, Token: hex.EncodeToString(mac.Sum(nil)), ExpiresAt: expiry.UTC().Format(time.RFC3339)}
 }
 
 // Never infer success from token consumption alone or restore an old sequence.
-func (s *PostgresRepository) recoverInstallerReceipt(ctx context.Context, tx *sql.Tx, request contracts.InstallerTokenRequestV1, signingID, tokenID string) (InstallerRedemption, error) {
+func (s *PostgresRepository) recoverInstallerReceipt(ctx context.Context, tx *sql.Tx, request contracts.InstallerTokenRequestV2, signingID, tokenID string) (InstallerRedemption, error) {
 	var receipt contracts.EnrollmentAcceptedV1
 	err := tx.QueryRowContext(ctx, `SELECT d.deployment_id,d.device_id,d.signing_key_id,encode(n.network_public_key,'hex'),d.last_sequence
 		FROM device_enrollments d JOIN device_network_bindings n USING (deployment_id,device_id)

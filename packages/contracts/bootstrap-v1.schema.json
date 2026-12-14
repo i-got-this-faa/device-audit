@@ -7,6 +7,23 @@
       "additionalProperties": false,
       "required": [
         "schema_version",
+        "device_id"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "device-audit.installer-token-request.v1"
+        },
+        "device_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
         "deployment_id",
         "installer_id",
         "device_id",
@@ -16,7 +33,7 @@
       ],
       "properties": {
         "schema_version": {
-          "const": "device-audit.installer-token-request.v1"
+          "const": "device-audit.installer-token-request.v2"
         },
         "deployment_id": {
           "type": "string",
