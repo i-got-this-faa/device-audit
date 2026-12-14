@@ -131,6 +131,19 @@
           {"group": "fault_history", "reason": "baseline_building", "detail": "line1\nline2"}
         ]
       }
+    },
+    {
+      "name": "reject_empty_detail",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": [],
+        "expected_groups": ["fault_history"],
+        "missing_groups": [
+          {"group": "fault_history", "reason": "baseline_building", "detail": ""}
+        ]
+      }
     }
   ]
 }

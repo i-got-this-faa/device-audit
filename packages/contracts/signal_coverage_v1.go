@@ -66,8 +66,18 @@ func (m *SignalCoverageMissingGroupV1) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("missing or null field %s", name)
 		}
 	}
-	if value, ok := fields["detail"]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-		return fmt.Errorf("null field detail")
+	if value, ok := fields["detail"]; ok {
+		trimmed := bytes.TrimSpace(value)
+		if bytes.Equal(trimmed, []byte("null")) {
+			return fmt.Errorf("null field detail")
+		}
+		var detail string
+		if err := json.Unmarshal(trimmed, &detail); err != nil {
+			return fmt.Errorf("invalid field detail: %w", err)
+		}
+		if detail == "" {
+			return fmt.Errorf("empty field detail")
+		}
 	}
 	type wire SignalCoverageMissingGroupV1
 	decoder := json.NewDecoder(bytes.NewReader(data))

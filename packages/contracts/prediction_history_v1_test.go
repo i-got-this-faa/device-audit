@@ -129,4 +129,16 @@ func TestPredictionHistoryRecordValidation(t *testing.T) {
 	if err := badDetStatus.Validate("device:a"); err == nil {
 		t.Fatal("invalid deterministic_status accepted")
 	}
+
+	unpairedDetReason := withCoverage
+	unpairedDetReason.DeterministicStatus = ""
+	if err := unpairedDetReason.Validate("device:a"); err == nil {
+		t.Fatal("deterministic_reason without deterministic_status accepted")
+	}
+
+	unpairedDetStatus := withCoverage
+	unpairedDetStatus.DeterministicReason = ""
+	if err := unpairedDetStatus.Validate("device:a"); err == nil {
+		t.Fatal("deterministic_status without deterministic_reason accepted")
+	}
 }

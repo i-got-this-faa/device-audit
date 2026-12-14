@@ -20,10 +20,6 @@ the Go types are the source of truth.
 - `latest.condition` repeats the sample's optional
   [condition.v1](condition-v1.md) block. It is omitted when the sample did not
   report one.
-- `signal_coverage` is an optional [signal-coverage.v1](signal-coverage-v1.md)
-  block summarizing which assessment signal groups were evaluated versus
-  expected and why any expected group is missing. It is omitted when not
-  evaluated.
 - `DeviceStatePageV1` is a keyset page ordered by `device_id` with `next_after`
   (null on the last page). Page size is 1 to 100; default 50.
 

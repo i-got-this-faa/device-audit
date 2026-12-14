@@ -44,15 +44,14 @@ type LatestSampleV1 struct {
 // Latest is null when no sample body is retained for the device's newest
 // sequence; LastSequence still reports the committed replay mark.
 type DeviceStateV1 struct {
-	SchemaVersion  string            `json:"schema_version"`
-	DeploymentID   string            `json:"deployment_id"`
-	DeviceID       string            `json:"device_id"`
-	SigningKeyID   string            `json:"signing_key_id"`
-	EnrolledAt     time.Time         `json:"enrolled_at"`
-	RevokedAt      *time.Time        `json:"revoked_at"`
-	LastSequence   uint64            `json:"last_sequence"`
-	Latest         *LatestSampleV1   `json:"latest"`
-	SignalCoverage *SignalCoverageV1 `json:"signal_coverage,omitempty"`
+	SchemaVersion string          `json:"schema_version"`
+	DeploymentID  string          `json:"deployment_id"`
+	DeviceID      string          `json:"device_id"`
+	SigningKeyID  string          `json:"signing_key_id"`
+	EnrolledAt    time.Time       `json:"enrolled_at"`
+	RevokedAt     *time.Time      `json:"revoked_at"`
+	LastSequence  uint64          `json:"last_sequence"`
+	Latest        *LatestSampleV1 `json:"latest"`
 }
 
 // DeviceStatePageV1 is one keyset page ordered by device ID. NextAfter is

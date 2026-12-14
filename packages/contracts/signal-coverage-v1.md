@@ -1,10 +1,10 @@
 # Signal coverage v1
 
 `device-audit.signal-coverage.v1` is an optional structured object attached to
-device state (`DeviceStateV1.signal_coverage`) and persisted health/prediction
-assessment records (`PredictionHistoryRecordV1.signal_coverage`). It reports
-which assessment signal groups were actually evaluated versus expected, and an
-explicit reason for every missing group.
+persisted health/prediction assessment records
+(`PredictionHistoryRecordV1.signal_coverage`). It reports which assessment
+signal groups were actually evaluated versus expected, and an explicit reason
+for every missing group.
 
 Go types: `packages/contracts/signal_coverage_v1.go`.
 JSON Schema: `packages/contracts/signal-coverage-v1.schema.json`.

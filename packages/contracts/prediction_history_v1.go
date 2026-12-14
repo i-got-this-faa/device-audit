@@ -157,11 +157,17 @@ func (r PredictionHistoryRecordV1) Validate(deviceID string) error {
 	default:
 		return fmt.Errorf("invalid prediction health status")
 	}
+	if (r.DeterministicStatus == "") != (r.DeterministicReason == "") {
+		return fmt.Errorf("deterministic_status and deterministic_reason must be set together")
+	}
 	if r.DeterministicStatus != "" {
 		switch r.DeterministicStatus {
 		case "healthy", "degraded", "critical", "unknown":
 		default:
 			return fmt.Errorf("invalid deterministic health status")
+		}
+		if len(r.DeterministicReason) > 128 {
+			return fmt.Errorf("invalid deterministic health reason")
 		}
 	}
 	if r.SignalCoverage != nil {

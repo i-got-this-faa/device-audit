@@ -41,6 +41,7 @@ func TestSignalCoverageV1StrictJSON(t *testing.T) {
 		`{"schema_version":"device-audit.signal-coverage.v1","Evaluated_groups":["hardware_wear"],"expected_groups":["hardware_wear"],"missing_groups":[]}`,
 		`{"schema_version":"device-audit.signal-coverage.v1","evaluated_groups":["hardware_wear"],"expected_groups":["hardware_wear"],"missing_groups":[],"extra":1}`,
 		`{"schema_version":"device-audit.signal-coverage.v1","evaluated_groups":[],"expected_groups":["hardware_wear"],"missing_groups":[{"group":"hardware_wear","reason":"not_reported","detail":null}]}`,
+		`{"schema_version":"device-audit.signal-coverage.v1","evaluated_groups":[],"expected_groups":["hardware_wear"],"missing_groups":[{"group":"hardware_wear","reason":"not_reported","detail":""}]}`,
 	} {
 		var cov SignalCoverageV1
 		if err := json.Unmarshal([]byte(wire), &cov); err == nil {
