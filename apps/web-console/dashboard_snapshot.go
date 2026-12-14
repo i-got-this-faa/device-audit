@@ -20,6 +20,13 @@ type DashboardSnapshot struct {
 	Condition      dashboardCondition   `json:"condition"`
 	Rows           []dashboardRow       `json:"rows"`
 	MoreRows       int                  `json:"moreRows"`
+	Filter         *dashboardFilter     `json:"filter,omitempty"`
+}
+
+type dashboardFilter struct {
+	Signal    string    `json:"signal,omitempty"`
+	Subsystem string    `json:"subsystem,omitempty"`
+	Freshness Freshness `json:"freshness,omitempty"`
 }
 
 type dashboardAverage struct {
@@ -106,6 +113,13 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 		Counts: make([]dashboardCount, 0, len(v.Counts)), Rows: make([]dashboardRow, 0, len(v.Rows)), MoreRows: v.MoreRows,
 		Condition: dashboardCondition{Critical: condition.Critical, Degraded: condition.Degraded,
 			Healthy: condition.Healthy, Unknown: condition.Unknown, NotReported: condition.NotReported},
+	}
+	if v.Filter.active() {
+		snapshot.Filter = &dashboardFilter{
+			Signal:    v.Filter.Signal,
+			Subsystem: v.Filter.Subsystem,
+			Freshness: v.Filter.Freshness,
+		}
 	}
 	for _, avg := range v.Averages {
 		snapshot.Averages = append(snapshot.Averages, dashboardAverage{Short: avg.Short, Avg: avg.Avg, Count: avg.Count})

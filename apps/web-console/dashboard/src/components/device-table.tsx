@@ -152,6 +152,7 @@ export function DeviceTable({
   activeSignal = "",
   activeSubsystem = "",
   subsystemFlagged = 0,
+  serverFiltered = false,
   onClearFilter,
 }: {
   rows: DeviceRow[];
@@ -161,6 +162,7 @@ export function DeviceTable({
   activeSignal?: string;
   activeSubsystem?: string;
   subsystemFlagged?: number;
+  serverFiltered?: boolean;
   onClearFilter?: () => void;
 }) {
   const [internalView, setInternalView] = useState("all");
@@ -186,13 +188,15 @@ export function DeviceTable({
   );
   const data = useMemo(
     () =>
-      rows.filter((row) => {
-        if (view !== "all" && row.freshness !== view) return false;
-        if (activeSignal && !row.activeSignals.includes(activeSignal)) return false;
-        if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
-        return true;
-      }),
-    [rows, view, activeSignal, activeSubsystem, subsystemFlagged],
+      serverFiltered
+        ? rows
+        : rows.filter((row) => {
+            if (view !== "all" && row.freshness !== view) return false;
+            if (activeSignal && !row.activeSignals?.includes(activeSignal)) return false;
+            if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
+            return true;
+          }),
+    [rows, view, activeSignal, activeSubsystem, subsystemFlagged, serverFiltered],
   );
   const hasActiveFilter = Boolean(activeSignal || activeSubsystem);
   return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,12 +19,43 @@ function readSnapshot(value: unknown) {
 
 export function ConsoleDashboard() {
   const { requestRefresh } = useConsoleWorkspace();
-  const { state, pending } = useConsoleData("/console/api/dashboard/overview", readSnapshot);
+  const [view, setView] = useState("all");
+  const [activeSignal, setActiveSignal] = useState("");
+  const [activeSubsystem, setActiveSubsystem] = useState("");
+  const overviewURL = useMemo(() => {
+    const params = new URLSearchParams();
+    if (activeSignal) params.set("signal", activeSignal);
+    if (activeSubsystem) params.set("subsystem", activeSubsystem);
+    if (view !== "all") params.set("freshness", view);
+    const qs = params.toString();
+    return qs ? `/console/api/dashboard/overview?${qs}` : "/console/api/dashboard/overview";
+  }, [activeSignal, activeSubsystem, view]);
+  const { state, pending } = useConsoleData(overviewURL, readSnapshot, true);
   const snapshot = state.kind === "data" ? state.value : undefined;
 
   return <div className="relative z-10 flex min-w-0 flex-1 flex-col" aria-busy={state.kind === "loading" || pending}>
     <ConsoleHeader title="Dashboard" />
-    {snapshot?.state === "ready" ? <FleetOverview snapshot={snapshot} /> : state.kind === "loading" ?
+    {snapshot?.state === "ready" ? (
+      <FleetOverview
+        snapshot={snapshot}
+        view={view}
+        onViewChange={setView}
+        activeSignal={activeSignal}
+        onSelectSignal={(sig) => {
+          setActiveSignal(sig);
+          if (sig) setActiveSubsystem("");
+        }}
+        activeSubsystem={activeSubsystem}
+        onSelectSubsystem={(sub) => {
+          setActiveSubsystem(sub);
+          if (sub) setActiveSignal("");
+        }}
+        onClearFilter={() => {
+          setActiveSignal("");
+          setActiveSubsystem("");
+        }}
+      />
+    ) : state.kind === "loading" ?
       <div className="flex flex-col gap-4 py-4 md:gap-5 md:py-5" role="status" aria-label="Loading fleet status">
         <div className="px-4 lg:px-6"><Skeleton className="h-24 w-full rounded-xl" /></div>
         <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">

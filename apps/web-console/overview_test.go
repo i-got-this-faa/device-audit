@@ -122,8 +122,8 @@ func TestOverviewAttentionAndAveragesBeforeTruncation(t *testing.T) {
 	for i := range OverviewRosterLimit {
 		devices = append(devices, contracts.DeviceStateV1{DeviceID: "d-nosample-" + string(rune('a'+i))})
 	}
-	// 5 current critical devices are truncated from the roster, yet must still
-	// contribute to AttentionCount and fleet-wide CPU averages.
+	// 5 current degraded devices must appear at the top of the roster (before
+	// no-sample devices) and still contribute to AttentionCount and averages.
 	for i := range 5 {
 		cpu := 80.0
 		reallocated := 50.0
@@ -156,6 +156,12 @@ func TestOverviewAttentionAndAveragesBeforeTruncation(t *testing.T) {
 	}
 	if len(view.Rows) != OverviewRosterLimit || view.MoreRows != 5 {
 		t.Fatalf("rows = %d, more = %d, want %d / 5", len(view.Rows), view.MoreRows, OverviewRosterLimit)
+	}
+	for i := range 5 {
+		wantID := "d-crit-" + string(rune('a'+i))
+		if view.Rows[i].ID != wantID {
+			t.Fatalf("row[%d] = %q, want failing online device %q ahead of no-sample devices", i, view.Rows[i].ID, wantID)
+		}
 	}
 	if view.AttentionCount != 5 {
 		t.Fatalf("AttentionCount = %d, want 5", view.AttentionCount)
@@ -238,5 +244,178 @@ func TestOverviewSubsystemsFromServerSignalsBeforeTruncation(t *testing.T) {
 	}
 	if row := rows["d-ecc"]; strings.Join(row.ActiveSignals, ",") != "corrected_memory_errors" || strings.Join(row.FlaggedSubsystems, ",") != "ram" {
 		t.Fatalf("ecc row = %+v", row)
+	}
+}
+
+func TestOverviewRanksConditionSeverityBeforeFreshness(t *testing.T) {
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	metric := func(v float64, unit string) *contracts.MetricV2 {
+		val := v
+		return &contracts.MetricV2{Value: &val, Unit: unit}
+	}
+	withStorage := func(id string, age time.Duration, wear float64) contracts.DeviceStateV1 {
+		return contracts.DeviceStateV1{
+			DeviceID: id,
+			Latest: &contracts.LatestSampleV1{
+				Sequence:    1,
+				Source:      "endpoint",
+				CollectedAt: now.Add(-age),
+				Condition: &contracts.ConditionV1{
+					SchemaVersion: contracts.ConditionV1Version,
+					Storage: []contracts.StorageConditionV1{{
+						ID:             "disk-0",
+						MediaType:      "ssd",
+						BusType:        "nvme",
+						PercentageUsed: metric(wear, "percent"),
+					}},
+				},
+			},
+		}
+	}
+	revokedAt := now.Add(-time.Hour)
+	revokedCrit := withStorage("d-revoked-crit", 10*time.Second, 100)
+	revokedCrit.RevokedAt = &revokedAt
+
+	devices := []contracts.DeviceStateV1{
+		withStorage("d-online-healthy", 10*time.Second, 5),
+		withStorage("d-offline-healthy", 20*time.Minute, 5),
+		overviewState("d-stale-none", 4*time.Minute, now, "endpoint"),
+		{DeviceID: "d-nosample"},
+		revokedCrit,
+		withStorage("d-online-deg", 10*time.Second, 85),
+		withStorage("d-online-crit", 10*time.Second, 100),
+	}
+
+	view, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{devices}}, false, now)
+	if err != nil {
+		t.Fatalf("Overview error: %v", err)
+	}
+	got := make([]string, len(view.Rows))
+	for i, r := range view.Rows {
+		got[i] = r.ID
+	}
+	want := []string{
+		"d-online-crit",
+		"d-online-deg",
+		"d-offline-healthy",
+		"d-stale-none",
+		"d-nosample",
+		"d-revoked-crit",
+		"d-online-healthy",
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	metric := func(v float64, unit string) *contracts.MetricV2 {
+		val := v
+		return &contracts.MetricV2{Value: &val, Unit: unit}
+	}
+	devices := make([]contracts.DeviceStateV1, 0, 20)
+	// 14 critical storage devices fill the default 12-row roster.
+	for i := range 14 {
+		devices = append(devices, contracts.DeviceStateV1{
+			DeviceID: "d-stor-" + string(rune('a'+i)),
+			Latest: &contracts.LatestSampleV1{
+				Sequence:    1,
+				Source:      "endpoint",
+				CollectedAt: now.Add(-10 * time.Second),
+				Metrics:     contracts.MetricsV2{MemoryPercent: metric(40, "percent")},
+				Condition: &contracts.ConditionV1{
+					SchemaVersion: contracts.ConditionV1Version,
+					Storage: []contracts.StorageConditionV1{{
+						ID:             "disk-0",
+						MediaType:      "ssd",
+						BusType:        "nvme",
+						PercentageUsed: metric(100, "percent"),
+					}},
+				},
+			},
+		})
+	}
+	// 3 degraded battery devices beyond row 12.
+	for i := range 3 {
+		devices = append(devices, contracts.DeviceStateV1{
+			DeviceID: "d-batt-" + string(rune('a'+i)),
+			Latest: &contracts.LatestSampleV1{
+				Sequence:    1,
+				Source:      "endpoint",
+				CollectedAt: now.Add(-10 * time.Second),
+				Metrics:     contracts.MetricsV2{MemoryPercent: metric(50, "percent")},
+				Condition: &contracts.ConditionV1{
+					SchemaVersion: contracts.ConditionV1Version,
+					Batteries: []contracts.BatteryConditionV1{{
+						ID:                 "battery-0",
+						DesignCapacity:     metric(50000, "milliwatt_hours"),
+						FullChargeCapacity: metric(35000, "milliwatt_hours"),
+					}},
+				},
+			},
+		})
+	}
+	// 3 offline devices beyond row 12.
+	for i := range 3 {
+		devices = append(devices, overviewState("d-off-"+string(rune('a'+i)), 20*time.Minute, now, "endpoint"))
+	}
+
+	reader := overviewReader{pages: [][]contracts.DeviceStateV1{devices}}
+
+	// Default view stays capped at OverviewRosterLimit.
+	defView, err := Overview(context.Background(), reader, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(defView.Rows) != OverviewRosterLimit || defView.MoreRows != 8 || defView.Total != 20 {
+		t.Fatalf("default view rows=%d more=%d total=%d", len(defView.Rows), defView.MoreRows, defView.Total)
+	}
+
+	// Signal filter reaches past the 12-row roster while preserving full fleet totals.
+	sigView, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Signal: "battery_health"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sigView.Total != 20 || len(sigView.Rows) != 3 || sigView.MoreRows != 0 {
+		t.Fatalf("signal view total=%d rows=%d more=%d", sigView.Total, len(sigView.Rows), sigView.MoreRows)
+	}
+	for i, wantID := range []string{"d-batt-a", "d-batt-b", "d-batt-c"} {
+		if sigView.Rows[i].ID != wantID {
+			t.Fatalf("signal row[%d] = %q, want %q", i, sigView.Rows[i].ID, wantID)
+		}
+	}
+
+	// Subsystem filter (flagged subsystem) returns all 14 flagged storage devices, not capped to 12.
+	subFlagged, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Subsystem: "storage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subFlagged.Total != 20 || len(subFlagged.Rows) != 14 {
+		t.Fatalf("storage subsystem view total=%d rows=%d, want 20/14", subFlagged.Total, len(subFlagged.Rows))
+	}
+
+	// Subsystem filter (healthy/unflagged subsystem) returns all reporting RAM devices (17).
+	subHealthy, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Subsystem: "ram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(subHealthy.Rows) != 17 {
+		t.Fatalf("ram subsystem view rows=%d, want 17 reporting devices", len(subHealthy.Rows))
+	}
+
+	// Freshness filter returns all 3 offline devices hidden beyond row 12.
+	offView, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Freshness: FreshnessOffline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offView.Rows) != 3 {
+		t.Fatalf("offline freshness view rows=%d, want 3", len(offView.Rows))
+	}
+	snap := sigView.DashboardSnapshot()
+	if snap.Filter == nil || snap.Filter.Signal != "battery_health" {
+		t.Fatalf("snapshot filter = %+v", snap.Filter)
 	}
 }

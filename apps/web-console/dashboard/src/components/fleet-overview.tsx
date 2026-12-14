@@ -176,6 +176,12 @@ function subsystemStatus(sub: SubsystemSummary): [string, Tone] {
   }
 }
 
+const signalDisplayLabel: Record<string, string> = {
+  cpu_load: "High CPU utilization",
+  acpi_temperature_c: "High system temperature",
+  memory_pressure: "High memory utilization",
+};
+
 function SubsystemStrip({
   subsystems,
   total,
@@ -326,24 +332,67 @@ function ActiveSignalsCard({
   );
 }
 
-export function FleetOverview({ snapshot }: { snapshot: Snapshot }) {
-  const [view, setView] = useState("all");
-  const [activeSignal, setActiveSignal] = useState("");
-  const [activeSubsystem, setActiveSubsystem] = useState("");
+export function FleetOverview({
+  snapshot,
+  view: controlledView,
+  onViewChange,
+  activeSignal: controlledSignal,
+  onSelectSignal,
+  activeSubsystem: controlledSubsystem,
+  onSelectSubsystem,
+  onClearFilter,
+}: {
+  snapshot: Snapshot;
+  view?: string;
+  onViewChange?: (view: string) => void;
+  activeSignal?: string;
+  onSelectSignal?: (signal: string) => void;
+  activeSubsystem?: string;
+  onSelectSubsystem?: (subsystem: string) => void;
+  onClearFilter?: () => void;
+}) {
+  const [internalView, setInternalView] = useState("all");
+  const [internalSignal, setInternalSignal] = useState("");
+  const [internalSubsystem, setInternalSubsystem] = useState("");
+  const view = controlledView ?? internalView;
+  const setView = onViewChange ?? setInternalView;
+  const activeSignal = controlledSignal ?? internalSignal;
+  const activeSubsystem = controlledSubsystem ?? internalSubsystem;
   const selectSignal = (sig: string) => {
-    setActiveSignal(sig);
+    if (onSelectSignal) {
+      onSelectSignal(sig);
+    } else {
+      setInternalSignal(sig);
+      if (sig) setInternalSubsystem("");
+    }
     if (sig) {
-      setActiveSubsystem("");
       document.getElementById("dashboard-devices")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
   const selectSubsystem = (sub: string) => {
-    setActiveSubsystem(sub);
+    if (onSelectSubsystem) {
+      onSelectSubsystem(sub);
+    } else {
+      setInternalSubsystem(sub);
+      if (sub) setInternalSignal("");
+    }
     if (sub) {
-      setActiveSignal("");
       document.getElementById("dashboard-devices")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
+  const clearFilter = () => {
+    if (onClearFilter) {
+      onClearFilter();
+    } else {
+      setInternalSignal("");
+      setInternalSubsystem("");
+    }
+  };
+  const serverFiltered =
+    Boolean(activeSignal || activeSubsystem || view !== "all") &&
+    (snapshot.filter?.signal ?? "") === activeSignal &&
+    (snapshot.filter?.subsystem ?? "") === activeSubsystem &&
+    (snapshot.filter?.freshness ?? "all") === view;
   const count = (state: Freshness) => snapshot.counts.find((item) => item.state === state)?.count ?? 0;
   const stale = count("stale");
   const offline = count("offline");
@@ -437,10 +486,8 @@ export function FleetOverview({ snapshot }: { snapshot: Snapshot }) {
           activeSignal={activeSignal}
           activeSubsystem={activeSubsystem}
           subsystemFlagged={subsystems.find((s) => s.key === activeSubsystem)?.flagged ?? 0}
-          onClearFilter={() => {
-            setActiveSignal("");
-            setActiveSubsystem("");
-          }}
+          serverFiltered={serverFiltered}
+          onClearFilter={clearFilter}
         />
       </div>
     </div>

@@ -37,6 +37,28 @@ func TestDashboardOverviewAuthorizationAndData(t *testing.T) {
 	call("GET", path, "", jsonHeaders, http.StatusUnauthorized)
 	call("GET", path+"?fixture=live", viewer, jsonHeaders, http.StatusBadRequest)
 	call("GET", path+"?deployment_id=deployment:dashboard", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?signal=not_a_signal", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?subsystem=not_a_subsystem", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?freshness=not_a_freshness", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?signal=", viewer, jsonHeaders, http.StatusBadRequest)
+
+	filteredBody := call("GET", path+"?subsystem=cpu", viewer, jsonHeaders, http.StatusOK)
+	var filtered webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(filteredBody), &filtered); err != nil {
+		t.Fatal(err)
+	}
+	if filtered.Filter == nil || filtered.Filter.Subsystem != "cpu" || filtered.Total != 3 || len(filtered.Rows) != 3 {
+		t.Fatalf("unexpected filtered dashboard snapshot: %s", filteredBody)
+	}
+
+	signalBody := call("GET", path+"?signal=battery_health", viewer, jsonHeaders, http.StatusOK)
+	var bySignal webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(signalBody), &bySignal); err != nil {
+		t.Fatal(err)
+	}
+	if bySignal.Filter == nil || bySignal.Filter.Signal != "battery_health" || bySignal.Total != 3 || len(bySignal.Rows) != 0 {
+		t.Fatalf("unexpected signal-filtered dashboard snapshot: %s", signalBody)
+	}
 	body := call("GET", path, viewer, jsonHeaders, http.StatusOK)
 	var data webconsole.DashboardSnapshot
 	if err := json.Unmarshal([]byte(body), &data); err != nil {
