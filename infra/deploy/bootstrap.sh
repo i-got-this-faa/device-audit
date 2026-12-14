@@ -13,6 +13,8 @@ umask 077
 : "${DEVICE_AUDIT_JOURNAL_DIR:?set the revocation journal directory}"
 : "${DEVICE_AUDIT_RELAY_HOSTNAME:?set the relay DNS name}"
 relay_port=${DEVICE_AUDIT_RELAY_PORT:-443}
+# DEVICE_AUDIT_IMAGE_TAG keeps a second deployment's images apart from the default ones.
+tag=${DEVICE_AUDIT_IMAGE_TAG:-local}
 here=$(cd "$(dirname "$0")" && pwd)
 secrets=$DEVICE_AUDIT_SECRETS_DIR
 config=$DEVICE_AUDIT_CONFIG_DIR
@@ -29,13 +31,13 @@ done
 # (for example the published v1.0.1 GHCR images). The default still builds them.
 if [ "${DEMO_NO_BUILD:-}" != 1 ]; then
 	for target in controller relay; do
-		docker build -q -f "$here/Dockerfile" --target "$target" -t "device-audit/$target:local" "$here/../.." >/dev/null
+		docker build -q -f "$here/Dockerfile" --target "$target" -t "device-audit/$target:$tag" "$here/../.." >/dev/null
 	done
 fi
 run() {
 	image=$1
 	shift
-	docker run --rm --user "$(id -u):$(id -g)" -v "$secrets:/secrets" -v "$config:/config" -v "$state:/state" "device-audit/$image:local" "$@"
+	docker run --rm --user "$(id -u):$(id -g)" -v "$secrets:/secrets" -v "$config:/config" -v "$state:/state" "device-audit/$image:$tag" "$@"
 }
 
 # Three separate Ed25519 keys: acknowledgements, audit manifests, diagnostics.
@@ -51,4 +53,10 @@ run relay --print-region --hostname "$DEVICE_AUDIT_RELAY_HOSTNAME" --port "$rela
 
 echo "created keys in $secrets and generated config in $config"
 echo "run the containers as the owner of these files: DEVICE_AUDIT_UID=$(id -u) DEVICE_AUDIT_GID=$(id -g)"
-echo "next: add controller.crt/.key, relay.crt/.key and model-publisher.pub to $secrets, and chain-descriptor.json to $config"
+missing=""
+for f in controller.crt controller.key relay.crt relay.key model-publisher.pub; do
+	[ -e "$secrets/$f" ] || missing="$missing $f"
+done
+if [ -n "$missing" ]; then
+	echo "next: add$missing to $secrets (and chain-descriptor.json to $config only to enable anchoring)"
+fi

@@ -1,0 +1,309 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/i-got-this-faa/device-audit/infra/database"
+	"github.com/i-got-this-faa/device-audit/networking/mesh"
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
+)
+
+// certificateRenewalWindow is how early --check-config asks for a renewal.
+const certificateRenewalWindow = 21 * 24 * time.Hour
+
+// doctorConfig is the resolved startup configuration --check-config inspects.
+type doctorConfig struct {
+	databaseURL    string
+	deploymentID   string
+	transport      string
+	meshState      string
+	tlsCertFile    string
+	tlsKeyFile     string
+	ackKeyFile     string
+	auditKeyFile   string
+	diagnosticKey  string
+	publisherKey   string
+	relayAdmission string
+	journalDir     string
+	auth           authFlags
+}
+
+// doctorCheck is one requirement. An empty problem means it passed.
+type doctorCheck struct {
+	name    string
+	detail  string
+	problem string
+	fix     string
+}
+
+// runDoctor checks every startup requirement at once, so an operator fixes
+// them in one pass instead of one restart per error. It never migrates,
+// listens or writes, and it never prints a secret or the database URL.
+func runDoctor(ctx context.Context, cfg doctorConfig, now time.Time, w io.Writer) error {
+	checks := doctorChecks(ctx, cfg, now)
+	failed := 0
+	for _, c := range checks {
+		if c.problem == "" {
+			fmt.Fprintf(w, "ok   %s: %s\n", c.name, c.detail)
+			continue
+		}
+		failed++
+		fmt.Fprintf(w, "FIX  %s: %s\n     -> %s\n", c.name, c.problem, c.fix)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d configuration problem(s); apply the fixes above and run --check-config again", failed)
+	}
+	fmt.Fprintln(w, "configuration ready")
+	return nil
+}
+
+func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctorCheck {
+	var checks []doctorCheck
+	add := func(c doctorCheck) { checks = append(checks, c) }
+	enrollment := cfg.deploymentID != ""
+	consoleAuth := cfg.auth.configured()
+
+	origin, originErr := parsePublicOrigin(cfg.auth.publicOrigin)
+	switch {
+	case cfg.auth.publicOrigin == "" && (enrollment || consoleAuth):
+		add(doctorCheck{name: "Public origin", problem: "not set",
+			fix: "set DEVICE_AUDIT_PUBLIC_ORIGIN to the HTTPS address admins and endpoints use, such as https://audit.example.org"})
+	case originErr != nil:
+		add(doctorCheck{name: "Public origin", problem: originErr.Error(),
+			fix: "use only a scheme, host and optional port, such as https://audit.example.org:8443"})
+	case origin != nil:
+		add(doctorCheck{name: "Public origin", detail: origin.String()})
+	}
+
+	if enrollment || cfg.tlsCertFile != "" || cfg.tlsKeyFile != "" {
+		add(tlsCheck(cfg.tlsCertFile, cfg.tlsKeyFile, origin, now))
+	}
+
+	if enrollment || consoleAuth {
+		add(databaseCheck(ctx, cfg.databaseURL))
+	}
+
+	if enrollment || consoleAuth {
+		checks = append(checks, authChecks(cfg.auth, origin)...)
+	}
+	if enrollment {
+		add(doctorCheck{name: "Deployment ID", detail: cfg.deploymentID})
+	}
+
+	keys := map[string]string{}
+	keyCheck := func(name, flagName, path string, required bool, requiredFix string) {
+		if path == "" {
+			if required {
+				add(doctorCheck{name: name, problem: "not configured", fix: requiredFix})
+			}
+			return
+		}
+		key, err := loadEd25519PrivateKey(path, flagName)
+		if err != nil {
+			add(doctorCheck{name: name, problem: err.Error(),
+				fix: "create it with: openssl genpkey -algorithm ED25519 -out " + path + " (infra/deploy/bootstrap.sh does this)"})
+			return
+		}
+		id, _ := contracts.SigningKeyIDV1(key.Public().(ed25519.PublicKey))
+		if other, dup := keys[id]; dup {
+			add(doctorCheck{name: name, problem: "reuses the " + other,
+				fix: "generate a separate key for each role; one leaked key must not sign for another"})
+			return
+		}
+		keys[id] = strings.ToLower(name)
+		add(doctorCheck{name: name, detail: "key " + id})
+	}
+	mesh := cfg.transport == "mesh"
+	keyCheck("Acknowledgement key", "--ack-key-file", cfg.ackKeyFile, mesh || cfg.journalDir != "",
+		"pass --ack-key-file; mesh delivery and the revocation journal need it")
+	keyCheck("Audit signing key", "--audit-signing-key-file", cfg.auditKeyFile, false, "")
+	keyCheck("Diagnostic signing key", "--diagnostic-signing-key-file", cfg.diagnosticKey, false, "")
+	if cfg.publisherKey != "" {
+		if _, err := loadPublisherKey(cfg.publisherKey); err != nil {
+			add(doctorCheck{name: "Model publisher key", problem: err.Error(),
+				fix: "copy the publisher's Ed25519 public key PEM here, or drop --model-publisher-key-file to run without the model registry"})
+		} else {
+			add(doctorCheck{name: "Model publisher key", detail: "loaded"})
+		}
+	}
+
+	if mesh || cfg.relayAdmission != "" {
+		add(meshCheck(cfg.meshState))
+	}
+	if (mesh || cfg.relayAdmission != "" || cfg.journalDir != "") && !enrollment {
+		add(doctorCheck{name: "Mesh and journal prerequisites", problem: "no deployment ID",
+			fix: "set DEVICE_AUDIT_DEPLOYMENT_ID; mesh admission, the relay file and the journal are deployment-scoped"})
+	}
+	if cfg.journalDir != "" {
+		if info, err := os.Stat(cfg.journalDir); err != nil || !info.IsDir() {
+			add(doctorCheck{name: "Revocation journal", problem: "directory missing",
+				fix: "create " + cfg.journalDir + " owned by the controller user, on a different volume from the database"})
+		} else {
+			add(doctorCheck{name: "Revocation journal", detail: cfg.journalDir})
+		}
+	}
+	return checks
+}
+
+func parsePublicOrigin(raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("not an absolute origin")
+	}
+	if u.Scheme != "https" {
+		return nil, errors.New("must use https")
+	}
+	u.Path = ""
+	return u, nil
+}
+
+func tlsCheck(certFile, keyFile string, origin *url.URL, now time.Time) doctorCheck {
+	c := doctorCheck{name: "TLS certificate"}
+	if certFile == "" || keyFile == "" {
+		c.problem = "certificate or key file not set"
+		c.fix = "set DEVICE_AUDIT_TLS_CERT_FILE and DEVICE_AUDIT_TLS_KEY_FILE; infra/deploy/setup.sh can issue a private-CA certificate"
+		return c
+	}
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		switch {
+		case !readable(certFile):
+			c.problem, c.fix = "cannot read "+certFile, "check the path and that the controller user can read it"
+		case !readable(keyFile):
+			c.problem, c.fix = "cannot read "+keyFile, "check the path and that the controller user can read it"
+		default:
+			c.problem, c.fix = "the certificate and key do not form a pair", "use the key that the certificate was issued for, or issue a new pair"
+		}
+		return c
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		c.problem, c.fix = "the certificate cannot be parsed", "issue a new X.509 certificate"
+		return c
+	}
+	switch {
+	case now.Before(leaf.NotBefore):
+		c.problem = "not valid until " + leaf.NotBefore.UTC().Format(time.DateOnly)
+		c.fix = "check this host's clock, or wait for the certificate's start date"
+		return c
+	case !now.Before(leaf.NotAfter):
+		c.problem = "expired on " + leaf.NotAfter.UTC().Format(time.DateOnly)
+		c.fix = "renew the certificate; endpoints refuse an expired one"
+		return c
+	}
+	if origin != nil {
+		if err := leaf.VerifyHostname(origin.Hostname()); err != nil {
+			c.problem = "does not cover " + origin.Hostname()
+			c.fix = "issue a certificate whose subject alternative names include " + origin.Hostname()
+			return c
+		}
+	}
+	if leaf.NotAfter.Sub(now) < certificateRenewalWindow {
+		c.problem = "expires on " + leaf.NotAfter.UTC().Format(time.DateOnly)
+		c.fix = "renew it now; endpoints stop reporting when it expires"
+		return c
+	}
+	c.detail = "valid until " + leaf.NotAfter.UTC().Format(time.DateOnly)
+	return c
+}
+
+func readable(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+func databaseCheck(ctx context.Context, databaseURL string) doctorCheck {
+	c := doctorCheck{name: "Database"}
+	if databaseURL == "" {
+		c.problem = "not configured"
+		c.fix = "set DEVICE_AUDIT_DATABASE_URL to the PostgreSQL 17 database; enrollment and sign-in need durable storage"
+		return c
+	}
+	db, err := database.Open(ctx, databaseURL)
+	if err != nil {
+		// The driver error can echo the URL, which holds the password.
+		c.problem = "cannot connect"
+		c.fix = "start PostgreSQL (docker compose up -d postgres) and check the host, port, user and password in DEVICE_AUDIT_DATABASE_URL"
+		return c
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&version); err != nil {
+		c.detail = "connected; empty schema, migrations run at first start"
+		return c
+	}
+	c.detail = fmt.Sprintf("connected; schema version %d", version)
+	return c
+}
+
+func authChecks(cfg authFlags, origin *url.URL) []doctorCheck {
+	missing := []string{}
+	for _, field := range []struct{ env, value string }{
+		{"DEVICE_AUDIT_GITHUB_CLIENT_ID", cfg.clientID},
+		{"DEVICE_AUDIT_GITHUB_CLIENT_SECRET", cfg.clientSecret},
+		{"DEVICE_AUDIT_GITHUB_ORG", cfg.org},
+		{"DEVICE_AUDIT_GITHUB_ADMIN_TEAM", cfg.adminTeam},
+	} {
+		if strings.TrimSpace(field.value) == "" {
+			missing = append(missing, field.env)
+		}
+	}
+	checks := []doctorCheck{}
+	if len(missing) > 0 {
+		fix := "register a GitHub OAuth app"
+		if origin != nil {
+			fix += " with homepage " + origin.String() + " and callback " + origin.String() + "/auth/callback"
+		}
+		fix += " at https://github.com/settings/applications/new (or your organization's settings), then set " + strings.Join(missing, ", ")
+		checks = append(checks, doctorCheck{name: "Console sign-in", problem: "missing " + strings.Join(missing, ", "), fix: fix})
+	} else {
+		checks = append(checks, doctorCheck{name: "Console sign-in", detail: "GitHub team " + cfg.org + "/" + cfg.adminTeam})
+	}
+	if origin != nil {
+		want := origin.String() + "/auth/callback"
+		if cfg.redirectURL != want {
+			problem := "callback URL is " + cfg.redirectURL
+			if cfg.redirectURL == "" {
+				problem = "callback URL not set"
+			}
+			checks = append(checks, doctorCheck{name: "Sign-in callback", problem: problem,
+				fix: "set DEVICE_AUDIT_GITHUB_REDIRECT_URL=" + want + " and use the same callback in the GitHub OAuth app"})
+		} else {
+			checks = append(checks, doctorCheck{name: "Sign-in callback", detail: want})
+		}
+	}
+	return checks
+}
+
+func meshCheck(dir string) doctorCheck {
+	c := doctorCheck{name: "Mesh identity"}
+	if dir == "" {
+		c.problem, c.fix = "no --mesh-state-dir", "pass --mesh-state-dir and create the identity with --mesh-init"
+		return c
+	}
+	public, err := mesh.ServerPublicKey(dir)
+	if err != nil {
+		c.problem = "no usable identity in " + dir
+		c.fix = "run the controller once with --mesh-init --mesh-state-dir " + dir + " (bootstrap.sh does this); if the controller is running, stop it first because it holds the state lock"
+		return c
+	}
+	c.detail = "public key " + public
+	return c
+}

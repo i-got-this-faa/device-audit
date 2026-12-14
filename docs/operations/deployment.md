@@ -21,7 +21,45 @@ The controller runs the mesh transport with TLS and the deployment ID set. Only
 that mode binds beyond loopback, and its public listener omits the fixture
 telemetry, evidence and device routes. Device telemetry uses the mesh.
 
-## Start a new host
+## Set up a host with one command
+
+On a Linux host with Docker, Compose, `openssl` and `curl`, run:
+
+```sh
+sh infra/deploy/setup.sh
+```
+
+The script asks for the controller address and the GitHub organization and
+admin team, and shows the exact values to register for the GitHub OAuth app.
+It generates everything else: the deployment ID, database password, signing
+keys, mesh identity and relay key. It also creates a private CA, constrained
+to this deployment's names, that issues the controller and relay certificates.
+To use your own controller certificate, set `DEVICE_AUDIT_TLS_CERT_FILE` and
+`DEVICE_AUDIT_TLS_KEY_FILE`. The controller and relay default to distinct
+ports (443 and 8444).
+
+Before starting the stack, the script runs the controller's configuration
+check. When the check finds a problem, setup stops and prints one fix per
+problem. Rerunning resumes; it never overwrites a key or certificate. Pass
+`--yes` to take every answer from the environment; the script header lists
+the variables. Renew the private-CA controller certificate within its 397-day
+validity with `sh infra/deploy/setup.sh --renew-certificate`. Endpoints trust
+the CA, so a renewal needs no endpoint change.
+
+Check a running or hand-made configuration at any time. The check never
+listens, migrates or prints a secret:
+
+```sh
+docker compose -p device-audit -f infra/deploy/compose.yaml --env-file "$HOME/.local/share/device-audit/.env" \
+  --env-file "$HOME/.local/share/device-audit/auth.env" stop controller
+docker compose -p device-audit -f infra/deploy/compose.yaml --env-file "$HOME/.local/share/device-audit/.env" \
+  --env-file "$HOME/.local/share/device-audit/auth.env" run --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller
+```
+
+The controller must be stopped, because the running controller holds the mesh
+state lock. Outside Compose, pass `--check-config` with the usual flags.
+
+## Start a new host by hand
 
 1. Install Docker with Compose, `openssl`, and a TLS certificate and key for
    the controller and a second pair for the relay hostname. Register a GitHub

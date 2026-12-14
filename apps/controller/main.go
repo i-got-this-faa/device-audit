@@ -58,6 +58,8 @@ type environment struct {
 	ChainIndependentRPCURL string
 	WindowsSetupFile       string
 	WindowsSetupURL        string
+	// CheckConfig lets `docker compose run` reuse the service's flags for --check-config.
+	CheckConfig bool
 }
 
 func main() {
@@ -89,6 +91,7 @@ func environmentFromOS() environment {
 		ChainIndependentRPCURL: os.Getenv("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL"),
 		WindowsSetupFile:       os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_FILE"),
 		WindowsSetupURL:        os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_URL"),
+		CheckConfig:            os.Getenv("DEVICE_AUDIT_CHECK_CONFIG") == "true",
 	}
 	return env
 }
@@ -141,6 +144,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	queryQueue := flags.Int("query-max-queue", admissionDefaults[controller.AdmissionQuery].MaxQueue, "console read requests allowed to wait for a slot")
 	admissionWait := flags.Duration("admission-max-wait", admissionDefaults[controller.AdmissionEvidence].MaxWait, "longest a queued request waits for a slot before it is refused")
 	diagnosticKeyFile := flags.String("diagnostic-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs controller diagnostic assignments; enables diagnostics")
+	checkConfig := flags.Bool("check-config", defaults.CheckConfig, "check every startup requirement, print one fix per problem and exit without listening or migrating")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -154,6 +158,16 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	if !provided["github-client-secret"] {
 		*githubClientSecret = defaults.GitHubClientSecret
+	}
+	if *checkConfig {
+		return runDoctor(ctx, doctorConfig{
+			databaseURL: *databaseURL, deploymentID: *deploymentID, transport: *transport, meshState: *meshState,
+			tlsCertFile: *tlsCertFile, tlsKeyFile: *tlsKeyFile, ackKeyFile: *ackKeyFile, auditKeyFile: *auditKeyFile,
+			diagnosticKey: *diagnosticKeyFile, publisherKey: *publisherKeyFile, relayAdmission: *relayAdmissionFile,
+			journalDir: *journalDir,
+			auth: authFlags{clientID: *githubClientID, clientSecret: *githubClientSecret, org: *githubOrg,
+				adminTeam: *githubAdminTeam, redirectURL: *githubRedirectURL, publicOrigin: *publicOrigin},
+		}, time.Now(), os.Stdout)
 	}
 	if *meshInit {
 		if *meshState == "" {
@@ -729,6 +743,15 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
 		if err != nil {
 			return nil, err
+		}
+		// An optional second provider fills in when the first is down or
+		// returns fewer than three listings.
+		if name := os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER"); name != "" {
+			fallback, err := pricing.NewProvider(name, os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY"))
+			if err != nil {
+				return nil, fmt.Errorf("fallback part-price provider: %w", err)
+			}
+			provider = pricing.Fallback{Primary: provider, Secondary: fallback}
 		}
 		authConfig.Pricing = pricing.NewCatalogue(provider)
 	}
