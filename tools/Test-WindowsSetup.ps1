@@ -112,6 +112,20 @@ Set-Content (Join-Path $Root 'policy') $Retention
     if ((Get-Content (Join-Path $root 'policy')) -ne 'purge' -or (Test-Path $installDir)) {
         throw 'Remove the unadmitted installation after a failed clean install.'
     }
+
+    # Setup must report the agent's own stop reason, because rollback of a
+    # first install deletes service.log.
+    $log = Join-Path $evidence 'service.log'
+    if (Get-EndpointFailure $log ([IO.FileInfo]::new($log))) { throw 'Report no reason when the service wrote no log.' }
+    [IO.File]::WriteAllText($log, "2026-01-01T00:00:00Z pipeline failed: installer expired`r`n")
+    $before = [IO.FileInfo]::new($log)
+    [IO.File]::AppendAllText($log, "2026-01-01T00:01:00Z starting: token`n")
+    if (Get-EndpointFailure $log $before) { throw 'Ignore a stop reason from an earlier attempt.' }
+    [IO.File]::AppendAllText($log, "2026-01-01T00:01:01Z refusing to start: evidence ACL`n2026-01-01T00:01:02Z pipeline failed: controller certificate is not trusted`n")
+    if ((Get-EndpointFailure $log $before) -cne 'controller certificate is not trusted') { throw 'Report the last stop reason of this attempt.' }
+    Rename-Item -LiteralPath $log -NewName 'service.log.previous'
+    [IO.File]::WriteAllText($log, "2026-01-01T00:02:00Z refusing upgrade trial: state mismatch`n")
+    if ((Get-EndpointFailure $log $before) -cne 'state mismatch') { throw 'Read a rotated log from its start.' }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }

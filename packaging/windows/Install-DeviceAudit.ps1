@@ -130,8 +130,8 @@ try {
         }
     }
     $settings | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $config -Encoding utf8NoBOM
-    $null = & (Join-Path $installDir 'endpoint-agent.exe') --check-service-config --service-config $config
-    if ($LASTEXITCODE -ne 0) { throw 'The endpoint rejected its release configuration.' }
+    $check = & (Join-Path $installDir 'endpoint-agent.exe') --check-service-config --service-config $config 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "The endpoint rejected its release configuration: $(($check | Out-String).Trim())" }
 
     foreach ($file in 'Uninstall-EndpointService.ps1', 'provenance.json', 'provenance.p7s') {
         Copy-Item -LiteralPath (Join-Path $stage $file) -Destination $installDir

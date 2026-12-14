@@ -180,6 +180,22 @@ function Get-EndpointReport([string]$LogText, [string]$EvidenceDir, [bool]$Deliv
     }
 }
 
+# Get-EndpointFailure returns the agent's own reason for stopping from the part
+# of service.log this attempt wrote. Callers put it in the thrown message,
+# because rolling back a first install deletes the log. The agent only renames
+# a nearly full log and starts a new one, so a shorter log is read whole.
+# The agent never writes keys or tokens to this log.
+function Get-EndpointFailure([string]$Log, [IO.FileInfo]$Before) {
+    if (-not (Test-Path -LiteralPath $Log)) { return $null }
+    $stream = [IO.File]::Open($Log, 'Open', 'Read', 'ReadWrite, Delete')
+    try {
+        if ($Before.Exists -and $Before.Length -le $stream.Length) { $stream.Position = $Before.Length }
+        $text = [IO.StreamReader]::new($stream).ReadToEnd()
+    } finally { $stream.Dispose() }
+    $found = [regex]::Matches($text, '(?m)^\S+ (?:pipeline failed|refusing to start|refusing upgrade trial): (.+?)\r?$')
+    if ($found.Count) { return $found[$found.Count - 1].Groups[1].Value }
+}
+
 function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery, [int]$TimeoutSeconds) {
     $evidence = Join-Path $Root 'evidence'
     $log = Join-Path $evidence 'service.log'
@@ -189,7 +205,11 @@ function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery,
     $pending = $null
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
-        if ((Get-Service -Name $Name).Status -ne 'Running') { throw 'The endpoint stopped. Resolve the error in evidence/service.log and retry Setup.' }
+        if ((Get-Service -Name $Name).Status -ne 'Running') {
+            $reason = Get-EndpointFailure $log $before
+            if ($reason) { throw "The endpoint stopped: $reason" }
+            throw 'The endpoint stopped before it logged a reason. Check the Device Audit service exit code in the Windows System event log and retry Setup.'
+        }
         if ((Test-Path -LiteralPath $log) -and
             -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/bootstrap.json')) -and
             -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/installer.json'))) {
