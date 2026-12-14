@@ -28,9 +28,9 @@ const (
 	EnrollmentInstallerListV1Version    = "device-audit.enrollment-installer-list.v1"
 	EnrollmentInstallerIssuedV1Version  = "device-audit.enrollment-installer-issued.v1"
 	EnrollmentConfigV1Version           = "device-audit.enrollment-config.v1"
-	// Discovery advertises the preferred request in a header because the
-	// original enrollment-discovery.v1 reader rejects additional JSON fields.
-	InstallerTokenRequestHeader    = "Device-Audit-Installer-Token-Request"
+	// Discovery advertises signed v2 support via CapabilityInstallerTokenRequestV2
+	// in ControllerCapabilitiesHeader because the original enrollment-discovery.v1
+	// reader rejects additional JSON fields.
 	InstallerTokenRequestV1Version = "device-audit.installer-token-request.v1"
 	InstallerTokenRequestV2Version = "device-audit.installer-token-request.v2"
 

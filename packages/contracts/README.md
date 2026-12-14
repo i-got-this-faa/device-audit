@@ -105,14 +105,22 @@ only from catalog fields (SMBIOS type 17 `PartNumber` for RAM and storage
 `ProductId`/model for disks) and never from generic device names, PCI
 vendor/device IDs, battery device names or EDID.
 
-Because strict `ComponentV2` decoders reject unknown fields, rollout is
-controller-first: controllers advertise `X-Device-Audit-Capabilities:
-component_part_number` on enrollment discovery (`GET /v1/enrollment/discovery`),
-admission (`POST /v1/enrollment`), and accepted evidence responses
-(`POST /v1/evidence`). Strict JSON decoders on older endpoints ignore unknown
-HTTP headers, while upgraded endpoints emit collected components with
-`part_number` only after observing that capability from the controller;
-otherwise they emit `inventory.components: []` as before.
+Because strict v1/v2 JSON decoders reject unknown fields, additive controller
+capabilities are advertised out-of-band in the comma-separated HTTP response
+header `X-Device-Audit-Capabilities` on enrollment discovery
+(`GET /v1/enrollment/discovery`), admission (`POST /v1/enrollment`), and
+accepted evidence responses (`POST /v1/evidence`). Strict JSON decoders on
+older endpoints ignore unknown HTTP headers, preserving controller-first
+rollout compatibility. Currently defined capability tokens:
+
+- `component_part_number`: the controller's telemetry v2 and inventory decoders
+  accept `ComponentV2.part_number`. Upgraded endpoints emit collected
+  components with `part_number` only after observing this token; otherwise they
+  emit `inventory.components: []` as before.
+- `installer_token_request_v2`: the controller accepts signed
+  `device-audit.installer-token-request.v2` exchanges and idempotent receipt
+  recovery on `POST /v1/enrollment/installer-tokens`. Upgraded endpoints
+  require this token on discovery before sending an installer key.
 
 ## Federated rounds, updates and promotion v1, #77
 

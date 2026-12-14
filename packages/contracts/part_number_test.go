@@ -146,16 +146,36 @@ func TestComponentV2PartNumberJSONValidation(t *testing.T) {
 
 func TestControllerCapabilitiesHeader(t *testing.T) {
 	header := FormatCapabilitiesHeader(ControllerCapabilities()...)
-	if header != CapabilityComponentPartNumber {
-		t.Fatalf("header = %q, want %q", header, CapabilityComponentPartNumber)
+	want := CapabilityComponentPartNumber + ", " + CapabilityInstallerTokenRequestV2
+	if header != want {
+		t.Fatalf("header = %q, want %q", header, want)
+	}
+	if !HasCapabilityHeader(header, CapabilityComponentPartNumber) {
+		t.Fatal("expected component_part_number capability")
+	}
+	if !HasCapabilityHeader(header, CapabilityInstallerTokenRequestV2) {
+		t.Fatal("expected installer_token_request_v2 capability")
 	}
 	if !HasCapabilityHeader("other_cap, component_part_number , another", CapabilityComponentPartNumber) {
 		t.Fatal("expected capability match")
 	}
+	if !HasCapabilityHeader("component_part_number, installer_token_request_v2", CapabilityInstallerTokenRequestV2) {
+		t.Fatal("expected installer_token_request_v2 match")
+	}
 	if HasCapabilityHeader("component_part_number_v2", CapabilityComponentPartNumber) {
 		t.Fatal("substring must not match distinct capability token")
 	}
-	if HasCapabilityHeader("", CapabilityComponentPartNumber) {
+	if HasCapabilityHeader("installer_token_request_v20", CapabilityInstallerTokenRequestV2) {
+		t.Fatal("substring must not match distinct installer capability token")
+	}
+	if HasCapabilityHeader("component_part_number", CapabilityInstallerTokenRequestV2) {
+		t.Fatal("unrelated capability must not satisfy installer_token_request_v2")
+	}
+	if HasCapabilityHeader("", CapabilityComponentPartNumber) || HasCapabilityHeader("", CapabilityInstallerTokenRequestV2) {
 		t.Fatal("empty header must not match")
+	}
+	parsed := ParseCapabilitiesHeader("component_part_number", " installer_token_request_v2, component_part_number ")
+	if len(parsed) != 2 || parsed[0] != CapabilityComponentPartNumber || parsed[1] != CapabilityInstallerTokenRequestV2 {
+		t.Fatalf("multi-header parse = %v, want [%s %s]", parsed, CapabilityComponentPartNumber, CapabilityInstallerTokenRequestV2)
 	}
 }

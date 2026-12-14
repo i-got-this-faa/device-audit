@@ -45,8 +45,8 @@ checks and a sign-in from the last five minutes.
 1. `GET /v1/enrollment/discovery` needs no credential. It returns
    `enrollment-discovery.v1` with `deployment_sha256`, the lowercase hex
    SHA-256 of the deployment ID. The raw ID is never public. Controllers
-   supporting signed redemption send the response header
-   `Device-Audit-Installer-Token-Request: device-audit.installer-token-request.v2`.
+   supporting signed redemption advertise the `installer_token_request_v2`
+   token in the comma-separated `X-Device-Audit-Capabilities` response header.
    The JSON stays unchanged for strict v1 readers.
 2. `POST /v1/enrollment/installer-tokens` takes `installer-token-request.v2`
    with `Authorization: Bearer <installer_key>`. The strict request requires
@@ -117,8 +117,9 @@ The endpoint reads `enrollment-config.v1` and then:
    ID. An existing matching receipt skips to step 5.
 2. Probes the origins in order, for up to 5 seconds each. It uses the first one
    that passes TLS 1.3 verification and answers discovery with the configured
-   deployment's digest and advertises v2. If no compatible origin answers,
-   upgrade the controller and ensure the proxy forwards the header.
+   deployment's digest and advertises `installer_token_request_v2` in
+   `X-Device-Audit-Capabilities`. If no compatible origin answers,
+   upgrade the controller and ensure the proxy forwards `X-Device-Audit-Capabilities`.
    A previously admitted endpoint can still fetch mesh settings from an
    older controller serving the configured deployment.
 3. Exchanges the key for a bootstrap token. It checks the returned deployment,

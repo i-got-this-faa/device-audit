@@ -18,12 +18,18 @@ const (
 	// collected components with part_number only after observing this token
 	// from the controller.
 	CapabilityComponentPartNumber = "component_part_number"
+
+	// CapabilityInstallerTokenRequestV2 advertises that the controller accepts
+	// signed device-audit.installer-token-request.v2 exchanges and idempotent
+	// receipt recovery on POST /v1/enrollment/installer-tokens. Upgraded
+	// endpoints require this token on discovery before sending an installer key.
+	CapabilityInstallerTokenRequestV2 = "installer_token_request_v2"
 )
 
 // ControllerCapabilities returns the additive capabilities advertised by this
 // controller build.
 func ControllerCapabilities() []string {
-	return []string{CapabilityComponentPartNumber}
+	return []string{CapabilityComponentPartNumber, CapabilityInstallerTokenRequestV2}
 }
 
 // FormatCapabilitiesHeader formats a canonical comma-separated header value.
@@ -39,13 +45,15 @@ func FormatCapabilitiesHeader(caps ...string) string {
 }
 
 // ParseCapabilitiesHeader extracts non-empty, deduplicated capability tokens
-// from a ControllerCapabilitiesHeader value.
-func ParseCapabilitiesHeader(header string) []string {
+// from one or more ControllerCapabilitiesHeader values.
+func ParseCapabilitiesHeader(headers ...string) []string {
 	var out []string
-	for _, part := range strings.Split(header, ",") {
-		token := strings.TrimSpace(part)
-		if token != "" && !slices.Contains(out, token) {
-			out = append(out, token)
+	for _, header := range headers {
+		for _, part := range strings.Split(header, ",") {
+			token := strings.TrimSpace(part)
+			if token != "" && !slices.Contains(out, token) {
+				out = append(out, token)
+			}
 		}
 	}
 	return out
