@@ -438,7 +438,7 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			}
 		}
 		if firstSample {
-			logf(firstSampleLogged)
+			logf("%s", cfg.firstSampleMessage(envelope.Sequence))
 			firstSample = false
 		}
 		inference.observe(payload, envelope.PayloadSHA256, time.Now())
@@ -462,6 +462,15 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 	logf("%s; %d snapshots, %d not signed, %d rejected by spool, last spool sequence %d", budgetSummary(report), report.Emits, unsigned, overflow, sink.lastSequence())
 	name := "sampling-report-" + report.EndedAt.Format("20060102T150405.000000000Z") + ".json"
 	return writeSamplingReport(filepath.Join(cfg.EvidenceDir, name), report)
+}
+
+// Setup waits for spool.acknowledged to reach this sequence. Use the
+// effective delivery settings, including those provisioned by enrollment.
+func (c serviceConfig) firstSampleMessage(sequence uint64) string {
+	if c.Delivery != nil {
+		return fmt.Sprintf("first endpoint telemetry snapshot queued for controller delivery sequence %d", sequence)
+	}
+	return firstSampleLogged
 }
 
 // admitService returns the stored admission, enrolling first when none exists
