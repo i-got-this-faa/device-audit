@@ -746,6 +746,29 @@ function SignalCoverageBar({ assessment }: { assessment: DeterministicAssessment
   );
 }
 
+// faultCard says what the fault-recurrence verdict is and, when there is
+// none, why and what to do next.
+function faultCard(faults?: FaultRecurrence | null) {
+  const label = "Fault recurrence";
+  if (faults?.State === "error") {
+    return { label, value: <DeviceStatus state="unknown">Unavailable</DeviceStatus>,
+      summary: "The controller couldn’t read fault history. Refresh; if it keeps failing, rerun infra/deploy/setup.sh to check its database." };
+  }
+  if (faults?.State !== "ready") {
+    return { label, value: <DeviceStatus state="unknown">Not reported</DeviceStatus>, summary: "This device has sent no error records yet." };
+  }
+  if (faults.RecurrentCount > 0) {
+    return { label, value: <DeviceStatus state="degraded">{formatCount(faults.RecurrentCount)} recurrent</DeviceStatus>,
+      summary: `${formatCount((faults.Rows ?? []).length)} classified types in 28d` };
+  }
+  if (!faults.CurrentSufficient || !faults.BaselineSufficient) {
+    return { label, value: <StatusText tone="idle">Building baseline</StatusText>,
+      summary: `${faults.CurrentSampled}/${faults.CurrentDays} recent and ${faults.BaselineSampled}/${faults.BaselineDays} baseline days sampled` };
+  }
+  return { label, value: <DeviceStatus state="healthy">None recurrent</DeviceStatus>,
+    summary: `${formatCount((faults.Rows ?? []).length)} classified types in 28d` };
+}
+
 function CurrentHealth({ current, assessment, condition, faults, assessments }: { current: PredictionCurrent | null; assessment?: DeterministicAssessment | null; condition?: Condition | null; faults?: FaultRecurrence | null; assessments: number }) {
   const status = current?.Status ?? "unknown";
   const opStatus = condition?.OperationalStatus ?? "unknown";
@@ -769,13 +792,7 @@ function CurrentHealth({ current, assessment, condition, faults, assessments }: 
         value: condition && condition.State !== "error" && condition.State !== "no-sample" ? <DeviceStatus state={opStatus}>{opLabel}</DeviceStatus> : "Unknown",
         summary: "CPU, thermal, memory & disk",
       },
-      {
-        label: "Fault recurrence",
-        value: faults?.State === "ready" ? <DeviceStatus state={faults.RecurrentCount > 0 ? "degraded" : faults.CurrentSufficient && faults.BaselineSufficient ? "healthy" : "unknown"}>
-          {faults.RecurrentCount > 0 ? `${formatCount(faults.RecurrentCount)} recurrent` : faults.CurrentSufficient && faults.BaselineSufficient ? "None recurrent" : "Unknown"}
-        </DeviceStatus> : <DeviceStatus state="unknown">Unknown</DeviceStatus>,
-        summary: faults?.State === "ready" ? `${formatCount((faults.Rows ?? []).length)} classified types in 28d` : faults?.State === "error" ? "Fault history unavailable" : "Not reported",
-      },
+      faultCard(faults),
     ]} />
     <div className="flex flex-col gap-4 px-4 empty:hidden lg:px-6">
       {assessment && <SignalCoverageBar assessment={assessment} />}

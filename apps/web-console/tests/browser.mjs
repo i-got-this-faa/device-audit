@@ -365,6 +365,8 @@ try {
   assert.match(await knownSheet.innerText(), /72 hours[\s\S]*model:browser[\s\S]*12 features from 60 samples[\s\S]*Sequence 9/);
   assert.match(await page.locator(".prediction-current").innerText(), /Degraded[\s\S]*12\.5% failure probability/);
   assert.equal(await page.locator(".prediction-current").getByText("Stale prediction").count(), 0);
+  // No fault history yet: the card says so and why, not a bare "Unknown".
+  assert.match(await page.locator(".prediction-current").innerText(), /Fault recurrence[\s\S]*Not reported[\s\S]*sent no error records yet/);
   await knownSheet.getByRole("link", { name: /Open the evidence sample/ }).click();
   await deviceView("History");
   await openView(origin + "/console/devices/endpoint:browser-b/predictions");
