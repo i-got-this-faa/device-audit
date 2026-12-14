@@ -68,7 +68,12 @@ func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Reque
 		enrollmentRepositoryError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, result)
+	if result.Receipt != nil {
+		result.Receipt.MeshDelivery = s.meshDelivery
+		writeJSON(w, http.StatusOK, result.Receipt)
+		return
+	}
+	writeJSON(w, http.StatusCreated, result.Token)
 }
 
 func (s *EnrollmentService) readSettings(w http.ResponseWriter, r *http.Request) {

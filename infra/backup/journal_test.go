@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -275,10 +276,19 @@ func TestRestoreReappliesAnInstallerRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = repo.RedeemInstaller(ctx, f.installer.Config.InstallerKey, contracts.InstallerTokenRequestV1{SchemaVersion: contracts.InstallerTokenRequestV1Version,
-		DeviceID: "lab-" + strings.Repeat("a", contracts.InstallerDeviceSuffixHexV1)})
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signingID, _ := contracts.SigningKeyIDV1(public)
+	device, _ := contracts.InstallerDeviceIDV1(f.installer.Config.DevicePrefix, signingID)
+	request, err := contracts.NewInstallerTokenRequestV1(contracts.EnrollmentStartV1{SchemaVersion: contracts.EnrollmentStartV1Version, DeploymentID: f.installer.Config.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(public), NetworkPublicKey: "09" + strings.Repeat("00", 31)}, f.installer.Config.InstallerID, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.RedeemInstaller(ctx, f.installer.Config.InstallerKey, request)
 	var rejection *controller.RepositoryRejection
-	if !errors.As(err, &rejection) || rejection.Reason != contracts.EnvelopeRejectionBootstrapInvalid {
+	if !errors.As(err, &rejection) || rejection.Reason != contracts.EnrollmentRejectionInstallerRevoked {
 		t.Fatalf("restored controller accepted the revoked installer key: %v", err)
 	}
 	again, err := controller.JournalReplayer{}.Replay(ctx, restored, "deployment:restore", mustReadJournal(t, f).Entries)

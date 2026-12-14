@@ -3,9 +3,11 @@ package controller
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,14 +75,24 @@ func (b *enrollmentTestBed) createInstaller(t *testing.T, prefix string, uses, h
 	return issued
 }
 
-// redeem exchanges the installer key and returns the status and, on 201, the token.
-func (b *enrollmentTestBed) redeem(t *testing.T, key, device string) (int, c.BootstrapTokenV1) {
+func installerRequest(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys, device string) c.InstallerTokenRequestV1 {
 	t.Helper()
-	status, data := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV1Version, DeviceID: device}, map[string]string{"Authorization": "Bearer " + key})
+	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(keys.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(keys.networkPublic[:])}
+	request, err := c.NewInstallerTokenRequestV1(start, cfg.InstallerID, keys.signing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request
+}
+
+func (b *enrollmentTestBed) redeem(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys) (int, c.BootstrapTokenV1) {
+	t.Helper()
+	request := installerRequest(t, cfg, keys, installerDevice(t, cfg.DevicePrefix, keys))
+	status, data := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + cfg.InstallerKey})
 	var token c.BootstrapTokenV1
 	if status == http.StatusCreated {
 		if err := json.Unmarshal(data, &token); err != nil || token.Validate() != nil {
-			t.Fatalf("invalid redeemed token %s: %v", data, err)
+			t.Fatal("invalid redeemed token")
 		}
 	} else {
 		var rejection c.EnrollmentErrorV1
@@ -131,7 +143,7 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 
 	issued := b.createInstaller(t, "lab-a", 2, 24)
 	if strings.Join(issued.Config.Origins, " ") != strings.Join(settings.Origins, " ") || issued.Config.DeploymentID != "deployment:enrollment-test" {
-		t.Fatalf("installer config does not carry the saved settings: %+v", issued.Config)
+		t.Fatal("installer config does not carry the saved settings")
 	}
 	var stored []byte
 	if err := b.db.QueryRow(`SELECT key_sha256 FROM enrollment_installers WHERE id=$1`, issued.Installer.ID).Scan(&stored); err != nil || bytes.Contains(stored, []byte(issued.Config.InstallerKey)) || len(stored) != 32 {
@@ -141,9 +153,9 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 	// An endpoint derives its device ID from its own key and enrolls.
 	keys := newEnrollmentKeys(t)
 	device := installerDevice(t, "lab-a", keys)
-	status, token := b.redeem(t, issued.Config.InstallerKey, device)
+	status, token := b.redeem(t, issued.Config, keys)
 	if status != http.StatusCreated || token.DeviceID != device || token.DeploymentID != issued.Config.DeploymentID {
-		t.Fatalf("redeem status=%d token=%+v", status, token)
+		t.Fatalf("redeem status=%d", status)
 	}
 	challenge := b.challenge(t, token, keys)
 	b.submit(t, token, admissionForChallenge(t, b.clock, challenge, keys), http.StatusCreated)
@@ -152,16 +164,23 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 		t.Fatalf("token provenance issuer=%q subject=%q err=%v", issuer, subject, err)
 	}
 
-	// The admitted device cannot be redeemed again.
-	if status, _ := b.redeem(t, issued.Config.InstallerKey, device); status != http.StatusConflict {
-		t.Fatalf("re-redeem of an enrolled device status=%d", status)
+	// A lost admission response recovers the original receipt, never a second token.
+	request := installerRequest(t, issued.Config, keys, device)
+	status, data = b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + issued.Config.InstallerKey})
+	var recovered c.EnrollmentAcceptedV1
+	if status != http.StatusOK || json.Unmarshal(data, &recovered) != nil || recovered.Validate() != nil || recovered.SigningKeyID != challenge.SigningKeyID || recovered.NetworkPublicKey != challenge.NetworkPublicKey {
+		t.Fatalf("admission recovery status=%d", status)
+	}
+	if _, err := b.db.Exec(`UPDATE device_enrollments SET last_sequence=2 WHERE device_id=$1`, device); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := b.redeem(t, issued.Config, keys); status != http.StatusConflict {
+		t.Fatalf("recovered stale sequence status=%d", status)
 	}
 
-	// A token for a device ID that does not match the presented key is refused
-	// at challenge time, so a leaked key cannot pick a device ID.
+	// A bootstrap token is pinned to the requesting key pair.
 	other := newEnrollmentKeys(t)
-	victim := installerDevice(t, "lab-a", newEnrollmentKeys(t))
-	status, token = b.redeem(t, issued.Config.InstallerKey, victim)
+	status, token = b.redeem(t, issued.Config, newEnrollmentKeys(t))
 	if status != http.StatusCreated {
 		t.Fatalf("second redeem status=%d", status)
 	}
@@ -171,7 +190,7 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 	}
 
 	// Two uses are spent; the cap holds.
-	if status, _ := b.redeem(t, issued.Config.InstallerKey, installerDevice(t, "lab-a", newEnrollmentKeys(t))); status != http.StatusForbidden {
+	if status, _ := b.redeem(t, issued.Config, newEnrollmentKeys(t)); status != http.StatusForbidden {
 		t.Fatalf("exhausted installer status=%d", status)
 	}
 	status, data = b.do(t, http.MethodGet, "/admin/enrollment-installers", nil, b.adminHeaders())
@@ -200,15 +219,15 @@ func TestInstallerRefusals(t *testing.T) {
 		"unknown key":      {strings.Repeat("ab", 32), device(), http.StatusForbidden},
 		"short key":        {"abcd", device(), http.StatusForbidden},
 	} {
-		if status, _ := b.redeem(t, test.key, test.device); status != test.want {
+		request := installerRequest(t, issued.Config, newEnrollmentKeys(t), test.device)
+		if status, _ := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + test.key}); status != test.want {
 			t.Errorf("%s: status=%d want=%d", name, status, test.want)
 		}
 	}
 
 	// Revocation stops the key and the tokens it issued but nobody redeemed.
 	keys := newEnrollmentKeys(t)
-	pending := installerDevice(t, "lab", keys)
-	status, token := b.redeem(t, key, pending)
+	status, token := b.redeem(t, issued.Config, keys)
 	if status != http.StatusCreated {
 		t.Fatalf("redeem status=%d", status)
 	}
@@ -218,8 +237,9 @@ func TestInstallerRefusals(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(data, &revoked) != nil || revoked.Validate() != nil || revoked.RevokedAt == nil {
 		t.Fatalf("revoke status=%d body=%s", status, data)
 	}
-	if status, _ := b.redeem(t, key, device()); status != http.StatusForbidden {
-		t.Fatalf("revoked installer status=%d", status)
+	request := installerRequest(t, issued.Config, keys, token.DeviceID)
+	if status, body := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + key}); status != http.StatusForbidden || !bytes.Contains(body, []byte(c.EnrollmentRejectionInstallerRevoked)) || bytes.Contains(body, []byte(key)) || bytes.Contains(body, []byte(token.Token)) {
+		t.Fatalf("incorrect or unsafe revoked installer response, status=%d", status)
 	}
 	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: token.DeploymentID, DeviceID: token.DeviceID, PublicKey: hex.EncodeToString(keys.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(keys.networkPublic[:])}
 	if status, _ := b.do(t, http.MethodPost, "/v1/enrollment/challenges", start, map[string]string{"Authorization": "Bearer " + token.Token}); status != http.StatusForbidden {
@@ -232,12 +252,12 @@ func TestInstallerRefusals(t *testing.T) {
 	// Expiry: a token never outlives its installer, and an expired key is refused.
 	short := b.createInstaller(t, "short", 5, 1)
 	b.clock.Advance(59*time.Minute + 55*time.Second)
-	status, token = b.redeem(t, short.Config.InstallerKey, installerDevice(t, "short", newEnrollmentKeys(t)))
+	status, token = b.redeem(t, short.Config, newEnrollmentKeys(t))
 	if status != http.StatusCreated || token.ExpiresAt != short.Installer.ExpiresAt {
 		t.Fatalf("near-expiry redeem status=%d expires=%s installer=%s", status, token.ExpiresAt, short.Installer.ExpiresAt)
 	}
 	b.clock.Advance(5 * time.Second)
-	if status, _ := b.redeem(t, short.Config.InstallerKey, installerDevice(t, "short", newEnrollmentKeys(t))); status != http.StatusForbidden {
+	if status, _ := b.redeem(t, short.Config, newEnrollmentKeys(t)); status != http.StatusForbidden {
 		t.Fatalf("expired installer status=%d", status)
 	}
 }
@@ -301,4 +321,88 @@ func TestInstallerConfigFitsTheEndpointLimit(t *testing.T) {
 	if err != nil || len(encoded) > c.MaxEnrollmentConfigBytesV1 {
 		t.Fatalf("installer config is %d bytes, over the endpoint limit %d", len(encoded), c.MaxEnrollmentConfigBytesV1)
 	}
+}
+
+func TestInstallerReservationConcurrentRetries(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	b.saveSettings(t, "https://audit.example.org")
+	cfg := b.createInstaller(t, "lab", 1, 1).Config
+	keys := newEnrollmentKeys(t)
+	device := installerDevice(t, cfg.DevicePrefix, keys)
+	request := installerRequest(t, cfg, keys, device)
+	reject := func(req c.InstallerTokenRequestV1, reason string) {
+		t.Helper()
+		_, err := b.repo.RedeemInstaller(t.Context(), cfg.InstallerKey, req)
+		var rejected *RepositoryRejection
+		if !errors.As(err, &rejected) || rejected.Reason != reason {
+			t.Fatalf("want %s, got %v", reason, err)
+		}
+	}
+	wrong := cfg
+	wrong.DeploymentID = "other"
+	reject(installerRequest(t, wrong, keys, device), c.EnvelopeRejectionDeploymentMismatch)
+	wrong = cfg
+	wrong.InstallerID = strings.Repeat("aa", 16)
+	reject(installerRequest(t, wrong, keys, device), c.EnvelopeRejectionBootstrapInvalid)
+	forged := request
+	forged.DeviceID = "another"
+	reject(forged, c.EnvelopeRejectionInvalidSignature)
+	const count = 12
+	type reply struct {
+		result InstallerRedemption
+		err    error
+	}
+	replies := make(chan reply, count)
+	start := make(chan struct{})
+	for range count {
+		go func() {
+			<-start
+			result, err := b.repo.RedeemInstaller(t.Context(), cfg.InstallerKey, request)
+			replies <- reply{result, err}
+		}()
+	}
+	close(start)
+	var first c.BootstrapTokenV1
+	for i := range count {
+		got := <-replies
+		if got.err != nil || got.result.Token.Validate() != nil {
+			t.Fatalf("concurrent redeem: %v", got.err)
+		}
+		if i == 0 {
+			first = got.result.Token
+		} else if first != got.result.Token {
+			t.Fatal("concurrent retries changed token or expiry")
+		}
+	}
+	var digest []byte
+	var signingID string
+	var uses, rows int
+	if err := b.db.QueryRow(`SELECT uses,(SELECT count(*) FROM bootstrap_tokens),token_sha256,installer_signing_key_id FROM enrollment_installers CROSS JOIN bootstrap_tokens`).Scan(&uses, &rows, &digest, &signingID); err != nil {
+		t.Fatal(err)
+	}
+	expected := sha256.Sum256([]byte(first.Token))
+	full, _ := request.VerifiedSigningKeyID()
+	if uses != 1 || rows != 1 || !bytes.Equal(digest, expected[:]) || signingID != full {
+		t.Fatal("reservation accounting, fingerprint or digest mismatch")
+	}
+	other := newEnrollmentKeys(t)
+	reject(installerRequest(t, cfg, other, installerDevice(t, "lab", other)), c.EnrollmentRejectionInstallerExhausted)
+	changed := keys
+	changed.networkPublic = other.networkPublic
+	reject(installerRequest(t, cfg, changed, device), c.EnvelopeRejectionEnrollmentConflict)
+	if _, err := b.repo.StartEnrollment(t.Context(), first.Token, c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: request.PublicKey, NetworkPublicKey: hex.EncodeToString(other.networkPublic[:])}); err == nil {
+		t.Fatal("accepted substituted network key")
+	}
+	b.challenge(t, first, keys)
+	b.clock.Advance(10 * time.Minute)
+	renewed, err := b.repo.RedeemInstaller(t.Context(), cfg.InstallerKey, request)
+	if err != nil || renewed.Token.Token == first.Token {
+		t.Fatalf("refresh expired token at use cap: %v", err)
+	}
+	if err := b.db.QueryRow(`SELECT uses,(SELECT count(*) FROM bootstrap_tokens WHERE NOT superseded) FROM enrollment_installers`).Scan(&uses, &rows); err != nil || uses != 1 || rows != 1 {
+		t.Fatalf("invalid refresh uses=%d current=%d err=%v", uses, rows, err)
+	}
+	b.challenge(t, renewed.Token, keys)
+	b.clock.Advance(50 * time.Minute)
+	reject(request, c.EnrollmentRejectionInstallerExpired)
 }
