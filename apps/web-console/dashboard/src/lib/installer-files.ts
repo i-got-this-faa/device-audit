@@ -16,6 +16,13 @@ export const agentReleasesURL = "https://github.com/i-got-this-faa/device-audit/
 
 export const windowsConfigName = "device-audit-enrollment.json";
 
+// acceptsInstallers reports whether a discovery response's
+// X-Device-Audit-Capabilities value lets current agents redeem an installer.
+// A proxy that drops the header makes every new agent refuse to enroll.
+export function acceptsInstallers(capabilities: string | null) {
+  return (capabilities ?? "").split(",").some((token) => token.trim() === "installer_token_request_v2");
+}
+
 export function linuxScriptName(prefix: string) {
   return `device-audit-onboard-${prefix}.sh`;
 }

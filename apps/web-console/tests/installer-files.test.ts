@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
+import { acceptsInstallers, linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
 
 const config: EnrollmentConfig = {
   schema_version: "device-audit.enrollment-config.v1",
@@ -138,4 +138,13 @@ test("uses a persistent fallback, keeps custom state permissions and accepts a r
     expect(readFileSync(join(root, "journal-queries"), "utf8")).not.toContain("aaaaaaaa");
     expect(readFileSync(join(root, "journal-queries"), "utf8")).toContain("cccccccc");
   });
+});
+
+test("discovery must advertise installer redemption", () => {
+  expect(acceptsInstallers("component_part_number, installer_token_request_v2")).toBe(true);
+  expect(acceptsInstallers("installer_token_request_v2")).toBe(true);
+  // A proxy that strips the header, or an old controller, cannot enroll new agents.
+  expect(acceptsInstallers(null)).toBe(false);
+  expect(acceptsInstallers("component_part_number")).toBe(false);
+  expect(acceptsInstallers("installer_token_request_v20")).toBe(false);
 });

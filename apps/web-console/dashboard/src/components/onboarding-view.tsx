@@ -17,7 +17,7 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
-import { agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
+import { acceptsInstallers, agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
 
 type Settings = { origins: string[]; ca_pem: string | null };
@@ -229,7 +229,9 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
     if (currentOrigin && canonical.includes(currentOrigin)) {
       try {
         const res = await fetch("/v1/enrollment/discovery", { cache: "no-store", headers: { Accept: "application/json" } });
-        if (res.ok) {
+        if (res.ok && !acceptsInstallers(res.headers.get("X-Device-Audit-Capabilities"))) {
+          setCheckNote(`Discovery on ${currentOrigin} answered without the X-Device-Audit-Capabilities header, so endpoints will refuse to enroll. Configure the proxy in front of the controller to pass that response header through, then check again.`);
+        } else if (res.ok) {
           setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins. Discovery on ${currentOrigin} answered OK.`);
         } else {
           setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins, but discovery on ${currentOrigin} returned HTTP ${res.status}.`);
