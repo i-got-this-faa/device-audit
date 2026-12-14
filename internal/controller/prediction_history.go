@@ -363,8 +363,11 @@ func (s *PostgresRepository) insertDevicePrediction(ctx context.Context, tx *sql
 			SamplesRead:              dh.FaultHistory.SamplesRead,
 			LastSequence:             dh.FaultHistory.LastSequence,
 		},
-		Health:     dh.Assessment.Health,
-		Prediction: predCopy,
+		Health:              dh.Assessment.Health,
+		Prediction:          predCopy,
+		DeterministicStatus: dh.Assessment.DeterministicStatus,
+		DeterministicReason: dh.Assessment.DeterministicReason,
+		SignalCoverage:      &dh.Assessment.SignalCoverage,
 	}
 	if err := rec.Validate(dh.DeviceID); err != nil {
 		return contracts.PredictionHistoryRecordV1{}, fmt.Errorf("%w: %v", ErrPredictionInvalid, err)

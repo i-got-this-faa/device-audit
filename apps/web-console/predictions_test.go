@@ -257,3 +257,72 @@ func TestDevicePredictionsSurfacesClassifiedFaultRecurrenceAndLayeredCondition(t
 		t.Fatalf("unexpected FaultRecurrence rows: %+v", view.FaultRecurrence)
 	}
 }
+
+func TestDevicePredictionsDayOneCoverageAndBaselineBuildingOutcome(t *testing.T) {
+	wear := 3.0
+	diskUsed := 42.0
+	freshState := contracts.DeviceStateV1{
+		DeviceID: "device:day1",
+		Latest: &contracts.LatestSampleV1{
+			Sequence:    1,
+			Source:      "endpoint",
+			CollectedAt: evaluatedAt.Add(-2 * time.Minute),
+			Metrics: contracts.MetricsV2{
+				DiskUsedPercent: &contracts.MetricV2{Value: &diskUsed, Unit: "percent"},
+			},
+			Condition: &contracts.ConditionV1{
+				SchemaVersion: contracts.ConditionV1Version,
+				Storage: []contracts.StorageConditionV1{{
+					ID:             "disk-0",
+					MediaType:      "ssd",
+					BusType:        "nvme",
+					PercentageUsed: &contracts.MetricV2{Value: &wear, Unit: "percent"},
+				}},
+			},
+		},
+	}
+	reader := &fakePredictionsWithFaults{
+		fakePredictions: fakePredictions{
+			fakeReader: fakeReader{state: freshState},
+			latestErr:  ErrDeviceNotFound,
+		},
+		faultHistory: health.FaultHistory{
+			AsOf:     evaluatedAt,
+			Current:  health.FaultWindow{Days: 7, SampledDays: 1, Sufficient: false},
+			Baseline: health.FaultWindow{Days: 21, SampledDays: 0, Sufficient: false},
+		},
+	}
+	view, status, err := DevicePredictions(context.Background(), reader, nil, "device:day1", evaluatedAt)
+	if err != nil || status != http.StatusOK || view.Assessment == nil {
+		t.Fatalf("day-1 predictions: status=%d err=%v assessment=%+v", status, err, view.Assessment)
+	}
+	if view.Assessment.Status != health.HealthStatusUnknown ||
+		view.Assessment.Reason != health.DeterministicReasonNoHardwareProblemsBaselineBuilding ||
+		view.Assessment.StatusLabel != "No hardware problems found (fault history building)" {
+		t.Fatalf("unexpected day-1 assessment: %+v", view.Assessment)
+	}
+	wantSummary := "based on 2 of 4 signal groups; missing: fault history, model forecast"
+	if view.Assessment.Coverage.Summary != wantSummary {
+		t.Fatalf("coverage summary = %q, want %q", view.Assessment.Coverage.Summary, wantSummary)
+	}
+	if view.Assessment.Coverage.EvaluatedCount != 2 || view.Assessment.Coverage.ExpectedCount != 4 || len(view.Assessment.Coverage.Groups) != 4 {
+		t.Fatalf("unexpected coverage groups: %+v", view.Assessment.Coverage)
+	}
+
+	// Stale telemetry must stay plain unknown even with healthy hardware counters.
+	staleState := freshState
+	staleSample := *freshState.Latest
+	staleSample.CollectedAt = evaluatedAt.Add(-2 * time.Hour)
+	staleState.Latest = &staleSample
+	reader.fakeReader.state = staleState
+	staleView, _, err := DevicePredictions(context.Background(), reader, nil, "device:day1", evaluatedAt)
+	if err != nil || staleView.Assessment == nil {
+		t.Fatalf("stale predictions: err=%v assessment=%+v", err, staleView.Assessment)
+	}
+	if staleView.Assessment.Status != health.HealthStatusUnknown ||
+		staleView.Assessment.Reason != "stale_telemetry_evidence" ||
+		staleView.Assessment.StatusLabel != "Unknown" ||
+		staleView.Assessment.Coverage.EvaluatedCount != 0 {
+		t.Fatalf("stale device must stay unknown with 0 evaluated groups: %+v", staleView.Assessment)
+	}
+}

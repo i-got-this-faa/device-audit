@@ -96,6 +96,7 @@ type PredictionRecord struct {
 	FeatureExplanation                string
 	Fault                             contracts.PredictionFaultBaselineRefV1
 	FaultExplanation                  string
+	Coverage                          *SignalCoverageView
 	Forecasts                         []PredictionForecast
 }
 
@@ -111,6 +112,40 @@ type PredictionCurrent struct {
 	Record              PredictionRecord
 }
 
+// SignalCoverageGroupView is one evaluated or missing group inside the
+// compact signal coverage disclosure.
+type SignalCoverageGroupView struct {
+	Group       string
+	Label       string
+	Evaluated   bool
+	Reason      string
+	ReasonLabel string
+	Detail      string
+}
+
+// SignalCoverageView presents SignalCoverageV1 in one summary line
+// ("based on X of Y signal groups; missing: …") with per-group details behind
+// disclosure.
+type SignalCoverageView struct {
+	EvaluatedCount int
+	ExpectedCount  int
+	Summary        string
+	MissingSummary string
+	Groups         []SignalCoverageGroupView
+}
+
+// DeterministicHealthView surfaces the deterministic hardware-wear and fault
+// baseline assessment alongside structured signal coverage. When fresh
+// telemetry has graded healthy hardware wear and no recurrent faults while the
+// 7d/21d fault baseline is building, Status stays "unknown" (never "healthy")
+// while StatusLabel renders "No hardware problems found (fault history building)".
+type DeterministicHealthView struct {
+	Status      string
+	StatusLabel string
+	Reason      string
+	Coverage    SignalCoverageView
+}
+
 // PredictionView is the per-device prediction presentation. State is one of
 // ready, empty, not-configured, not-found, invalid, denied or error.
 type PredictionView struct {
@@ -118,6 +153,7 @@ type PredictionView struct {
 	From, To, MaxWindow        string
 	Presets                    []HistoryPreset
 	Current                    *PredictionCurrent
+	Assessment                 *DeterministicHealthView
 	Condition                  *ConditionView
 	FaultRecurrence            *FaultRecurrenceView
 	Records                    []PredictionRecord
@@ -198,10 +234,16 @@ func DevicePredictions(ctx context.Context, reader DeviceReader, query url.Value
 	}
 	// A failed condition read is logged by the caller and shown as such; it
 	// does not withhold the verified prediction history.
-	condition, condErr := DeviceCondition(ctx, reader, deviceID, now)
+	condition, latestSample, condAssessment, condErr := deviceConditionDetailed(ctx, reader, deviceID, now)
 	view.Condition = condition
+	var faultHistory *health.FaultHistory
 	if faultReader, ok := reader.(FaultHistoryReader); ok {
-		view.FaultRecurrence = deviceFaultRecurrence(ctx, faultReader, deviceID, now)
+		fh, fhView := deviceFaultRecurrenceDetailed(ctx, faultReader, deviceID, now)
+		faultHistory = fh
+		view.FaultRecurrence = fhView
+	}
+	if condErr == nil {
+		view.Assessment = buildDeterministicHealthView(latestSample, condAssessment, faultHistory, view.Current, now)
 	}
 	return view, http.StatusOK, condErr
 }
@@ -213,10 +255,165 @@ var recurrenceLabels = map[health.FaultRecurrence]string{
 	health.FaultInsufficientHistory: "Insufficient history",
 }
 
-func deviceFaultRecurrence(ctx context.Context, reader FaultHistoryReader, deviceID string, asOf time.Time) *FaultRecurrenceView {
+var signalGroupLabels = map[string]string{
+	contracts.SignalGroupHardwareWear:        "hardware wear",
+	contracts.SignalGroupOperationalPressure: "operational & thermal",
+	contracts.SignalGroupFaultHistory:        "fault history",
+	contracts.SignalGroupModelForecast:       "model forecast",
+}
+
+var signalMissingReasonLabels = map[string]string{
+	contracts.SignalMissingNotReported:        "Not reported",
+	contracts.SignalMissingSensorUnavailable:  "Sensor unavailable",
+	contracts.SignalMissingBaselineBuilding:   "Fault history building",
+	contracts.SignalMissingInsufficientSample: "Insufficient samples",
+	contracts.SignalMissingModelUnavailable:   "Model unavailable",
+	contracts.SignalMissingFeatureIncomplete:  "Feature window incomplete",
+	contracts.SignalMissingStaleEvidence:      "Stale evidence",
+	contracts.SignalMissingNotApplicable:      "Not applicable",
+}
+
+func deterministicStatusLabel(status, reason string) string {
+	if status == health.HealthStatusUnknown && reason == health.DeterministicReasonNoHardwareProblemsBaselineBuilding {
+		return "No hardware problems found (fault history building)"
+	}
+	switch status {
+	case health.HealthStatusHealthy:
+		return "Healthy"
+	case health.HealthStatusDegraded:
+		return "Degraded"
+	case health.HealthStatusCritical:
+		return "Critical"
+	default:
+		return "Unknown"
+	}
+}
+
+func formatSignalCoverageView(cov contracts.SignalCoverageV1) SignalCoverageView {
+	evalSet := make(map[string]bool, len(cov.EvaluatedGroups))
+	for _, g := range cov.EvaluatedGroups {
+		evalSet[g] = true
+	}
+	missingMap := make(map[string]contracts.SignalCoverageMissingGroupV1, len(cov.MissingGroups))
+	missingLabels := make([]string, 0, len(cov.MissingGroups))
+	for _, m := range cov.MissingGroups {
+		missingMap[m.Group] = m
+		label := signalGroupLabels[m.Group]
+		if label == "" {
+			label = m.Group
+		}
+		missingLabels = append(missingLabels, label)
+	}
+	groups := make([]SignalCoverageGroupView, 0, len(cov.ExpectedGroups))
+	for _, g := range cov.ExpectedGroups {
+		label := signalGroupLabels[g]
+		if label == "" {
+			label = g
+		}
+		if evalSet[g] {
+			groups = append(groups, SignalCoverageGroupView{Group: g, Label: label, Evaluated: true})
+			continue
+		}
+		m := missingMap[g]
+		reasonLabel := signalMissingReasonLabels[m.Reason]
+		if reasonLabel == "" {
+			reasonLabel = m.Reason
+		}
+		groups = append(groups, SignalCoverageGroupView{
+			Group:       g,
+			Label:       label,
+			Evaluated:   false,
+			Reason:      m.Reason,
+			ReasonLabel: reasonLabel,
+			Detail:      m.Detail,
+		})
+	}
+	missingSummary := strings.Join(missingLabels, ", ")
+	summary := fmt.Sprintf("based on %d of %d signal groups", len(cov.EvaluatedGroups), len(cov.ExpectedGroups))
+	if missingSummary != "" {
+		summary += "; missing: " + missingSummary
+	}
+	return SignalCoverageView{
+		EvaluatedCount: len(cov.EvaluatedGroups),
+		ExpectedCount:  len(cov.ExpectedGroups),
+		Summary:        summary,
+		MissingSummary: missingSummary,
+		Groups:         groups,
+	}
+}
+
+func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health.ConditionAssessment, faultHistory *health.FaultHistory, current *PredictionCurrent, now time.Time) *DeterministicHealthView {
+	var evidence *health.EvidenceSummary
+	if latest != nil {
+		evidence = &health.EvidenceSummary{
+			Sequence:               latest.Sequence,
+			CollectedAt:            latest.CollectedAt,
+			TelemetrySchemaVersion: contracts.TelemetryV2Version,
+		}
+	}
+	status, reason := health.AssessDeterministicHealth(evidence, now, health.MaxEvidenceAge, cond, faultHistory)
+	stale := latest != nil && (latest.CollectedAt.UTC().After(now.UTC()) || now.UTC().Sub(latest.CollectedAt.UTC()) >= health.MaxEvidenceAge)
+
+	var currentFaults, baselineFaults *health.FaultWindow
+	faultStatus := health.HealthStatusUnknown
+	if faultHistory != nil {
+		c := faultHistory.Current
+		b := faultHistory.Baseline
+		currentFaults = &c
+		baselineFaults = &b
+		hasRecurrent := false
+		hasInsufficient := false
+		for _, f := range faultHistory.Faults {
+			if f.Recurrence == health.FaultRecurrent {
+				hasRecurrent = true
+			}
+			if f.Recurrence == health.FaultInsufficientHistory {
+				hasInsufficient = true
+			}
+		}
+		switch {
+		case hasRecurrent:
+			faultStatus = health.HealthStatusDegraded
+		case c.Sufficient && b.Sufficient && !hasInsufficient:
+			faultStatus = health.HealthStatusHealthy
+		}
+	}
+
+	modelStatus := health.HealthStatusUnknown
+	modelUnavailable := false
+	switch {
+	case current == nil:
+		modelUnavailable = true
+	case current.Expired:
+		modelStatus = health.HealthStatusUnknown
+	case current.RiskKnown && current.Status != health.HealthStatusUnknown:
+		modelStatus = current.Status
+	case current.UnknownReason == health.UnknownReasonModelUnavailable || current.Record.ModelStatus == "unavailable":
+		modelUnavailable = true
+	}
+
+	cov := health.ComputeSignalCoverage(health.SignalCoverageInput{
+		HasEvidence:      latest != nil,
+		StaleEvidence:    stale,
+		Condition:        cond,
+		CurrentFaults:    currentFaults,
+		BaselineFaults:   baselineFaults,
+		FaultStatus:      faultStatus,
+		ModelStatus:      modelStatus,
+		ModelUnavailable: modelUnavailable,
+	})
+	return &DeterministicHealthView{
+		Status:      status,
+		StatusLabel: deterministicStatusLabel(status, reason),
+		Reason:      reason,
+		Coverage:    formatSignalCoverageView(cov),
+	}
+}
+
+func deviceFaultRecurrenceDetailed(ctx context.Context, reader FaultHistoryReader, deviceID string, asOf time.Time) (*health.FaultHistory, *FaultRecurrenceView) {
 	h, err := reader.DeviceFaultHistory(ctx, deviceID, asOf)
 	if err != nil {
-		return &FaultRecurrenceView{State: "error"}
+		return nil, &FaultRecurrenceView{State: "error"}
 	}
 	out := &FaultRecurrenceView{
 		State:              "ready",
@@ -248,7 +445,7 @@ func deviceFaultRecurrence(ctx context.Context, reader FaultHistoryReader, devic
 			DuplicateReports: f.DuplicateReports,
 		})
 	}
-	return out
+	return &h, out
 }
 
 func predictionFailure(view *PredictionView, err error) (*PredictionView, int, error) {
@@ -342,6 +539,10 @@ func predictionRecord(r contracts.PredictionHistoryRecordV1, now time.Time, devi
 		f.InsufficientHistoryTypes, f.CurrentReports, f.DuplicateReports, f.Baseline.Days)
 	if f.ObservationNote != "" {
 		row.FaultExplanation += " " + f.ObservationNote
+	}
+	if r.SignalCoverage != nil {
+		cov := formatSignalCoverageView(*r.SignalCoverage)
+		row.Coverage = &cov
 	}
 	if r.Prediction != nil {
 		for _, forecast := range r.Prediction.Forecasts {

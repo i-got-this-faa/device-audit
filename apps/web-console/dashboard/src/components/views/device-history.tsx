@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useMemo, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { SectionCards } from "@/components/section-cards";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CardAction } from "@/components/ui/card";
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { StatusText } from "@/components/status-text";
 import { formatCount } from "@/lib/format";
@@ -191,6 +193,27 @@ type PredictionEvidence = {
   FixtureSource: boolean;
   HistoryURL: string;
 };
+type SignalCoverageGroup = {
+  Group: string;
+  Label: string;
+  Evaluated: boolean;
+  Reason: string;
+  ReasonLabel: string;
+  Detail: string;
+};
+type SignalCoverage = {
+  EvaluatedCount: number;
+  ExpectedCount: number;
+  Summary: string;
+  MissingSummary: string;
+  Groups: SignalCoverageGroup[] | null;
+};
+type DeterministicAssessment = {
+  Status: string;
+  StatusLabel: string;
+  Reason: string;
+  Coverage: SignalCoverage;
+};
 type PredictionRecord = {
   ID: number | string;
   AsOf: string;
@@ -213,6 +236,7 @@ type PredictionRecord = {
   Features?: { feature_version: string; window_start: string; window_end: string; status: string; feature_count: number };
   FeatureExplanation: string;
   FaultExplanation: string;
+  Coverage?: SignalCoverage | null;
   Forecasts: { Category: string; Risk: string; Horizon: string }[] | null;
 };
 type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownExplanation" | "Expired"> & {
@@ -264,6 +288,7 @@ export type DevicePredictions = TimeWindow & {
   DeviceURL: string;
   MaxWindow: string;
   Current: PredictionCurrent | null;
+  Assessment?: DeterministicAssessment | null;
   Condition: Condition | null;
   FaultRecurrence?: FaultRecurrence | null;
   Records: PredictionRecord[] | null;
@@ -310,6 +335,7 @@ function PredictionFacts({ record }: { record: PredictionRecord }) {
       <Fact label="Recorded at"><time>{record.RecordedAt}</time></Fact>
       <Fact label="Expires at">{record.ExpiresAt ? <time>{record.ExpiresAt}</time> : "No expiry: no evidence"}</Fact>
       <Fact label="Rule">{record.RuleReason} ({record.RulesVersion})</Fact>
+      {record.Coverage && <Fact label="Signal coverage" className="col-span-2">{record.Coverage.Summary}</Fact>}
     </FactGrid>
     {record.UnknownExplanation && <Warning>{record.UnknownExplanation}</Warning>}
     {record.Expired && <Warning>Expired reference: this assessment passed its expiry and does not describe current health.</Warning>}
@@ -670,7 +696,57 @@ function FaultRecurrenceDetails({ faults }: { faults: FaultRecurrence }) {
   </section>;
 }
 
-function CurrentHealth({ current, condition, faults, assessments }: { current: PredictionCurrent | null; condition?: Condition | null; faults?: FaultRecurrence | null; assessments: number }) {
+function SignalCoverageBar({ assessment }: { assessment: DeterministicAssessment }) {
+  const groups = assessment.Coverage.Groups ?? [];
+  const baselineBuilding = assessment.Reason === "no_hardware_problems_baseline_building";
+  return (
+    <Collapsible className="signal-coverage rounded-lg border bg-card/95 px-3 py-2 text-xs" data-signal-coverage="true">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          {baselineBuilding ? (
+            <StatusText tone="idle" state={assessment.Status} className="font-medium text-foreground">
+              {assessment.StatusLabel}
+            </StatusText>
+          ) : (
+            <DeviceStatus state={assessment.Status} className="font-medium">
+              {assessment.StatusLabel}
+            </DeviceStatus>
+          )}
+          <span className="text-muted-foreground" aria-hidden="true">·</span>
+          <span className="text-muted-foreground">{assessment.Coverage.Summary}</span>
+        </div>
+        {groups.length > 0 && (
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className="group h-6 px-2 text-xs text-muted-foreground">
+              Coverage details
+              <ChevronDown aria-hidden="true" className="ml-1 size-3.5 transition-transform group-data-[state=open]:rotate-180" />
+            </Button>
+          </CollapsibleTrigger>
+        )}
+      </div>
+      {groups.length > 0 && (
+        <CollapsibleContent className="pt-2">
+          <FactGrid className="@xl/main:grid-cols-2" aria-label="Signal group coverage">
+            {groups.map((group) => (
+              <Fact key={group.Group} label={group.Label}>
+                {group.Evaluated ? (
+                  <StatusText tone="good">Evaluated</StatusText>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {group.ReasonLabel || group.Reason}
+                    {group.Detail ? ` (${group.Detail})` : ""}
+                  </span>
+                )}
+              </Fact>
+            ))}
+          </FactGrid>
+        </CollapsibleContent>
+      )}
+    </Collapsible>
+  );
+}
+
+function CurrentHealth({ current, assessment, condition, faults, assessments }: { current: PredictionCurrent | null; assessment?: DeterministicAssessment | null; condition?: Condition | null; faults?: FaultRecurrence | null; assessments: number }) {
   const status = current?.Status ?? "unknown";
   const opStatus = condition?.OperationalStatus ?? "unknown";
   const opLabel = condition?.OperationalStatusLabel ?? "Unknown";
@@ -702,6 +778,7 @@ function CurrentHealth({ current, condition, faults, assessments }: { current: P
       },
     ]} />
     <div className="flex flex-col gap-4 px-4 empty:hidden lg:px-6">
+      {assessment && <SignalCoverageBar assessment={assessment} />}
       {current ? <>
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <PredictionSheet record={current.Record} label="View newest assessment" />
@@ -734,7 +811,7 @@ export function PredictionsView({ predictions }: { predictions: DevicePrediction
   const series = predictionSeries(records);
   const forecast = predictions.Current && !predictions.Current.Expired ? predictions.Current.Record : undefined;
   return <Page>
-    <CurrentHealth current={predictions.Current} condition={predictions.Condition} faults={predictions.FaultRecurrence} assessments={records.length} />
+    <CurrentHealth current={predictions.Current} assessment={predictions.Assessment} condition={predictions.Condition} faults={predictions.FaultRecurrence} assessments={records.length} />
     {predictions.Condition && <ConditionDetails condition={predictions.Condition} />}
     {predictions.FaultRecurrence && <FaultRecurrenceDetails faults={predictions.FaultRecurrence} />}
     <Heading>Prediction history</Heading>

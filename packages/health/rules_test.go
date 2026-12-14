@@ -1258,3 +1258,324 @@ func TestAssessHealthMultiModelAndForecasts(t *testing.T) {
 		t.Fatalf("HDD model must not cross-score NVMe drive: %+v", mismatch.Health)
 	}
 }
+
+func TestDeterministicHealthOutcomeMatrixAndSignalCoverage(t *testing.T) {
+	asOf := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	metric := func(v float64, unit string) *contracts.MetricV2 {
+		val := v
+		return &contracts.MetricV2{Value: &val, Unit: unit}
+	}
+	freshEvidence := &health.EvidenceSummary{
+		Sequence:               10,
+		CollectedAt:            asOf.Add(-5 * time.Minute),
+		PayloadSHA256:          strings.Repeat("a", 64),
+		TelemetrySchemaVersion: contracts.TelemetryV2Version,
+	}
+	staleEvidence := &health.EvidenceSummary{
+		Sequence:               10,
+		CollectedAt:            asOf.Add(-2 * time.Hour),
+		PayloadSHA256:          strings.Repeat("a", 64),
+		TelemetrySchemaVersion: contracts.TelemetryV2Version,
+	}
+
+	windowStart := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(contracts.FeatureWindowDays - 1))
+	buildingHistory := &health.FaultHistory{
+		AsOf:     asOf,
+		Current:  health.FaultWindow{From: windowStart, To: asOf, Days: 7, SampledDays: 1, Sufficient: false},
+		Baseline: health.FaultWindow{From: windowStart.AddDate(0, 0, -21), To: windowStart, Days: 21, SampledDays: 0, Sufficient: false},
+	}
+	sufficientHistory := &health.FaultHistory{
+		AsOf:     asOf,
+		Current:  health.FaultWindow{From: windowStart, To: asOf, Days: 7, SampledDays: 7, Sufficient: true},
+		Baseline: health.FaultWindow{From: windowStart.AddDate(0, 0, -21), To: windowStart, Days: 21, SampledDays: 21, Sufficient: true},
+	}
+	recurrentBuildingHistory := &health.FaultHistory{
+		AsOf:     asOf,
+		Current:  health.FaultWindow{From: windowStart, To: asOf, Days: 7, SampledDays: 2, Sufficient: false},
+		Baseline: health.FaultWindow{From: windowStart.AddDate(0, 0, -21), To: windowStart, Days: 21, SampledDays: 0, Sufficient: false},
+		Faults: []health.FaultComparison{{
+			Type:           "storage_io_error",
+			Recurrence:     health.FaultRecurrent,
+			CountChange:    health.FaultCountIncreased,
+			CurrentReports: 5,
+			CurrentDays:    2,
+		}},
+	}
+
+	var fewCPUMetrics []contracts.MetricsV2
+	for range 3 {
+		fewCPUMetrics = append(fewCPUMetrics, contracts.MetricsV2{CPUUtilization: metric(25, "percent")})
+	}
+	fewCPUOp := health.OperationalSummaryFrom(24*time.Hour, fewCPUMetrics)
+	diskOp := health.OperationalSummaryFrom(24*time.Hour, []contracts.MetricsV2{{DiskUsedPercent: metric(45, "percent")}})
+
+	healthyWear := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{
+				ID:                   "disk-0",
+				MediaType:            "ssd",
+				BusType:              "nvme",
+				CriticalWarningFlags: metric(0, "bitmask"),
+				PercentageUsed:       metric(4, "percent"),
+			}},
+		},
+		Operational: &diskOp,
+	})
+	healthyWearFewOp := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Batteries: []contracts.BatteryConditionV1{{
+				ID:                 "battery-0",
+				DesignCapacity:     metric(50000, "milliwatt_hours"),
+				FullChargeCapacity: metric(46000, "milliwatt_hours"),
+			}},
+		},
+		Operational: &fewCPUOp,
+	})
+	infoOnlyWear := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{
+				ID:           "disk-0",
+				MediaType:    "ssd",
+				BusType:      "nvme",
+				PowerOnHours: metric(120, "hours"),
+			}},
+		},
+	})
+	degradedWear := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{
+				ID:             "disk-0",
+				MediaType:      "ssd",
+				BusType:        "nvme",
+				PercentageUsed: metric(88, "percent"),
+			}},
+		},
+	})
+	criticalWear := health.AssessCondition(health.ConditionInput{
+		Latest: &contracts.ConditionV1{
+			SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{
+				ID:             "disk-0",
+				MediaType:      "ssd",
+				BusType:        "nvme",
+				PercentageUsed: metric(100, "percent"),
+			}},
+		},
+	})
+
+	cases := []struct {
+		name              string
+		evidence          *health.EvidenceSummary
+		condition         *health.ConditionAssessment
+		history           *health.FaultHistory
+		wantStatus        string
+		wantReason        string
+		wantEvaluated     []string
+		wantMissingReason map[string]string
+	}{
+		{
+			name:          "day1_healthy_wear_building_baseline",
+			evidence:      freshEvidence,
+			condition:     &healthyWear,
+			history:       buildingHistory,
+			wantStatus:    health.HealthStatusUnknown,
+			wantReason:    health.DeterministicReasonNoHardwareProblemsBaselineBuilding,
+			wantEvaluated: []string{contracts.SignalGroupHardwareWear, contracts.SignalGroupOperationalPressure},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupFaultHistory:  contracts.SignalMissingBaselineBuilding,
+				contracts.SignalGroupModelForecast: contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "day1_healthy_wear_few_operational_samples_and_nil_history",
+			evidence:      freshEvidence,
+			condition:     &healthyWearFewOp,
+			history:       nil,
+			wantStatus:    health.HealthStatusUnknown,
+			wantReason:    health.DeterministicReasonNoHardwareProblemsBaselineBuilding,
+			wantEvaluated: []string{contracts.SignalGroupHardwareWear},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingInsufficientSample,
+				contracts.SignalGroupFaultHistory:        contracts.SignalMissingNotReported,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "sufficient_baseline_promotes_to_healthy",
+			evidence:      freshEvidence,
+			condition:     &healthyWear,
+			history:       sufficientHistory,
+			wantStatus:    health.HealthStatusHealthy,
+			wantReason:    "hardware_healthy_with_sufficient_baseline",
+			wantEvaluated: []string{contracts.SignalGroupHardwareWear, contracts.SignalGroupOperationalPressure, contracts.SignalGroupFaultHistory},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupModelForecast: contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "info_only_hardware_stays_plain_unknown",
+			evidence:      freshEvidence,
+			condition:     &infoOnlyWear,
+			history:       buildingHistory,
+			wantStatus:    health.HealthStatusUnknown,
+			wantReason:    "insufficient_hardware_condition_evidence",
+			wantEvaluated: []string{},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupHardwareWear:        contracts.SignalMissingSensorUnavailable,
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingNotReported,
+				contracts.SignalGroupFaultHistory:        contracts.SignalMissingBaselineBuilding,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "missing_condition_stays_plain_unknown",
+			evidence:      freshEvidence,
+			condition:     nil,
+			history:       buildingHistory,
+			wantStatus:    health.HealthStatusUnknown,
+			wantReason:    "insufficient_hardware_condition_evidence",
+			wantEvaluated: []string{},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupHardwareWear:        contracts.SignalMissingNotReported,
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingNotReported,
+				contracts.SignalGroupFaultHistory:        contracts.SignalMissingBaselineBuilding,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "stale_telemetry_stays_plain_unknown",
+			evidence:      staleEvidence,
+			condition:     &healthyWear,
+			history:       buildingHistory,
+			wantStatus:    health.HealthStatusUnknown,
+			wantReason:    "stale_telemetry_evidence",
+			wantEvaluated: []string{},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupHardwareWear:        contracts.SignalMissingStaleEvidence,
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingStaleEvidence,
+				contracts.SignalGroupFaultHistory:        contracts.SignalMissingStaleEvidence,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "no_telemetry_stays_plain_unknown",
+			evidence:      nil,
+			condition:     nil,
+			history:       nil,
+			wantStatus:    health.HealthStatusUnknown,
+			wantReason:    "no_telemetry_evidence",
+			wantEvaluated: []string{},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupHardwareWear:        contracts.SignalMissingNotReported,
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingNotReported,
+				contracts.SignalGroupFaultHistory:        contracts.SignalMissingNotReported,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "degraded_wear_unchanged_while_baseline_building",
+			evidence:      freshEvidence,
+			condition:     &degradedWear,
+			history:       buildingHistory,
+			wantStatus:    health.HealthStatusDegraded,
+			wantReason:    "hardware_condition_degraded",
+			wantEvaluated: []string{contracts.SignalGroupHardwareWear},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingNotReported,
+				contracts.SignalGroupFaultHistory:        contracts.SignalMissingBaselineBuilding,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "degraded_wear_plus_increasing_recurrent_faults_escalates_critical",
+			evidence:      freshEvidence,
+			condition:     &degradedWear,
+			history:       recurrentBuildingHistory,
+			wantStatus:    health.HealthStatusCritical,
+			wantReason:    "hardware_condition_degraded_escalated_by_increasing_recurrent_faults",
+			wantEvaluated: []string{contracts.SignalGroupHardwareWear, contracts.SignalGroupFaultHistory},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingNotReported,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "critical_wear_unchanged_while_baseline_building",
+			evidence:      freshEvidence,
+			condition:     &criticalWear,
+			history:       buildingHistory,
+			wantStatus:    health.HealthStatusCritical,
+			wantReason:    "hardware_condition_critical",
+			wantEvaluated: []string{contracts.SignalGroupHardwareWear},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupOperationalPressure: contracts.SignalMissingNotReported,
+				contracts.SignalGroupFaultHistory:        contracts.SignalMissingBaselineBuilding,
+				contracts.SignalGroupModelForecast:       contracts.SignalMissingModelUnavailable,
+			},
+		},
+		{
+			name:          "healthy_wear_plus_recurrent_faults_degrades",
+			evidence:      freshEvidence,
+			condition:     &healthyWear,
+			history:       recurrentBuildingHistory,
+			wantStatus:    health.HealthStatusDegraded,
+			wantReason:    "recurrent_faults",
+			wantEvaluated: []string{contracts.SignalGroupHardwareWear, contracts.SignalGroupOperationalPressure, contracts.SignalGroupFaultHistory},
+			wantMissingReason: map[string]string{
+				contracts.SignalGroupModelForecast: contracts.SignalMissingModelUnavailable,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := health.AssessHealth(health.AssessmentInput{
+				DeviceID:       "device:matrix-" + tc.name,
+				AsOf:           asOf,
+				LatestEvidence: tc.evidence,
+				FaultHistory:   tc.history,
+				Condition:      tc.condition,
+			})
+			if err != nil {
+				t.Fatalf("AssessHealth error: %v", err)
+			}
+			if got.DeterministicStatus != tc.wantStatus || got.DeterministicReason != tc.wantReason {
+				t.Fatalf("deterministic = (%q, %q), want (%q, %q)", got.DeterministicStatus, got.DeterministicReason, tc.wantStatus, tc.wantReason)
+			}
+			// PredictionV2 stays untouched and fail-closed unknown with no zero-filling.
+			if got.Health.Status != health.HealthStatusUnknown || got.Health.Probability != nil || got.Health.HorizonHours != nil {
+				t.Fatalf("PredictionV2 health must stay fail-closed unknown: %+v", got.Health)
+			}
+			if tc.evidence != nil && (got.Prediction == nil || got.Prediction.Validate() != nil) {
+				t.Fatalf("expected valid PredictionV2, got %+v", got.Prediction)
+			}
+			if err := got.SignalCoverage.Validate(); err != nil {
+				t.Fatalf("SignalCoverage invalid: %v (%+v)", err, got.SignalCoverage)
+			}
+			if len(got.SignalCoverage.EvaluatedGroups) != len(tc.wantEvaluated) {
+				t.Fatalf("evaluated = %v, want %v", got.SignalCoverage.EvaluatedGroups, tc.wantEvaluated)
+			}
+			for i, want := range tc.wantEvaluated {
+				if got.SignalCoverage.EvaluatedGroups[i] != want {
+					t.Fatalf("evaluated[%d] = %q, want %q", i, got.SignalCoverage.EvaluatedGroups[i], want)
+				}
+			}
+			gotMissing := map[string]string{}
+			for _, m := range got.SignalCoverage.MissingGroups {
+				gotMissing[m.Group] = m.Reason
+			}
+			if len(gotMissing) != len(tc.wantMissingReason) {
+				t.Fatalf("missing = %+v, want %+v", got.SignalCoverage.MissingGroups, tc.wantMissingReason)
+			}
+			for group, wantReason := range tc.wantMissingReason {
+				if gotMissing[group] != wantReason {
+					t.Fatalf("missing[%q] = %q, want %q", group, gotMissing[group], wantReason)
+				}
+			}
+		})
+	}
+}

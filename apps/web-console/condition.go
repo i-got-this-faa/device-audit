@@ -358,26 +358,31 @@ func knownCopy(m *contracts.MetricV2) *float64 {
 // applies condition-rules.v1. It returns the error of a failed read for
 // logging; the view then says so and shows no counters.
 func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, now time.Time) (*ConditionView, error) {
+	view, _, _, err := deviceConditionDetailed(ctx, reader, deviceID, now)
+	return view, err
+}
+
+func deviceConditionDetailed(ctx context.Context, reader DeviceReader, deviceID string, now time.Time) (*ConditionView, *contracts.LatestSampleV1, *health.ConditionAssessment, error) {
 	view := &ConditionView{RulesVersion: health.ConditionRulesVersion}
 	state, err := reader.DeviceState(ctx, deviceID)
 	if err != nil {
 		view.State = "error"
-		return view, err
+		return view, nil, nil, err
 	}
 	if state.Latest == nil {
 		view.State = "no-sample"
-		return view, nil
+		return view, nil, nil, nil
 	}
 	view.SampleAt, view.FixtureSource = utc(state.Latest.CollectedAt), state.Latest.Source != "endpoint"
 	short, _, err := operationalWindow(ctx, reader, deviceID, now, ConditionShortWindow)
 	if err != nil {
 		view.State = "error"
-		return view, err
+		return view, state.Latest, nil, err
 	}
 	long, longOp, err := operationalWindow(ctx, reader, deviceID, now, ConditionLongWindow)
 	if err != nil {
 		view.State = "error"
-		return view, err
+		return view, state.Latest, nil, err
 	}
 	// Point-in-time fixed-volume capacity must always reflect the newest sample
 	// even when a 24h ascending history read stops at conditionHistoryPages.
@@ -406,7 +411,7 @@ func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, 
 		view.State = "not-reported"
 	}
 	view.Groups = conditionGroups(a.Findings, state.Latest.Condition)
-	return view, nil
+	return view, state.Latest, &a, nil
 }
 
 func operationalWindow(ctx context.Context, reader DeviceReader, deviceID string, now time.Time, window time.Duration) (CPUWindow, health.OperationalSummary, error) {

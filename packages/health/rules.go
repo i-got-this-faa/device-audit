@@ -24,6 +24,14 @@ const (
 	UnknownReasonInsufficientEvidence = "insufficient_evidence"
 	UnknownReasonModelUnavailable     = "model_unavailable"
 	UnknownReasonStaleEvidence        = "stale_evidence"
+
+	// DeterministicReasonNoHardwareProblemsBaselineBuilding is paired with
+	// HealthStatusUnknown when fresh telemetry carries at least one graded
+	// healthy hardware wear signal and no recurrent faults while the 7d/21d
+	// fault baseline is still building. Keeping HealthStatusUnknown prevents
+	// downstream consumers (lifecycle recommendations, budgets, longevity,
+	// federated) from mistaking a partial baseline for fully qualified healthy.
+	DeterministicReasonNoHardwareProblemsBaselineBuilding = "no_hardware_problems_baseline_building"
 )
 
 var opaqueDeviceIDPattern = regexp.MustCompile(contracts.OpaqueIDPattern)
@@ -126,6 +134,7 @@ type Assessment struct {
 	BaselineFaultWindow  *FaultWindow
 	FaultObservationNote string
 	FaultSummary         FaultSummary
+	SignalCoverage       contracts.SignalCoverageV1
 	Health               contracts.HealthV2
 	Prediction           *contracts.PredictionV2
 }
@@ -517,6 +526,19 @@ func hasIncreasingRecurrentFault(history *FaultHistory) bool {
 	return false
 }
 
+// AssessDeterministicHealth evaluates telemetry freshness, graded hardware
+// wear, and fault history independently of probabilistic ML scoring.
+func AssessDeterministicHealth(latest *EvidenceSummary, asOf time.Time, maxAge time.Duration, condition *ConditionAssessment, history *FaultHistory) (status, reason string) {
+	if maxAge <= 0 {
+		maxAge = MaxEvidenceAge
+	}
+	var summary FaultSummary
+	if history != nil {
+		summary, _ = summarizeFaults(*history)
+	}
+	return evaluateDeterministicHealth(latest, asOf.UTC(), maxAge, condition, history, summary)
+}
+
 func evaluateDeterministicHealth(latest *EvidenceSummary, asOf time.Time, maxAge time.Duration, condition *ConditionAssessment, history *FaultHistory, summary FaultSummary) (status, reason string) {
 	if latest == nil {
 		return HealthStatusUnknown, "no_telemetry_evidence"
@@ -551,7 +573,7 @@ func evaluateDeterministicHealth(latest *EvidenceSummary, asOf time.Time, maxAge
 	}
 	if hwStatus == ConditionHealthy {
 		if history == nil || !history.Current.Sufficient || !history.Baseline.Sufficient || summary.InsufficientHistoryTypes > 0 {
-			return HealthStatusUnknown, "insufficient_fault_history_for_healthy"
+			return HealthStatusUnknown, DeterministicReasonNoHardwareProblemsBaselineBuilding
 		}
 		if summary.IsolatedTypes > 0 {
 			return HealthStatusHealthy, "hardware_healthy_with_isolated_fault"
@@ -626,7 +648,141 @@ func combineModelAndFaults(modelStatus string, history FaultHistory, summary Fau
 	}
 }
 
+// SignalCoverageInput supplies the assessment inputs needed to compute a
+// structured SignalCoverageV1 summary without inventing missing observations.
+type SignalCoverageInput struct {
+	HasEvidence      bool
+	StaleEvidence    bool
+	Condition        *ConditionAssessment
+	CurrentFaults    *FaultWindow
+	BaselineFaults   *FaultWindow
+	FaultStatus      string
+	ModelStatus      string
+	ModelUnavailable bool
+}
+
+// ComputeSignalCoverage classifies each expected assessment signal group as
+// evaluated or missing with an explicit reason.
+func ComputeSignalCoverage(in SignalCoverageInput) contracts.SignalCoverageV1 {
+	expected := []string{
+		contracts.SignalGroupHardwareWear,
+		contracts.SignalGroupOperationalPressure,
+		contracts.SignalGroupFaultHistory,
+		contracts.SignalGroupModelForecast,
+	}
+	evaluated := make([]string, 0, len(expected))
+	missing := make([]contracts.SignalCoverageMissingGroupV1, 0, len(expected))
+	addMissing := func(group, reason, detail string) {
+		missing = append(missing, contracts.SignalCoverageMissingGroupV1{
+			Group:  group,
+			Reason: reason,
+			Detail: detail,
+		})
+	}
+
+	// 1. Hardware wear
+	switch {
+	case !in.HasEvidence:
+		addMissing(contracts.SignalGroupHardwareWear, contracts.SignalMissingNotReported, "no telemetry sample")
+	case in.StaleEvidence:
+		addMissing(contracts.SignalGroupHardwareWear, contracts.SignalMissingStaleEvidence, "latest telemetry exceeded freshness window")
+	case in.Condition != nil && in.Condition.HardwareStatus != "" && in.Condition.HardwareStatus != ConditionUnknown:
+		evaluated = append(evaluated, contracts.SignalGroupHardwareWear)
+	case in.Condition == nil || !in.Condition.Reported:
+		addMissing(contracts.SignalGroupHardwareWear, contracts.SignalMissingNotReported, "sample reported no condition block")
+	default:
+		addMissing(contracts.SignalGroupHardwareWear, contracts.SignalMissingSensorUnavailable, "no graded battery or storage wear counters")
+	}
+
+	// 2. Operational pressure
+	switch {
+	case !in.HasEvidence:
+		addMissing(contracts.SignalGroupOperationalPressure, contracts.SignalMissingNotReported, "no telemetry sample")
+	case in.StaleEvidence:
+		addMissing(contracts.SignalGroupOperationalPressure, contracts.SignalMissingStaleEvidence, "latest telemetry exceeded freshness window")
+	case in.Condition != nil && in.Condition.OperationalStatus != "" && in.Condition.OperationalStatus != ConditionUnknown:
+		evaluated = append(evaluated, contracts.SignalGroupOperationalPressure)
+	default:
+		reason := contracts.SignalMissingNotReported
+		detail := "no operational metrics evaluated"
+		if in.Condition != nil {
+			hasInfo := false
+			hasUnknown := false
+			for _, f := range in.Condition.Findings {
+				if f.Domain != DomainOperationalPressure {
+					continue
+				}
+				if f.Status == ConditionInfo {
+					hasInfo = true
+				} else if f.Status == ConditionUnknown {
+					hasUnknown = true
+				}
+			}
+			if hasInfo {
+				reason = contracts.SignalMissingInsufficientSample
+				detail = fmt.Sprintf("fewer than %d samples for sustained window", SustainedWindowMinSamples)
+			} else if hasUnknown {
+				reason = contracts.SignalMissingSensorUnavailable
+				detail = "operational sensors unavailable"
+			}
+		}
+		addMissing(contracts.SignalGroupOperationalPressure, reason, detail)
+	}
+
+	// 3. Fault history
+	switch {
+	case !in.HasEvidence:
+		addMissing(contracts.SignalGroupFaultHistory, contracts.SignalMissingNotReported, "no telemetry sample")
+	case in.StaleEvidence:
+		addMissing(contracts.SignalGroupFaultHistory, contracts.SignalMissingStaleEvidence, "latest telemetry exceeded freshness window")
+	case in.FaultStatus != "" && in.FaultStatus != HealthStatusUnknown:
+		evaluated = append(evaluated, contracts.SignalGroupFaultHistory)
+	case in.CurrentFaults == nil || in.BaselineFaults == nil:
+		addMissing(contracts.SignalGroupFaultHistory, contracts.SignalMissingNotReported, "fault history unavailable")
+	default:
+		detail := fmt.Sprintf("current %d/%dd, baseline %d/%dd",
+			in.CurrentFaults.SampledDays, in.CurrentFaults.Days,
+			in.BaselineFaults.SampledDays, in.BaselineFaults.Days)
+		addMissing(contracts.SignalGroupFaultHistory, contracts.SignalMissingBaselineBuilding, detail)
+	}
+
+	// 4. Model forecast
+	switch {
+	case in.HasEvidence && !in.StaleEvidence && in.ModelStatus != "" && in.ModelStatus != HealthStatusUnknown:
+		evaluated = append(evaluated, contracts.SignalGroupModelForecast)
+	case in.ModelUnavailable:
+		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingModelUnavailable, "no approved model available")
+	case !in.HasEvidence:
+		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingNotReported, "no telemetry sample")
+	case in.StaleEvidence:
+		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingStaleEvidence, "latest telemetry exceeded freshness window")
+	default:
+		addMissing(contracts.SignalGroupModelForecast, contracts.SignalMissingFeatureIncomplete, "feature history incomplete for active model")
+	}
+
+	return contracts.SignalCoverageV1{
+		SchemaVersion:   contracts.SignalCoverageV1Version,
+		EvaluatedGroups: evaluated,
+		ExpectedGroups:  expected,
+		MissingGroups:   missing,
+	}
+}
+
 func finalizeAssessment(out Assessment, latest *EvidenceSummary, maxAge time.Duration) (Assessment, error) {
+	stale := latest != nil && (latest.CollectedAt.UTC().After(out.AsOf) || out.AsOf.Sub(latest.CollectedAt.UTC()) >= maxAge)
+	out.SignalCoverage = ComputeSignalCoverage(SignalCoverageInput{
+		HasEvidence:      latest != nil,
+		StaleEvidence:    stale,
+		Condition:        out.Condition,
+		CurrentFaults:    out.CurrentFaultWindow,
+		BaselineFaults:   out.BaselineFaultWindow,
+		FaultStatus:      out.FaultStatus,
+		ModelStatus:      out.ModelStatus,
+		ModelUnavailable: out.Health.UnknownReason == UnknownReasonModelUnavailable,
+	})
+	if err := out.SignalCoverage.Validate(); err != nil {
+		return Assessment{}, fmt.Errorf("invalid signal coverage: %w", err)
+	}
 	if latest == nil {
 		return out, nil
 	}
