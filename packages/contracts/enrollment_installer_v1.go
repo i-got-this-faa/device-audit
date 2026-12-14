@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -31,7 +32,10 @@ const (
 
 	// InstallerTokenIssuerV1 is the issued_by_issuer of a bootstrap token minted
 	// from an installer key. Its subject is the installer ID.
-	InstallerTokenIssuerV1 = "device-audit:installer"
+	InstallerTokenIssuerV1                = "device-audit:installer"
+	EnrollmentRejectionInstallerRevoked   = "installer_revoked"
+	EnrollmentRejectionInstallerExpired   = "installer_expired"
+	EnrollmentRejectionInstallerExhausted = "installer_exhausted"
 	// EnrollmentRejectionSettingsRequired answers an installer request made
 	// before an administrator saved the controller origins.
 	EnrollmentRejectionSettingsRequired = "enrollment_settings_required"
@@ -83,7 +87,7 @@ type EnrollmentInstallerRequestV1 struct {
 }
 
 // EnrollmentInstallerV1 describes an installer without its key. Uses counts
-// issued bootstrap tokens, not confirmed admissions.
+// reserved signing keys, including those still awaiting admission.
 type EnrollmentInstallerV1 struct {
 	SchemaVersion string  `json:"schema_version"`
 	ID            string  `json:"id"`
@@ -124,10 +128,15 @@ type EnrollmentConfigV1 struct {
 }
 
 // InstallerTokenRequestV1 is sent with the installer key as a bearer token to
-// POST /v1/enrollment/installer-tokens. The reply is a BootstrapTokenV1.
+// POST /v1/enrollment/installer-tokens. A committed retry returns EnrollmentAcceptedV1.
 type InstallerTokenRequestV1 struct {
-	SchemaVersion string `json:"schema_version"`
-	DeviceID      string `json:"device_id"`
+	SchemaVersion    string `json:"schema_version"`
+	DeploymentID     string `json:"deployment_id"`
+	InstallerID      string `json:"installer_id"`
+	DeviceID         string `json:"device_id"`
+	PublicKey        string `json:"public_key"`
+	NetworkPublicKey string `json:"network_public_key"`
+	Signature        string `json:"signature"`
 }
 
 func (v *EnrollmentDiscoveryV1) UnmarshalJSON(data []byte) error {
@@ -160,7 +169,7 @@ func (v *EnrollmentConfigV1) UnmarshalJSON(data []byte) error {
 }
 func (v *InstallerTokenRequestV1) UnmarshalJSON(data []byte) error {
 	type wire InstallerTokenRequestV1
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "device_id"})
+	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "deployment_id", "installer_id", "device_id", "public_key", "network_public_key", "signature"})
 }
 
 // CanonicalEnrollmentOriginV1 reports whether value is exactly
@@ -359,9 +368,44 @@ func (v EnrollmentConfigV1) Validate() error {
 	return err
 }
 
+func NewInstallerTokenRequestV1(start EnrollmentStartV1, installerID string, signing ed25519.PrivateKey) (InstallerTokenRequestV1, error) {
+	v := InstallerTokenRequestV1{SchemaVersion: InstallerTokenRequestV1Version, DeploymentID: start.DeploymentID, InstallerID: installerID, DeviceID: start.DeviceID, PublicKey: start.PublicKey, NetworkPublicKey: start.NetworkPublicKey}
+	message, err := v.SigningBytes()
+	if err != nil || len(signing) != ed25519.PrivateKeySize || hex.EncodeToString(signing.Public().(ed25519.PublicKey)) != start.PublicKey {
+		return InstallerTokenRequestV1{}, fmt.Errorf("cannot sign installer request, verify the installer config and identity keys")
+	}
+	v.Signature = hex.EncodeToString(ed25519.Sign(signing, message))
+	return v, nil
+}
+
+func (v InstallerTokenRequestV1) SigningBytes() ([]byte, error) {
+	start := EnrollmentStartV1{SchemaVersion: EnrollmentStartV1Version, DeploymentID: v.DeploymentID, DeviceID: v.DeviceID, PublicKey: v.PublicKey, NetworkPublicKey: v.NetworkPublicKey}
+	if v.SchemaVersion != InstallerTokenRequestV1Version || !fixedEnvelopeHex(v.InstallerID, 16) || start.Validate() != nil {
+		return nil, fmt.Errorf("invalid installer request, rebuild it from the enrollment config and both endpoint keys")
+	}
+	return canonicalEnvelopeFields([]string{v.SchemaVersion, v.DeploymentID, v.InstallerID, v.DeviceID, v.PublicKey, v.NetworkPublicKey}), nil
+}
+
 func (v InstallerTokenRequestV1) Validate() error {
-	if v.SchemaVersion != InstallerTokenRequestV1Version || !opaqueIDPattern.MatchString(v.DeviceID) {
-		return fmt.Errorf("invalid installer token request")
+	if _, err := v.SigningBytes(); err != nil {
+		return err
+	}
+	if validateEnvelopeSignature(v.Signature) != nil {
+		return fmt.Errorf("invalid installer signature encoding, sign the request with the endpoint Ed25519 key")
 	}
 	return nil
+}
+
+// VerifiedSigningKeyID returns the complete fingerprint only after proof of possession.
+func (v InstallerTokenRequestV1) VerifiedSigningKeyID() (string, error) {
+	message, err := v.SigningBytes()
+	if err != nil {
+		return "", err
+	}
+	public, _ := hex.DecodeString(v.PublicKey)
+	signature, _ := hex.DecodeString(v.Signature)
+	if !fixedEnvelopeHex(v.Signature, ed25519.SignatureSize) || !ed25519.Verify(public, message, signature) {
+		return "", fmt.Errorf("installer signature failed, sign the request with the matching endpoint key")
+	}
+	return SigningKeyIDV1(public)
 }

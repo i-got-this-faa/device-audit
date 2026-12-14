@@ -133,6 +133,7 @@
         "test_bootstrap_contracts.BootstrapContractTests"
       ],
       "schemas": {
+        "device-audit.installer-token-request.v1": "bootstrap-v1.schema.json",
         "device-audit.bootstrap-token-request.v1": "bootstrap-v1.schema.json",
         "device-audit.bootstrap-token.v1": "bootstrap-v1.schema.json",
         "device-audit.enrollment-start.v1": "bootstrap-v1.schema.json",

@@ -7,6 +7,48 @@
       "additionalProperties": false,
       "required": [
         "schema_version",
+        "deployment_id",
+        "installer_id",
+        "device_id",
+        "public_key",
+        "network_public_key",
+        "signature"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "device-audit.installer-token-request.v1"
+        },
+        "deployment_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+        },
+        "device_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "network_public_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "installer_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{128}(?![\\s\\S])"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
         "device_id"
       ],
       "properties": {
@@ -259,7 +301,10 @@
             "future_timestamp",
             "storage_unavailable",
             "mesh_delivery_unavailable",
-            "tls_required"
+            "tls_required",
+            "installer_revoked",
+            "installer_expired",
+            "installer_exhausted"
           ]
         }
       }

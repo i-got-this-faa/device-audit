@@ -31,8 +31,8 @@ checks and a sign-in from the last five minutes.
    the 256-bit `installer_key`, never the key. Without saved settings the
    answer is 409 `enrollment_settings_required`.
 3. `GET /admin/enrollment-installers` returns `enrollment-installer-list.v1`,
-   newest first, without keys. `uses` counts tokens issued, not confirmed
-   admissions.
+   newest first, without keys. Each new signing-key reservation spends one
+   use. Previous releases counted each exchange.
 4. `POST /admin/enrollment-installers/{id}/revocation` revokes the installer.
    Unconsumed bootstrap tokens it issued expire at the same moment, so
    revocation takes effect before those tokens would have expired. Revoking
@@ -46,24 +46,48 @@ checks and a sign-in from the last five minutes.
    `enrollment-discovery.v1` with `deployment_sha256`, the lowercase hex
    SHA-256 of the deployment ID. The raw ID is never public.
 2. `POST /v1/enrollment/installer-tokens` takes `installer-token-request.v1`
-   with `Authorization: Bearer <installer_key>`. The `device_id` must be
-   `<prefix>-<first 20 hex digits of the signing key ID>`. The response is an
-   ordinary 201 `bootstrap-token.v1` for that device. Its issuer is
-   `device-audit:installer` and its subject is the installer ID. The token
-   expires after ten minutes or with the installer, whichever comes first.
-   Each answer spends one use. An unknown, revoked, expired or used-up key gets
-   the same 403 `bootstrap_invalid`. A device ID with the wrong shape gets 400.
-   A device that is already enrolled gets 409 `enrollment_conflict`.
+   with `Authorization: Bearer <installer_key>`. The strict request requires
+   `schema_version`, `deployment_id`, `installer_id` (32 lowercase hex digits),
+   `device_id`, `public_key` (Ed25519), `network_public_key` (X25519) and
+   `signature`. The keys follow enrollment-start.v1. Sign the first six fields
+   in that order using the [envelope framing](envelopes-v1.md) and encode the
+   Ed25519 signature as lowercase hex. The controller derives the **full**
+   signing key ID from the verified public key. Only the display ID is short,
+   `<prefix>-<first 20 hex digits of the signing key ID>`.
+   Both sides must upgrade together. Unsigned requests fail closed.
+
+   The controller serializes reservations by installer. Each unique
+   (deployment, installer, full signing key ID) pins the network key and
+   reserves one use, even if the reply is lost. A 201 returns a one-use
+   `bootstrap-token.v1` expiring in ten minutes or at installer expiry,
+   whichever comes first. Its issuer is `device-audit:installer` and subject
+   is the installer ID. While live, retries return the identical token and
+   expiry. The controller reconstructs the token with HMAC-SHA-256 using
+   the presented installer secret and a domain-separated random token row
+   ID. Only the token digest is stored. An expired, unused token is superseded
+   atomically within the same reservation. The use limit only blocks new
+   reservations.
+
+   A retry after a committed admission returns 200 `enrollment-accepted.v1`
+   only for the same consumed reservation, active signing and network binding,
+   challenge and sequence 1. No second admission occurs. Other bindings or
+   advanced sequence return 409 `enrollment_conflict`. A valid installer
+   bearer is always required. Revoked, expired and exhausted installers
+   return distinct 403 reasons `installer_revoked`, `installer_expired` and
+   `installer_exhausted`. An unknown key or mismatched installer gets 403
+   `bootstrap_invalid`, another deployment gets 403 `deployment_mismatch`,
+   invalid proof gets 403 `invalid_signature` and malformed requests or
+   incorrect device IDs get 400 `invalid_payload`.
 3. `GET /v1/enrollment/mesh-delivery` takes the same installer bearer. It
    returns the `mesh_delivery` object that admission returns: the controller's
    mesh key and address, acknowledgement key and DERP region. The address holds
    the mesh PSK, which is why a key is required. A revoked or expired key gets
-   403 `bootstrap_invalid`. The request spends no use, so an installer that is
+   403 `installer_revoked` or `installer_expired`. The request spends no use, so an installer that is
    used up can still serve the devices it enrolled. A controller without a mesh
    server answers 404 `mesh_delivery_unavailable`.
 
-`POST /v1/enrollment/challenges` adds one check for installer tokens. The
-proposed signing key must produce the token's device ID. A leaked installer
+`POST /v1/enrollment/challenges` checks the full signing key ID and
+network key against the reservation for installer tokens. A leaked installer
 key therefore cannot enroll under a device ID chosen by the attacker, and it
 cannot take over an existing device. It can still enroll new devices until the
 installer is revoked, used up or expired. These bounds are why installers have
@@ -80,9 +104,12 @@ The endpoint reads `enrollment-config.v1` and then:
    that passes TLS 1.3 verification and answers discovery with the configured
    deployment's digest. It sends the installer key only to that origin.
 3. Exchanges the key for a bootstrap token. It checks the returned deployment,
-   device ID and expiry.
+   device ID and expiry. On a recovered receipt it verifies both keys and
+   scope and resumes local persistence without resetting sequence state.
 4. Runs bootstrap admission v1 against the same origin, with the hardware
-   profile it reads from firmware.
+   profile it reads from firmware. A lost response can be reconciled by
+   repeating step 3 with the retained keys and scope. A consumed-token
+   rejection alone never proves admission.
 5. Saves the `mesh_delivery` files beside the identity. If admission returned
    none, or an earlier run ended with a receipt but without those files, it
    fetches them from `GET /v1/enrollment/mesh-delivery`. A file that already

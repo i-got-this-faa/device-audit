@@ -11,6 +11,8 @@ import (
 
 func bootstrapReader(version string) interface{ Validate() error } {
 	switch version {
+	case InstallerTokenRequestV1Version:
+		return &InstallerTokenRequestV1{}
 	case BootstrapTokenRequestV1Version:
 		return &BootstrapTokenRequestV1{}
 	case BootstrapTokenV1Version:
@@ -65,6 +67,11 @@ func TestBootstrapV1GoldenVectors(t *testing.T) {
 			}
 			if !vector.ContractValid {
 				return
+			}
+			if request, ok := reader.(*InstallerTokenRequestV1); ok {
+				if _, err := request.VerifiedSigningKeyID(); (err == nil) != vector.SignatureValid {
+					t.Fatalf("installer proof valid=%v: %v", err == nil, err)
+				}
 			}
 			if admission, ok := reader.(*EnrollmentAdmissionV1); ok {
 				canonical, err := admission.SigningBytes()
