@@ -1,0 +1,60 @@
+package contracts
+
+import (
+	"slices"
+	"strings"
+)
+
+const (
+	// ControllerCapabilitiesHeader is an additive HTTP response header the
+	// controller includes on discovery, enrollment acceptance, and accepted
+	// evidence acknowledgements. Existing strict JSON decoders on older
+	// endpoints ignore unknown HTTP headers, preserving controller-first
+	// rollout compatibility.
+	ControllerCapabilitiesHeader = "X-Device-Audit-Capabilities"
+
+	// CapabilityComponentPartNumber advertises that the controller's telemetry
+	// v2 and inventory decoders accept ComponentV2.part_number. Endpoints emit
+	// collected components with part_number only after observing this token
+	// from the controller.
+	CapabilityComponentPartNumber = "component_part_number"
+)
+
+// ControllerCapabilities returns the additive capabilities advertised by this
+// controller build.
+func ControllerCapabilities() []string {
+	return []string{CapabilityComponentPartNumber}
+}
+
+// FormatCapabilitiesHeader formats a canonical comma-separated header value.
+func FormatCapabilitiesHeader(caps ...string) string {
+	var out []string
+	for _, cap := range caps {
+		cap = strings.TrimSpace(cap)
+		if cap != "" && !slices.Contains(out, cap) {
+			out = append(out, cap)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// ParseCapabilitiesHeader extracts non-empty, deduplicated capability tokens
+// from a ControllerCapabilitiesHeader value.
+func ParseCapabilitiesHeader(header string) []string {
+	var out []string
+	for _, part := range strings.Split(header, ",") {
+		token := strings.TrimSpace(part)
+		if token != "" && !slices.Contains(out, token) {
+			out = append(out, token)
+		}
+	}
+	return out
+}
+
+// HasCapabilityHeader reports whether header advertises capability.
+func HasCapabilityHeader(header, capability string) bool {
+	if capability == "" {
+		return false
+	}
+	return slices.Contains(ParseCapabilitiesHeader(header), capability)
+}
