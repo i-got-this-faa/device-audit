@@ -251,6 +251,20 @@
         "device-audit.fleet-reliability-request.v1": "fleet-reliability-v1.schema.json",
         "device-audit.fleet-reliability.v1": "fleet-reliability-v1.schema.json"
       }
+    },
+    {
+      "name": "signal-coverage-v1",
+      "fixture": "signal-coverage/v1-vectors.json",
+      "payload_field": "payload",
+      "valid_field": "valid",
+      "schema_valid_field": "schema_valid",
+      "go_test": "TestSignalCoverageV1Vectors",
+      "python_tests": [
+        "test_signal_coverage_contracts.SignalCoverageContractTests"
+      ],
+      "schemas": {
+        "device-audit.signal-coverage.v1": "signal-coverage-v1.schema.json"
+      }
     }
   ]
 }

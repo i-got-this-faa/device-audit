@@ -272,6 +272,38 @@
       "expected_python": "unsupported_schema"
     },
     {
+      "name": "valid/device-audit.installer-token-request.v1",
+      "reader_version": "device-audit.installer-token-request.v1",
+      "wire": "{\"device_id\":\"lab-139e3940e64b54917220\",\"schema_version\":\"device-audit.installer-token-request.v1\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.installer-token-request.v1",
+      "reader_version": "device-audit.installer-token-request.v1",
+      "wire": "{\"device_id\": \"lab-139e3940e64b54917220\", \"schema_version\": \"device-audit.installer-token-request.v999\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.installer-token-request.v2",
+      "reader_version": "device-audit.installer-token-request.v2",
+      "wire": "{\"deployment_id\":\"deployment:fixture\",\"device_id\":\"lab-139e3940e64b54917220\",\"installer_id\":\"abababababababababababababababab\",\"network_public_key\":\"8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a\",\"public_key\":\"3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29\",\"schema_version\":\"device-audit.installer-token-request.v2\",\"signature\":\"dd379d53776339bb4742e13698f5bb7750dc511cdb42da88ee77027d7561ef5bd42c4661f88e5e4c8331b94a34b5f928ab61c8d96f9df2c81d6d0eaa3d8b870d\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.installer-token-request.v2",
+      "reader_version": "device-audit.installer-token-request.v2",
+      "wire": "{\"deployment_id\": \"deployment:fixture\", \"device_id\": \"lab-139e3940e64b54917220\", \"installer_id\": \"abababababababababababababababab\", \"network_public_key\": \"8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a\", \"public_key\": \"3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29\", \"schema_version\": \"device-audit.installer-token-request.v999\", \"signature\": \"dd379d53776339bb4742e13698f5bb7750dc511cdb42da88ee77027d7561ef5bd42c4661f88e5e4c8331b94a34b5f928ab61c8d96f9df2c81d6d0eaa3d8b870d\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
       "name": "valid/device-audit.bootstrap-token-request.v1",
       "reader_version": "device-audit.bootstrap-token-request.v1",
       "wire": "{\"device_id\":\"device:fixture\",\"schema_version\":\"device-audit.bootstrap-token-request.v1\"}",
@@ -482,6 +514,54 @@
       "expected_python": "unsupported_schema"
     },
     {
+      "name": "valid/device-audit.device-lifecycle-request.v1",
+      "reader_version": "device-audit.device-lifecycle-request.v1",
+      "wire": "{\"schema_version\":\"device-audit.device-lifecycle-request.v1\",\"device_id\":\"asset:fixture-01\",\"reason_reference\":\"incident:fixture-1\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.device-lifecycle-request.v1",
+      "reader_version": "device-audit.device-lifecycle-request.v1",
+      "wire": "{\"schema_version\": \"device-audit.device-lifecycle-request.v999\", \"device_id\": \"asset:fixture-01\", \"reason_reference\": \"incident:fixture-1\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.device-lifecycle-event.v1",
+      "reader_version": "device-audit.device-lifecycle-event.v1",
+      "wire": "{\"schema_version\":\"device-audit.device-lifecycle-event.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"asset:fixture-01\",\"action\":\"retire\",\"occurred_at\":\"2026-11-20T05:00:00Z\",\"reason_reference\":\"incident:fixture-1\",\"signing_key_id\":\"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"actor_issuer\":\"https://id.example.test\",\"actor_subject\":\"admin:fixture\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.device-lifecycle-event.v1",
+      "reader_version": "device-audit.device-lifecycle-event.v1",
+      "wire": "{\"schema_version\": \"device-audit.device-lifecycle-event.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"asset:fixture-01\", \"action\": \"retire\", \"occurred_at\": \"2026-11-20T05:00:00Z\", \"reason_reference\": \"incident:fixture-1\", \"signing_key_id\": \"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\", \"actor_issuer\": \"https://id.example.test\", \"actor_subject\": \"admin:fixture\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.device-lifecycle-history.v1",
+      "reader_version": "device-audit.device-lifecycle-history.v1",
+      "wire": "{\"schema_version\":\"device-audit.device-lifecycle-history.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"asset:fixture-01\",\"state\":\"active\",\"keys\":[{\"signing_key_id\":\"ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"valid_from\":\"2026-11-20T00:00:00Z\",\"ended_at\":null}],\"network_keys\":[{\"network_public_key\":\"0900000000000000000000000000000000000000000000000000000000000000\",\"valid_from\":\"2026-11-20T00:00:00Z\",\"ended_at\":null}],\"events\":[]}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.device-lifecycle-history.v1",
+      "reader_version": "device-audit.device-lifecycle-history.v1",
+      "wire": "{\"schema_version\": \"device-audit.device-lifecycle-history.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"asset:fixture-01\", \"state\": \"active\", \"keys\": [{\"signing_key_id\": \"ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\", \"valid_from\": \"2026-11-20T00:00:00Z\", \"ended_at\": null}], \"network_keys\": [{\"network_public_key\": \"0900000000000000000000000000000000000000000000000000000000000000\", \"valid_from\": \"2026-11-20T00:00:00Z\", \"ended_at\": null}], \"events\": []}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
       "name": "valid/device-audit.model-manifest.v1",
       "reader_version": "device-audit.model-manifest.v1",
       "wire": "{\"schema_version\":\"device-audit.model-manifest.v1\",\"model_version\":\"synthetic.1\",\"artifact_sha256\":\"619f43cea17e02ebd8c57b1ced09545d2b103de1a9ac025f8848cc82b390bbfa\",\"architecture\":\"synthetic.v1\",\"parameter_count\":6,\"runtime_name\":\"device-audit-runtime\",\"runtime_version\":\"1.0.0\",\"feature_version\":\"hdd-smart-7d.v1\",\"features\":[\"smart_5_raw.last\",\"smart_5_raw.delta\",\"smart_9_raw.last\",\"smart_9_raw.delta\",\"smart_197_raw.last\",\"smart_197_raw.delta\"],\"purposes\":[\"inference\",\"training\"],\"signing_key_id\":\"ed25519:21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9\",\"signature\":\"20a296ecd250505c5075b124b0fb36987e71fea1f183b9539debc03eed366098c83a66e101d5fdd828973020a1e2945a304ee42fe8665233d90ce9e377c88501\"}",
@@ -495,6 +575,134 @@
       "name": "unsupported/device-audit.model-manifest.v1",
       "reader_version": "device-audit.model-manifest.v1",
       "wire": "{\"schema_version\": \"device-audit.model-manifest.v999\", \"model_version\": \"synthetic.1\", \"artifact_sha256\": \"619f43cea17e02ebd8c57b1ced09545d2b103de1a9ac025f8848cc82b390bbfa\", \"architecture\": \"synthetic.v1\", \"parameter_count\": 6, \"runtime_name\": \"device-audit-runtime\", \"runtime_version\": \"1.0.0\", \"feature_version\": \"hdd-smart-7d.v1\", \"features\": [\"smart_5_raw.last\", \"smart_5_raw.delta\", \"smart_9_raw.last\", \"smart_9_raw.delta\", \"smart_197_raw.last\", \"smart_197_raw.delta\"], \"purposes\": [\"inference\", \"training\"], \"signing_key_id\": \"ed25519:21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9\", \"signature\": \"20a296ecd250505c5075b124b0fb36987e71fea1f183b9539debc03eed366098c83a66e101d5fdd828973020a1e2945a304ee42fe8665233d90ce9e377c88501\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.signing-rotation.v1",
+      "reader_version": "device-audit.signing-rotation.v1",
+      "wire": "{\"schema_version\":\"device-audit.signing-rotation.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"new_public_key\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"new_signing_key_id\":\"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.signing-rotation.v1",
+      "reader_version": "device-audit.signing-rotation.v1",
+      "wire": "{\"schema_version\": \"device-audit.signing-rotation.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"device:fixture\", \"signing_key_id\": \"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\", \"sequence\": 2, \"issued_at\": \"2026-10-24T12:00:00Z\", \"expires_at\": \"2026-10-24T12:10:00Z\", \"signature\": \"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\", \"new_public_key\": \"5555555555555555555555555555555555555555555555555555555555555555\", \"new_signing_key_id\": \"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\", \"network_public_key\": \"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.network-rotation-start.v1",
+      "reader_version": "device-audit.network-rotation-start.v1",
+      "wire": "{\"schema_version\":\"device-audit.network-rotation-start.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"new_network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.network-rotation-start.v1",
+      "reader_version": "device-audit.network-rotation-start.v1",
+      "wire": "{\"schema_version\": \"device-audit.network-rotation-start.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"device:fixture\", \"signing_key_id\": \"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\", \"sequence\": 2, \"issued_at\": \"2026-10-24T12:00:00Z\", \"expires_at\": \"2026-10-24T12:10:00Z\", \"signature\": \"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\", \"network_public_key\": \"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\", \"new_network_public_key\": \"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.network-rotation.v1",
+      "reader_version": "device-audit.network-rotation.v1",
+      "wire": "{\"schema_version\":\"device-audit.network-rotation.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"challenge_id\":\"1212121212121212121212121212121212121212121212121212121212121212\",\"network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\",\"network_proof\":\"3434343434343434343434343434343434343434343434343434343434343434\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.network-rotation.v1",
+      "reader_version": "device-audit.network-rotation.v1",
+      "wire": "{\"schema_version\": \"device-audit.network-rotation.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"device:fixture\", \"signing_key_id\": \"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\", \"sequence\": 2, \"issued_at\": \"2026-10-24T12:00:00Z\", \"expires_at\": \"2026-10-24T12:10:00Z\", \"signature\": \"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\", \"challenge_id\": \"1212121212121212121212121212121212121212121212121212121212121212\", \"network_public_key\": \"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\", \"network_proof\": \"3434343434343434343434343434343434343434343434343434343434343434\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.network-rotation-challenge.v1",
+      "reader_version": "device-audit.network-rotation-challenge.v1",
+      "wire": "{\"schema_version\":\"device-audit.network-rotation-challenge.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"challenge_id\":\"1212121212121212121212121212121212121212121212121212121212121212\",\"network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\",\"previous_network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"network_challenge\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"controller_key_id\":\"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.network-rotation-challenge.v1",
+      "reader_version": "device-audit.network-rotation-challenge.v1",
+      "wire": "{\"schema_version\": \"device-audit.network-rotation-challenge.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"device:fixture\", \"signing_key_id\": \"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\", \"sequence\": 2, \"challenge_id\": \"1212121212121212121212121212121212121212121212121212121212121212\", \"network_public_key\": \"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\", \"previous_network_public_key\": \"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\", \"network_challenge\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\", \"expires_at\": \"2026-10-24T12:10:00Z\", \"controller_key_id\": \"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\", \"signature\": \"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.identity-rotation-receipt.v1",
+      "reader_version": "device-audit.identity-rotation-receipt.v1",
+      "wire": "{\"schema_version\":\"device-audit.identity-rotation-receipt.v1\",\"status\":\"accepted\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"kind\":\"signing\",\"controller_key_id\":\"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\",\"request_sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"sequence\":2,\"signing_key_id\":\"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\",\"previous_signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"previous_network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"last_sequence\":2,\"rotated_at\":\"2026-10-24T12:00:00Z\",\"rejection_reason\":null,\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.identity-rotation-receipt.v1",
+      "reader_version": "device-audit.identity-rotation-receipt.v1",
+      "wire": "{\"schema_version\": \"device-audit.identity-rotation-receipt.v999\", \"status\": \"accepted\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"device:fixture\", \"kind\": \"signing\", \"controller_key_id\": \"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\", \"request_sha256\": \"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\", \"sequence\": 2, \"signing_key_id\": \"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\", \"previous_signing_key_id\": \"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\", \"network_public_key\": \"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\", \"previous_network_public_key\": \"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\", \"last_sequence\": 2, \"rotated_at\": \"2026-10-24T12:00:00Z\", \"rejection_reason\": null, \"signature\": \"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.fleet-reliability-request.v1",
+      "reader_version": "device-audit.fleet-reliability-request.v1",
+      "wire": "{\"schema_version\":\"device-audit.fleet-reliability-request.v1\",\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"baseline_window\":null,\"group_by\":\"manufacturer_model_year\",\"filters\":{\"hardware_class\":\"laptop\"},\"min_cohort_devices\":2,\"min_observed_device_days\":10}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.fleet-reliability-request.v1",
+      "reader_version": "device-audit.fleet-reliability-request.v1",
+      "wire": "{\"schema_version\": \"device-audit.fleet-reliability-request.v999\", \"window_start\": \"2024-01-01T00:00:00Z\", \"window_end\": \"2024-02-01T00:00:00Z\", \"baseline_window\": null, \"group_by\": \"manufacturer_model_year\", \"filters\": {\"hardware_class\": \"laptop\"}, \"min_cohort_devices\": 2, \"min_observed_device_days\": 10}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.fleet-reliability.v1",
+      "reader_version": "device-audit.fleet-reliability.v1",
+      "wire": "{\"schema_version\":\"device-audit.fleet-reliability.v1\",\"request\":{\"schema_version\":\"device-audit.fleet-reliability-request.v1\",\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"baseline_window\":null,\"group_by\":\"manufacturer_model_year\",\"filters\":{\"hardware_class\":\"laptop\"},\"min_cohort_devices\":2,\"min_observed_device_days\":10},\"fleet\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]},\"fleet_breakdown\":{\"hardware\":[],\"wear\":[]},\"cohorts\":[{\"key\":{\"manufacturer\":\"synthetic maker\",\"model\":\"synthetic model 1\",\"manufacture_year\":2020},\"summary\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]},\"lowest_issue_rank\":null,\"highest_issue_rank\":null,\"fleet_baseline\":null,\"peers\":null,\"top_failure_modes\":[],\"breakdown\":{\"hardware\":[],\"wear\":[]},\"trends\":[{\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"summary\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]}}]}]}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.fleet-reliability.v1",
+      "reader_version": "device-audit.fleet-reliability.v1",
+      "wire": "{\"schema_version\": \"device-audit.fleet-reliability.v999\", \"request\": {\"schema_version\": \"device-audit.fleet-reliability-request.v1\", \"window_start\": \"2024-01-01T00:00:00Z\", \"window_end\": \"2024-02-01T00:00:00Z\", \"baseline_window\": null, \"group_by\": \"manufacturer_model_year\", \"filters\": {\"hardware_class\": \"laptop\"}, \"min_cohort_devices\": 2, \"min_observed_device_days\": 10}, \"fleet\": {\"status\": \"insufficient_evidence\", \"enrolled_devices\": 1, \"missing_metadata_devices\": 0, \"any_issue\": {\"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, \"layers\": [{\"layer\": \"model_failure_forecasts\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"hardware_wear_degradation\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"classified_recurrent_faults\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"corroborated_diagnostic_failures\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"operational_thermal_load\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}]}, \"fleet_breakdown\": {\"hardware\": [], \"wear\": []}, \"cohorts\": [{\"key\": {\"manufacturer\": \"synthetic maker\", \"model\": \"synthetic model 1\", \"manufacture_year\": 2020}, \"summary\": {\"status\": \"insufficient_evidence\", \"enrolled_devices\": 1, \"missing_metadata_devices\": 0, \"any_issue\": {\"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, \"layers\": [{\"layer\": \"model_failure_forecasts\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"hardware_wear_degradation\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"classified_recurrent_faults\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"corroborated_diagnostic_failures\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"operational_thermal_load\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}]}, \"lowest_issue_rank\": null, \"highest_issue_rank\": null, \"fleet_baseline\": null, \"peers\": null, \"top_failure_modes\": [], \"breakdown\": {\"hardware\": [], \"wear\": []}, \"trends\": [{\"window_start\": \"2024-01-01T00:00:00Z\", \"window_end\": \"2024-02-01T00:00:00Z\", \"summary\": {\"status\": \"insufficient_evidence\", \"enrolled_devices\": 1, \"missing_metadata_devices\": 0, \"any_issue\": {\"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, \"layers\": [{\"layer\": \"model_failure_forecasts\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"hardware_wear_degradation\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"classified_recurrent_faults\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"corroborated_diagnostic_failures\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"operational_thermal_load\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}]}}]}]}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
+      "name": "valid/device-audit.signal-coverage.v1",
+      "reader_version": "device-audit.signal-coverage.v1",
+      "wire": "{\"schema_version\":\"device-audit.signal-coverage.v1\",\"evaluated_groups\":[\"hardware_wear\",\"operational_pressure\"],\"expected_groups\":[\"hardware_wear\",\"operational_pressure\",\"fault_history\",\"model_forecast\"],\"missing_groups\":[{\"group\":\"fault_history\",\"reason\":\"baseline_building\",\"detail\":\"current 1/7d, baseline 0/21d\"},{\"group\":\"model_forecast\",\"reason\":\"feature_vector_incomplete\"}]}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.signal-coverage.v1",
+      "reader_version": "device-audit.signal-coverage.v1",
+      "wire": "{\"schema_version\": \"device-audit.signal-coverage.v999\", \"evaluated_groups\": [\"hardware_wear\", \"operational_pressure\"], \"expected_groups\": [\"hardware_wear\", \"operational_pressure\", \"fault_history\", \"model_forecast\"], \"missing_groups\": [{\"group\": \"fault_history\", \"reason\": \"baseline_building\", \"detail\": \"current 1/7d, baseline 0/21d\"}, {\"group\": \"model_forecast\", \"reason\": \"feature_vector_incomplete\"}]}",
       "expected_schema": "unsupported_schema",
       "expected_go": "unsupported_schema",
       "expected_python": "unsupported_schema"
@@ -698,222 +906,6 @@
       "expected_schema": "invalid_contract",
       "expected_go": "invalid_contract",
       "expected_python": "invalid_contract"
-    },
-    {
-      "name": "valid/device-audit.signing-rotation.v1",
-      "reader_version": "device-audit.signing-rotation.v1",
-      "wire": "{\"schema_version\":\"device-audit.signing-rotation.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"new_public_key\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"new_signing_key_id\":\"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.signing-rotation.v1",
-      "reader_version": "device-audit.signing-rotation.v1",
-      "wire": "{\"schema_version\":\"device-audit.signing-rotation.v999\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"new_public_key\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"new_signing_key_id\":\"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.network-rotation-start.v1",
-      "reader_version": "device-audit.network-rotation-start.v1",
-      "wire": "{\"schema_version\":\"device-audit.network-rotation-start.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"new_network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.network-rotation-start.v1",
-      "reader_version": "device-audit.network-rotation-start.v1",
-      "wire": "{\"schema_version\":\"device-audit.network-rotation-start.v999\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"new_network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.network-rotation.v1",
-      "reader_version": "device-audit.network-rotation.v1",
-      "wire": "{\"schema_version\":\"device-audit.network-rotation.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"challenge_id\":\"1212121212121212121212121212121212121212121212121212121212121212\",\"network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\",\"network_proof\":\"3434343434343434343434343434343434343434343434343434343434343434\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.network-rotation.v1",
-      "reader_version": "device-audit.network-rotation.v1",
-      "wire": "{\"schema_version\":\"device-audit.network-rotation.v999\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"issued_at\":\"2026-10-24T12:00:00Z\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"challenge_id\":\"1212121212121212121212121212121212121212121212121212121212121212\",\"network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\",\"network_proof\":\"3434343434343434343434343434343434343434343434343434343434343434\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.network-rotation-challenge.v1",
-      "reader_version": "device-audit.network-rotation-challenge.v1",
-      "wire": "{\"schema_version\":\"device-audit.network-rotation-challenge.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"challenge_id\":\"1212121212121212121212121212121212121212121212121212121212121212\",\"network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\",\"previous_network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"network_challenge\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"controller_key_id\":\"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.network-rotation-challenge.v1",
-      "reader_version": "device-audit.network-rotation-challenge.v1",
-      "wire": "{\"schema_version\":\"device-audit.network-rotation-challenge.v999\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"sequence\":2,\"challenge_id\":\"1212121212121212121212121212121212121212121212121212121212121212\",\"network_public_key\":\"4fae4e98950e4bd00e618a81961417a4ff54859367543ff48b8b6d1b77bd8d5d\",\"previous_network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"network_challenge\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"expires_at\":\"2026-10-24T12:10:00Z\",\"controller_key_id\":\"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\",\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.identity-rotation-receipt.v1",
-      "reader_version": "device-audit.identity-rotation-receipt.v1",
-      "wire": "{\"schema_version\":\"device-audit.identity-rotation-receipt.v1\",\"status\":\"accepted\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"kind\":\"signing\",\"controller_key_id\":\"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\",\"request_sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"sequence\":2,\"signing_key_id\":\"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\",\"previous_signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"previous_network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"last_sequence\":2,\"rotated_at\":\"2026-10-24T12:00:00Z\",\"rejection_reason\":null,\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.identity-rotation-receipt.v1",
-      "reader_version": "device-audit.identity-rotation-receipt.v1",
-      "wire": "{\"schema_version\":\"device-audit.identity-rotation-receipt.v999\",\"status\":\"accepted\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"device:fixture\",\"kind\":\"signing\",\"controller_key_id\":\"ed25519:bb391415c05e39d77ca17381d3be3f7d0cd5e5332e5a579311adaa0aa62106e9\",\"request_sha256\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"sequence\":2,\"signing_key_id\":\"ed25519:84126d0dd850199be29021aadbaee68cb9199047b1cb7ec9894ddb1e3562783c\",\"previous_signing_key_id\":\"ed25519:02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc\",\"network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"previous_network_public_key\":\"e3f6af7e9e3e53261dcc4246ab57ca76fd80cf0e11b0bbd9e851beef34f2ed59\",\"last_sequence\":2,\"rotated_at\":\"2026-10-24T12:00:00Z\",\"rejection_reason\":null,\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.device-lifecycle-request.v1",
-      "reader_version": "device-audit.device-lifecycle-request.v1",
-      "wire": "{\"schema_version\":\"device-audit.device-lifecycle-request.v1\",\"device_id\":\"asset:fixture-01\",\"reason_reference\":\"incident:fixture-1\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.device-lifecycle-request.v1",
-      "reader_version": "device-audit.device-lifecycle-request.v1",
-      "wire": "{\"schema_version\": \"device-audit.device-lifecycle-request.v999\", \"device_id\": \"asset:fixture-01\", \"reason_reference\": \"incident:fixture-1\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.device-lifecycle-event.v1",
-      "reader_version": "device-audit.device-lifecycle-event.v1",
-      "wire": "{\"schema_version\":\"device-audit.device-lifecycle-event.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"asset:fixture-01\",\"action\":\"remove\",\"occurred_at\":\"2026-11-20T08:00:00Z\",\"reason_reference\":\"incident:fixture-1\",\"signing_key_id\":\"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"actor_issuer\":\"https://id.example.test\",\"actor_subject\":\"admin:fixture\",\"evidence_cleanup\":{\"scheduled_at\":\"2026-11-20T08:00:00Z\",\"complete_after\":\"2026-11-21T08:00:00Z\",\"completed_at\":null}}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.device-lifecycle-event.v1",
-      "reader_version": "device-audit.device-lifecycle-event.v1",
-      "wire": "{\"schema_version\": \"device-audit.device-lifecycle-event.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"asset:fixture-01\", \"action\": \"remove\", \"occurred_at\": \"2026-11-20T08:00:00Z\", \"reason_reference\": \"incident:fixture-1\", \"signing_key_id\": \"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\", \"actor_issuer\": \"https://id.example.test\", \"actor_subject\": \"admin:fixture\", \"evidence_cleanup\": {\"scheduled_at\": \"2026-11-20T08:00:00Z\", \"complete_after\": \"2026-11-21T08:00:00Z\", \"completed_at\": null}}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.device-lifecycle-history.v1",
-      "reader_version": "device-audit.device-lifecycle-history.v1",
-      "wire": "{\"schema_version\":\"device-audit.device-lifecycle-history.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"asset:fixture-01\",\"state\":\"retired\",\"keys\":[{\"signing_key_id\":\"ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"valid_from\":\"2026-11-20T00:00:00Z\",\"ended_at\":\"2026-11-20T02:00:00Z\",\"end_reason\":\"superseded\"},{\"signing_key_id\":\"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"valid_from\":\"2026-11-20T02:00:00Z\",\"ended_at\":\"2026-11-20T05:00:00Z\",\"end_reason\":\"retired\",\"actor_issuer\":\"https://id.example.test\",\"actor_subject\":\"admin:fixture\"}],\"network_keys\":[{\"network_public_key\":\"0900000000000000000000000000000000000000000000000000000000000000\",\"valid_from\":\"2026-11-20T00:00:00Z\",\"ended_at\":\"2026-11-20T05:00:00Z\",\"end_reason\":\"retired\"}],\"events\":[{\"schema_version\":\"device-audit.device-lifecycle-event.v1\",\"deployment_id\":\"deployment:fixture\",\"device_id\":\"asset:fixture-01\",\"action\":\"retire\",\"occurred_at\":\"2026-11-20T05:00:00Z\",\"reason_reference\":\"incident:fixture-1\",\"signing_key_id\":\"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"actor_issuer\":\"https://id.example.test\",\"actor_subject\":\"admin:fixture\"}]}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.device-lifecycle-history.v1",
-      "reader_version": "device-audit.device-lifecycle-history.v1",
-      "wire": "{\"schema_version\": \"device-audit.device-lifecycle-history.v999\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"asset:fixture-01\", \"state\": \"retired\", \"keys\": [{\"signing_key_id\": \"ed25519:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\", \"valid_from\": \"2026-11-20T00:00:00Z\", \"ended_at\": \"2026-11-20T02:00:00Z\", \"end_reason\": \"superseded\"}, {\"signing_key_id\": \"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\", \"valid_from\": \"2026-11-20T02:00:00Z\", \"ended_at\": \"2026-11-20T05:00:00Z\", \"end_reason\": \"retired\", \"actor_issuer\": \"https://id.example.test\", \"actor_subject\": \"admin:fixture\"}], \"network_keys\": [{\"network_public_key\": \"0900000000000000000000000000000000000000000000000000000000000000\", \"valid_from\": \"2026-11-20T00:00:00Z\", \"ended_at\": \"2026-11-20T05:00:00Z\", \"end_reason\": \"retired\"}], \"events\": [{\"schema_version\": \"device-audit.device-lifecycle-event.v1\", \"deployment_id\": \"deployment:fixture\", \"device_id\": \"asset:fixture-01\", \"action\": \"retire\", \"occurred_at\": \"2026-11-20T05:00:00Z\", \"reason_reference\": \"incident:fixture-1\", \"signing_key_id\": \"ed25519:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\", \"actor_issuer\": \"https://id.example.test\", \"actor_subject\": \"admin:fixture\"}]}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "duplicate_device_id/device-audit.device-lifecycle-request.v1",
-      "reader_version": "device-audit.device-lifecycle-request.v1",
-      "wire": "{\"schema_version\":\"device-audit.device-lifecycle-request.v1\",\"device_id\":\"asset:fixture-01\",\"device_id\":\"asset:fixture-02\",\"reason_reference\":\"incident:fixture-1\"}",
-      "expected_schema": "accepted",
-      "expected_go": "invalid_json",
-      "expected_python": "invalid_json"
-    },
-    {
-      "name": "valid/device-audit.fleet-reliability-request.v1",
-      "reader_version": "device-audit.fleet-reliability-request.v1",
-      "wire": "{\"schema_version\":\"device-audit.fleet-reliability-request.v1\",\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"baseline_window\":null,\"group_by\":\"manufacturer_model_year\",\"filters\":{\"hardware_class\":\"laptop\"},\"min_cohort_devices\":2,\"min_observed_device_days\":10}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.fleet-reliability-request.v1",
-      "reader_version": "device-audit.fleet-reliability-request.v1",
-      "wire": "{\"schema_version\":\"device-audit.unsupported.v999\",\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"baseline_window\":null,\"group_by\":\"manufacturer_model_year\",\"filters\":{\"hardware_class\":\"laptop\"},\"min_cohort_devices\":2,\"min_observed_device_days\":10}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.fleet-reliability.v1",
-      "reader_version": "device-audit.fleet-reliability.v1",
-      "wire": "{\"schema_version\":\"device-audit.fleet-reliability.v1\",\"request\":{\"schema_version\":\"device-audit.fleet-reliability-request.v1\",\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"baseline_window\":null,\"group_by\":\"manufacturer_model_year\",\"filters\":{\"hardware_class\":\"laptop\"},\"min_cohort_devices\":2,\"min_observed_device_days\":10},\"fleet\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]},\"fleet_breakdown\":{\"hardware\":[],\"wear\":[]},\"cohorts\":[{\"key\":{\"manufacturer\":\"synthetic maker\",\"model\":\"synthetic model 1\",\"manufacture_year\":2020},\"summary\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]},\"lowest_issue_rank\":null,\"highest_issue_rank\":null,\"fleet_baseline\":null,\"peers\":null,\"top_failure_modes\":[],\"breakdown\":{\"hardware\":[],\"wear\":[]},\"trends\":[{\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"summary\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]}}]}]}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.fleet-reliability.v1",
-      "reader_version": "device-audit.fleet-reliability.v1",
-      "wire": "{\"schema_version\":\"device-audit.unsupported.v999\",\"request\":{\"schema_version\":\"device-audit.fleet-reliability-request.v1\",\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"baseline_window\":null,\"group_by\":\"manufacturer_model_year\",\"filters\":{\"hardware_class\":\"laptop\"},\"min_cohort_devices\":2,\"min_observed_device_days\":10},\"fleet\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]},\"fleet_breakdown\":{\"hardware\":[],\"wear\":[]},\"cohorts\":[{\"key\":{\"manufacturer\":\"synthetic maker\",\"model\":\"synthetic model 1\",\"manufacture_year\":2020},\"summary\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]},\"lowest_issue_rank\":null,\"highest_issue_rank\":null,\"fleet_baseline\":null,\"peers\":null,\"top_failure_modes\":[],\"breakdown\":{\"hardware\":[],\"wear\":[]},\"trends\":[{\"window_start\":\"2024-01-01T00:00:00Z\",\"window_end\":\"2024-02-01T00:00:00Z\",\"summary\":{\"status\":\"insufficient_evidence\",\"enrolled_devices\":1,\"missing_metadata_devices\":0,\"any_issue\":{\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},\"layers\":[{\"layer\":\"model_failure_forecasts\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"hardware_wear_degradation\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"classified_recurrent_faults\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"corroborated_diagnostic_failures\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null},{\"layer\":\"operational_thermal_load\",\"observed_devices\":0,\"observed_device_days\":0,\"issue_device_days\":0,\"affected_devices\":0,\"rate_per_1000_observed_device_days\":null,\"rate_ci95\":null,\"affected_device_share\":null,\"affected_device_share_ci95\":null}]}}]}]}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "duplicate/fleet-reliability-filter",
-      "reader_version": "device-audit.fleet-reliability-request.v1",
-      "wire": "{\"schema_version\": \"device-audit.fleet-reliability-request.v1\", \"window_start\": \"2024-01-01T00:00:00Z\", \"window_end\": \"2024-02-01T00:00:00Z\", \"baseline_window\": null, \"group_by\": \"manufacturer_model_year\", \"filters\": {\"hardware_class\": \"server\", \"hardware_class\": \"laptop\"}, \"min_cohort_devices\": 2, \"min_observed_device_days\": 10}",
-      "expected_schema": "accepted",
-      "expected_go": "invalid_json",
-      "expected_python": "invalid_json"
-    },
-    {
-      "name": "wrong-case/fleet-reliability-metric",
-      "reader_version": "device-audit.fleet-reliability.v1",
-      "wire": "{\"schema_version\": \"device-audit.fleet-reliability.v1\", \"request\": {\"schema_version\": \"device-audit.fleet-reliability-request.v1\", \"window_start\": \"2024-01-01T00:00:00Z\", \"window_end\": \"2024-02-01T00:00:00Z\", \"baseline_window\": null, \"group_by\": \"manufacturer_model_year\", \"filters\": {\"hardware_class\": \"laptop\"}, \"min_cohort_devices\": 2, \"min_observed_device_days\": 10}, \"fleet\": {\"status\": \"insufficient_evidence\", \"enrolled_devices\": 1, \"missing_metadata_devices\": 0, \"any_issue\": {\"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"Affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, \"layers\": [{\"layer\": \"model_failure_forecasts\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"hardware_wear_degradation\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"classified_recurrent_faults\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"corroborated_diagnostic_failures\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"operational_thermal_load\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}]}, \"fleet_breakdown\": {\"hardware\": [], \"wear\": []}, \"cohorts\": [{\"key\": {\"manufacturer\": \"synthetic maker\", \"model\": \"synthetic model 1\", \"manufacture_year\": 2020}, \"summary\": {\"status\": \"insufficient_evidence\", \"enrolled_devices\": 1, \"missing_metadata_devices\": 0, \"any_issue\": {\"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, \"layers\": [{\"layer\": \"model_failure_forecasts\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"hardware_wear_degradation\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"classified_recurrent_faults\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"corroborated_diagnostic_failures\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"operational_thermal_load\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}]}, \"lowest_issue_rank\": null, \"highest_issue_rank\": null, \"fleet_baseline\": null, \"peers\": null, \"top_failure_modes\": [], \"breakdown\": {\"hardware\": [], \"wear\": []}, \"trends\": [{\"window_start\": \"2024-01-01T00:00:00Z\", \"window_end\": \"2024-02-01T00:00:00Z\", \"summary\": {\"status\": \"insufficient_evidence\", \"enrolled_devices\": 1, \"missing_metadata_devices\": 0, \"any_issue\": {\"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, \"layers\": [{\"layer\": \"model_failure_forecasts\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"hardware_wear_degradation\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"classified_recurrent_faults\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"corroborated_diagnostic_failures\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}, {\"layer\": \"operational_thermal_load\", \"observed_devices\": 0, \"observed_device_days\": 0, \"issue_device_days\": 0, \"affected_devices\": 0, \"rate_per_1000_observed_device_days\": null, \"rate_ci95\": null, \"affected_device_share\": null, \"affected_device_share_ci95\": null}]}}]}]}",
-      "expected_schema": "invalid_contract",
-      "expected_go": "invalid_contract",
-      "expected_python": "invalid_contract"
-    },
-    {
-      "name": "valid/device-audit.installer-token-request.v1",
-      "reader_version": "device-audit.installer-token-request.v1",
-      "wire": "{\"device_id\":\"lab-139e3940e64b54917220\",\"schema_version\":\"device-audit.installer-token-request.v1\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.installer-token-request.v1",
-      "reader_version": "device-audit.installer-token-request.v1",
-      "wire": "{\"device_id\":\"lab-139e3940e64b54917220\",\"schema_version\":\"device-audit.installer-token-request.v999\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
-    },
-    {
-      "name": "valid/device-audit.installer-token-request.v2",
-      "reader_version": "device-audit.installer-token-request.v2",
-      "wire": "{\"deployment_id\":\"deployment:fixture\",\"device_id\":\"lab-139e3940e64b54917220\",\"installer_id\":\"abababababababababababababababab\",\"network_public_key\":\"8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a\",\"public_key\":\"3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29\",\"schema_version\":\"device-audit.installer-token-request.v2\",\"signature\":\"dd379d53776339bb4742e13698f5bb7750dc511cdb42da88ee77027d7561ef5bd42c4661f88e5e4c8331b94a34b5f928ab61c8d96f9df2c81d6d0eaa3d8b870d\"}",
-      "expected_schema": "accepted",
-      "expected_go": "accepted",
-      "expected_python": "accepted"
-    },
-    {
-      "name": "unsupported/device-audit.installer-token-request.v2",
-      "reader_version": "device-audit.installer-token-request.v2",
-      "wire": "{\"deployment_id\":\"deployment:fixture\",\"device_id\":\"lab-139e3940e64b54917220\",\"installer_id\":\"abababababababababababababababab\",\"network_public_key\":\"8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a\",\"public_key\":\"3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29\",\"schema_version\":\"device-audit.installer-token-request.v999\",\"signature\":\"dd379d53776339bb4742e13698f5bb7750dc511cdb42da88ee77027d7561ef5bd42c4661f88e5e4c8331b94a34b5f928ab61c8d96f9df2c81d6d0eaa3d8b870d\"}",
-      "expected_schema": "unsupported_schema",
-      "expected_go": "unsupported_schema",
-      "expected_python": "unsupported_schema"
     }
   ]
 }

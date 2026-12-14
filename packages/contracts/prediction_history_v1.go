@@ -80,21 +80,24 @@ type PredictionFaultBaselineRefV1 struct {
 // model, feature, horizon, evidence, and historical-baseline references.
 // Prediction and Evidence are null when no telemetry existed at or before AsOf.
 type PredictionHistoryRecordV1 struct {
-	ID              uint64                       `json:"id"`
-	AsOf            time.Time                    `json:"as_of"`
-	RecordedAt      time.Time                    `json:"recorded_at"`
-	ExpiresAt       *time.Time                   `json:"expires_at"`
-	Stale           bool                         `json:"stale"`
-	RulesVersion    string                       `json:"rules_version"`
-	RuleReason      string                       `json:"rule_reason"`
-	ModelStatus     string                       `json:"model_status"`
-	ModelError      string                       `json:"model_error,omitempty"`
-	ModelProvenance *PredictionModelProvenanceV1 `json:"model_provenance"`
-	Evidence        *PredictionEvidenceRefV1     `json:"evidence"`
-	Features        PredictionFeatureRefV1       `json:"features"`
-	FaultBaseline   PredictionFaultBaselineRefV1 `json:"fault_baseline"`
-	Health          HealthV2                     `json:"health"`
-	Prediction      *PredictionV2                `json:"prediction"`
+	ID                  uint64                       `json:"id"`
+	AsOf                time.Time                    `json:"as_of"`
+	RecordedAt          time.Time                    `json:"recorded_at"`
+	ExpiresAt           *time.Time                   `json:"expires_at"`
+	Stale               bool                         `json:"stale"`
+	RulesVersion        string                       `json:"rules_version"`
+	RuleReason          string                       `json:"rule_reason"`
+	ModelStatus         string                       `json:"model_status"`
+	ModelError          string                       `json:"model_error,omitempty"`
+	ModelProvenance     *PredictionModelProvenanceV1 `json:"model_provenance"`
+	Evidence            *PredictionEvidenceRefV1     `json:"evidence"`
+	Features            PredictionFeatureRefV1       `json:"features"`
+	FaultBaseline       PredictionFaultBaselineRefV1 `json:"fault_baseline"`
+	Health              HealthV2                     `json:"health"`
+	Prediction          *PredictionV2                `json:"prediction"`
+	DeterministicStatus string                       `json:"deterministic_status,omitempty"`
+	DeterministicReason string                       `json:"deterministic_reason,omitempty"`
+	SignalCoverage      *SignalCoverageV1            `json:"signal_coverage,omitempty"`
 }
 
 // PredictionHistoryV1 is one page of a device's durable prediction/health
@@ -153,6 +156,18 @@ func (r PredictionHistoryRecordV1) Validate(deviceID string) error {
 		}
 	default:
 		return fmt.Errorf("invalid prediction health status")
+	}
+	if r.DeterministicStatus != "" {
+		switch r.DeterministicStatus {
+		case "healthy", "degraded", "critical", "unknown":
+		default:
+			return fmt.Errorf("invalid deterministic health status")
+		}
+	}
+	if r.SignalCoverage != nil {
+		if err := r.SignalCoverage.Validate(); err != nil {
+			return fmt.Errorf("invalid signal coverage: %w", err)
+		}
 	}
 	if r.ModelProvenance != nil {
 		m := r.ModelProvenance

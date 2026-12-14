@@ -41,6 +41,8 @@ func readContractWire(vector contractWireVector) (string, error) {
 		value = &FleetReliabilityRequestV1{}
 	case FleetReliabilityV1Version:
 		value = &FleetReliabilityV1{}
+	case SignalCoverageV1Version:
+		value = &SignalCoverageV1{}
 	case InventoryUpdateV1Version:
 		value = &InventoryUpdateV1{}
 	case InventoryRecordV1Version:
