@@ -268,6 +268,30 @@ try {
   await signIn();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).waitFor();
 
+  // The auth fixture has no enrollment repository. Serve only the admin read models.
+  let complete = false;
+  await page.route("**/admin/enrollment-settings", route => complete
+    ? route.fulfill({ json: { origins: [origin], ca_pem: null } })
+    : route.fulfill({ status: 404, json: { reason: "enrollment_settings_required" } }));
+  await page.route("**/admin/enrollment-installers", route => route.fulfill({ json: {
+    installers: complete ? [{ id: "one", label: "Pilot", device_prefix: "pilot", uses: 1, max_uses: 2,
+      expires_at: "2099-01-01T00:00:00Z", revoked_at: null }] : [],
+  } }));
+  await page.route("**/admin/enrollment-progress", route => route.fulfill({ json: {
+    mesh_configured: complete, endpoint_reported: complete,
+  } }));
+  await page.goto(`${origin}/console/onboarding`);
+  const checklist = page.getByRole("region", { name: "First device setup" });
+  await checklist.waitFor();
+  assert.equal(await checklist.getByRole("listitem").count(), 4);
+  assert.match(await checklist.innerText(), /Save.*addresses[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
+  complete = true;
+  await refresh();
+  await checklist.getByText("4 of 4 complete").waitFor();
+  assert.equal(await checklist.getByRole("listitem").count(), 0);
+  await checklist.getByText("4 of 4 complete").click();
+  assert.equal(await checklist.getByRole("listitem").count(), 4);
+
   // A device whose latest sample came from a fixture is still enrolled, so
   // an admin can still revoke it.
   await page.goto(`${origin}/console/devices/endpoint:browser-fixture`);

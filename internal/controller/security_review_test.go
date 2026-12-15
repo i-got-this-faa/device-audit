@@ -89,6 +89,7 @@ var reviewedRoutes = map[string]string{
 	"POST /console/devices/{device}/lifecycle":                         classFreshAdmin,
 	"GET /admin/role-bindings":                                         classAdmin,
 	"POST /admin/bootstrap-tokens":                                     classFreshAdmin,
+	"GET /admin/enrollment-progress":                                   classAdmin,
 	"GET /admin/enrollment-settings":                                   classAdmin,
 	"PUT /admin/enrollment-settings":                                   classFreshAdmin,
 	"GET /admin/enrollment-installers":                                 classAdmin,

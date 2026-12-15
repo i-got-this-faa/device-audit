@@ -408,6 +408,44 @@ function InstallerTable({ installers, now, csrf, onChanged }: { installers: Inst
   </div>;
 }
 
+function readProgress(raw: unknown) {
+  if (!isRecord(raw) || typeof raw.mesh_configured !== "boolean" || typeof raw.endpoint_reported !== "boolean") return;
+  return { mesh: raw.mesh_configured, reported: raw.endpoint_reported };
+}
+
+function SetupChecklist({ saved, issued }: { saved: boolean; issued: boolean }) {
+  const { requestRefresh } = useConsoleWorkspace();
+  const { state } = useConsoleData("/admin/enrollment-progress", readProgress);
+  if (state.kind === "loading") return null;
+  if (state.kind === "error") return <div className="px-4 lg:px-6">
+    <Alert><AlertDescription>Setup status unavailable.
+      <Button variant="link" onClick={requestRefresh}>Try again</Button>
+    </AlertDescription></Alert>
+  </div>;
+
+  const steps = [
+    { done: saved, label: "Controller addresses saved", action: <a className="underline" href="#onboarding-addresses-title">Save the controller addresses</a> },
+    { done: state.value.mesh, label: "Mesh delivery configured", action: <>Enable mesh delivery with <code>--transport=mesh</code> on the controller.</> },
+    { done: issued, label: "Installer issued", action: <a className="underline" href="#onboarding-create-title">Create an installer</a> },
+    { done: state.value.reported, label: "Endpoint telemetry received", action: "Run the installer on one Windows or Linux device to send its first report." },
+  ];
+  const remaining = steps.filter(step => !step.done);
+  const done = steps.filter(step => step.done);
+
+  return <section aria-label="First device setup" className="mx-4 rounded-xl border bg-card p-4 text-sm lg:mx-6">
+    <div className="flex flex-wrap justify-between gap-2">
+      <h2 className="font-medium">First device setup</h2>
+      {done.length > 0 && <details key={done.length} className="text-muted-foreground">
+        <summary className="cursor-pointer">{done.length} of {steps.length} complete</summary>
+        <ul className="mt-2 list-disc pl-5">{done.map(step => <li key={step.label}>{step.label}</li>)}</ul>
+      </details>}
+    </div>
+    {remaining.length > 0 && <ol className="mt-2 list-decimal space-y-1 pl-5">
+      {remaining.map(step => <li key={step.label}>{step.action}</li>)}
+    </ol>}
+  </section>;
+}
+
 export function OnboardingView() {
   const { session, requestRefresh } = useConsoleWorkspace();
   const settings = useConsoleData("/admin/enrollment-settings", readSettings);
@@ -428,6 +466,7 @@ export function OnboardingView() {
 
   return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" aria-busy={settings.pending || installers.pending}>
     {header}
+    {list && (saved || missing) && <SetupChecklist saved={saved} issued={list.installers.length > 0} />}
     {list && <SectionCards items={[
       { label: "Active installers", value: formatCount(list.installers.filter((i) => installerState(i, list.readAt).active).length) },
       { label: "Enrollment tokens issued", value: formatCount(list.installers.reduce((sum, i) => sum + i.uses, 0)) },

@@ -43,6 +43,7 @@ const maxEnrollmentSettingsBodyBytes = 64 << 10
 func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 	mux.Handle("GET /v1/enrollment/discovery", enrollmentTLS(http.HandlerFunc(s.discovery)))
 	mux.Handle("POST /v1/enrollment/installer-tokens", enrollmentTLS(http.HandlerFunc(s.redeemInstaller)))
+	mux.Handle("GET /admin/enrollment-progress", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.enrollmentProgress))))
 	mux.Handle("GET /admin/enrollment-settings", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.readSettings))))
 	mux.Handle("PUT /admin/enrollment-settings", enrollmentTLS(s.admin.RequireFreshAdmin(http.HandlerFunc(s.saveSettings))))
 	mux.Handle("GET /admin/enrollment-installers", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.listInstallers))))

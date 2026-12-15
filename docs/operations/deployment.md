@@ -46,6 +46,14 @@ To use your own controller certificate, set `DEVICE_AUDIT_TLS_CERT_FILE` and
 `DEVICE_AUDIT_TLS_KEY_FILE`. The controller and relay default to distinct
 ports (443 and 8444).
 
+After setup, sign in as an administrator and open **Onboarding**. The first
+device checklist folds completed steps away. Save the HTTPS addresses, confirm
+mesh delivery is configured, issue an installer and run it on one Windows or
+Linux device. Refresh to check for an endpoint-sourced latest report. Fixture
+samples do not count. Issuance includes expired and revoked installers.
+Saved addresses and mesh configuration cannot establish reachability from a
+device. Test the pilot before distributing installers more widely.
+
 Before starting the stack, the script runs the controller's configuration
 check. When the check finds a problem, setup stops and prints one fix per
 problem. Rerunning resumes from the step that stopped and never overwrites a
