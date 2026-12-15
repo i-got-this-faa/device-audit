@@ -3,6 +3,7 @@ package controller
 import (
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -31,6 +32,50 @@ func (s *EnrollmentService) SetWindowsSetup(filePath, downloadURL string) error 
 	s.windowsSetupFile = filePath
 	s.windowsSetupURL = downloadURL
 	return nil
+}
+
+// SetDeploymentCA configures the public setup root before serving requests.
+func (s *EnrollmentService) SetDeploymentCA(value string) error {
+	root, err := contracts.CanonicalEnrollmentCAPEMV1(value)
+	if err != nil {
+		return err
+	}
+	s.deploymentCA = root
+	return nil
+}
+
+// Keep the deployment root out of editable settings. Validate each source
+// separately so duplicates do not consume the combined size budget.
+func (s *EnrollmentService) installerCA(extra *string) (*string, error) {
+	if s.deploymentCA == "" {
+		return extra, nil
+	}
+	if extra == nil {
+		return &s.deploymentCA, nil
+	}
+	canonical, err := contracts.CanonicalEnrollmentCAPEMV1(*extra)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool)
+	var bundle []byte
+	rest := []byte(s.deploymentCA + canonical)
+	for len(rest) > 0 {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			return nil, errors.New("invalid installer CA")
+		}
+		if !seen[string(block.Bytes)] {
+			seen[string(block.Bytes)] = true
+			bundle = append(bundle, pem.EncodeToMemory(block)...)
+		}
+		rest = next
+	}
+	if len(bundle) > contracts.MaxEnrollmentCAPEMBytesV1 {
+		return nil, errors.New("combined installer CA exceeds size limit")
+	}
+	result := string(bundle)
+	return &result, nil
 }
 
 // maxEnrollmentSettingsBodyBytes holds the largest valid settings document:
@@ -151,6 +196,11 @@ func (s *EnrollmentService) saveSettings(w http.ResponseWriter, r *http.Request)
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
 		return
 	}
+	_, err := s.installerCA(settings.CAPEM)
+	if err != nil {
+		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
+		return
+	}
 	saved, err := s.repository.SaveEnrollmentSettings(r.Context(), settings, issuer, subject)
 	if err != nil {
 		enrollmentRepositoryError(w, err)
@@ -185,6 +235,11 @@ func (s *EnrollmentService) createInstaller(w http.ResponseWriter, r *http.Reque
 	}
 	if err != nil {
 		enrollmentRepositoryError(w, err)
+		return
+	}
+	settings.CAPEM, err = s.installerCA(settings.CAPEM)
+	if err != nil {
+		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return
 	}
 	result, err := s.repository.CreateInstaller(r.Context(), request, settings, issuer, subject)

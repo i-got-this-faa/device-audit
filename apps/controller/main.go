@@ -121,6 +121,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	githubRequire2FA := flags.Bool("github-require-2fa", defaults.GitHubRequire2FA, "deny sign-in when the GitHub account has no two-factor authentication")
 	publicOrigin := flags.String("public-origin", defaults.PublicOrigin, "public HTTPS origin used for cookies and Origin checks")
 	deploymentID := flags.String("deployment-id", defaults.DeploymentID, "enable durable bootstrap enrollment for this configured deployment")
+	deploymentCAFile := flags.String("enrollment-ca-file", "", "public deployment CA PEM included in enrollment installers")
 	tlsCertFile := flags.String("tls-cert-file", defaults.TLSCertFile, "TLS certificate PEM file for the controller listener")
 	tlsKeyFile := flags.String("tls-key-file", defaults.TLSKeyFile, "TLS private-key PEM file for the controller listener")
 	publisherKeyFile := flags.String("model-publisher-key-file", "", "PKIX PEM Ed25519 public key that model manifests must verify against; enables the model registry")
@@ -163,6 +164,17 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	if !provided["github-client-secret"] {
 		*githubClientSecret = defaults.GitHubClientSecret
+	}
+	var deploymentCA string
+	if *deploymentCAFile != "" {
+		data, err := os.ReadFile(*deploymentCAFile)
+		if err != nil {
+			return fmt.Errorf("read enrollment CA: %w", err)
+		}
+		deploymentCA, err = contracts.CanonicalEnrollmentCAPEMV1(string(data))
+		if err != nil {
+			return fmt.Errorf("invalid enrollment CA: %w", err)
+		}
 	}
 	if *checkConfig {
 		return runDoctor(ctx, doctorConfig{
@@ -414,6 +426,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		enrollment, err = controller.NewEnrollmentService(repository, consoleAuth)
 		if err != nil {
 			return err
+		}
+		if deploymentCA != "" {
+			if err := enrollment.SetDeploymentCA(deploymentCA); err != nil {
+				return err
+			}
 		}
 		if *refuseLegacyInstallerTokens {
 			enrollment.RefuseLegacyInstallerTokens()

@@ -3,13 +3,16 @@ package controller
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -512,4 +515,56 @@ func TestInstallerBootstrapTokenScope(t *testing.T) {
 			t.Fatal("token derivation ignored a scope field")
 		}
 	}
+}
+
+func TestInstallerDeploymentCA(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	b.saveSettings(t, "https://audit.example.org")
+	if b.createInstaller(t, "public", 1, 1).Config.CAPEM != nil {
+		t.Fatal("unexpected deployment CA")
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if err := b.service.SetDeploymentCA(root); err != nil {
+		t.Fatal(err)
+	}
+	check := func(prefix, want string) {
+		t.Helper()
+		got := b.createInstaller(t, prefix, 1, 1).Config.CAPEM
+		if got == nil || *got != want {
+			t.Errorf("%s installer has wrong CA bundle", prefix)
+		}
+	}
+	check("private", root)
+	extra := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b.server.Certificate().Raw}))
+	bundle := extra + root + extra
+	status, _ := b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: []string{"https://audit.example.org"}, CAPEM: &bundle}, b.adminHeaders())
+	if status != http.StatusOK {
+		t.Fatalf("save status %d", status)
+	}
+	check("combined", root+extra)
+	b.saveSettings(t, "https://other.example.org")
+	check("edited", root)
+	// Each certificate fits on its own, but the two together exceed the wire limit.
+	template.DNSNames = []string{strings.Repeat("a", c.MaxEnrollmentCAPEMBytesV1*3/4-550)}
+	der, err = x509.CreateCertificate(rand.Reader, template, template, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if _, err := c.CanonicalEnrollmentCAPEMV1(large); err != nil || len(large)+len(root) <= c.MaxEnrollmentCAPEMBytesV1 {
+		t.Fatal("expected a valid CA just below the size limit")
+	}
+	if _, err := b.service.installerCA(&large); err == nil {
+		t.Fatal("accepted oversized combined CA")
+	}
+
 }

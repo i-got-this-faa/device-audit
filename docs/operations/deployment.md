@@ -46,6 +46,14 @@ To use your own controller certificate, set `DEVICE_AUDIT_TLS_CERT_FILE` and
 `DEVICE_AUDIT_TLS_KEY_FILE`. The controller and relay default to distinct
 ports (443 and 8444).
 
+For a setup-issued controller certificate, trust the public `ca/ca.pem` in
+your browser. Setup mounts only this public root from the CA directory into
+the controller, read-only. Each installer includes it automatically. Saved
+CA certificates are additional roots. The combined limit is 16 KiB after
+deduplication. Rerun setup after replacing the root. Setup compares the
+fingerprint with the previous run and warns when installers need replacing.
+Renewing the controller certificate under the same CA keeps installers valid.
+
 After setup, sign in as an administrator and open **Onboarding**. The first
 device checklist folds completed steps away and disappears when every step is
 done. Save the HTTPS addresses, confirm mesh delivery is configured, issue an

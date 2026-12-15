@@ -29,6 +29,8 @@ services:
     build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: controller}
     restart: unless-stopped
     user: *run-as
+    labels:
+      device-audit.enrollment-ca-sha256: "${DEVICE_AUDIT_ENROLLMENT_CA_SHA256:-}"
     depends_on:
       postgres: {condition: service_healthy}
       console: {condition: service_started}
@@ -39,6 +41,7 @@ services:
       - --derp-region-file=/config/derp-region.json
       - --ack-key-file=/secrets/ack.key
       - --tls-cert-file=/secrets/controller.crt
+      - --enrollment-ca-file=${DEVICE_AUDIT_ENROLLMENT_CA_FILE:+/run/ca.pem}
       - --tls-key-file=/secrets/controller.key
       - --model-publisher-key-file=/secrets/model-publisher.pub
       - --audit-signing-key-file=/secrets/audit.key
@@ -73,6 +76,11 @@ services:
       # Empty keeps receipts pending: nothing is reported finalized without it.
       DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL: ${DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL:-}
     volumes:
+      - type: bind
+        source: ${DEVICE_AUDIT_ENROLLMENT_CA_FILE:-/dev/null}
+        target: /run/ca.pem
+        read_only: true
+        bind: {create_host_path: false}
       - ${DEVICE_AUDIT_SECRETS_DIR:?set the secrets directory}:/secrets:ro
       # Writable: the controller replaces relay-admission.json here (atomic
       # rename). The relay mounts the same directory read-only.

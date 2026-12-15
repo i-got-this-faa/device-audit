@@ -19,6 +19,7 @@ type EnrollmentService struct {
 	admin                       *auth.Service
 	refuseLegacyInstallerTokens bool
 	windowsSetupFile            string
+	deploymentCA                string
 	windowsSetupURL             string
 	meshDelivery                *contracts.MeshDeliveryConfigV1
 }

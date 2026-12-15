@@ -278,17 +278,20 @@ try {
       expires_at: "2099-01-01T00:00:00Z", revoked_at: null }] : [],
   } }));
   await page.route("**/admin/enrollment-progress", route => route.fulfill({ json: {
-    mesh_configured: complete, endpoint_reported: complete,
+    mesh_configured: complete, endpoint_reported: complete, deployment_ca_included: !complete,
   } }));
   await page.goto(`${origin}/console/onboarding`);
   const checklist = page.getByRole("region", { name: "First device setup" });
   await checklist.waitFor();
+  await page.getByText("This controller’s certificate authority is included automatically.", { exact: true }).waitFor();
+  await page.getByLabel("Additional CA certificate").waitFor();
   assert.equal(await checklist.getByRole("listitem").count(), 4);
   assert.match(await checklist.innerText(), /Save.*addresses[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
   // Done steps fold away; a finished checklist disappears.
   complete = true;
   await refresh();
   await checklist.waitFor({ state: "detached" });
+  await page.getByLabel("Controller CA certificate").waitFor();
 
   // A device whose latest sample came from a fixture is still enrolled, so
   // an admin can still revoke it.

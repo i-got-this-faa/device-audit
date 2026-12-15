@@ -5,7 +5,7 @@ import (
 	"net/http"
 )
 
-// enrollmentProgress exposes only the presence of mesh configuration. The
+// enrollmentProgress exposes setup status. The
 // configuration itself includes key material and belongs to admitted endpoints.
 func (s *EnrollmentService) enrollmentProgress(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), opsProbeTimeout)
@@ -19,5 +19,5 @@ func (s *EnrollmentService) enrollmentProgress(w http.ResponseWriter, r *http.Re
 		enrollmentRepositoryError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"mesh_configured": s.meshDelivery != nil, "endpoint_reported": reported})
+	writeJSON(w, http.StatusOK, map[string]bool{"mesh_configured": s.meshDelivery != nil, "endpoint_reported": reported, "deployment_ca_included": s.deploymentCA != ""})
 }

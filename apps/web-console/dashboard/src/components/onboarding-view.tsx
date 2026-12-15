@@ -19,7 +19,7 @@ import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
 import { acceptsInstallers, agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
 import { adminRequest } from "@/lib/admin-request";
-import { isRecord, useConsoleData } from "@/lib/use-console-data";
+import { isRecord, useConsoleData, type RequestState } from "@/lib/use-console-data";
 
 type Settings = { origins: string[]; ca_pem: string | null };
 type Installer = {
@@ -119,7 +119,7 @@ function snapshot(origins: string[], ca: string) {
   return JSON.stringify([origins.map((o) => canonicalOrigin(o) ?? o), ca.trim()]);
 }
 
-function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; saved: boolean; csrf: string; onSaved: () => void }) {
+function SettingsForm({ initial, deploymentCA, saved, csrf, onSaved }: { initial: Settings; deploymentCA: boolean; saved: boolean; csrf: string; onSaved: () => void }) {
   const { sessionExpired } = useConsoleWorkspace();
   const [draft] = useState(loadDraft);
   const [origins, setOrigins] = useState(draft ? draft.origins : initial.origins);
@@ -242,10 +242,12 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
         </ol>
         <Button type="button" variant="outline" size="sm" className="w-fit" disabled={origins.length >= maxOrigins} onClick={() => setOrigins((list) => [...list, ""])}>Add address</Button>
         <div className="grid gap-2">
-          <Label htmlFor="onboarding-ca">Controller CA certificate (optional)</Label>
+          <Label htmlFor="onboarding-ca">{deploymentCA ? "Additional CA certificate" : "Controller CA certificate"}</Label>
           <Textarea id="onboarding-ca" value={ca} onChange={(event) => setCA(event.target.value)} rows={4} spellCheck={false}
             className="font-mono text-xs" placeholder="-----BEGIN CERTIFICATE-----" />
-          <p className="text-xs text-muted-foreground">Optional CA for private or self-signed LAN/localhost addresses. Endpoints trust this CA in addition to system roots, so public domains and tunnels still work.</p>
+          <p className="text-xs text-muted-foreground">{deploymentCA
+            ? "This controller’s certificate authority is included automatically."
+            : "Add a CA if your controller uses a certificate outside the system trust store."}</p>
         </div>
         {stale && <Alert role="status">
           <AlertTitle>Saved addresses changed</AlertTitle>
@@ -410,12 +412,11 @@ function InstallerTable({ installers, now, csrf, onChanged }: { installers: Inst
 
 function readProgress(raw: unknown) {
   if (!isRecord(raw) || typeof raw.mesh_configured !== "boolean" || typeof raw.endpoint_reported !== "boolean") return;
-  return { mesh: raw.mesh_configured, reported: raw.endpoint_reported };
+  return { mesh: raw.mesh_configured, reported: raw.endpoint_reported, deploymentCA: raw.deployment_ca_included === true };
 }
 
-function SetupChecklist({ saved, issued }: { saved: boolean; issued: boolean }) {
+function SetupChecklist({ state, saved, issued }: { state: RequestState<NonNullable<ReturnType<typeof readProgress>>>; saved: boolean; issued: boolean }) {
   const { requestRefresh } = useConsoleWorkspace();
-  const { state } = useConsoleData("/admin/enrollment-progress", readProgress);
   if (state.kind === "loading") return null;
   if (state.kind === "error") return <div className="px-4 lg:px-6">
     <Alert><AlertDescription>Setup status unavailable.
@@ -451,6 +452,7 @@ function SetupChecklist({ saved, issued }: { saved: boolean; issued: boolean }) 
 
 export function OnboardingView() {
   const { session, requestRefresh } = useConsoleWorkspace();
+  const progress = useConsoleData("/admin/enrollment-progress", readProgress);
   const settings = useConsoleData("/admin/enrollment-settings", readSettings);
   const installers = useConsoleData("/admin/enrollment-installers", readInstallers);
   const [issued, setIssued] = useState<Issued>();
@@ -469,7 +471,7 @@ export function OnboardingView() {
 
   return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" aria-busy={settings.pending || installers.pending}>
     {header}
-    {list && (saved || missing) && <SetupChecklist saved={saved} issued={list.installers.some((i) => installerState(i, list.readAt).active)} />}
+    {list && (saved || missing) && <SetupChecklist state={progress.state} saved={saved} issued={list.installers.some((i) => installerState(i, list.readAt).active)} />}
     {list && <SectionCards items={[
       { label: "Active installers", value: formatCount(list.installers.filter((i) => installerState(i, list.readAt).active).length) },
       { label: "Enrollment tokens issued", value: formatCount(list.installers.reduce((sum, i) => sum + i.uses, 0)) },
@@ -483,7 +485,7 @@ export function OnboardingView() {
       </AlertDescription>
     </Alert></div> : settings.state.kind === "loading" && !missing ? <div className="px-4 lg:px-6"><Skeleton className="h-72 w-full rounded-xl" /></div> :
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">
-        <SettingsForm initial={initial} saved={saved} csrf={session.csrf_token} onSaved={requestRefresh} />
+        <SettingsForm deploymentCA={progress.state.kind === "data" && progress.state.value.deploymentCA} initial={initial} saved={saved} csrf={session.csrf_token} onSaved={requestRefresh} />
         <div className="grid content-start gap-4">
           <CreateInstaller csrf={session.csrf_token} ready={saved} onIssued={(value) => { setIssued(value); requestRefresh(); }} />
           {issued && <IssuedInstaller issued={issued} onDone={() => setIssued(undefined)} />}

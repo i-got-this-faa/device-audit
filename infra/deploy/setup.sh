@@ -105,6 +105,8 @@ valid() {
 	case $2 in *'
 '*) return 1 ;; esac
 	case $1 in
+	DEVICE_AUDIT_ENROLLMENT_CA_FILE) [ "$2" = "$ca/ca.pem" ] ;;
+	DEVICE_AUDIT_ENROLLMENT_CA_SHA256) printf '%s' "$2" | grep -Eq '^[a-f0-9]{64}$' ;;
 	DEVICE_AUDIT_SECRETS_DIR | DEVICE_AUDIT_CONFIG_DIR | DEVICE_AUDIT_STATE_DIR | DEVICE_AUDIT_JOURNAL_DIR)
 		case $2 in /*) single_quoted_safe "$2" ;; *) return 1 ;; esac ;;
 	DEVICE_AUDIT_UID | DEVICE_AUDIT_GID) printf '%s' "$2" | grep -Eq '^[0-9]{1,10}$' ;;
@@ -359,6 +361,25 @@ if ! grep -qx "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" "$env_file"; 
 	mv "$env_file.new" "$env_file"
 	echo "the relay certificate changed: new installers carry its new pin. Reinstall endpoints installed before this change with a new installer"
 fi
+# Bind only the public root. A changed fingerprint also forces Compose to
+# recreate the controller after an atomic replacement of the mounted file.
+previous_ca=${DEVICE_AUDIT_ENROLLMENT_CA_SHA256:-}
+unset DEVICE_AUDIT_ENROLLMENT_CA_FILE DEVICE_AUDIT_ENROLLMENT_CA_SHA256
+rm -f "$env_file.new"
+sed '/^DEVICE_AUDIT_ENROLLMENT_CA_FILE=/d; /^DEVICE_AUDIT_ENROLLMENT_CA_SHA256=/d' "$env_file" >"$env_file.new"
+if [ "$private_ca" = 1 ]; then
+	# Refuse a bundle or appended key before the file can enter a container.
+	openssl x509 -in "$ca/ca.pem" -outform PEM | cmp -s - "$ca/ca.pem" ||
+		fail "expected one public root certificate in $ca/ca.pem" "restore ca.pem from backup"
+	digest=$(openssl dgst -sha256 -r "$ca/ca.pem")
+	digest=${digest%% *}
+	valid DEVICE_AUDIT_ENROLLMENT_CA_SHA256 "$digest" || fail "cannot fingerprint the controller CA" "check $ca/ca.pem"
+	if [ -n "$previous_ca" ] && [ "$previous_ca" != "$digest" ]; then
+		: >"$home/ca-reissue.pending"
+	fi
+	printf "DEVICE_AUDIT_ENROLLMENT_CA_FILE='%s'\nDEVICE_AUDIT_ENROLLMENT_CA_SHA256=%s\n" "$ca/ca.pem" "$digest" >>"$env_file.new"
+fi
+mv "$env_file.new" "$env_file"
 load "$env_file"
 
 step "Keys and mesh identity"
@@ -443,7 +464,7 @@ fi
 step "Checking the configuration"
 # --wait returns once the PostgreSQL health check passes.
 compose up -d --wait postgres >/dev/null
-if ! compose run --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller; then
+if ! compose run --build --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller; then
 	fail "the configuration check found problems (listed above)" "apply each fix, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
 fi
 
@@ -481,10 +502,11 @@ Device Audit is running.
 EOF
 if [ "$private_ca" = 1 ]; then
 	cat <<EOF
-  Trust:     browsers and endpoints need $ca/ca.pem. The Onboarding page
-             includes it in each installer automatically when you paste it under
-             Controller addresses. Its issuing CA can only vouch for this
-             deployment's names; the root key was deleted after use.
+  Trust:     Trust $ca/ca.pem in your browser. New installers include it automatically.
 EOF
+fi
+if [ -f "$home/ca-reissue.pending" ]; then
+	echo "  Warning: the controller CA changed. Revoke old installers, create new ones in Onboarding and reinstall affected endpoints."
+	rm -f "$home/ca-reissue.pending"
 fi
 echo "  State:     $home (back up $home and keep $journal on another disk)"

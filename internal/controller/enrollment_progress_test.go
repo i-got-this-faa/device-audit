@@ -28,7 +28,7 @@ func TestEnrollmentProgress(t *testing.T) {
 		req.Header.Set("Cookie", b.adminHeaders()["Cookie"])
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
-		want := map[string]bool{"mesh_configured": mesh, "endpoint_reported": reported}
+		want := map[string]bool{"mesh_configured": mesh, "endpoint_reported": reported, "deployment_ca_included": false}
 		var got map[string]bool
 		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &got) != nil || !maps.Equal(got, want) {
 			t.Fatalf("unexpected enrollment progress (HTTP %d), want mesh=%t reported=%t", w.Code, mesh, reported)

@@ -131,6 +131,7 @@ or by `--rotate-identity` fails with one of these:
 
 | Message | Meaning and next step |
 | --- | --- |
+| `the controller CA changed` during setup, or an old installer reports an unknown certificate authority | Old installers still trust the previous root. Verify the new `ca.pem` with the administrator, update browser trust, revoke old installers in Onboarding, and create fresh installers. Reinstall affected endpoints with the new files. |
 | `identity storage is in use` | The service holds the identity. Stop `DeviceAuditEndpoint`, then run again. |
 | `queued evidence is signed by the current signing key ...` | A signing rotation needs an empty spool. Run `--spool-drain` until it ends, then rotate. If delivery is blocked, fix that first (spool section above). |
 | `rotate_identity requires delivery settings` | The service config has no `delivery` block, so there is no controller to rotate against. |
