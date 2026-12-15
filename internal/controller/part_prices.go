@@ -74,11 +74,12 @@ WITH latest AS (
 		AND (ir.observed_at IS NULL OR ev.collected_at > ir.observed_at)
 		THEN ev.payload->'inventory' ELSE ir.inventory END AS inventory
 	FROM device_enrollments d
+	-- The latest sequence is the newest accepted sample, in the order the
+	-- controller enforces rather than the device-reported clock.
 	LEFT JOIN LATERAL (
 		SELECT collected_at, convert_from(payload_bytes,'UTF8')::jsonb AS payload
 		FROM device_evidence
-		WHERE deployment_id = d.deployment_id AND device_id = d.device_id
-		ORDER BY collected_at DESC, sequence DESC LIMIT 1
+		WHERE deployment_id = d.deployment_id AND device_id = d.device_id AND sequence = d.last_sequence
 	) ev ON true
 	LEFT JOIN LATERAL (
 		SELECT inventory, observed_at FROM inventory_revisions
