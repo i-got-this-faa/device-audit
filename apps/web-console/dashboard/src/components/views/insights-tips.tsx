@@ -113,7 +113,7 @@ export function InsightsNextSteps({
 }: {
   fleetBreakdown: Breakdown;
   cohorts: InsightCohort[];
-  groupBy: "maker" | "model" | "model_year";
+  groupBy: "maker" | "model" | "model_year" | "component";
   omitManufacturer: boolean;
   nameOf: (cohort: InsightCohort, omitMaker?: boolean) => string;
   onInspectCohort: (cohort: InsightCohort) => void;
@@ -121,7 +121,7 @@ export function InsightsNextSteps({
   onShowDueNow: () => void;
 }) {
   const [page, setPage] = useState(0);
-  const peerNoun = groupBy === "maker" ? "makers" : "models";
+  const peerNoun = groupBy === "maker" ? "makers" : groupBy === "component" ? "component models" : "models";
 
   const tips = useMemo<InsightTip[]>(() => {
     const items: InsightTip[] = [];

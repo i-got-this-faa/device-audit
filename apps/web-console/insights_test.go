@@ -50,6 +50,27 @@ func TestInsightsBuildsReliabilityRequestFromFilters(t *testing.T) {
 		console.request.End.Sub(console.request.Start) != DefaultInsightsWindowDays*24*time.Hour {
 		t.Fatalf("defaults view=%+v request=%+v", view.Filters, console.request)
 	}
+
+	query := "class=laptop&min_year=2020&max_year=2023&component_type=storage&component_maker=samsung" +
+		"&component_model=pm9a1&group=group:finance&segment=segment:hq&group_by=component" +
+		"&from=2026-01-01&to=2026-03-31&baseline=previous"
+	view, status, err = Insights(context.Background(), console, query, now)
+	if err != nil || status != http.StatusOK || view.State != "ready" {
+		t.Fatalf("full filters: view=%+v status=%d err=%v", view, status, err)
+	}
+	r = console.request
+	want := contracts.ReliabilityFiltersV1{HardwareClass: "laptop", MinManufactureYear: 2020, MaxManufactureYear: 2023,
+		ComponentType: "storage", ComponentManufacturer: "samsung", ComponentModel: "pm9a1",
+		GroupID: "group:finance", NetworkSegmentID: "segment:hq"}
+	start, end := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	if r.Validate() != nil || r.Filters != want || r.GroupBy != contracts.ReliabilityByComponentMakerModel ||
+		!r.Start.Equal(start) || !r.End.Equal(end) || r.BaselineWindow == nil ||
+		!r.BaselineWindow.End.Equal(start) || !r.BaselineWindow.Start.Equal(start.Add(-end.Sub(start))) {
+		t.Fatalf("full filters request=%+v baseline=%+v", r, r.BaselineWindow)
+	}
+	if view.Filters.WindowStart != "2026-01-01" || view.Filters.WindowEnd != "2026-03-31" || !view.Filters.BaselinePrevious {
+		t.Fatalf("full filters view=%+v", view.Filters)
+	}
 }
 
 func TestInsightsRejectsInvalidQueriesBeforeReading(t *testing.T) {
@@ -60,10 +81,23 @@ func TestInsightsRejectsInvalidQueriesBeforeReading(t *testing.T) {
 		"year=1900",
 		"year=abc",
 		"days=45",
-		"group_by=component",
+		"group_by=hostname",
 		"manufacturer=dell&manufacturer=hp",
 		"device_id=device:one",
 		"manufacturer=%zz",
+		"manufacturer=",
+		"class=tablet",
+		"year=2022&min_year=2020",
+		"min_year=2024&max_year=2020",
+		"component_model=SN+5CG1234567",
+		"group=Has+Spaces",
+		"from=2026-01-01",                       // a range needs both ends
+		"from=2026-01-01&to=2099-01-31",         // not a closed day yet
+		"from=2026-02-01&to=2026-01-01",         // reversed
+		"from=2026-01-01&to=2026-01-31&days=30", // range and preset together
+		"from=2026-1-1&to=2026-01-31",
+		"from=2010-01-01&to=2026-01-31", // more than 3,660 days
+		"baseline=fleet",
 	} {
 		console := &fakeInsights{}
 		view, status, err := Insights(context.Background(), console, query, time.Now())

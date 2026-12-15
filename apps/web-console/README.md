@@ -429,11 +429,29 @@ viewer. Use a disposable browser profile that trusts the test certificate.
   signs them into the admission. Admission records them as inventory revision
   1 with endpoint provenance. Nobody types them in.
 - `GET /console/insights` (viewer or admin) compares issue rates by maker,
-  model, or model and year. Filters are `manufacturer`, `model` (requires
-  `manufacturer`), `year`, `group_by` (`maker`, `model`, `model_year`) and
-  `days` (30, 90, 180 or 365). Filter options come from each device's latest
-  inventory revision. The report comes from the fleet reliability rollups and
-  shows a pending state until the rollups cover the period.
+  model, model and year, or component maker and model. Filters are
+  `manufacturer`, `model` (requires `manufacturer`), `year` or the range
+  `min_year`/`max_year`, `class` (device type), `component_type`,
+  `component_maker`, `component_model`, `group`, `segment`, `group_by`
+  (`maker`, `model`, `model_year`, `component`) and either `days` (30, 90, 180
+  or 365) or an inclusive `from`/`to` range of closed UTC days (YYYY-MM-DD, up
+  to 3,660 days). `baseline=previous` compares each group with the equally long
+  period before the window instead of the rest of the fleet. Maker, model and
+  year options come from each device's latest inventory revision; the other
+  filters are typed. Component makers and models come only from inventory
+  revisions that list components. The report comes from the fleet reliability
+  rollups and shows a pending state until the rollups cover the period.
+- The group table shows each group's rate with its 95% interval, the ratio
+  to the fleet and to devices of the same type and manufacture year, and the
+  observed devices and device-days behind it. A monthly trend chart plots the
+  five most observed ranked groups; a month that misses the gates is a gap.
+- `POST /console/api/fleet/reliability` (viewer, same-origin CSRF) takes a
+  strict `device-audit.fleet-reliability-request.v1` body and returns the
+  `device-audit.fleet-reliability.v1` report, for scripts and procurement
+  exports. Drill down by narrowing the filters to one group; each group
+  carries its monthly trends, top failure modes and breakdown. It answers 409
+  while rollups are pending and 422 above one million device-days or an 8 MiB
+  report.
 - A group is ranked once it has 3 observed devices and 30 observed
   device-days. Rates are issue days per 1,000 observed device-days with a 95%
   interval. The fleet comparison flag is exploratory.
