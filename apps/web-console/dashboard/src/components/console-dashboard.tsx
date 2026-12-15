@@ -70,6 +70,7 @@ export function ConsoleDashboard() {
           setActiveSignal("");
           setActiveSubsystem("");
           setSearch("");
+          setView("all");
         }}
       />
     ) : state.kind === "loading" ?

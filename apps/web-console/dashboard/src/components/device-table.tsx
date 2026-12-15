@@ -241,12 +241,12 @@ export function DeviceTable({
   const revoked = counts.find((item) => item.state === "revoked")?.count ?? 0;
   const active = fleetTotal - revoked;
   const empty = anyFilter ? "No devices in this view."
-    : unjudged > 0 ? `No offline or flagged devices, but ${formatCount(unjudged)} of ${formatCount(active)} active devices have not reported hardware condition yet.`
+    : unjudged > 0 ? `No offline or flagged devices${partial ? ` in the first ${formatCount(fleetTotal)} enrolled devices` : ""}, but ${formatCount(unjudged)} of ${formatCount(active)} active devices${partial ? " checked" : ""} have not reported hardware condition yet.`
       : partial ? `Nothing needs action in the first ${formatCount(fleetTotal)} enrolled devices. Devices beyond them were not checked.`
         : active === 0 ? "No active devices: every enrolled device is revoked."
           : `Nothing needs action — all ${formatCount(active)} ${revoked > 0 ? "active" : "enrolled"} devices are reporting and healthy.`;
   const clear = (hasActiveFilter || Boolean(trimmedSearch)) && onClearFilter;
-  return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id}
+  return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id} pageSize={20}
     search={{ column: "id", placeholder: "Search devices", value: search, onChange: setSearch, serverSide: true }}
     statusNote={statusNote}
     views={views.map(([value, label]) => ({ value, label, count: value === "all" ? undefined : counts.find((item) => item.state === value)?.count }))}
@@ -257,7 +257,7 @@ export function DeviceTable({
       </Button>
     ) : !anyFilter && fleetTotal > 0 ? (
       <Button asChild variant="outline" size="sm">
-        <Link href="/console/devices">All {formatCount(fleetTotal)} devices</Link>
+        <Link href="/console/devices">{partial ? "View all in Devices" : `All ${formatCount(fleetTotal)} devices`}</Link>
       </Button>
     ) : undefined}
     align={{ battery: "right", ssdWear: "right", CPU: "right", Mem: "right", Disk: "right", Temp: "right", GPU: "right" }}

@@ -120,6 +120,10 @@ type browserDevices struct {
 	fail               bool
 	denied             bool
 	precisePercentages bool
+	// healthyCondition attaches a healthy storage verdict to every sample.
+	healthyCondition bool
+	// partial makes the roster page forever so the overview hits its page limit.
+	partial bool
 }
 
 var browserDeviceIDs = []string{"endpoint:browser-a", "endpoint:browser-b", "endpoint:browser-fixture"}
@@ -139,9 +143,15 @@ func (d *browserDevices) state(id string, now time.Time) contracts.DeviceStateV1
 		source = "fixture"
 	}
 	observed := now.Add(-d.observed[id]).Truncate(time.Second)
-	return contracts.DeviceStateV1{DeviceID: id, SigningKeyID: "key:" + id, EnrolledAt: observed.Add(-time.Hour), LastSequence: 9,
-		Latest: &contracts.LatestSampleV1{Sequence: 9, Source: source, CollectedAt: observed, ReceivedAt: observed,
-			RequestSHA256: strings.Repeat("0f", 32), Metrics: metrics, Sensors: contracts.SensorStates(metrics)}}
+	latest := &contracts.LatestSampleV1{Sequence: 9, Source: source, CollectedAt: observed, ReceivedAt: observed,
+		RequestSHA256: strings.Repeat("0f", 32), Metrics: metrics, Sensors: contracts.SensorStates(metrics)}
+	if d.healthyCondition {
+		wear := 5.0
+		latest.Condition = &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: "ssd", BusType: "nvme",
+				PercentageUsed: &contracts.MetricV2{Value: &wear, Unit: "percent"}}}}
+	}
+	return contracts.DeviceStateV1{DeviceID: id, SigningKeyID: "key:" + id, EnrolledAt: observed.Add(-time.Hour), LastSequence: 9, Latest: latest}
 }
 
 func (d *browserDevices) DeviceStates(_ context.Context, after string, _ int) (contracts.DeviceStatePageV1, error) {
@@ -151,10 +161,19 @@ func (d *browserDevices) DeviceStates(_ context.Context, after string, _ int) (c
 	if d.fail {
 		return page, errors.New("synthetic inventory outage")
 	}
+	if d.partial && strings.HasPrefix(after, "page:") {
+		next := after + "+"
+		page.NextAfter = &next
+		return page, nil
+	}
 	for _, id := range browserDeviceIDs {
 		if id > after {
 			page.Devices = append(page.Devices, d.state(id, time.Now()))
 		}
+	}
+	if d.partial && after == "" {
+		next := "page:1"
+		page.NextAfter = &next
 	}
 	return page, nil
 }
@@ -397,6 +416,14 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			devices.set(func() { devices.observed["endpoint:browser-b"] = webconsole.StaleAfter + time.Minute })
 		case "offline-b":
 			devices.set(func() { devices.observed["endpoint:browser-b"] = webconsole.OfflineAfter + time.Minute })
+		case "all-healthy":
+			devices.set(func() { clear(devices.observed); devices.healthyCondition = true })
+		case "unjudged":
+			devices.set(func() { devices.healthyCondition = false })
+		case "partial-on":
+			devices.set(func() { devices.partial = true })
+		case "partial-off":
+			devices.set(func() { devices.partial = false })
 		case "devices-outage":
 			devices.set(func() { devices.fail = true })
 		case "devices-restore":

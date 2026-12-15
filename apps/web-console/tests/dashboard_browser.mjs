@@ -112,6 +112,27 @@ try {
   await queueDevice().waitFor();
   assert.equal(await fixtureDevice().count(), 0);
 
+  // An empty queue claims health only when every device reported a healthy
+  // verdict, and a partial scan says which devices it checked.
+  await control("all-healthy");
+  await refresh();
+  await page.getByText("Nothing needs action — all 3 enrolled devices are reporting and healthy.", { exact: true }).waitFor();
+  assert.doesNotMatch(await summaryCards().innerText(), /Not yet judged/);
+  await control("unjudged");
+  await refresh();
+  await page.getByText("No offline or flagged devices, but 3 of 3 active devices have not reported hardware condition yet.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "All 3 devices", exact: true }).waitFor();
+  await control("partial-on");
+  await refresh();
+  await page.getByText("No offline or flagged devices in the first 3 enrolled devices, but 3 of 3 active devices checked have not reported hardware condition yet.", { exact: true }).waitFor();
+  await page.getByText("Partial scan", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "View all in Devices", exact: true }).getAttribute("href"), "/console/devices");
+  await control("partial-off");
+  await control("offline-b");
+  await refresh();
+  await queueDevice().waitFor();
+  assert.equal(await page.getByText("Partial scan", { exact: true }).count(), 0);
+
   const documents = [];
   const recordDocument = (request) => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(request.url());
@@ -246,6 +267,11 @@ try {
   await control("admin");
   await signIn();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).waitFor();
+
+  // A device whose latest sample came from a fixture is still enrolled, so
+  // an admin can still revoke it.
+  await page.goto(`${origin}/console/devices/endpoint:browser-fixture`);
+  await page.getByRole("button", { name: "Manage device" }).waitFor();
 
   // An admin revokes a device from its page. This fixture has no durable
   // repository, so the test answers the controller's revocation routes.

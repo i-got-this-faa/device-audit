@@ -403,6 +403,8 @@ export function FleetOverview({
     return { attentionCount: totalIssues, attentionParts: parts, attentionTone: tone };
   }, [snapshot, stale, offline, noSample, condition]);
 
+  // The attention card opens the most urgent freshness view that has devices.
+  const attentionView = offline > 0 ? "offline" : stale > 0 ? "stale" : noSample > 0 ? "no-sample" : undefined;
   const subsystems = useMemo(() => deriveSubsystems(snapshot), [snapshot]);
 
   return (
@@ -420,8 +422,8 @@ export function FleetOverview({
             ? <StatusText tone={attentionTone}>{formatCount(attentionCount)}</StatusText>
             : <StatusText tone="good">0</StatusText>,
           summary: attentionParts.length > 0 ? attentionParts.join(" · ") : "No offline, stale, or degraded devices",
-          onClick: offline > 0 ? () => setView(view === "offline" ? "all" : "offline") : stale > 0 ? () => setView(view === "stale" ? "all" : "stale") : undefined,
-          active: (offline > 0 && view === "offline") || (offline === 0 && stale > 0 && view === "stale"),
+          onClick: attentionView ? () => setView(view === attentionView ? "all" : attentionView) : undefined,
+          active: attentionView !== undefined && view === attentionView,
         },
         ...(blindSpots > 0 ? [{
           label: "Not yet judged",
