@@ -141,6 +141,8 @@ provenance alongside nullable risk/horizon states.
 [Forecast-driven diagnostics v1](forecast-diagnostics-v1.md) defines the decisions and trace that launch bounded diagnostics from evaluated, fresh forecasts (`FED06 #70`).
 [Lifecycle recommendations v1](lifecycle-recommendations-v1.md) wraps one lifecycle v2 recommendation with its deterministic rationale and the stored evidence digests it cites (`LIF01 #46`).
 
+[Peripheral recommendations v1](peripheral-recommendations-v1.md) defines the survey submission versions, the administrator review request and the per-device monitor, keyboard and mouse view built from self-reports and reviews; an unreported peripheral is `unknown`, never healthy (`#379`).
+
 [Sustainability assessment v1](sustainability-v1.md) records methodology `device-sustainability.v1`: carbon and e-waste against replacement, with operator factors, explicit units, conservative bounds and `insufficient_evidence` for any missing factor or input (`LIF02 #121`).
 
 [Longevity estimate v1](longevity-v1.md) records methodology `device-longevity.v1`: remaining life in hours and months from the stored prediction hazard trend and diagnostic outcomes, with nominal bounds, a supported horizon and `insufficient_evidence` for sparse or contradictory histories (`LIF03 #122`).

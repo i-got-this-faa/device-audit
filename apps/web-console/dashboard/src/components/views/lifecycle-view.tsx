@@ -13,6 +13,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { StatusText, toneOf } from "@/components/status-text";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DeviceDisclosure, FactGrid, Fact, Page } from "@/components/views/device-ui";
+import { PeripheralEvidence, type PeripheralRecommendations, type PeripheralSnapshot } from "@/components/views/peripheral-evidence";
 import { StateCard, humanize, list, type List, type ScenarioLink } from "@/components/views/view-kit";
 
 export type LifecycleMetricRow = { Label: string; Value: string; Tone: string };
@@ -41,8 +42,10 @@ export type LifecycleFormState = {
 };
 
 export type LifecycleData = {
-  PeripheralCondition?: { ReceivedAt: string; Monitor: string; Keyboard: string; Mouse: string } | null;
+  PeripheralCondition?: PeripheralSnapshot | null;
   PeripheralConditionUnavailable?: boolean;
+  PeripheralHistory?: PeripheralSnapshot[] | null;
+  PeripheralRecommendations?: PeripheralRecommendations | null;
   DeviceID: string; DeviceURL: string; URL: string; CSRFToken: string; Admin: boolean;
   AccessDenied: boolean; DeniedTitle: string; DeniedMessage: string;
   Notice: string; ErrorBanner: string; FatalError: boolean; ValidationErrors: List<string>;
@@ -266,13 +269,6 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
     </AlertDescription></Alert>}
     {errors.map((error) => <Alert key={error} role="alert" variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>)}
 
-    {(data.PeripheralCondition || data.PeripheralConditionUnavailable) && <div className="space-y-2 rounded-lg border bg-card p-4 text-sm">
-      <h2 className="font-semibold">Peripheral condition reported by the device user</h2>
-      {data.PeripheralCondition ? <>
-        <p>Monitor: {humanize(data.PeripheralCondition.Monitor)} · Keyboard: {humanize(data.PeripheralCondition.Keyboard)} · Mouse: {humanize(data.PeripheralCondition.Mouse)}</p>
-        <p className="text-muted-foreground">Received {new Date(data.PeripheralCondition.ReceivedAt).toLocaleString()}. Check any reported fault before deciding to repair or replace the accessory. This is not an automated diagnosis.</p>
-      </> : <p role="status">Couldn’t read peripheral survey history.</p>}
-    </div>}
     <SectionCards items={[
       {
         label: "Recommendation",
@@ -295,6 +291,9 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
         summary: manifests.length ? `${verified} verified` : undefined,
       },
     ]} />
+
+    <PeripheralEvidence deviceID={data.DeviceID} admin={data.Admin} csrf={data.CSRFToken} latest={data.PeripheralCondition}
+      unavailable={data.PeripheralConditionUnavailable} history={data.PeripheralHistory} recommendations={data.PeripheralRecommendations} />
 
     <div className="flex flex-col gap-3" data-lifecycle-device={data.DeviceID}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
