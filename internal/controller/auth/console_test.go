@@ -323,9 +323,11 @@ func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, mark
 	if part.Manufacturer != "Dell" || part.PartNumber != "ABC-123" || market != "IN" {
 		return pricing.SearchResult{}, pricing.ErrInvalidPart
 	}
-	return pricing.SearchResult{Provider: "firecrawl", Market: market, Currency: "INR", CheckedAt: time.Now().UTC(),
-		Leads: []pricing.Lead{{Title: "Dell ABC-123 fan", Seller: "seller.example", URL: "https://seller.example/offer",
-			Currency: "INR", PriceMinor: 149950, Availability: "reported_in_stock", Match: "retailer_part_number"}}}, nil
+	leads := []pricing.Lead{{Title: "Dell ABC-123 fan", Seller: "seller.example", URL: "https://seller.example/offer",
+		Currency: "INR", PriceMinor: 149950, Availability: "reported_in_stock", Match: pricing.MatchRetailerPartNumber, Condition: pricing.ConditionNew}}
+	now := time.Now().UTC()
+	return pricing.SearchResult{Provider: "firecrawl", Market: market, Currency: "INR", CheckedAt: now, ExpiresAt: now.Add(6 * time.Hour),
+		Leads: leads, Estimate: pricing.Summarize(leads, "INR")}, nil
 }
 
 type browserBudgetLifecycle struct{ *browserLifecycleFixture }

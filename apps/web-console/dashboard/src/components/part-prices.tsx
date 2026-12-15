@@ -13,8 +13,10 @@ const api = "/console/api/part-prices";
 const markets = [["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["DE", "Germany"]];
 const providers = { serpapi: "Google Shopping via SerpApi", firecrawl: "Retailer pages via Firecrawl" } as const;
 const stockLabels: Record<string, string> = { reported_in_stock: "Seller lists in stock", reported_out_of_stock: "Seller lists out of stock", reported_backorder: "Seller lists preorder or backorder", unknown: "Stock not checked" };
-type Lead = { title: string; seller: string; url: string; price_minor: number; currency: string; match: string; availability: string };
-type Result = { provider: keyof typeof providers; checked_at: string; market: string; currency: string; leads: Lead[]; stale: boolean };
+const conditionLabels: Record<string, string> = { new: "New", used: "Used", refurbished: "Refurbished", unknown: "Condition not stated" };
+type Lead = { title: string; seller: string; url: string; price_minor: number; currency: string; match: string; availability: string; condition: string };
+type Estimate = { status: "sourced" | "ambiguous" | "no_offers"; basis?: "single_offer" | "market_range"; compatibility?: "exact_part_number" | "listing_title_only"; currency: string; low_minor: number | null; high_minor: number | null; offers: number; excludes: string[]; reason?: string };
+type Result = { provider: keyof typeof providers; checked_at: string; expires_at: string; market: string; currency: string; leads: Lead[]; stale: boolean; estimate: Estimate };
 type Values = { manufacturer: string; part_number: string; market: string };
 
 function readStatus(value: unknown) {
@@ -24,7 +26,8 @@ function readStatus(value: unknown) {
 function isLead(value: unknown): value is Lead {
   if (!isRecord(value) || typeof value.title !== "string" || typeof value.seller !== "string" ||
       typeof value.url !== "string" || typeof value.price_minor !== "number" || !Number.isSafeInteger(value.price_minor) ||
-      value.price_minor < 1 || typeof value.match !== "string" || typeof value.availability !== "string" || !Object.hasOwn(stockLabels, value.availability) || typeof value.currency !== "string" || !/^(INR|USD|GBP|EUR)$/.test(value.currency)) return false;
+      value.price_minor < 1 || typeof value.match !== "string" || typeof value.availability !== "string" || !Object.hasOwn(stockLabels, value.availability) ||
+      typeof value.condition !== "string" || !Object.hasOwn(conditionLabels, value.condition) || typeof value.currency !== "string" || !/^(INR|USD|GBP|EUR)$/.test(value.currency)) return false;
   try {
     const url = new URL(value.url);
     return url.protocol === "https:" && !url.username && !url.password;
@@ -33,10 +36,46 @@ function isLead(value: unknown): value is Lead {
   }
 }
 
+const minorOrNull = (v: unknown) => v === null || (typeof v === "number" && Number.isSafeInteger(v) && v > 0);
+
+function isEstimate(value: unknown): value is Estimate {
+  if (!isRecord(value) || typeof value.currency !== "string" || typeof value.offers !== "number" ||
+      !Array.isArray(value.excludes) || !value.excludes.every(e => typeof e === "string") ||
+      !minorOrNull(value.low_minor) || !minorOrNull(value.high_minor)) return false;
+  if (value.status === "sourced") return value.low_minor !== null && value.high_minor !== null &&
+    (value.basis === "single_offer" || value.basis === "market_range") &&
+    (value.compatibility === "exact_part_number" || value.compatibility === "listing_title_only");
+  return (value.status === "ambiguous" || value.status === "no_offers") && typeof value.reason === "string";
+}
+
 function isResult(value: unknown): value is Result {
   return isRecord(value) && typeof value.provider === "string" && Object.hasOwn(providers, value.provider) && typeof value.checked_at === "string" && Number.isFinite(Date.parse(value.checked_at)) &&
+    typeof value.expires_at === "string" && Number.isFinite(Date.parse(value.expires_at)) && isEstimate(value.estimate) &&
     typeof value.market === "string" && typeof value.currency === "string" && /^(INR|USD|GBP|EUR)$/.test(value.currency) &&
     typeof value.stale === "boolean" && Array.isArray(value.leads) && value.leads.every(isLead);
+}
+
+function money(minor: number, currency: string) {
+  return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
+}
+
+function EstimateSummary({ estimate, expiresAt }: { estimate: Estimate; expiresAt: string }) {
+  const excluded = estimate.excludes.length ? `Excludes ${estimate.excludes.join(", ")}.` : "";
+  if (estimate.status !== "sourced" || estimate.low_minor === null || estimate.high_minor === null) {
+    return <div role="status" className="rounded-md border p-3 text-sm">
+      <p className="font-medium">{estimate.status === "ambiguous" ? "No estimate: matches are ambiguous" : "No estimate available"}</p>
+      <p className="text-muted-foreground">{estimate.reason} You can enter a written supplier quote in budget review instead.</p>
+    </div>;
+  }
+  const amount = estimate.low_minor === estimate.high_minor ? money(estimate.low_minor, estimate.currency)
+    : `${money(estimate.low_minor, estimate.currency)} – ${money(estimate.high_minor, estimate.currency)}`;
+  return <div className="rounded-md border p-3 text-sm">
+    <p className="text-lg font-medium">{amount}</p>
+    <p>{estimate.basis === "single_offer" ? "From one offer, not a market estimate" : `Market range from ${estimate.offers} comparable offers`} · {estimate.compatibility === "exact_part_number"
+      ? "Exact part: sellers' product data names this manufacturer and part number"
+      : "Compatible alternatives: the part number appears only in listing titles, so fit is unconfirmed"}</p>
+    <p className="text-muted-foreground">Listing prices only. {excluded} Cached until {new Date(expiresAt).toLocaleString()}; refresh for a new check.</p>
+  </div>;
 }
 
 export function PartPrices({ maker = "", model = "" }: { maker?: string; model?: string }) {
@@ -133,13 +172,14 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
       </CardHeader>
       <CardContent className="space-y-3">
         {result.reply.stale && <p role="status">Refresh failed. Showing previously checked prices.</p>}
+        <EstimateSummary estimate={result.reply.estimate} expiresAt={result.reply.expires_at} />
         <p className="text-sm text-muted-foreground">These are listings, not checkout quotes. Confirm compatibility, condition, stock, tax, shipping, and installation cost before using a price.</p>
         {result.reply.leads.length === 0 ? <p>No matching listings were found. Use a supplier quote instead.</p> :
           <ul className="divide-y">{result.reply.leads.map(lead => <li key={lead.url} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
             <span className="min-w-0 [overflow-wrap:anywhere]"><a className="underline" href={lead.url} target="_blank" rel="noreferrer">{lead.title}</a> · {lead.seller}
-              <span className="block text-xs text-muted-foreground">{lead.match === "retailer_part_number" ? "Manufacturer and part number match the retailer’s product data" : "Part number appears in listing title"} · {stockLabels[lead.availability]}</span></span>
+              <span className="block text-xs text-muted-foreground">{lead.match === "retailer_part_number" ? "Manufacturer and part number match the retailer’s product data" : "Part number appears in listing title"} · {stockLabels[lead.availability]} · {conditionLabels[lead.condition]}</span></span>
             <span className="flex flex-wrap items-center gap-2">
-              {new Intl.NumberFormat(undefined, { style: "currency", currency: lead.currency }).format(lead.price_minor / 100)}
+              {money(lead.price_minor, lead.currency)}
               {session.role === "admin" && !result.reply.stale && <Button type="button" size="sm" variant="outline" onClick={() => transfer(lead)}>Send to budget review</Button>}
             </span>
           </li>)}</ul>}
