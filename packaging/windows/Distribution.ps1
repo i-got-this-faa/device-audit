@@ -142,7 +142,12 @@ function Test-EnrollmentConfigAcl {
     if ($OwnerSid -in $script:BroadPrincipalSids) {
         return @{ Allowed = $false; RemovableMedia = $false; Reason = "the file is owned by a shared group ($OwnerSid)" }
     }
-    $allowedWriters = @($TrustedSids | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) + @($OwnerSid)
+    $allowedWriters = @($TrustedSids | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    # An owner can always rewrite the DACL, so a file another account created
+    # is never trusted, whatever its ACL says now.
+    if ($OwnerSid -notin $allowedWriters) {
+        return @{ Allowed = $false; RemovableMedia = $false; Reason = "the file is owned by $OwnerSid, not by SYSTEM, Administrators or the account running Setup"; UntrustedOwner = $true }
+    }
     foreach ($ace in @($Aces)) {
         if ($null -eq $ace) { continue }
         $aceType = $ace['Type']
@@ -354,6 +359,9 @@ function Copy-EnrollmentConfig([string]$InputPath, [string]$OutputPath, [hashtab
         $supportsAcls = if ($aclState.ContainsKey('SupportsAcls')) { [bool]$aclState['SupportsAcls'] } else { $true }
         $hasDacl = if ($aclState.ContainsKey('HasDacl')) { [bool]$aclState['HasDacl'] } else { $true }
         $decision = Test-EnrollmentConfigAcl -OwnerSid $aclState['OwnerSid'] -Aces $aclState['Aces'] -TrustedSids $trusted -SupportsAcls $supportsAcls -HasDacl $hasDacl
+        if ($decision['UntrustedOwner']) {
+            throw "Refusing enrollment config because $($decision.Reason), so that account could have replaced it. If you downloaded it yourself from Onboarding, download it again while signed in as the administrator who runs Setup, then rerun Setup."
+        }
         if (-not $decision.Allowed) {
             $icacls = "icacls `"$($file.FullName)`" /inheritance:r /grant:r `"*S-1-5-18:(F)`" `"*S-1-5-32-544:(F)`""
             throw "Refusing enrollment config because $($decision.Reason). Move the file to a private folder or run: $icacls"

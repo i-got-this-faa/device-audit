@@ -50,8 +50,9 @@ exact `icacls` fix command if refused. Keep the JSON out of command arguments,
 history and logs. The command takes the file path. For one-click installs using
 an Onboarding enrollment config (`-EnrollmentConfig` / `DeviceAuditSetup.exe`),
 see the [Windows package README](../../packaging/windows/README.md#install-with-an-installer-config):
-it accepts read-only broad ACLs, Downloads files owned by the downloading user,
-and FAT/exFAT removable media, refuses non-admin write/DAC/owner grants,
+it accepts read-only broad ACLs on a file the installing administrator owns
+and FAT/exFAT removable media, refuses files owned by other accounts and
+non-admin write/DAC/owner grants,
 validates the staged `device-audit.enrollment-config.v1` bytes, and reminds the
 operator to delete the downloaded copy after success.
 

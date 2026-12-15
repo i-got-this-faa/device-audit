@@ -253,6 +253,7 @@ Set-Content (Join-Path $Root 'policy') $Retention
     $trustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-21-1000-2000-3000-500')
     $standardUserSid = 'S-1-5-21-1000-2000-3000-1001'
     $otherUserSid = 'S-1-5-21-1000-2000-3000-1002'
+    $installerAdminSid = 'S-1-5-21-1000-2000-3000-500'
     $fixtureKey = 'b' * 64
     $validConfigObj = [ordered]@{
         schema_version = 'device-audit.enrollment-config.v1'
@@ -270,16 +271,17 @@ Set-Content (Join-Path $Root 'policy') $Retention
     $validConfigPath = Join-Path $configDir 'device-audit-enrollment.json'
     [IO.File]::WriteAllText($validConfigPath, $validConfigJson, [Text.UTF8Encoding]::new($false))
 
-    # 1. Copy-EnrollmentConfig accepts read-only broad ACLs, standard-user owner
-    # (Downloads), and no-ACL removable media (FAT/exFAT).
+    # 1. Copy-EnrollmentConfig accepts read-only broad ACLs on a file the
+    # installing administrator owns (their Downloads), and no-ACL removable
+    # media (FAT/exFAT).
     $broadReadAcl = @{
         SupportsAcls = $true
         HasDacl      = $true
-        OwnerSid     = $standardUserSid
+        OwnerSid     = $installerAdminSid
         Aces         = @(
             @{ Sid = 'S-1-5-18'; Rights = 'FullControl'; Type = 'Allow' }
             @{ Sid = 'S-1-5-32-544'; Rights = 'FullControl'; Type = 'Allow' }
-            @{ Sid = $standardUserSid; Rights = 'FullControl'; Type = 'Allow' }
+            @{ Sid = $installerAdminSid; Rights = 'FullControl'; Type = 'Allow' }
             @{ Sid = 'S-1-5-32-545'; Rights = 'ReadAndExecute'; Type = 'Allow' }
             @{ Sid = 'S-1-5-11'; Rights = 'Read'; Type = 'Allow' }
             @{ Sid = 'S-1-1-0'; Rights = 0x80000000u; Type = 'Allow' }
@@ -288,7 +290,7 @@ Set-Content (Join-Path $Root 'policy') $Retention
     }
     $broadReadDecision = Test-EnrollmentConfigAcl -OwnerSid $broadReadAcl.OwnerSid -Aces $broadReadAcl.Aces -TrustedSids $trustedSids -SupportsAcls $true -HasDacl $true
     if (-not $broadReadDecision.Allowed -or $broadReadDecision.RemovableMedia) {
-        throw "Accept read-only broad ACLs and standard-user owner: $($broadReadDecision | ConvertTo-Json -Compress)"
+        throw "Accept read-only broad ACLs on an administrator-owned file: $($broadReadDecision | ConvertTo-Json -Compress)"
     }
     $stagedRead = Join-Path $root 'stage-read.json'
     $copyRead = Copy-EnrollmentConfig $validConfigPath $stagedRead -Acl $broadReadAcl -TrustedSids $trustedSids
@@ -341,17 +343,17 @@ Set-Content (Join-Path $Root 'policy') $Retention
     # 2. Copy-EnrollmentConfig refuses broad write, permission changes,
     # shared-group owners, and missing DACLs on ACL-capable filesystems.
     $badAclCases = @(
-        @{ Name = 'Everyone Write (C:\Temp)'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = 'S-1-1-0'; Rights = 'Write'; Type = 'Allow' }) } }
-        @{ Name = 'Users Modify'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'Modify'; Type = 'Allow' }) } }
-        @{ Name = 'Authenticated Users FullControl'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = 'S-1-5-11'; Rights = 'FullControl'; Type = 'Allow' }) } }
-        @{ Name = 'Users WriteDAC'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'WriteDAC'; Type = 'Allow' }) } }
-        @{ Name = 'Users WriteOwner'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'WriteOwner'; Type = 'Allow' }) } }
-        @{ Name = 'Other user GenericWrite'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = $otherUserSid; Rights = [uint32]0x40000000; Type = 'Allow' }) } }
-        @{ Name = 'Other user GenericAll'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = $otherUserSid; Rights = [uint32]0x10000000; Type = 'Allow' }) } }
-        @{ Name = 'Other user Delete'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = $otherUserSid; Rights = 'Delete'; Type = 'Allow' }) } }
+        @{ Name = 'Everyone Write (C:\Temp)'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = 'S-1-1-0'; Rights = 'Write'; Type = 'Allow' }) } }
+        @{ Name = 'Users Modify'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'Modify'; Type = 'Allow' }) } }
+        @{ Name = 'Authenticated Users FullControl'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = 'S-1-5-11'; Rights = 'FullControl'; Type = 'Allow' }) } }
+        @{ Name = 'Users WriteDAC'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'WriteDAC'; Type = 'Allow' }) } }
+        @{ Name = 'Users WriteOwner'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'WriteOwner'; Type = 'Allow' }) } }
+        @{ Name = 'Other user GenericWrite'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = $otherUserSid; Rights = [uint32]0x40000000; Type = 'Allow' }) } }
+        @{ Name = 'Other user GenericAll'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = $otherUserSid; Rights = [uint32]0x10000000; Type = 'Allow' }) } }
+        @{ Name = 'Other user Delete'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = $otherUserSid; Rights = 'Delete'; Type = 'Allow' }) } }
         @{ Name = 'Shared group owner (Users)'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = 'S-1-5-32-545'; Aces = @(@{ Sid = 'S-1-5-18'; Rights = 'FullControl'; Type = 'Allow' }) } }
-        @{ Name = 'Null DACL on NTFS'; Acl = @{ SupportsAcls = $true; HasDacl = $false; OwnerSid = $standardUserSid; Aces = @() } }
-        @{ Name = 'Unsupported ACE type'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'Read'; Type = 'Unsupported' }) } }
+        @{ Name = 'Null DACL on NTFS'; Acl = @{ SupportsAcls = $true; HasDacl = $false; OwnerSid = $installerAdminSid; Aces = @() } }
+        @{ Name = 'Unsupported ACE type'; Acl = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $installerAdminSid; Aces = @(@{ Sid = 'S-1-5-32-545'; Rights = 'Read'; Type = 'Unsupported' }) } }
     )
     $caseIdx = 0
     foreach ($case in $badAclCases) {
@@ -369,6 +371,22 @@ Set-Content (Join-Path $Root 'policy') $Retention
         if (-not $refused -or (Test-Path -LiteralPath $outPath)) {
             throw "Copy-EnrollmentConfig must refuse '$($case.Name)' and leave no staged file."
         }
+    }
+
+    # A config another user created (planted in Public Downloads or a shared
+    # folder) is refused even when its ACL now grants that user nothing more
+    # than read: the owner can rewrite the DACL at any time. The fix must not
+    # suggest adopting the file with icacls.
+    $planted = @{ SupportsAcls = $true; HasDacl = $true; OwnerSid = $standardUserSid; Aces = @(
+        @{ Sid = 'S-1-5-18'; Rights = 'FullControl'; Type = 'Allow' }
+        @{ Sid = 'S-1-5-32-544'; Rights = 'FullControl'; Type = 'Allow' }
+        @{ Sid = $standardUserSid; Rights = 'Read'; Type = 'Allow' }) }
+    $plantedOut = Join-Path $root 'stage-planted.json'
+    $plantedMessage = $null
+    try { $null = Copy-EnrollmentConfig $validConfigPath $plantedOut -Acl $planted -TrustedSids $trustedSids } catch { $plantedMessage = $_.Exception.Message }
+    if ($null -eq $plantedMessage -or (Test-Path -LiteralPath $plantedOut) -or $plantedMessage -notlike "*owned by $standardUserSid*" -or
+        $plantedMessage -notlike '*download it again*' -or $plantedMessage -like '*icacls*') {
+        throw "A config owned by another user must be refused with a re-download fix: $plantedMessage"
     }
 
     # 3. Copy-EnrollmentConfig refuses reparse points, oversized files, invalid
@@ -472,7 +490,7 @@ Set-Content (Join-Path $Root 'policy') $Retention
 
     $secretOwnerMsg = $null
     try {
-        Copy-Input $bootstrapPath (Join-Path $root 'stage-secret-owner.json') 16KB -Secret -Acl $broadReadAcl -TrustedSids $trustedSids
+        Copy-Input $bootstrapPath (Join-Path $root 'stage-secret-owner.json') 16KB -Secret -Acl $planted -TrustedSids $trustedSids
     } catch { $secretOwnerMsg = $_.Exception.Message }
     if (-not $secretOwnerMsg -or $secretOwnerMsg -notlike '*private owner and DACL*' -or
         -not $secretOwnerMsg.Contains("/setowner `"*S-1-5-32-544`"") -or -not $secretOwnerMsg.Contains($expectedIcacls)) {
