@@ -352,8 +352,8 @@ try {
   await page.getByRole("navigation", { name: "Device views" }).getByRole("link", { name: "Predictions", exact: true }).click();
   await deviceView("Predictions");
   const records = page.locator(".prediction-list tbody tr");
-  assert.equal(await records.count(), 2);
-  const unknownRow = records.nth(0), knownRow = records.nth(1);
+  assert.equal(await records.count(), 3);
+  const unknownRow = records.nth(0), waitingRow = records.nth(1), knownRow = records.nth(2);
   const sheet = page.getByRole("dialog");
   const openSheet = async row => { await row.getByRole("button", { name: "Details", exact: true }).click(); await sheet.waitFor(); return sheet; };
   const closeSheet = async () => { await page.keyboard.press("Escape"); await sheet.waitFor({ state: "hidden" }); };
@@ -364,6 +364,12 @@ try {
   assert.doesNotMatch(await unknownSheet.innerText(), /0% failure|failure probability|0-day fault window/);
   assert.match(await unknownRow.innerText(), /Insufficient evidence/);
   assert.match(await unknownSheet.innerText(), /Check telemetry collection/);
+  await closeSheet();
+  // A healthy score waiting on fault history is a plain note, not a warning.
+  assert.equal(await waitingRow.locator(".prediction-risk").first().getAttribute("data-known"), "false");
+  const waitingSheet = await openSheet(waitingRow);
+  assert.match(await waitingSheet.locator(".prediction-waiting").innerText(), /low risk so far[\s\S]*9 more sampled days[\s\S]*No action needed/);
+  assert.equal(await waitingSheet.locator(".state-warning").filter({ hasText: "low risk" }).count(), 0);
   await closeSheet();
   assert.match(await knownRow.locator(".prediction-risk").first().innerText(), /^12\.5% failure probability$/);
   assert.match(await knownRow.innerText(), /72 hours[\s\S]*model:browser/);

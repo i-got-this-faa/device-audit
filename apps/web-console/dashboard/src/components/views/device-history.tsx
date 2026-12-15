@@ -225,6 +225,7 @@ type PredictionRecord = {
   Risk: string;
   Horizon: string;
   UnknownExplanation: string;
+  UnknownWaiting: boolean;
   Expired: boolean;
   StaleEvidence: boolean;
   RuleReason: string;
@@ -239,7 +240,7 @@ type PredictionRecord = {
   Coverage?: SignalCoverage | null;
   Forecasts: { Category: string; Risk: string; Horizon: string }[] | null;
 };
-type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownExplanation" | "Expired"> & {
+type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownExplanation" | "UnknownWaiting" | "Expired"> & {
   EvaluatedAt: string;
   Record: PredictionRecord;
 };
@@ -338,7 +339,7 @@ function PredictionFacts({ record }: { record: PredictionRecord }) {
       <Fact label="Rule">{record.RuleReason} ({record.RulesVersion})</Fact>
       {record.Coverage && <Fact label="Signal coverage" className="col-span-2">{record.Coverage.Summary}</Fact>}
     </FactGrid>
-    {record.UnknownExplanation && <Warning>{record.UnknownExplanation}</Warning>}
+    <UnknownNote text={record.UnknownExplanation} waiting={record.UnknownWaiting} />
     {record.Expired && <Warning>Expired reference: this assessment passed its expiry and does not describe current health.</Warning>}
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Model</h3>
@@ -775,6 +776,13 @@ function faultCard(faults?: FaultRecurrence | null) {
     summary: `${formatCount((faults.Rows ?? []).length)} classified types in 28d` };
 }
 
+// A verdict that is only waiting for more days is plain text, not a warning,
+// so the admin is not asked to act when nothing is wrong.
+function UnknownNote({ text, waiting }: { text: string; waiting: boolean }) {
+  if (!text) return null;
+  return waiting ? <p role="status" className="prediction-waiting text-sm text-muted-foreground">{text}</p> : <Warning>{text}</Warning>;
+}
+
 function CurrentHealth({ current, assessment, condition, faults }: { current: PredictionCurrent | null; assessment?: DeterministicAssessment | null; condition?: Condition | null; faults?: FaultRecurrence | null }) {
   const status = current?.Status ?? "unknown";
   const opStatus = condition?.OperationalStatus ?? "unknown";
@@ -815,7 +823,7 @@ function CurrentHealth({ current, assessment, condition, faults }: { current: Pr
           <span>· {current.Record.Features?.feature_version ?? current.Horizon}</span>
         </div>
         {current.Expired ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Check the agent for fresh telemetry.</Warning>
-          : current.UnknownExplanation && <Warning>{current.UnknownExplanation}</Warning>}
+          : <UnknownNote text={current.UnknownExplanation} waiting={current.UnknownWaiting} />}
       </> : <Warning>No assessment has been recorded for this device. Check telemetry collection and the prediction schedule.</Warning>}
     </div>
   </div>;

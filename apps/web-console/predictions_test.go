@@ -526,3 +526,56 @@ func TestMissingPredictionInputs(t *testing.T) {
 		})
 	}
 }
+
+// An unknown verdict must say whether the admin has to act. A device that was
+// off, or one still building fault history, needs no action; one that reported
+// every day without storage readings needs SMART access.
+func TestUnknownExplanationSeparatesWaitingFromFixing(t *testing.T) {
+	window := func(days, sampled int) contracts.PredictionFaultWindowRefV1 {
+		return contracts.PredictionFaultWindowRefV1{Days: days, SampledDays: sampled, Sufficient: sampled*3 >= days*2}
+	}
+	for _, tc := range []struct {
+		name, rule        string
+		current, baseline contracts.PredictionFaultWindowRefV1
+		waiting           bool
+		want, reject      []string
+	}{
+		{"young device building baseline", "insufficient_fault_baseline_for_healthy", window(7, 7), window(21, 5), true,
+			[]string{"low risk so far", "9 more sampled days", "5 of 21", "No action needed"}, []string{"Check"}},
+		{"one-off fault still classifying", "insufficient_fault_history_for_healthy", window(7, 7), window(21, 21), true,
+			[]string{"low risk so far", "No action needed"}, []string{"Check"}},
+		{"device off for some days", "incomplete_feature_vector", window(7, 5), window(21, 21), true,
+			[]string{"5 of them", "7 days in a row", "No action needed if the device was off"}, nil},
+		{"reported daily without SMART", "incomplete_feature_vector", window(7, 7), window(21, 21), false,
+			[]string{"reported every day", "Check SMART access"}, []string{"No action needed"}},
+		{"sparse recent samples", "insufficient_current_fault_window", window(7, 3), window(21, 21), false,
+			[]string{"Only 3 of the last 7 days", "agent service"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := knownRecord(1, evaluatedAt.Add(-time.Minute), 0.1)
+			r.RuleReason = tc.rule
+			r.FaultBaseline.Current, r.FaultBaseline.Baseline = tc.current, tc.baseline
+			r.Health = contracts.HealthV2{Status: health.HealthStatusUnknown, ProbabilityUnit: "probability", UnknownReason: health.UnknownReasonInsufficientEvidence}
+			got := currentPrediction(contracts.LatestPredictionV1{EvaluatedAt: evaluatedAt, Record: r, CurrentHealth: r.Health}, "")
+			if got.RiskKnown || got.Status != health.HealthStatusUnknown {
+				t.Fatalf("an unknown verdict must withhold risk: %+v", got)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got.UnknownExplanation, want) {
+					t.Errorf("explanation %q lacks %q", got.UnknownExplanation, want)
+				}
+			}
+			for _, bad := range tc.reject {
+				if strings.Contains(got.UnknownExplanation, bad) {
+					t.Errorf("explanation %q must not contain %q", got.UnknownExplanation, bad)
+				}
+			}
+			if got.UnknownWaiting != tc.waiting || got.Record.UnknownWaiting != tc.waiting {
+				t.Errorf("waiting = %v (record %v), want %v", got.UnknownWaiting, got.Record.UnknownWaiting, tc.waiting)
+			}
+			if got.Record.UnknownExplanation != got.UnknownExplanation {
+				t.Errorf("history row and current card disagree: %q vs %q", got.Record.UnknownExplanation, got.UnknownExplanation)
+			}
+		})
+	}
+}

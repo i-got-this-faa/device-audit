@@ -253,11 +253,23 @@ func browserPrediction(id uint64, deviceID string, asOf time.Time, known bool) c
 	return rec
 }
 
+// browserBaselinePrediction is a record the model scored healthy while the
+// fault baseline still builds: no verdict, and nothing for the admin to do.
+func browserBaselinePrediction(id uint64, deviceID string, asOf time.Time) contracts.PredictionHistoryRecordV1 {
+	rec := browserPrediction(id, deviceID, asOf, true)
+	rec.RuleReason, rec.Prediction = "insufficient_fault_baseline_for_healthy", nil
+	rec.Health = contracts.HealthV2{Status: "unknown", ProbabilityUnit: "probability", UnknownReason: "insufficient_evidence"}
+	rec.FaultBaseline.Current = contracts.PredictionFaultWindowRefV1{Days: 7, SampledDays: 7, Sufficient: true}
+	rec.FaultBaseline.Baseline = contracts.PredictionFaultWindowRefV1{Days: 21, SampledDays: 5}
+	return rec
+}
+
 func (d *browserDevices) predictionRecords(id string, now time.Time) []contracts.PredictionHistoryRecordV1 {
 	now = now.UTC().Truncate(time.Second)
 	switch id {
 	case "endpoint:browser-a":
-		return []contracts.PredictionHistoryRecordV1{browserPrediction(1, id, now.Add(-2*time.Hour), false), browserPrediction(2, id, now.Add(-10*time.Minute), true)}
+		return []contracts.PredictionHistoryRecordV1{browserPrediction(1, id, now.Add(-2*time.Hour), false),
+			browserBaselinePrediction(4, id, now.Add(-time.Hour)), browserPrediction(2, id, now.Add(-10*time.Minute), true)}
 	case "endpoint:browser-b":
 		return []contracts.PredictionHistoryRecordV1{browserPrediction(3, id, now.Add(-3*time.Hour), true)}
 	}
