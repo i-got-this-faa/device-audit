@@ -426,7 +426,8 @@ function SetupChecklist({ saved, issued }: { saved: boolean; issued: boolean }) 
   const steps = [
     { done: saved, label: "Controller addresses saved", action: <a className="underline" href="#onboarding-addresses-title">Save the controller addresses</a> },
     { done: state.value.mesh, label: "Mesh delivery configured", action: <>Start the controller with <code>--transport=mesh</code> (setup.sh does this). If it already runs with mesh, its log says why delivery is not configured: look for <code>mesh delivery for enrollment is not configured</code>.</> },
-    { done: issued, label: "Installer issued", action: <a className="underline" href="#onboarding-create-title">Create an installer</a> },
+    // A revoked or expired installer cannot enroll anything, unless a device already reported.
+    { done: issued || state.value.reported, label: "Installer issued", action: <a className="underline" href="#onboarding-create-title">Create an installer</a> },
     { done: state.value.reported, label: "Endpoint telemetry received", action: "Run the installer on one Windows or Linux device to send its first report." },
   ];
   const remaining = steps.filter(step => !step.done);
@@ -468,7 +469,7 @@ export function OnboardingView() {
 
   return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" aria-busy={settings.pending || installers.pending}>
     {header}
-    {list && (saved || missing) && <SetupChecklist saved={saved} issued={list.installers.length > 0} />}
+    {list && (saved || missing) && <SetupChecklist saved={saved} issued={list.installers.some((i) => installerState(i, list.readAt).active)} />}
     {list && <SectionCards items={[
       { label: "Active installers", value: formatCount(list.installers.filter((i) => installerState(i, list.readAt).active).length) },
       { label: "Enrollment tokens issued", value: formatCount(list.installers.reduce((sum, i) => sum + i.uses, 0)) },

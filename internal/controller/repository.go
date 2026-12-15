@@ -339,8 +339,12 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if err != nil {
 		return time.Time{}, repositoryUnavailable(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence=$3
-		WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, envelope.DeviceID, envelope.Sequence); err != nil {
+	// first_endpoint_report_at answers the Onboarding checklist without
+	// reading payloads; fixture reports never set it.
+	if _, err := tx.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence=$3,
+		first_endpoint_report_at=COALESCE(first_endpoint_report_at, CASE WHEN $4 THEN $5::timestamptz END)
+		WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, envelope.DeviceID, envelope.Sequence,
+		telemetry.Source == "endpoint", receivedAt); err != nil {
 		return time.Time{}, repositoryUnavailable(err)
 	}
 	// Most samples carry an empty inventory and never read inventory_revisions.

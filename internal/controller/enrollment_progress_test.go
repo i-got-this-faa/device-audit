@@ -1,11 +1,15 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -38,27 +42,54 @@ func TestEnrollmentProgress(t *testing.T) {
 	}
 	service.meshDelivery = &contracts.MeshDeliveryConfigV1{MeshAddress: "must-never-be-returned"}
 	check(true, false)
-	token := b.issue(t, "device:progress")
-	keys := newEnrollmentKeys(t)
 	service.meshDelivery = nil
-	b.submit(t, token, admissionForChallenge(t, b.clock, b.challenge(t, token, keys), keys), http.StatusCreated)
+	device := enrollMeshTestDevice(t, b, "device:progress")
+	check(false, false)
+	// Only an endpoint-sourced report accepted through ingest completes the step.
 	for i, source := range []string{"fixture", "endpoint"} {
-		seq := i + 2
-		if _, err := b.db.Exec(`INSERT INTO device_evidence (deployment_id,device_id,sequence,envelope,payload_bytes,request_sha256,collected_at,received_at)
-			VALUES ($1,'device:progress',$2,'{}',$3,decode(repeat('ab',32),'hex'),now(),now())`, b.repo.deploymentID, seq, []byte(`{"source":"`+source+`"}`)); err != nil {
+		var telemetry contracts.TelemetryV2
+		if err := json.Unmarshal(meshTestTelemetry(t, device.id, b.clock.Now()), &telemetry); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.db.Exec(`UPDATE device_enrollments SET last_sequence=$1 WHERE device_id='device:progress'`, seq); err != nil {
+		telemetry.Source = source
+		payload, err := json.Marshal(telemetry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issued := b.clock.Now()
+		e := contracts.EvidenceEnvelopeV1{EnvelopeHeaderV1: contracts.EnvelopeHeaderV1{SchemaVersion: contracts.EvidenceEnvelopeV1Version,
+			DeploymentID: b.repo.deploymentID, DeviceID: device.id, SigningKeyID: device.keyID, Sequence: uint64(i + 2),
+			IssuedAt: issued.Format(time.RFC3339), ExpiresAt: issued.Add(time.Hour).Format(time.RFC3339)},
+			PayloadSchemaVersion: contracts.TelemetryV2Version}
+		setMeshTestPayload(&e, payload)
+		signMeshTestEvidence(t, &e, device.signing)
+		if _, err := b.repo.AcceptEvidence(context.Background(), e); err != nil {
 			t.Fatal(err)
 		}
 		check(false, source == "endpoint")
 	}
 
+	// Migration 033 backfills deployments that reported before the column existed.
+	migration, err := os.ReadFile("../../infra/database/migrations/033_first_endpoint_report.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backfill := string(migration)[strings.Index(string(migration), "UPDATE"):]
+	backfill = backfill[:strings.Index(backfill, ";")]
+	if _, err := b.db.Exec(`UPDATE device_enrollments SET first_endpoint_report_at=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
+	if _, err := b.db.Exec(backfill); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+
 	// An unreadable report must not turn into a prompt to install again.
-	if _, err := b.db.Exec("ALTER TABLE device_evidence RENAME TO unavailable_evidence"); err != nil {
+	if _, err := b.db.Exec("ALTER TABLE device_enrollments RENAME TO unavailable_enrollments"); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := b.do(t, http.MethodGet, "/admin/enrollment-progress", nil, b.adminHeaders()); status != http.StatusServiceUnavailable {
-		t.Fatalf("unavailable evidence returned HTTP %d", status)
+		t.Fatalf("unavailable enrollment store returned HTTP %d", status)
 	}
 }
