@@ -1,11 +1,14 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +21,7 @@ func compareComponentID(a, b contracts.ComponentV2) int { return strings.Compare
 // asserts, sorted by ID. Fixtures, empty collections and repeated IDs assert
 // nothing: telemetry permits repeated IDs, but inventory needs unambiguous ones.
 func endpointComponents(t contracts.TelemetryV2) ([]contracts.ComponentV2, bool) {
-	components := t.Inventory.Components
+	components := slices.Clone(t.Inventory.Components)
 	if t.Source != "endpoint" || len(components) == 0 || !slices.Contains(contracts.ControllerCapabilities(), contracts.CapabilityComponentPartNumber) {
 		return nil, false
 	}
@@ -35,92 +38,115 @@ func endpointComponents(t contracts.TelemetryV2) ([]contracts.ComponentV2, bool)
 // Compare with the device's last assertion, but inherit the latest metadata.
 // backfill marks a pre-upgrade report, which has no earlier endpoint
 // observation to compare an administrator's components against.
-func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sql.Tx, t contracts.TelemetryV2, received time.Time, enrollment []byte, digest string, backfill bool) error {
+func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sql.Tx, t contracts.TelemetryV2, received time.Time, enrollment []byte, digest string, sequence uint64, backfill bool) error {
+	if !endpointInventoryReported(t) {
+		return nil
+	}
 	components, ok := endpointComponents(t)
+	if !ok && len(t.Inventory.Components) != 0 {
+		return nil
+	}
+	latest, err := optionalInventoryRecord(tx.QueryRowContext(ctx, `SELECT `+inventoryRecordColumns+`
+		FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2
+		ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID))
+	if err != nil {
+		return err
+	}
+
+	report := endpointInventoryReport(s.deploymentID, sequence, enrollment, t, received)
+	var administrator *contracts.InventoryRecordV1
+	i := t.Inventory
+	if i.Manufacturer != "" || i.Model != "" || i.HardwareClass != "" || i.ManufactureYear != 0 {
+		administrator = latest
+		if latest != nil && latest.ActorIssuer == contracts.EndpointInventoryActorIssuer {
+			// An endpoint revision may carry values an administrator asserted
+			// earlier. Those still win over the report.
+			administrator, err = optionalInventoryRecord(tx.QueryRowContext(ctx, `SELECT `+inventoryRecordColumns+`
+			FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2 AND actor_issuer<>$3
+			ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID, contracts.EndpointInventoryActorIssuer))
+			if err != nil {
+				return err
+			}
+		}
+
+	} else {
+		// Component-only samples assert no changes to the chassis or membership.
+		// Compare with the last endpoint assertion so repeated readings cannot
+		// undo a correction, but a replacement can supersede it.
+		changed, err := s.componentChange(ctx, tx, latest, &report, components, backfill)
+		if err != nil || !changed {
+			return err
+		}
+		report.SourceReference = "evidence:" + digest
+		if latest != nil {
+			report.Inventory = latest.Inventory
+		}
+		report.Inventory.Components = components
+	}
+	record, ok := endpointInventoryRevision(latest, administrator, report)
 	if !ok {
 		return nil
 	}
+	return insertInventoryRevision(ctx, tx, record, enrollment)
+}
+
+func (s *PostgresRepository) componentChange(ctx context.Context, tx *sql.Tx, latest *contracts.InventoryRecordV1, report *contracts.InventoryRecordV1, components []contracts.ComponentV2, backfill bool) (bool, error) {
 	var prior []byte
+	var previousObserved sql.NullTime
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(corrected_endpoint_components,
 		(SELECT inventory->'components' FROM inventory_revisions
-		 WHERE deployment_id=$1 AND device_id=$2 AND actor_issuer=$3 ORDER BY revision DESC LIMIT 1))
-		FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, t.DeviceID, contracts.EndpointInventoryActorIssuer).Scan(&prior)
+		 WHERE deployment_id=$1 AND device_id=$2 AND actor_issuer=$3 ORDER BY revision DESC LIMIT 1)),
+		(SELECT max(observed_at) FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2)
+		FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, report.DeviceID, contracts.EndpointInventoryActorIssuer).Scan(&prior, &previousObserved)
 	if err != nil {
-		return repositoryUnavailable(err)
+		return false, repositoryUnavailable(err)
 	}
 	if prior != nil {
 		var previous []contracts.ComponentV2
 		if err := json.Unmarshal(prior, &previous); err != nil {
-			return repositoryUnavailable(err)
+			return false, repositoryUnavailable(err)
 		}
 		slices.SortFunc(previous, compareComponentID)
 		if slices.Equal(previous, components) {
-			return nil
+			return false, nil
 		}
-	}
-	var revision uint64
-	var raw []byte
-	var inventory contracts.InventoryV2
-	var recorded, previousObserved time.Time
-	var issuer string
-	// An administrator may backdate observed_at, so the clamp below uses the
-	// latest observation of any revision, not the newest revision's.
-	err = tx.QueryRowContext(ctx, `SELECT revision,inventory,recorded_at,actor_issuer,
-		(SELECT max(observed_at) FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2)
-		FROM inventory_revisions
-		WHERE deployment_id=$1 AND device_id=$2 ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID).Scan(&revision, &raw, &recorded, &issuer, &previousObserved)
-	if err == nil {
-		if err := json.Unmarshal(raw, &inventory); err != nil {
-			return repositoryUnavailable(err)
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return repositoryUnavailable(err)
 	}
 	// Do not let delayed backfill undo an administrator's newer correction.
-	admin := issuer != "" && issuer != contracts.EndpointInventoryActorIssuer
-	keep := admin && recorded.After(received)
-	if admin && !keep && backfill && len(inventory.Components) > 0 {
+	admin := latest != nil && latest.ActorIssuer != contracts.EndpointInventoryActorIssuer
+	keep := admin && latest.RecordedAt.After(report.RecordedAt)
+	if admin && !keep && backfill && len(latest.Inventory.Components) > 0 {
 		// Before WP16 only administrators wrote components after enrollment.
 		// Keep the correction unless the hardware changed after it: the device
 		// then reported something other than what it reported before the edit.
-		before, found, err := s.endpointComponentsBefore(ctx, tx, t.DeviceID, recorded)
+		before, found, err := s.endpointComponentsBefore(ctx, tx, report.DeviceID, latest.RecordedAt)
 		if err != nil {
-			return err
+			return false, err
 		}
 		keep = found && slices.Equal(before, components)
 	}
 	if keep {
 		raw, err := json.Marshal(components)
 		if err != nil {
-			return ErrInventoryInvalid
+			return false, ErrInventoryInvalid
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE device_enrollments SET corrected_endpoint_components=$3
-		WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, t.DeviceID, string(raw))
+		WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, report.DeviceID, string(raw))
 		if err != nil {
-			return repositoryUnavailable(err)
+			return false, repositoryUnavailable(err)
 		}
-		return nil
+		return false, nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE device_enrollments SET corrected_endpoint_components=NULL
-		WHERE deployment_id=$1 AND device_id=$2 AND corrected_endpoint_components IS NOT NULL`, s.deploymentID, t.DeviceID); err != nil {
-		return repositoryUnavailable(err)
+		WHERE deployment_id=$1 AND device_id=$2 AND corrected_endpoint_components IS NOT NULL`, s.deploymentID, report.DeviceID); err != nil {
+		return false, repositoryUnavailable(err)
 	}
-	inventory.Components = components
-	// History readers pick a revision by observed_at, so a report collected
-	// before the current revision (a lagging clock or a buffered sample) must
-	// not sort behind it and stay hidden.
-	observed := t.CollectedAt.UTC().Truncate(time.Microsecond)
-	if observed.Before(previousObserved) {
-		observed = previousObserved
+
+	// An administrator may backdate a revision. Keep a replacement visible
+	// in point-in-time joins even when the endpoint clock lags.
+	if report.ObservedAt.Before(previousObserved.Time) {
+		report.ObservedAt = previousObserved.Time
 	}
-	if observed.After(received) {
-		observed = received
-	}
-	return insertInventoryRevision(ctx, tx, contracts.InventoryRecordV1{
-		SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: s.deploymentID, DeviceID: t.DeviceID,
-		Revision: revision + 1, ObservedAt: observed, RecordedAt: received,
-		SourceReference: "evidence:" + digest, ActorIssuer: contracts.EndpointInventoryActorIssuer, ActorSubject: t.DeviceID, Inventory: inventory,
-	}, enrollment)
+	return true, nil
 }
 
 // endpointComponentsBefore returns the components of the newest usable
@@ -211,7 +237,7 @@ func (s *PostgresRepository) backfillInventoryDevice(ctx context.Context) (bool,
 			if err := rows.Close(); err != nil {
 				return false, repositoryUnavailable(err)
 			}
-			if err := s.recordEndpointInventory(ctx, tx, t, received, enrollment, digest, true); err != nil {
+			if err := s.recordEndpointInventory(ctx, tx, t, received, enrollment, digest, uint64(seq), true); err != nil {
 				return false, err
 			}
 			break
@@ -228,4 +254,99 @@ func (s *PostgresRepository) backfillInventoryDevice(ctx context.Context) (bool,
 		return false, repositoryUnavailable(err)
 	}
 	return true, repositoryCommit(tx)
+}
+
+// endpointInventoryReported reports whether a sample carries the endpoint's
+// own hardware report. Samples between inventory reads carry no components
+// and no hardware fields. Fixture telemetry never becomes trusted inventory.
+func endpointInventoryReported(telemetry contracts.TelemetryV2) bool {
+	i := telemetry.Inventory
+	return telemetry.Source == "endpoint" && (len(i.Components) > 0 || i.Manufacturer != "" || i.Model != "" ||
+		i.ManufactureYear != 0 || i.HardwareClass != "")
+}
+
+// endpointInventoryReport is the endpoint-authored record that a newly
+// accepted sample proposes, before it is merged with the latest revision.
+// The observation time is the sample's collection time, never after receipt.
+func endpointInventoryReport(deploymentID string, sequence uint64, enrollmentDigest []byte, telemetry contracts.TelemetryV2, receivedAt time.Time) contracts.InventoryRecordV1 {
+	recorded := receivedAt.UTC().Truncate(time.Microsecond)
+	observed := telemetry.CollectedAt.UTC().Truncate(time.Microsecond)
+	if observed.After(recorded) {
+		observed = recorded
+	}
+	return contracts.InventoryRecordV1{
+		SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: deploymentID, DeviceID: telemetry.DeviceID,
+		ObservedAt: observed, RecordedAt: recorded, SourceReference: "evidence:" + strconv.FormatUint(sequence, 10),
+		EnrollmentSHA256: hex.EncodeToString(enrollmentDigest), ActorIssuer: contracts.EndpointInventoryActorIssuer,
+		ActorSubject: telemetry.DeviceID, Inventory: telemetry.Inventory,
+	}
+}
+
+// endpointInventoryRevision decides whether report, from
+// endpointInventoryReport, appends a revision after latest. latest is the
+// device's highest revision and administrator its highest revision not
+// authored by the endpoint; either is nil when there is none. It returns
+// false when the report was collected before latest was observed, when the
+// merge changes nothing, or when the merged record is invalid. A stale report
+// would sort behind latest in the point-in-time joins while superseding it by
+// revision number.
+func endpointInventoryRevision(latest, administrator *contracts.InventoryRecordV1, report contracts.InventoryRecordV1) (contracts.InventoryRecordV1, bool) {
+	report.Revision = 1
+	if latest != nil {
+		if report.ObservedAt.Before(latest.ObservedAt) {
+			return contracts.InventoryRecordV1{}, false
+		}
+		report.Revision = latest.Revision + 1
+	}
+	report.Inventory = mergeEndpointInventory(latest, administrator, report.Inventory)
+	if latest != nil && sameInventory(report.Inventory, latest.Inventory) {
+		return contracts.InventoryRecordV1{}, false
+	}
+	if report.Validate() != nil {
+		return contracts.InventoryRecordV1{}, false
+	}
+	return report, true
+}
+
+// mergeEndpointInventory applies an endpoint hardware report. The report
+// supplies maker, model, manufacture year, hardware class and components.
+// Group, network segment and acquisition year always come from latest.
+// Without an administrator revision the report replaces the hardware fields
+// and components. Otherwise every value the administrator set stays: the
+// report only fills hardware fields that are empty there, and the components
+// only when that list is empty. Looking past the latest revision keeps an
+// administrator assertion that an endpoint revision carried forward.
+func mergeEndpointInventory(latest, administrator *contracts.InventoryRecordV1, report contracts.InventoryV2) contracts.InventoryV2 {
+	merged := contracts.InventoryV2{Components: report.Components, Manufacturer: report.Manufacturer, Model: report.Model,
+		ManufactureYear: report.ManufactureYear, HardwareClass: report.HardwareClass}
+	if administrator != nil {
+		asserted := administrator.Inventory
+		merged.Manufacturer = cmp.Or(asserted.Manufacturer, report.Manufacturer)
+		merged.Model = cmp.Or(asserted.Model, report.Model)
+		merged.ManufactureYear = cmp.Or(asserted.ManufactureYear, report.ManufactureYear)
+		merged.HardwareClass = cmp.Or(asserted.HardwareClass, report.HardwareClass)
+		if len(asserted.Components) > 0 {
+			merged.Components = asserted.Components
+		}
+	}
+	if latest != nil {
+		current := latest.Inventory
+		merged.GroupID, merged.NetworkSegmentID, merged.AcquisitionYear = current.GroupID, current.NetworkSegmentID, current.AcquisitionYear
+	}
+	return merged
+}
+
+// sameInventory compares inventories with components in ID order, so a report
+// that only enumerates the same components in another order changes nothing.
+func sameInventory(a, b contracts.InventoryV2) bool {
+	return a.GroupID == b.GroupID && a.NetworkSegmentID == b.NetworkSegmentID && a.Manufacturer == b.Manufacturer &&
+		a.Model == b.Model && a.ManufactureYear == b.ManufactureYear && a.HardwareClass == b.HardwareClass &&
+		a.AcquisitionYear == b.AcquisitionYear && slices.Equal(sortedComponents(a.Components), sortedComponents(b.Components))
+}
+
+func sortedComponents(components []contracts.ComponentV2) []contracts.ComponentV2 {
+	return slices.SortedStableFunc(slices.Values(components), func(x, y contracts.ComponentV2) int {
+		return cmp.Or(cmp.Compare(x.ID, y.ID), cmp.Compare(x.Type, y.Type), cmp.Compare(x.Model, y.Model),
+			cmp.Compare(x.Manufacturer, y.Manufacturer), cmp.Compare(x.ManufactureYear, y.ManufactureYear))
+	})
 }

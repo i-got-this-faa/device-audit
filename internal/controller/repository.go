@@ -343,7 +343,7 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if err != nil {
 		return time.Time{}, repositoryUnavailable(err)
 	}
-	if err := s.recordEndpointInventory(ctx, tx, telemetry, receivedAt, enrollmentDigest, requestDigest, false); err != nil {
+	if err := s.recordEndpointInventory(ctx, tx, telemetry, receivedAt, enrollmentDigest, requestDigest, envelope.Sequence, false); err != nil {
 		return time.Time{}, err
 	}
 	// first_endpoint_report_at answers the Onboarding checklist without

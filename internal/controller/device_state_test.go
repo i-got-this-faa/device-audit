@@ -97,6 +97,9 @@ func TestDeviceStateHTTPPaginationProvenanceAndRestart(t *testing.T) {
 		{Metric: "temperature_c", Availability: contracts.SensorNotReported},
 		{Metric: "gpu_temperature_c", Availability: contracts.SensorNotReported},
 		{Metric: "network_latency_ms", Availability: contracts.SensorNotReported},
+		{Metric: "thermal_throttle_percent", Availability: contracts.SensorNotReported},
+		{Metric: "network_received_bytes_per_second", Availability: contracts.SensorNotReported},
+		{Metric: "network_sent_bytes_per_second", Availability: contracts.SensorNotReported},
 	}
 	if len(latest.Sensors) != len(wantSensors) {
 		t.Fatalf("sensors: %+v", latest.Sensors)
