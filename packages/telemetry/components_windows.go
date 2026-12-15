@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	batteryDeviceNameLevel      = 4 // BatteryDeviceName (UTF-16LE)
 	batteryManufactureNameLevel = 6 // BatteryManufactureName (UTF-16LE)
 	batteryStringBufBytes       = 512
 
@@ -57,7 +56,7 @@ func PlatformComponents(ctx context.Context) ([]contracts.ComponentV2, error) {
 		return nil, err
 	}
 	if table, err := readSMBIOSTable(); err == nil {
-		if mems, err := ParseSMBIOSMemoryDevices(table); err == nil {
+		if mems, err := ParseSMBIOSMemoryModules(table); err == nil {
 			for _, c := range ComponentsFromSMBIOSMemory(mems) {
 				appendComponent(c)
 			}

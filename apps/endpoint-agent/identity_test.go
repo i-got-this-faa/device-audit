@@ -299,7 +299,7 @@ func TestEnrollmentTrustAndCredentialParsing(t *testing.T) {
 	defer client.CloseIdleConnections()
 	var challenge contracts.EnrollmentChallengeV1
 	i, _ := newIdentity()
-	if err := postEnrollment(context.Background(), client, origin, testToken().Token, 200, i.start("deployment:test", "device:test"), &challenge); err == nil {
+	if _, err := postEnrollment(context.Background(), client, origin, testToken().Token, 200, i.start("deployment:test", "device:test"), &challenge); err == nil {
 		t.Fatal("untrusted certificate accepted")
 	}
 }

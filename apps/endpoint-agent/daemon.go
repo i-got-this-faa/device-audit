@@ -142,10 +142,14 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		meshTransport.Unlock()
 		return ack, caps, err
 	}
+	inventoryReader := telemetry.NewInventoryReader()
+	var pendingInventory bool
 	reportOnce := func() {
 		sampleCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		payload, err := collectEndpointTelemetryWithComponents(sampleCtx, receipt.DeviceID, components, allowPartNumber)
+		inventory, fresh, _ := inventoryReader.Current(sampleCtx)
+		pendingInventory = pendingInventory || fresh
+		payload, err := collectEndpointTelemetryWithComponents(sampleCtx, receipt.DeviceID, inventory, pendingInventory, components, allowPartNumber)
 		if err != nil {
 			logf("telemetry collection failed: %v", err)
 			return
@@ -186,6 +190,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			logf("mesh delivery failed: %v", err)
 			return
 		}
+		pendingInventory = false
 		allowPartNumber = slices.Contains(caps, contracts.CapabilityComponentPartNumber)
 		logf("telemetry delivered: status=%s sequence=%d", ack.Status, ack.LastSequence)
 	}

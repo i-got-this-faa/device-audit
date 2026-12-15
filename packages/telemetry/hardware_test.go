@@ -41,7 +41,7 @@ func TestParseSMBIOSReadsBIOSSystemAndChassis(t *testing.T) {
 		}
 	}
 	// Type 1 where Product index aliases SerialNumber index (both index 2) must drop Product.
-	aliased := append(smbiosStructure(1, []byte{1, 2, 0, 2}, "Dell Inc.", "SER-ALIASED-123"), smbiosStructure(127, nil)...)
+	aliased := append(smbiosBytes(1, []byte{1, 2, 0, 2}, "Dell Inc.", "SER-ALIASED-123"), smbiosBytes(127, nil)...)
 	if got, err := ParseSMBIOS(aliased); err != nil || got.Manufacturer != "Dell Inc." || got.Product != "" {
 		t.Fatalf("aliased Type 1 = (%+v, %v), want empty Product", got, err)
 	}

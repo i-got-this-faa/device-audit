@@ -3906,8 +3906,7 @@
           "memory": null
         }
       }
-    }
-    ,
+    },
     {"name": "component part numbers with dot slash and hyphen", "telemetry": {"schema_version": "device-audit.telemetry.v2", "device_id": "synthetic-device-01", "collected_at": "2026-12-14T06:00:00Z", "source": "endpoint", "metrics": {"memory_percent": {"value": 42, "unit": "percent"}}, "inventory": {"components": [{"id": "memory:dimm-0", "type": "memory", "manufacturer": "crucial", "model": "ddr4 16384 mib 3200 mts", "part_number": "CT16G4SFRA32A.M8FR"}, {"id": "memory:dimm-1", "type": "memory", "manufacturer": "kingston", "model": "ddr4 16384 mib 3200 mts", "part_number": "KVR32S22S8/16"}, {"id": "storage:disk-0", "type": "storage", "manufacturer": "samsung", "part_number": "MZVL2512HCJQ-00B00"}]}, "log_references": []}, "valid": true},
     {"name": "component part number dotted MAC bypass rejected", "telemetry": {"schema_version": "device-audit.telemetry.v2", "device_id": "synthetic-device-01", "collected_at": "2026-12-14T06:00:00Z", "source": "endpoint", "metrics": {"memory_percent": {"value": 42, "unit": "percent"}}, "inventory": {"components": [{"id": "memory:dimm-0", "type": "memory", "part_number": "AB.CD.EF.01.23.45"}]}, "log_references": []}, "valid": false},
     {"name": "component part number UUID rejected", "telemetry": {"schema_version": "device-audit.telemetry.v2", "device_id": "synthetic-device-01", "collected_at": "2026-12-14T06:00:00Z", "source": "endpoint", "metrics": {"memory_percent": {"value": 42, "unit": "percent"}}, "inventory": {"components": [{"id": "storage:disk-0", "type": "storage", "part_number": "550E8400-E29B-41D4-A716-446655440000"}]}, "log_references": []}, "valid": false},

@@ -26,8 +26,7 @@ type telemetryOptions struct {
 
 // WithComponents attaches collected hardware components when allowPartNumber
 // is true (meaning the controller advertised support for
-// ComponentV2.part_number). When allowPartNumber is false, Inventory.Components
-// stays empty so strict older controllers keep accepting payloads unchanged.
+// ComponentV2.part_number). The base inventory remains available to older controllers.
 func WithComponents(components []contracts.ComponentV2, allowPartNumber bool) TelemetryOption {
 	return func(o *telemetryOptions) {
 		o.components = components
@@ -83,6 +82,20 @@ func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contra
 		payload.Inventory = *inventory
 		// The reader caches its inventory; the payload gets its own list.
 		payload.Inventory.Components = slices.Clone(inventory.Components)
+		if len(components) > 0 {
+			// Prefer catalog entries for the kinds the part reader covers.
+			// Retain other hardware, such as CPUs and network adapters.
+			kinds, ids := map[string]bool{}, map[string]bool{}
+			for _, c := range components {
+				kinds[c.Type], ids[c.ID] = true, true
+			}
+			for _, c := range inventory.Components {
+				if len(components) < maxCollectedComponents && !kinds[c.Type] && !ids[c.ID] {
+					components = append(components, c)
+				}
+			}
+			payload.Inventory.Components = components
+		}
 	}
 	if condition != nil && condition.Validate() == nil {
 		payload.Condition = condition

@@ -165,7 +165,8 @@ func TestStorageModelReadsVendorAndProductOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name, vendor, product, want string
 	}{
-		{"nvme placeholder vendor", "NVMe", "WD PC SN740 SDDPNQD-512G-1006 ", "WD PC SN740 SDDPNQD-512G-1006"},
+		{"nvme placeholder vendor", "NVMe", "WD PC SDDPNQD-512G-1006 ", "WD PC SDDPNQD-512G-1006"},
+		{"serial-shaped token", "NVMe", "WD PC SN740 SDDPNQD-512G-1006 ", ""},
 		{"ata placeholder vendor", "ATA     ", "Samsung SSD 870 EVO 1TB", "Samsung SSD 870 EVO 1TB"},
 		{"distinct vendor", "Kingston", "DataTraveler 3.0", "Kingston DataTraveler 3.0"},
 		{"product repeats vendor", "SAMSUNG", "SAMSUNG MZVL2512HCJQ", "SAMSUNG MZVL2512HCJQ"},

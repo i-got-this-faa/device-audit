@@ -57,7 +57,7 @@ func smbiosEndOfTable() []byte {
 	return []byte{127, 4, 0, 0, 0, 0}
 }
 
-func TestParseSMBIOSMemoryDevicesAndComponents(t *testing.T) {
+func TestParseSMBIOSMemoryModulesAndComponents(t *testing.T) {
 	var table []byte
 	// Populated DDR4 16 GiB slot with dot MPN and forbidden serial/asset strings.
 	table = append(table, smbiosType17Fixture(16384, 0, 0x1A, 3200, 3200, "Crucial Technology", "SER-SECRET-9999", "ASSET-TAG-8888", "CT16G4SFRA32A.M8FR")...)
@@ -69,9 +69,9 @@ func TestParseSMBIOSMemoryDevicesAndComponents(t *testing.T) {
 	table = append(table, smbiosType17Fixture(8192, 0, 0x1A, 2666, 0, "SK Hynix", "SER-3", "ASSET-3", "AB.CD.EF.01.23.45")...)
 	table = append(table, smbiosEndOfTable()...)
 
-	devices, err := ParseSMBIOSMemoryDevices(table)
+	devices, err := ParseSMBIOSMemoryModules(table)
 	if err != nil {
-		t.Fatalf("ParseSMBIOSMemoryDevices: %v", err)
+		t.Fatalf("ParseSMBIOSMemoryModules: %v", err)
 	}
 	if len(devices) != 3 {
 		t.Fatalf("got %d devices, want 3: %+v", len(devices), devices)
@@ -116,7 +116,7 @@ func TestParseSMBIOSMemoryDevicesAndComponents(t *testing.T) {
 	}
 
 	// Malformed SMBIOS table must fail.
-	if _, err := ParseSMBIOSMemoryDevices([]byte{17, 2, 0, 0}); err == nil {
+	if _, err := ParseSMBIOSMemoryModules([]byte{17, 2, 0, 0}); err == nil {
 		t.Fatal("accepted truncated SMBIOS table")
 	}
 }
@@ -355,7 +355,7 @@ func TestEndpointTelemetryV2ComponentCapabilityGate(t *testing.T) {
 	}
 
 	// Gate off: emits empty Components slice (exact pre-WP6 payload) and preserves nullable metrics/units.
-	gated, err := EndpointTelemetryV2(sample, "device-1", nil, nil, WithComponents(components, false))
+	gated, err := EndpointTelemetryV2(sample, "device-1", nil, nil, nil, WithComponents(components, false))
 	if err != nil {
 		t.Fatalf("gated EndpointTelemetryV2: %v", err)
 	}
@@ -375,12 +375,20 @@ func TestEndpointTelemetryV2ComponentCapabilityGate(t *testing.T) {
 	}
 
 	// Gate on: emits validated components with part_number.
-	ungated, err := EndpointTelemetryV2(sample, "device-1", nil, nil, WithComponents(components, true))
+	ungated, err := EndpointTelemetryV2(sample, "device-1", nil, nil, nil, WithComponents(components, true))
 	if err != nil {
 		t.Fatalf("ungated EndpointTelemetryV2: %v", err)
 	}
 	if len(ungated.Inventory.Components) != 2 || ungated.Inventory.Components[0].PartNumber != "CT16G4SFRA32A.M8FR" {
 		t.Fatalf("gate=true components = %+v", ungated.Inventory.Components)
+	}
+
+	base := &contracts.InventoryV2{Manufacturer: "dell", Components: []contracts.ComponentV2{
+		{ID: "cpu-0", Type: "cpu"}, {ID: "memory-0", Type: "memory"},
+	}}
+	combined, err := EndpointTelemetryV2(sample, "device-1", nil, nil, base, WithComponents(components, true))
+	if err != nil || combined.Inventory.Manufacturer != "dell" || len(combined.Inventory.Components) != 3 || combined.Inventory.Components[2].ID != "cpu-0" || base.Components[1].ID != "memory-0" {
+		t.Fatalf("combined inventory: %+v %v", combined.Inventory, err)
 	}
 
 	// ComponentReader caches results within its interval.
@@ -431,7 +439,7 @@ func TestAdversarialSourceValuesNeverLeakIntoSerializedComponents(t *testing.T) 
 		if c, ok := ComponentFromStorage("storage:disk-1", StorageIdentity{Vendor: tc.raw, Product: tc.raw, BusType: BusTypeNVMe}); ok {
 			t.Fatalf("ComponentFromStorage(Vendor=%q, Product=%q) should be dropped, got %+v", tc.raw, tc.raw, c)
 		}
-		memComps := ComponentsFromSMBIOSMemory([]SMBIOSMemoryDevice{{
+		memComps := ComponentsFromSMBIOSMemory([]SMBIOSMemoryModule{{
 			Manufacturer: tc.raw,
 			PartNumber:   tc.raw,
 			SizeMiB:      16384,
@@ -485,9 +493,9 @@ func TestMalformedFirmwareAliasingAndUnterminatedDescriptors(t *testing.T) {
 
 	// PartNumber aliases SerialNumber (both index 2 -> "M471A1K43DB1-CWE" masquerading as serial).
 	aliasedPart := buildAliasedType17(1, 2, 3, 2, "Samsung", "M471A1K43DB1-CWE", "TAG-1")
-	devs, err := ParseSMBIOSMemoryDevices(aliasedPart)
+	devs, err := ParseSMBIOSMemoryModules(aliasedPart)
 	if err != nil || len(devs) != 1 {
-		t.Fatalf("ParseSMBIOSMemoryDevices(aliased part) = (%+v, %v)", devs, err)
+		t.Fatalf("ParseSMBIOSMemoryModules(aliased part) = (%+v, %v)", devs, err)
 	}
 	if devs[0].PartNumber != "" {
 		t.Fatalf("aliased PartNumber leaked serial: %q", devs[0].PartNumber)
@@ -498,9 +506,9 @@ func TestMalformedFirmwareAliasingAndUnterminatedDescriptors(t *testing.T) {
 
 	// Manufacturer aliases AssetTag (both index 3).
 	aliasedMfg := buildAliasedType17(3, 2, 3, 4, "Unused", "SER-999", "ASSET-CORP", "KVR32S22S8/16")
-	devs2, err := ParseSMBIOSMemoryDevices(aliasedMfg)
+	devs2, err := ParseSMBIOSMemoryModules(aliasedMfg)
 	if err != nil || len(devs2) != 1 {
-		t.Fatalf("ParseSMBIOSMemoryDevices(aliased mfg) = (%+v, %v)", devs2, err)
+		t.Fatalf("ParseSMBIOSMemoryModules(aliased mfg) = (%+v, %v)", devs2, err)
 	}
 	if devs2[0].Manufacturer != "" {
 		t.Fatalf("aliased Manufacturer leaked asset tag: %q", devs2[0].Manufacturer)
@@ -514,7 +522,7 @@ func TestMalformedFirmwareAliasingAndUnterminatedDescriptors(t *testing.T) {
 	badEmptyStrs[0] = 17
 	badEmptyStrs[1] = 0x22
 	badEmptyStrs = append(badEmptyStrs, 0) // only one NUL instead of two
-	if _, err := ParseSMBIOSMemoryDevices(badEmptyStrs); err == nil {
+	if _, err := ParseSMBIOSMemoryModules(badEmptyStrs); err == nil {
 		t.Fatal("accepted SMBIOS type 17 missing double-NUL terminator")
 	}
 
@@ -628,7 +636,7 @@ func TestPaddedPlaceholdersAndMakerResolution(t *testing.T) {
 	}
 
 	// Memory DIMM with placeholder manufacturer ("Undefined") resolves maker from unambiguous MPN prefix.
-	mems := ComponentsFromSMBIOSMemory([]SMBIOSMemoryDevice{{
+	mems := ComponentsFromSMBIOSMemory([]SMBIOSMemoryModule{{
 		Manufacturer: "  Undefined  ",
 		PartNumber:   "CT16G4SFRA32A.M8FR",
 		SizeMiB:      16384,

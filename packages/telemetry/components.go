@@ -124,10 +124,10 @@ var (
 	knownGPUVendors    = []string{"nvidia", "amd", "intel", "apple", "qualcomm", "arm", "matrox", "aspeed"}
 )
 
-// SMBIOSMemoryDevice holds catalog-only fields from one populated SMBIOS
+// SMBIOSMemoryModule holds catalog-only fields from one populated SMBIOS
 // type 17 structure. Serial number (offset 0x18) and asset tag (offset 0x19)
 // are never read.
-type SMBIOSMemoryDevice struct {
+type SMBIOSMemoryModule struct {
 	Manufacturer string
 	PartNumber   string
 	SizeMiB      uint64
@@ -135,11 +135,11 @@ type SMBIOSMemoryDevice struct {
 	SpeedMTs     uint32
 }
 
-// ParseSMBIOSMemoryDevices decodes all populated SMBIOS type 17 (Memory Device)
+// ParseSMBIOSMemoryModules decodes all populated SMBIOS type 17 (Memory Device)
 // entries from a raw SMBIOS structure table. Empty slots (Size == 0) are
 // skipped. Serial number and asset tag offsets are never accessed.
-func ParseSMBIOSMemoryDevices(table []byte) ([]SMBIOSMemoryDevice, error) {
-	var out []SMBIOSMemoryDevice
+func ParseSMBIOSMemoryModules(table []byte) ([]SMBIOSMemoryModule, error) {
+	var out []SMBIOSMemoryModule
 	for offset := 0; offset+4 <= len(table); {
 		kind, length := table[offset], int(table[offset+1])
 		if length < 4 || offset+length > len(table) {
@@ -176,7 +176,7 @@ func ParseSMBIOSMemoryDevices(table []byte) ([]SMBIOSMemoryDevice, error) {
 		if kind == 17 && length >= 0x0E {
 			sizeRaw := binary.LittleEndian.Uint16(formatted[0x0C:0x0E])
 			if sizeRaw != 0 { // 0x0000 means no module installed in this slot.
-				var dev SMBIOSMemoryDevice
+				var dev SMBIOSMemoryModule
 				switch {
 				case sizeRaw == 0xFFFF:
 					// Unknown size: omit rather than invent.
@@ -192,7 +192,7 @@ func ParseSMBIOSMemoryDevices(table []byte) ([]SMBIOSMemoryDevice, error) {
 					dev.SizeMiB = uint64(sizeRaw)
 				}
 				if length > 0x12 {
-					dev.MemoryType = smbiosMemoryType(formatted[0x12])
+					dev.MemoryType = moduleMemoryType(formatted[0x12])
 				}
 				if length >= 0x17 {
 					speed := binary.LittleEndian.Uint16(formatted[0x15:0x17])
@@ -255,7 +255,7 @@ func ParseSMBIOSMemoryDevices(table []byte) ([]SMBIOSMemoryDevice, error) {
 	return out, nil
 }
 
-func smbiosMemoryType(code byte) string {
+func moduleMemoryType(code byte) string {
 	switch code {
 	case 0x12:
 		return "ddr"
@@ -340,7 +340,7 @@ func resolveCatalogMakerFromPartNumber(mpn string) string {
 // ComponentsFromSMBIOSMemory converts parsed SMBIOS type 17 records into
 // validated ComponentV2 entries. part_number is populated only when the raw
 // SMBIOS PartNumber passes the dedicated MPN validator.
-func ComponentsFromSMBIOSMemory(devices []SMBIOSMemoryDevice) []contracts.ComponentV2 {
+func ComponentsFromSMBIOSMemory(devices []SMBIOSMemoryModule) []contracts.ComponentV2 {
 	var out []contracts.ComponentV2
 	for i, d := range devices {
 		if len(out) >= maxCollectedComponents {
@@ -683,7 +683,7 @@ func CollectLinuxComponents(sysRoot string) []contracts.ComponentV2 {
 	// kernels expose /sys/firmware/dmi/tables/DMI as 0400 root:root, so EACCES
 	// or ENOENT leaves RAM empty.
 	if dmi, err := readBoundedFile(filepath.Join(sysRoot, "firmware", "dmi", "tables", "DMI"), maxDMITableBytes); err == nil && len(dmi) > 0 {
-		if mems, err := ParseSMBIOSMemoryDevices(dmi); err == nil {
+		if mems, err := ParseSMBIOSMemoryModules(dmi); err == nil {
 			for _, c := range ComponentsFromSMBIOSMemory(mems) {
 				appendComponent(c)
 			}

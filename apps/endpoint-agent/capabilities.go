@@ -103,7 +103,7 @@ func probeStartupCapabilities(ctx context.Context, origin, caFile, deploymentID 
 		return nil
 	}
 	defer client.CloseIdleConnections()
-	caps, err := probeControllerWithCapabilities(ctx, client, normalizedOrigin, deploymentID)
+	caps, err := probeControllerWithCapabilities(ctx, client, normalizedOrigin, deploymentID, false)
 	if err != nil {
 		if logf != nil {
 			logf("startup capability discovery unavailable (%v); component part_number disabled until learned", err)

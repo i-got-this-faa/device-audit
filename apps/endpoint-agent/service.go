@@ -267,14 +267,14 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 }
 
 func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
-	return runServicePipelineWithCollectors(ctx, cfg, newScheduler, telemetry.NewConditionReader(), errorCollector, logf, runInference)
+	return runServicePipelineWithCollectors(ctx, cfg, newScheduler, telemetry.NewConditionReader(), telemetry.NewInventoryReader(), errorCollector, logf, runInference)
 }
 
-func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
-	return runServicePipelineWithComponents(ctx, cfg, newScheduler, condition, telemetry.NewComponentReader(), errorCollector, logf, runInference)
+func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, inventory *telemetry.InventoryReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+	return runServicePipelineWithComponents(ctx, cfg, newScheduler, condition, inventory, telemetry.NewComponentReader(), errorCollector, logf, runInference)
 }
 
-func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, components *telemetry.ComponentReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, inventory *telemetry.InventoryReader, components *telemetry.ComponentReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
 	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
 		return err
 	}
@@ -437,6 +437,7 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			reason, detail := telemetry.ClassifySensorError(conditionErr)
 			logf("condition block not read (%s, %s); samples are signed without it", reason, detail)
 		}
+		hardware, fresh, _ := inventory.Current(ctx)
 		allowComponents := emitComponents.Load()
 		var collectedComponents []contracts.ComponentV2
 		if allowComponents && components != nil {
@@ -447,8 +448,9 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 				logf("hardware components not read (%s); samples are signed without them", compErr)
 			}
 		}
+		hardware = inventoryForSample(hardware, fresh, collectedComponents)
 		errorSummaries, commitErrors := errorPoller.poll(ctx, logf)
-		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries, telemetry.WithComponents(collectedComponents, allowComponents))
+		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries, hardware, telemetry.WithComponents(collectedComponents, allowComponents))
 		if err != nil {
 			// A snapshot with no known metric is not valid telemetry v2. It is
 			// counted rather than padded; sampling continues.

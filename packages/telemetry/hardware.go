@@ -266,7 +266,18 @@ func ParseSMBIOS(table []byte) (SMBIOSSystem, error) {
 		case 0:
 			system.BIOSDate = s.text(8)
 		case 1:
-			system.Manufacturer, system.Product, system.Version = s.text(4), s.text(5), s.text(6)
+			safe := func(at int) string {
+				if at >= len(s.formatted) {
+					return ""
+				}
+				for _, private := range []int{7, 0x19} {
+					if private < len(s.formatted) && s.formatted[at] == s.formatted[private] {
+						return ""
+					}
+				}
+				return s.text(at)
+			}
+			system.Manufacturer, system.Product, system.Version = safe(4), safe(5), safe(6)
 		case 3:
 			if len(s.formatted) > 5 {
 				system.Chassis = int(s.formatted[5] & 0x7f)
@@ -314,7 +325,7 @@ func walkSMBIOS(table []byte, visit func(smbiosStructure)) error {
 				// An empty string ends the set; a set with no strings is two zeros.
 				if len(strs) == 0 {
 					if next+1 >= len(table) || table[next+1] != 0 {
-						return system, errSMBIOSTable
+						return errSMBIOSTable
 					}
 					end = next + 2
 				} else {

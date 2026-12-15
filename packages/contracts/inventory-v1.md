@@ -32,9 +32,10 @@ reference is `enrollment:<admission SHA-256>`, and its observation time is the
 admission time. An administrator correction appends revision 2. Later endpoint
 revisions come from signed telemetry: when a sample's `inventory` changes the
 device's inventory, the controller appends a revision with the same endpoint
-actor, source reference `evidence:<sequence>` and the sample's collection time
-as observation time. It keeps group, network segment and acquisition year from
-earlier revisions and never replaces a value an administrator set (see the
+actor. Hardware reports use `evidence:<sequence>` and preserve administrator
+values. Component-only replacements use `evidence:<request SHA-256>` and
+preserve corrections until the reported components change. Both preserve
+group, network segment and acquisition year (see the
 [controller inventory guide](../../internal/controller/inventory.md)).
 `source_reference`
 is an opaque off-chain observation reference, not a credential or raw log.

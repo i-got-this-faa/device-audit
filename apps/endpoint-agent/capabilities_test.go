@@ -85,7 +85,7 @@ func TestServicePipelineComponentPartNumberCompatibilityGate(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- runServicePipelineWithComponents(ctx, cfg, cpuSource(&broken, false), nil, reader, telemetry.ErrorCollector{}, func(string, ...any) {}, executeInferenceWorker)
+			done <- runServicePipelineWithComponents(ctx, cfg, cpuSource(&broken, false), nil, nil, reader, telemetry.ErrorCollector{}, func(string, ...any) {}, executeInferenceWorker)
 		}()
 		waitFor(t, "first spooled sample", 10*time.Second, func() bool {
 			files, _ := filepath.Glob(filepath.Join(cfg.EvidenceDir, "spool-*.json"))
@@ -155,7 +155,7 @@ func TestMeshEvidenceAndDiscoveryCapabilityLearning(t *testing.T) {
 	}))
 	defer discServer.Close()
 
-	caps, err := probeControllerWithCapabilities(context.Background(), discServer.Client(), discServer.URL, "deployment:test")
+	caps, err := probeControllerWithCapabilities(context.Background(), discServer.Client(), discServer.URL, "deployment:test", false)
 	if err != nil {
 		t.Fatalf("probeControllerWithCapabilities: %v", err)
 	}
