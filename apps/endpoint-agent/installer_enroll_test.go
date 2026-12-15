@@ -692,3 +692,106 @@ func TestInstallerExpiredTokenRetryPostgres(t *testing.T) {
 		})
 	}
 }
+
+// A mesh delivery outage right after admission must not leave the endpoint
+// silently offline: enrollment reports it, the service keeps the installer
+// config, and the next run fetches delivery without spending a use. A revoked
+// installer ends the retry instead of failing every start.
+func TestInstallerMeshDeliveryOutagePostgres(t *testing.T) {
+	configured := os.Getenv("TEST_DATABASE_URL")
+	if configured == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	server, _, repo, db, service := postgresEnrollment(t, configured, "deployment:mesh-outage")
+	var outage atomic.Bool
+	outage.Store(true)
+	proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if outage.Load() && r.URL.Path == "/v1/enrollment/mesh-delivery" {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		server.Config.Handler.ServeHTTP(w, r)
+	}))
+	caText := string(ca)
+	settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{proxy.URL}, CAPEM: &caText}
+	issued, err := repo.CreateInstaller(ctx, contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Mesh outage", DevicePrefix: "lab", MaxUses: 3, LifetimeHours: 1}, settings, "https://id.example.test", "admin:test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &testLog{}
+	serviceAdmission := func() (*identityStore, serviceConfig, string) {
+		store, stateDir := testStore(t)
+		cfg := testServiceConfig(t, stateDir)
+		path := writeInstallerConfig(t, issued.Config)
+		cfg.Enrollment = &serviceEnrollment{ConfigFile: path}
+		if err := cfg.validate(); err != nil {
+			t.Fatal(err)
+		}
+		return store, cfg, path
+	}
+
+	// During the outage each path admits the identity and reports delivery
+	// as pending.
+	direct, _ := testStore(t)
+	var pending *meshDeliveryPending
+	if _, err := installerEnroll(ctx, direct, issued.Config, log.logf); !errors.As(err, &pending) || !strings.Contains(err.Error(), "spends no installer use") {
+		t.Fatalf("installer enrollment during outage: %v", err)
+	}
+	if _, err := direct.status(); err != nil || direct.hasMeshDelivery() {
+		t.Fatalf("direct identity status=%v delivery=%t", err, direct.hasMeshDelivery())
+	}
+	kept, keptCfg, keptPath := serviceAdmission()
+	revoked, revokedCfg, revokedPath := serviceAdmission()
+	for _, admitted := range []struct {
+		store *identityStore
+		cfg   serviceConfig
+		path  string
+	}{{kept, keptCfg, keptPath}, {revoked, revokedCfg, revokedPath}} {
+		if _, err := admitService(ctx, admitted.store, admitted.cfg, log.logf); !errors.As(err, &pending) {
+			t.Fatalf("service admission during outage: %v", err)
+		}
+		if _, err := os.Stat(admitted.path); err != nil {
+			t.Fatalf("installer config removed before delivery: %v", err)
+		}
+	}
+
+	// Once delivery is reachable, the same runs finish without another use.
+	delivery := testMeshDelivery(t)
+	if err := service.SetMeshDelivery(&delivery); err != nil {
+		t.Fatal(err)
+	}
+	outage.Store(false)
+	if _, err := installerEnroll(ctx, direct, issued.Config, log.logf); err != nil || !direct.hasMeshDelivery() {
+		t.Fatalf("installer rerun after outage: %v\n%s", err, log)
+	}
+	if _, err := admitService(ctx, kept, keptCfg, log.logf); err != nil || !kept.hasMeshDelivery() {
+		t.Fatalf("service restart after outage: %v\n%s", err, log)
+	}
+	if _, err := os.Stat(keptPath); !os.IsNotExist(err) {
+		t.Fatalf("installer config kept after delivery: %v", err)
+	}
+	var uses int
+	if err := db.QueryRow(`SELECT uses FROM enrollment_installers WHERE id=$1`, issued.Installer.ID).Scan(&uses); err != nil || uses != 3 {
+		t.Fatalf("uses=%d err=%v", uses, err)
+	}
+
+	// A revoked installer can never fetch delivery: its config is removed
+	// and the next start runs the admitted identity without it.
+	if _, _, err := repo.RevokeInstaller(ctx, issued.Installer.ID, "https://id.example.test", "admin:test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err == nil || !strings.Contains(err.Error(), "installer revoked") {
+		t.Fatalf("service restart with revoked installer: %v", err)
+	}
+	if _, err := os.Stat(revokedPath); !os.IsNotExist(err) {
+		t.Fatalf("revoked installer config kept: %v", err)
+	}
+	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err != nil || revoked.hasMeshDelivery() {
+		t.Fatalf("start after revoked installer: err=%v delivery=%t", err, revoked.hasMeshDelivery())
+	}
+	if strings.Contains(log.String(), issued.Config.InstallerKey) || strings.Contains(log.String(), delivery.MeshAddress) {
+		t.Fatal("secret in log")
+	}
+}

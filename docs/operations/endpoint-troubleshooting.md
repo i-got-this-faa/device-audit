@@ -174,6 +174,23 @@ new evidence until it ends; remove the request only after the journal is gone.
    lacks the SMART inputs for scored inference. Readiness and fresh signed
    telemetry establish separate outcomes from a scored prediction.
 
+## Mesh delivery could not be fetched after admission
+
+1. Look for `identity admitted, but mesh delivery could not be fetched`.
+   The controller admitted the identity, but the endpoint could not read
+   the controller's mesh delivery settings. The endpoint does not start
+   without them, so it never runs silently offline.
+2. Restore the controller's reachability. Then run Setup or the Linux
+   installer script again, or let the service restart. The retry uses the
+   kept installer config and spends no installer use. The installer config
+   is removed once delivery is saved.
+3. If the installer was revoked or has expired, the endpoint removes the
+   installer config and runs the admitted identity with a local queue only.
+   To restore delivery, use Create installer in Onboarding with the same
+   device prefix and run the new installer on the device.
+4. `no mesh server configured` is not this failure. That controller has no
+   mesh server, and the endpoint queues signed evidence locally by design.
+
 ## The relay is unavailable
 
 1. Look for `self-hosted DERP relay unavailable` and the associated region,
