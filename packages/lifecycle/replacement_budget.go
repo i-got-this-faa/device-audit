@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 )
 
@@ -40,6 +41,9 @@ type BudgetDevice struct {
 	Parts             []BudgetPart
 	// Reviewed lines are a known subtotal until an operator confirms the entire job is covered.
 	PartPlanIncomplete bool
+	// Reasons are the stable lifecycle rationale or refusal codes behind
+	// Action. They are copied, sorted and deduplicated into the drill-down.
+	Reasons []string
 }
 
 // BudgetScenario keeps the known subtotal distinct from a complete total.
@@ -59,17 +63,21 @@ type BudgetDeviceDecision struct {
 	ComponentIDs      []string
 	ComponentCategory string
 	PlannedOutlay     *BudgetRange
+	Reasons           []string
 }
 
 // ReplacementBudget compares gross outlay within a single currency and fleet
 // snapshot. It excludes operating expenses and resale/disposal offsets.
 // CostAvoided may be negative and is absent unless both scenarios are fully
-// priced. ReplacePercent uses the entire selected fleet, including unknowns.
+// priced. Every percentage uses the entire selected fleet (FleetSize) as
+// its denominator, including unknowns, so the five buckets sum to 100.
 type ReplacementBudget struct {
 	Currency                                string
 	FleetSize                               int
 	Replace, Repair, Upgrade, Keep, Unknown int
-	ReplacePercent                          *float64
+	ReplacePercent, RepairPercent           *float64
+	UpgradePercent, KeepPercent             *float64
+	UnknownPercent                          *float64
 	ReplaceAll, EvidenceLed                 BudgetScenario
 	CostAvoided                             *BudgetRange
 	Devices                                 []BudgetDeviceDecision
@@ -104,7 +112,13 @@ func EstimateReplacementBudget(currency string, devices []BudgetDevice) (Replace
 			out.ReplaceAll.UnpricedDeviceIDs = append(out.ReplaceAll.UnpricedDeviceIDs, device.DeviceID)
 		}
 
-		row := BudgetDeviceDecision{DeviceID: device.DeviceID, Action: device.Action}
+		row := BudgetDeviceDecision{DeviceID: device.DeviceID, Action: device.Action, Reasons: []string{}}
+		for _, reason := range device.Reasons {
+			if reason != "" && !slices.Contains(row.Reasons, reason) {
+				row.Reasons = append(row.Reasons, reason)
+			}
+		}
+		sort.Strings(row.Reasons)
 		var known BudgetRange
 		var priced bool
 		switch device.Action {
@@ -164,8 +178,9 @@ func EstimateReplacementBudget(currency string, devices []BudgetDevice) (Replace
 	finishBudgetScenario(&out.ReplaceAll)
 	finishBudgetScenario(&out.EvidenceLed)
 	if out.FleetSize > 0 {
-		percentage := float64(out.Replace) * 100 / float64(out.FleetSize)
-		out.ReplacePercent = &percentage
+		share := func(n int) *float64 { p := float64(n) * 100 / float64(out.FleetSize); return &p }
+		out.ReplacePercent, out.RepairPercent, out.UpgradePercent = share(out.Replace), share(out.Repair), share(out.Upgrade)
+		out.KeepPercent, out.UnknownPercent = share(out.Keep), share(out.Unknown)
 	}
 	if all, plan := out.ReplaceAll.Total, out.EvidenceLed.Total; all != nil && plan != nil {
 		// A shared replacement quote is the same spend in both scenarios;

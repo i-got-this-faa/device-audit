@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const cacheTTL = 6 * time.Hour
+
 var ErrBusy = errors.New("part price lookup limit reached")
 
 // Provider reports public price leads only, never a procurement approval.
@@ -62,7 +64,7 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 	c.mu.Lock()
 	now := c.now()
 	hit, found := c.entries[key]
-	if found && !refresh && now.Sub(hit.CheckedAt) < 6*time.Hour {
+	if found && !refresh && now.Before(hit.ExpiresAt) {
 		c.mu.Unlock()
 		return cloneResult(hit), nil
 	}
@@ -88,6 +90,8 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 		return SearchResult{}, err
 	}
 	result.CheckedAt = c.now().UTC()
+	result.ExpiresAt = result.CheckedAt.Add(cacheTTL)
+	result.Estimate = Summarize(result.Leads, result.Currency)
 	if _, exists := c.entries[key]; !exists && len(c.entries) >= 256 {
 		var oldest lookupKey
 		var oldestTime time.Time
@@ -104,5 +108,10 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 
 func cloneResult(result SearchResult) SearchResult {
 	result.Leads = append([]Lead{}, result.Leads...)
+	result.Estimate.Excludes = append([]string{}, result.Estimate.Excludes...)
+	if result.Estimate.LowMinor != nil {
+		low, high := *result.Estimate.LowMinor, *result.Estimate.HighMinor
+		result.Estimate.LowMinor, result.Estimate.HighMinor = &low, &high
+	}
 	return result
 }

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,14 +14,14 @@ import (
 
 type testBudgetLifecycle struct{ webconsole.LifecycleConsole }
 
-func (testBudgetLifecycle) ReplacementBudgetDevice(_ context.Context, id string) (webconsole.SavedLifecycleInputs, string, error) {
+func (testBudgetLifecycle) ReplacementBudgetDevice(_ context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {
 	system, repair := 500.0, 80.0
 	kind := "storage"
 	saved := webconsole.SavedLifecycleInputs{PartCategory: &kind, Inputs: contracts.CostAgeInputsV2{Currency: "INR", ReplacementCostMajor: &system, RepairCostMajor: &repair}}
 	if id == "endpoint:browser-a" {
-		return saved, "repair", nil
+		return saved, "repair", []string{"repair_economic", "elevated_failure_risk"}, nil
 	}
-	return saved, "replace", nil
+	return saved, "replace", []string{"repair_uneconomic"}, nil
 }
 
 func TestReplacementBudgetAdminScenarios(t *testing.T) {
@@ -69,6 +70,30 @@ func TestReplacementBudgetAdminScenarios(t *testing.T) {
 		answer.EvidenceLedNet == nil || answer.EvidenceLedNet.Low != 52500 ||
 		answer.SystemOverride == nil || answer.SystemOverride.Low != 45000 || answer.Disposal != 500 || answer.Resale != 1000 {
 		t.Fatalf("unexpected report %s", raw)
+	}
+	if d := answer.Plan.Devices[0]; d.DeviceID != "endpoint:browser-a" || !slices.Equal(d.Reasons, []string{"elevated_failure_risk", "repair_economic"}) {
+		t.Fatalf("drill-down lost the recommendation reasons: %+v", d)
+	}
+
+	for _, query := range []string{
+		"system_cost_high_minor=50000", "system_cost_minor=45000&system_cost_high_minor=40000",
+		"cycle_date=2026-10-20", "cycle_date=2029-10-22", "cycle_date=21-10-2026", "cycle_date=2026-10-21&cycle_date=2026-10-22",
+	} {
+		call(admin, "currency=INR&"+query, 400)
+	}
+	var ranged struct {
+		CycleDate string                      `json:"cycle_date"`
+		Plan      lifecycle.ReplacementBudget `json:"plan"`
+	}
+	if err := json.Unmarshal([]byte(call(admin, "currency=INR&system_cost_minor=45000&system_cost_high_minor=55000&cycle_date=2027-04-01", 200)), &ranged); err != nil {
+		t.Fatal(err)
+	}
+	// The shared replacement quote cancels, so only the repair/replace difference remains a range.
+	if ranged.CycleDate != "2027-04-01" || *ranged.Plan.ReplaceAll.Total != (lifecycle.BudgetRange{Low: 90000, High: 110000}) ||
+		*ranged.Plan.EvidenceLed.Total != (lifecycle.BudgetRange{Low: 53000, High: 63000}) ||
+		*ranged.Plan.CostAvoided != (lifecycle.BudgetRange{Low: 37000, High: 47000}) ||
+		*ranged.Plan.RepairPercent != 50 || *ranged.Plan.UnknownPercent != 0 {
+		t.Fatalf("unexpected estimate range: %+v", ranged)
 	}
 }
 
@@ -131,6 +156,17 @@ func TestReplacementBudgetReviewedQuotesAreScopedAndNeverDoubleCounted(t *testin
 		full.Plan.CostAvoided == nil || full.Plan.CostAvoided.Low != 50000-amount ||
 		len(full.Reviewed) != 1 || full.Reviewed[0].SourceURL != sample.SourceURL {
 		t.Fatalf("reviewed part was double counted or provenance missing: %+v", full)
+	}
+	type lapse struct {
+		CycleDate string           `json:"cycle_date"`
+		Lapsing   []budgetQuoteRef `json:"quotes_expiring_before_cycle"`
+	}
+	var today, later lapse
+	_ = json.Unmarshal([]byte(call(admin, csrf, origin, device, 200, sample)), &today)
+	_ = json.Unmarshal([]byte(call(admin, csrf, origin, device+"&cycle_date=2026-10-23", 200, sample)), &later)
+	if today.CycleDate != "2026-10-21" || today.Lapsing == nil || len(today.Lapsing) != 0 ||
+		later.CycleDate != "2026-10-23" || len(later.Lapsing) != 1 || later.Lapsing[0] != (budgetQuoteRef{sample.DeviceID, sample.ComponentID, "2026-10-22"}) {
+		t.Fatalf("quotes lapsing before the cycle were not flagged: today=%+v later=%+v", today, later)
 	}
 	for _, edit := range []func(*budgetPartQuote){
 		func(q *budgetPartQuote) { q.ValidThrough = "2026-10-20" },
