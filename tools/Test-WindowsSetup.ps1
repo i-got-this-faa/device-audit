@@ -160,19 +160,19 @@ Set-Content (Join-Path $Root 'policy') $Retention
     Remove-Item $retired -ErrorAction SilentlyContinue
     function Get-Service { return @{ Status = 'Running' } }
     $diagnosticCases = @(
-        @{ Code = 'relay_cert_pin_mismatch'; Expect = '*pinned SHA-256*' }
+        @{ Code = 'relay_cert_pin_mismatch'; Expect = '*relay certificate changed*-PurgeState*' }
         @{ Code = 'relay_tls_failed'; Expect = '*TLS verification failed*relay.example:443*' }
         @{ Code = 'relay_unreachable'; Expect = '*relay.example:443*outbound TCP*' }
-        @{ Code = 'relay_admission_denied'; Expect = '*relay admission file*' }
-        @{ Code = 'mesh_admission_denied'; Expect = '*HTTP 403*X25519*' }
+        @{ Code = 'relay_admission_denied'; Expect = '*refused this device*Manage device*' }
+        @{ Code = 'mesh_admission_denied'; Expect = '*HTTP 403*Manage device*' }
         @{ Code = 'controller_unreachable'; Expect = '*controller did not answer*' }
         @{ Code = 'controller_unavailable'; Expect = '*HTTP 408/429/5xx*' }
         @{ Code = 'clock_skew_or_expired'; Expect = '*w32tm /resync*' }
-        @{ Code = 'signature_rejected'; Expect = '*Ed25519 signing key*' }
+        @{ Code = 'signature_rejected'; Expect = '*signing key*Revoke*-PurgeState*' }
         @{ Code = 'device_revoked'; Expect = '*PurgeState*' }
-        @{ Code = 'sequence_replay'; Expect = '*sequence.state*' }
+        @{ Code = 'sequence_replay'; Expect = '*snapshot or cloned*-PurgeState*' }
         @{ Code = 'invalid_payload'; Expect = '*versions are compatible*' }
-        @{ Code = 'ack_verification_failed'; Expect = '*controller-ack.pub*' }
+        @{ Code = 'ack_verification_failed'; Expect = '*acknowledgement key differs*' }
         @{ Code = 'future_unknown_code'; Expect = '*future_unknown_code*service.log*relay.example:443*' }
     )
     foreach ($case in $diagnosticCases) {
@@ -195,7 +195,7 @@ Set-Content (Join-Path $Root 'policy') $Retention
         $null = Start-EndpointAndConfirm 'fixture' $root $false 0
         throw 'Fail when confirmation times out before a sample is queued.'
     } catch {
-        if ($_.Exception.Message -notlike 'Telemetry confirmation timed out (relay_cert_pin_mismatch).*pinned SHA-256*') {
+        if ($_.Exception.Message -notlike 'Telemetry confirmation timed out (relay_cert_pin_mismatch).*relay certificate changed*') {
             throw "Expected timed-out diagnosis, got: $($_.Exception.Message)"
         }
     }

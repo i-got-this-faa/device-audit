@@ -168,19 +168,19 @@ test("names a missing download tool instead of blaming the network", () => {
 
 test("maps machine-readable delivery failure codes to exact causes and fixes on Linux", () => {
   const cases: Array<[string, string]> = [
-    ["relay_cert_pin_mismatch", "pinned SHA-256"],
+    ["relay_cert_pin_mismatch", "relay certificate changed"],
     ["relay_tls_failed", "TLS verification failed"],
     ["relay_unreachable", "relay.example:443"],
-    ["relay_admission_denied", "relay admission file"],
-    ["mesh_admission_denied", "HTTP 403"],
+    ["relay_admission_denied", "refused this device's network key"],
+    ["mesh_admission_denied", "Manage device"],
     ["controller_unreachable", "controller did not answer"],
     ["controller_unavailable", "HTTP 408/429/5xx"],
     ["clock_skew_or_expired", "timedatectl"],
-    ["signature_rejected", "Ed25519 signing key"],
+    ["signature_rejected", "rerun onboarding with a new installer"],
     ["device_revoked", "re-enroll"],
-    ["sequence_replay", "sequence.state"],
+    ["sequence_replay", "snapshot or cloned"],
     ["invalid_payload", "versions are compatible"],
-    ["ack_verification_failed", "controller-ack.pub"],
+    ["ack_verification_failed", "acknowledgement key differs"],
     ["unknown_future_code", "unknown_future_code"],
   ];
   for (const [code, expected] of cases) {

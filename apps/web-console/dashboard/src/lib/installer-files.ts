@@ -135,15 +135,15 @@ diagnose_delivery() {
   relay="$2"
   case "$reason" in
     relay_cert_pin_mismatch)
-      printf '%s\\n' "The relay TLS certificate does not match the pinned SHA-256 hash in derp-region.json; update the relay certificate pin on the controller and rerun this installer." ;;
+      printf '%s\\n' "The relay certificate changed after this device enrolled. Restore the previous relay.crt and relay.key on the controller host. If they are lost, delete $state_dir and rerun onboarding with a new installer." ;;
     relay_tls_failed)
       printf '%s\\n' "TLS verification failed when connecting to $relay; check the relay certificate chain, hostname, and this machine's clock." ;;
     relay_unreachable)
       printf '%s\\n' "Cannot reach the relay at $relay; allow outbound TCP on the relay port and verify the relay service is running." ;;
     relay_admission_denied)
-      printf '%s\\n' "The relay at $relay closed the session after handshake; confirm this device's X25519 network public key is in the relay admission file and the relay is healthy." ;;
+      printf '%s\\n' "The relay at $relay refused this device's network key. Open the device in Devices > Manage device: a revoked, retired or removed device needs a new installer. If it is active, look for 'relay admission could not be published' in the controller log." ;;
     mesh_admission_denied)
-      printf '%s\\n' "The controller denied mesh admission (HTTP 403); verify this device's X25519 network key is admitted and not revoked on the controller." ;;
+      printf '%s\\n' "The controller refused this device (HTTP 403). Open the device in Devices > Manage device: a revoked, retired or removed device needs a new installer." ;;
     controller_unreachable)
       printf '%s\\n' "The relay at $relay connected, but the controller did not answer over the mesh; check that the controller mesh listener is running and this device's network key is admitted." ;;
     controller_unavailable)
@@ -151,15 +151,15 @@ diagnose_delivery() {
     clock_skew_or_expired)
       printf '%s\\n' "The controller rejected the report timestamp (expired or ahead of clock); synchronize this machine's clock (timedatectl / NTP) and restart $unit." ;;
     signature_rejected)
-      printf '%s\\n' "The controller rejected the report signature, digest, or signing key; verify the enrolled Ed25519 signing key matches the controller record and inspect journalctl -u $unit." ;;
+      printf '%s\\n' "The controller does not accept this device's signing key. Revoke the device in Devices > Manage device, then delete $state_dir and rerun onboarding with a new installer." ;;
     device_revoked)
       printf '%s\\n' "The controller revoked or retired this device; purge local state under $state_dir and re-enroll with a new installer if this machine should keep reporting." ;;
     sequence_replay)
-      printf '%s\\n' "The controller rejected the report sequence as a replay; reconcile sequence.state with the controller's last accepted sequence before restarting $unit." ;;
+      printf '%s\\n' "This device's saved state is older than reports the controller already accepted, usually because the machine was restored from a snapshot or cloned from another enrolled machine. Give it its own enrollment: delete $state_dir and rerun onboarding with a new installer." ;;
     invalid_payload)
       printf '%s\\n' "The controller rejected the report payload format; check that the endpoint agent and controller versions are compatible." ;;
     ack_verification_failed)
-      printf '%s\\n' "The controller's acknowledgement failed signature or envelope verification; check that controller-ack.pub matches the controller's active acknowledgement signing key." ;;
+      printf '%s\\n' "The controller's acknowledgement key differs from the one this device received at enrollment, usually because the controller was rebuilt without its previous state. Restore the controller's previous state, or delete $state_dir and rerun onboarding with a new installer." ;;
     *)
       printf '%s\\n' "Delivery failed with code '$reason'; check journalctl -u $unit and connectivity to $relay, then retry." ;;
   esac

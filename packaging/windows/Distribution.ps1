@@ -220,19 +220,19 @@ function Get-EndpointDeliveryReason([string]$LogText) {
 function Get-EndpointDeliveryDiagnosis([string]$Reason, [string]$Relay) {
     if (-not $Relay) { $Relay = 'the configured relay' }
     switch -Exact ($Reason) {
-        'relay_cert_pin_mismatch' { return 'The relay TLS certificate does not match the pinned SHA-256 hash in derp-region.json; update the relay certificate pin on the controller and repair or re-provision this endpoint.' }
+        'relay_cert_pin_mismatch' { return "The relay certificate changed after this device enrolled. Restore the previous relay.crt and relay.key on the controller host. If they are lost, run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer." }
         'relay_tls_failed' { return "TLS verification failed when connecting to $Relay; check the relay certificate chain, hostname, and this machine's clock." }
         'relay_unreachable' { return "Cannot reach the relay at $Relay; allow outbound TCP on the relay port and verify the relay service is running." }
-        'relay_admission_denied' { return "The relay at $Relay closed the session after handshake; confirm this device's X25519 network public key is in the relay admission file and the relay is healthy." }
-        'mesh_admission_denied' { return "The controller denied mesh admission (HTTP 403); verify this device's X25519 network key is admitted and not revoked on the controller." }
+        'relay_admission_denied' { return "The relay at $Relay refused this device's network key. Open the device in Devices > Manage device: a revoked, retired or removed device needs a new installer. If it is active, look for 'relay admission could not be published' in the controller log." }
+        'mesh_admission_denied' { return "The controller refused this device (HTTP 403). Open the device in Devices > Manage device: a revoked, retired or removed device needs a new installer." }
         'controller_unreachable' { return "The relay at $Relay connected, but the controller did not answer over the mesh; check that the controller mesh listener is running and this device's network key is admitted." }
         'controller_unavailable' { return 'The controller returned a temporary error (HTTP 408/429/5xx); check controller and database health while the endpoint retries.' }
         'clock_skew_or_expired' { return "The controller rejected the report timestamp (expired or ahead of clock); synchronize this machine's clock (w32tm /resync) and restart the DeviceAuditEndpoint service." }
-        'signature_rejected' { return 'The controller rejected the report signature, digest, or signing key; verify the enrolled Ed25519 signing key matches the controller record and inspect evidence/service.log.' }
+        'signature_rejected' { return "The controller does not accept this device's signing key. Revoke the device in Devices > Manage device, then run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer." }
         'device_revoked' { return 'The controller revoked or retired this device; run Uninstall-EndpointService.ps1 -PurgeState and re-enroll with a new installer if this machine should keep reporting.' }
-        'sequence_replay' { return "The controller rejected the report sequence as a replay; reconcile sequence.state with the controller's last accepted sequence before restarting." }
+        'sequence_replay' { return "This device's saved state is older than reports the controller already accepted, usually because the machine was restored from a snapshot or cloned from another enrolled machine. Give it its own enrollment: run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer." }
         'invalid_payload' { return 'The controller rejected the report payload format; check that the endpoint agent and controller versions are compatible.' }
-        'ack_verification_failed' { return "The controller's acknowledgement failed signature or envelope verification; check that controller-ack.pub matches the controller's active acknowledgement signing key." }
+        'ack_verification_failed' { return "The controller's acknowledgement key differs from the one this device received at enrollment, usually because the controller was rebuilt without its previous state. Restore the controller's previous state, or run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer." }
         default { return "Delivery failed with code '$Reason'; check evidence/service.log and connectivity to $Relay, then retry." }
     }
 }
