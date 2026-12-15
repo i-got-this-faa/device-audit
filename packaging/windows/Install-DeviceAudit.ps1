@@ -146,6 +146,7 @@ try {
 } catch {
     $message = $_.Exception.Message
     if ($installOwned) {
+        $retained = $null
         try {
             $retained = Undo-EndpointInstall
             if ($retained) { $message += " $retained" }
@@ -153,11 +154,7 @@ try {
             $message += " Rollback was incomplete. Run Uninstall-EndpointService.ps1 -Retention keep from a trusted release before retrying Setup. $($_.Exception.Message)"
         }
         # Even a failed stop must not strand a provisioned credential.
-        foreach ($secret in (Join-Path $root 'enrollment/bootstrap.json'), (Join-Path $root 'enrollment/installer.json')) {
-            try {
-                if (Test-Path -LiteralPath $secret) { Remove-Item -LiteralPath $secret -Force }
-            } catch { $message += " Remove the private credential $secret from an elevated session." }
-        }
+        $message += Remove-EnrollmentCredentials $root ([bool]$retained)
     }
     if ($stateOwned -and -not (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $stateParent -Force }
     Write-SetupMessage $ErrorLog $message

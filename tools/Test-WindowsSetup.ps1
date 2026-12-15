@@ -126,6 +126,32 @@ Set-Content (Join-Path $Root 'policy') $Retention
     Rename-Item -LiteralPath $log -NewName 'service.log.previous'
     [IO.File]::WriteAllText($log, "2026-01-01T00:02:00Z refusing upgrade trial: state mismatch`n")
     if ((Get-EndpointFailure $log $before) -cne 'state mismatch') { throw 'Read a rotated log from its start.' }
+
+    # The agent can refuse to start before the SCM reports Running.
+    function Start-Service {
+        [IO.File]::AppendAllText($log, "2026-01-01T00:03:00Z refusing to start: evidence directory is not private`n")
+        throw 'Cannot start service fixture.'
+    }
+    try {
+        $null = Start-EndpointAndConfirm 'fixture' $root $false 0
+        throw 'Fail when the service cannot start.'
+    } catch {
+        if ($_.Exception.Message -cne 'The endpoint could not start: evidence directory is not private') { throw }
+    }
+
+    # An admitted identity keeps the installer config that fetches mesh
+    # delivery on the next Setup run. Without admission both are removed.
+    $enrollment = Join-Path $root 'enrollment'
+    $null = New-Item -ItemType Directory $enrollment -Force
+    foreach ($admitted in $true, $false) {
+        Set-Content (Join-Path $enrollment 'bootstrap.json') '{}'
+        Set-Content (Join-Path $enrollment 'installer.json') '{}'
+        if (Remove-EnrollmentCredentials $root $admitted) { throw 'Remove credentials without reporting a problem.' }
+        if ((Test-Path (Join-Path $enrollment 'bootstrap.json')) -or
+            (Test-Path (Join-Path $enrollment 'installer.json')) -ne $admitted) {
+            throw 'Keep only an admitted identity''s installer config after rollback.'
+        }
+    }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }

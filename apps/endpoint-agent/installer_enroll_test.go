@@ -704,15 +704,21 @@ func TestInstallerMeshDeliveryOutagePostgres(t *testing.T) {
 	}
 	ctx := t.Context()
 	server, _, repo, db, service := postgresEnrollment(t, configured, "deployment:mesh-outage")
-	var outage atomic.Bool
-	outage.Store(true)
+	// outage is the status the proxy answers mesh delivery reads with; 0
+	// forwards them. A 403 carries the controller's "no mesh server" reason,
+	// which only counts as an answer with the controller's own 404.
+	var outage atomic.Int32
+	outage.Store(http.StatusForbidden)
 	proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if outage.Load() && r.URL.Path == "/v1/enrollment/mesh-delivery" {
-			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(http.StatusServiceUnavailable)
+		status := int(outage.Load())
+		if status == 0 || r.URL.Path != "/v1/enrollment/mesh-delivery" {
+			server.Config.Handler.ServeHTTP(w, r)
 			return
 		}
-		server.Config.Handler.ServeHTTP(w, r)
+		w.Header().Set("Retry-After", "0")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(contracts.EnrollmentErrorV1{SchemaVersion: contracts.EnrollmentErrorV1Version, Reason: contracts.EnrollmentRejectionMeshDeliveryUnavailable})
 	}))
 	caText := string(ca)
 	settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{proxy.URL}, CAPEM: &caText}
@@ -742,6 +748,7 @@ func TestInstallerMeshDeliveryOutagePostgres(t *testing.T) {
 	if _, err := direct.status(); err != nil || direct.hasMeshDelivery() {
 		t.Fatalf("direct identity status=%v delivery=%t", err, direct.hasMeshDelivery())
 	}
+	outage.Store(http.StatusServiceUnavailable)
 	kept, keptCfg, keptPath := serviceAdmission()
 	revoked, revokedCfg, revokedPath := serviceAdmission()
 	for _, admitted := range []struct {
@@ -762,7 +769,7 @@ func TestInstallerMeshDeliveryOutagePostgres(t *testing.T) {
 	if err := service.SetMeshDelivery(&delivery); err != nil {
 		t.Fatal(err)
 	}
-	outage.Store(false)
+	outage.Store(0)
 	if _, err := installerEnroll(ctx, direct, issued.Config, log.logf); err != nil || !direct.hasMeshDelivery() {
 		t.Fatalf("installer rerun after outage: %v\n%s", err, log)
 	}
@@ -782,7 +789,7 @@ func TestInstallerMeshDeliveryOutagePostgres(t *testing.T) {
 	if _, _, err := repo.RevokeInstaller(ctx, issued.Installer.ID, "https://id.example.test", "admin:test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err == nil || !strings.Contains(err.Error(), "installer revoked") {
+	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err == nil || !strings.Contains(err.Error(), "installer revoked") || !strings.Contains(err.Error(), "issue a new installer") {
 		t.Fatalf("service restart with revoked installer: %v", err)
 	}
 	if _, err := os.Stat(revokedPath); !os.IsNotExist(err) {

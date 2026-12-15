@@ -181,13 +181,19 @@ new evidence until it ends; remove the request only after the journal is gone.
    the controller's mesh delivery settings. The endpoint does not start
    without them, so it never runs silently offline.
 2. Restore the controller's reachability. Then run Setup or the Linux
-   installer script again, or let the service restart. The retry uses the
-   kept installer config and spends no installer use. The installer config
-   is removed once delivery is saved.
+   installer script again, or let the service restart. Setup's rollback
+   keeps the admitted identity and its installer config, so the next Setup
+   run repairs the device. The retry spends no installer use. The installer
+   config is removed once delivery is saved.
 3. If the installer was revoked or has expired, the endpoint removes the
    installer config and runs the admitted identity with a local queue only.
    To restore delivery, use Create installer in Onboarding with the same
-   device prefix and run the new installer on the device.
+   device prefix. On Linux, run the installer script again with the new
+   config. On Windows, Setup's repair does not accept a new config: run
+   `Uninstall-EndpointService.ps1 -PurgeState`, revoke the old device record
+   (see [Device lifecycle and revocation](api-reference.md#device-lifecycle-and-revocation)),
+   then install with the new installer. Purging deletes reports
+   that were never delivered.
 4. `no mesh server configured` is not this failure. That controller has no
    mesh server, and the endpoint queues signed evidence locally by design.
 

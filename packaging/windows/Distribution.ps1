@@ -138,10 +138,11 @@ function Get-EndpointSetupState {
     $config = Join-Path $root 'service.json'
     if (Test-Path -LiteralPath (Join-Path $install 'upgrade-pending.json')) { return 'upgrade' }
     if (Test-Path -LiteralPath (Join-Path $root 'evidence/admission-ended.json')) { return 'ended' }
+    # An admitted identity may keep its installer config until mesh delivery
+    # is fetched; Repair resumes that fetch. Without admission it is incomplete.
     if (-not (Test-Path -LiteralPath $config -PathType Leaf) -or
         -not (Test-Path -LiteralPath $install -PathType Container) -or
         (Test-Path -LiteralPath (Join-Path $root 'enrollment/bootstrap.json')) -or
-        (Test-Path -LiteralPath (Join-Path $root 'enrollment/installer.json')) -or
         -not (Test-EndpointAdmission $root)) {
         return 'incomplete'
     }
@@ -203,7 +204,12 @@ function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery,
     $log = Join-Path $evidence 'service.log'
     $before = [IO.FileInfo]::new($log)
     $offset = if ($before.Exists) { $before.Length } else { 0 }
-    try { Start-Service -Name $Name } catch { throw 'The endpoint could not start. Check the Windows System event log and retry Setup.' }
+    try { Start-Service -Name $Name } catch {
+        # The agent can refuse to start before it reports Running to the SCM.
+        $reason = Get-EndpointFailure $log $before
+        if ($reason) { throw "The endpoint could not start: $reason" }
+        throw 'The endpoint could not start. Check the Windows System event log and retry Setup.'
+    }
     $pending = $null
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -257,6 +263,23 @@ function Undo-EndpointInstall([switch]$Repair) {
     }
     & $uninstall -Root $root -InstallDir $installDir -PurgeState | Out-Null
     Remove-Item -LiteralPath $installDir -Recurse -Force
+}
+
+# Remove-EnrollmentCredentials deletes provisioned credentials after a failed
+# clean install and returns any repair instruction. An admitted identity keeps
+# its installer config: it is the only credential that can fetch mesh delivery
+# when Setup runs again, and the agent deletes it once delivery is saved or the
+# controller refuses the installer.
+function Remove-EnrollmentCredentials([string]$Root, [bool]$Admitted) {
+    $problems = ''
+    $secrets = @(Join-Path $Root 'enrollment/bootstrap.json')
+    if (-not $Admitted) { $secrets += Join-Path $Root 'enrollment/installer.json' }
+    foreach ($secret in $secrets) {
+        try {
+            if (Test-Path -LiteralPath $secret) { Remove-Item -LiteralPath $secret -Force }
+        } catch { $problems += " Remove the private credential $secret from an elevated session." }
+    }
+    return $problems
 }
 
 function Write-SetupMessage([string]$Path, [string]$Message) {
