@@ -55,12 +55,13 @@ period. The pin is the trust anchor for this CMS signature.
 ## Clean install
 
 Obtain an unexpired one-use bootstrap JSON file from the deployment and its
-trusted HTTPS enrollment origin. Create the file in an administrator-only
-directory. The file ACL may grant access to SYSTEM, Administrators and the
-installing administrator. Supply a CA PEM only when the controller requires
-an explicit CA. Keep the input bootstrap file private and remove it once the
-outcome is known. The installer provisions a private copy and the service
-deletes that copy after enrollment.
+trusted HTTPS enrollment origin. Create the file in an administrator-only NTFS
+directory. The file ACL may grant access only to SYSTEM, Administrators and the
+installing administrator; if another principal is present, the installer
+refuses the file and prints an exact `icacls` command to restrict it. Supply a
+CA PEM only when the controller requires an explicit CA. Keep the input
+bootstrap file private and remove it once the outcome is known. The installer
+provisions a private copy and the service deletes that copy after enrollment.
 
 ```powershell
 ./packaging/windows/Install-DeviceAudit.ps1 `
@@ -73,9 +74,19 @@ deletes that copy after enrollment.
 ### Install with an installer config
 
 An installer from the console's Onboarding page replaces the bootstrap file
-and origin. Download `device-audit-enrollment.json` for Windows and keep it in
-an administrator-only directory. The default ACL of your Downloads folder
-passes the installer's ownership check. Then run:
+and origin. Download `device-audit-enrollment.json` for Windows. Unlike
+`-BootstrapFile`, the primary threat for `-EnrollmentConfig` is integrity
+(preventing a low-privilege user from modifying the controller origins or CA):
+the installer accepts broad read access (such as Users or Authenticated Users
+read), a file in Downloads owned by the standard user who downloaded it, or a
+file on removable media without ACLs (FAT/exFAT, recorded in the completion
+note). On ACL-capable volumes it refuses any file where a principal other than
+SYSTEM, Administrators, the installing administrator or the file owner holds
+write, modify, full control, `WriteDAC` or `WriteOwner` access (for example,
+shared write locations such as `C:\Temp`). In every accepted case, the
+installer copies the file into its private staging directory immediately and
+validates the copied bytes as `device-audit.enrollment-config.v1` (32 KiB
+maximum). Delete the downloaded copy after Setup completes. Then run:
 
 ```powershell
 ./packaging/windows/Install-DeviceAudit.ps1 `
@@ -104,11 +115,18 @@ iscc /DPackageDir=C:\release\dist /DSignerSHA256=$releaseCertificatePin `
 
 Sign the EXE with the publisher's Authenticode certificate. To install, put
 `device-audit-enrollment.json` next to `DeviceAuditSetup.exe` and run it, pass
-`/CONFIG="path"`, or browse to the JSON file in the setup wizard. Setup also
-auto-detects browser-renamed copies (`device-audit-enrollment*.json`) next to
-the EXE, skips a healthy running service, offers to install PowerShell 7
-via `winget` when missing, and surfaces the exact
-installer error if enrollment fails. If the release check or enrollment fails,
+`/CONFIG="path"`, or browse to the JSON file in the setup wizard. Setup
+auto-detects `device-audit-enrollment*.json` next to the EXE and picks the
+newest match by `LastWriteTime` (never letting an older exact-named copy shadow
+a newer browser download such as `device-audit-enrollment (1).json`). In an
+interactive install, Setup prefills the enrollment config page and shows the
+selected path on the Ready page so the administrator can verify or change it
+before installing. Silent installs keep `/CONFIG="path"` when supplied and
+otherwise use the newest matching file. Setup skips a healthy running service,
+offers to install PowerShell 7 via `winget` when missing, surfaces the exact
+installer error if enrollment fails, and appends one short reminder line after
+success to delete the downloaded enrollment config copy (noting removable media
+when read from a filesystem without ACLs). If the release check or enrollment fails,
 setup stops with exit code 7 and does not report success. A per-download EXE is
 not built: it would carry the installer key and void the signature. For a
 package that bundles a model, also pass `/DModelPublisherSHA256=<64 hex>` to

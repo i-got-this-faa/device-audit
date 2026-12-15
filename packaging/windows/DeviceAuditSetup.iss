@@ -2,9 +2,9 @@
 ;
 ; The EXE is generic and holds no secret. It wraps the signed release package
 ; and the reviewed Install-DeviceAudit.ps1, and enrolls with an installer
-; config (device-audit-enrollment.json) downloaded from the console's
-; Onboarding page. Put the config next to the EXE, pass /CONFIG="path", or
-; browse to it in the setup wizard.
+; config (device-audit-enrollment*.json, newest by LastWriteTime) downloaded
+; from the console's Onboarding page. Put the config next to the EXE, pass
+; /CONFIG="path", or browse to it in the setup wizard.
 ; Building a per-download EXE would embed the installer key and void the
 ; Authenticode signature, so the key always travels in the separate file.
 ;
@@ -116,25 +116,41 @@ begin
     Result := '';
 end;
 
+function IsNewerFileTime(A, B: TFileTime): Boolean;
+begin
+  Result := (A.dwHighDateTime > B.dwHighDateTime) or
+    ((A.dwHighDateTime = B.dwHighDateTime) and (A.dwLowDateTime > B.dwLowDateTime));
+end;
+
 function FindDefaultConfig(): String;
 var
-  Exact: String;
   FindRec: TFindRec;
+  BestName: String;
+  BestTime: TFileTime;
+  Found: Boolean;
 begin
-  Exact := ExpandConstant('{src}\device-audit-enrollment.json');
-  if FileExists(Exact) then begin
-    Result := Exact;
-    Exit;
-  end;
-  { Browsers append " (1)" on repeat downloads; pick up a matching file next to Setup. }
+  { Browsers append " (1)" on repeat downloads. Always pick the newest
+    matching file by LastWriteTime instead of short-circuiting on the
+    exact filename. }
   Result := '';
+  Found := False;
   if FindFirst(ExpandConstant('{src}\device-audit-enrollment*.json'), FindRec) then begin
     try
-      Result := ExpandConstant('{src}\') + FindRec.Name;
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then begin
+          if (not Found) or IsNewerFileTime(FindRec.LastWriteTime, BestTime) then begin
+            BestName := FindRec.Name;
+            BestTime := FindRec.LastWriteTime;
+            Found := True;
+          end;
+        end;
+      until not FindNext(FindRec);
     finally
       FindClose(FindRec);
     end;
   end;
+  if Found then
+    Result := ExpandConstant('{src}\') + BestName;
 end;
 
 function DetectInstallation(): String;
@@ -212,18 +228,35 @@ begin
 end;
 
 procedure InitializeWizard();
+var
+  SubCaption: String;
 begin
-  if not Repair and (ConfigPath = '') then begin
+  if not Repair and not WizardSilent then begin
+    if ConfigPath <> '' then
+      SubCaption := 'Confirm the preselected enrollment config file or browse to another one, then click Next.'
+    else
+      SubCaption := 'Select the JSON file, then click Next to install and enroll this machine.';
     ConfigPage := CreateInputFilePage(wpWelcome,
       'Select enrollment config',
       'Choose the device-audit-enrollment.json file downloaded from the console''s Onboarding page.',
-      'Select the JSON file, then click Next to install and enroll this machine.');
+      SubCaption);
     ConfigPage.Add('Enrollment config file:', 'JSON files (*.json)|*.json|All files (*.*)|*.*', '.json');
+    if ConfigPath <> '' then
+      ConfigPage.Values[0] := ConfigPath;
   end;
   if Repair then
     Progress := CreateOutputProgressPage('Repairing Device Audit', 'Verifying the release and resuming the enrolled device.')
   else
     Progress := CreateOutputProgressPage('Installing Device Audit', 'Verifying the release, enrolling this device and starting the service.');
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := '';
+  if Repair then
+    Result := 'Action:' + NewLine + Space + 'Repair existing Device Audit service with retained identity'
+  else if ConfigPath <> '' then
+    Result := 'Enrollment config:' + NewLine + Space + ConfigPath;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

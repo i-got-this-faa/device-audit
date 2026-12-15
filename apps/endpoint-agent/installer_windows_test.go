@@ -345,3 +345,139 @@ func logQualificationPackage(t *testing.T, pkg, pin, commit string) {
 	t.Logf("verified package: source=%s archive_sha256=%s signer_sha256=%s toolchain=%s model_included=%t",
 		commit, manifest.ArchiveSHA256, pin, manifest.Toolchain, manifest.ModelIncluded)
 }
+
+// TestWindowsCopyEnrollmentConfigACL exercises real Windows NTFS ACLs through
+// Distribution.ps1's Copy-EnrollmentConfig and Copy-Input -Secret helpers on a
+// Windows runner.
+func TestWindowsCopyEnrollmentConfigACL(t *testing.T) {
+	if _, err := exec.LookPath("pwsh"); err != nil {
+		t.Skip("pwsh is not available on PATH")
+	}
+	dist, err := filepath.Abs("../../packaging/windows/Distribution.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentSid := user.User.Sid.String()
+	baseDacl := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + currentSid + ")"
+
+	tmp := t.TempDir()
+	cfg := contracts.EnrollmentConfigV1{
+		SchemaVersion: contracts.EnrollmentConfigV1Version,
+		DeploymentID:  "deployment:win-acl-test",
+		InstallerID:   strings.Repeat("a", 32),
+		Origins:       []string{"https://controller.example"},
+		CAPEM:         nil,
+		DevicePrefix:  "win-acl",
+		InstallerKey:  strings.Repeat("b", 64),
+		ExpiresAt:     "2027-06-01T12:00:00Z",
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("fixture enrollment config invalid: %v", err)
+	}
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(tmp, "device-audit-enrollment.json")
+	if err := os.WriteFile(cfgPath, cfgBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { setTestACL(t, cfgPath, baseDacl) })
+
+	runDist := func(script, inPath, outPath string) ([]byte, error) {
+		cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+			"$ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest; "+
+				"$trustedAccounts = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value); "+
+				". $env:TEST_DIST; "+script)
+		cmd.Env = append(os.Environ(),
+			"TEST_DIST="+dist,
+			"TEST_IN="+inPath,
+			"TEST_OUT="+outPath,
+		)
+		return cmd.CombinedOutput()
+	}
+
+	t.Run("accepts broad read ACL", func(t *testing.T) {
+		setTestACL(t, cfgPath, baseDacl+"(A;;FR;;;BU)(A;;FR;;;AU)")
+		outPath := filepath.Join(tmp, "staged-read.json")
+		out, err := runDist("$r = Copy-EnrollmentConfig $env:TEST_IN $env:TEST_OUT; Write-Output $r.RemovableMedia", cfgPath, outPath)
+		if err != nil {
+			t.Fatalf("Copy-EnrollmentConfig refused broad read ACL: %s (%v)", out, err)
+		}
+		if strings.TrimSpace(string(out)) != "False" {
+			t.Fatalf("expected RemovableMedia=False on NTFS, got %q", strings.TrimSpace(string(out)))
+		}
+		got, err := os.ReadFile(outPath)
+		if err != nil || !bytes.Equal(got, cfgBytes) {
+			t.Fatalf("staged config mismatch: %v", err)
+		}
+	})
+
+	broadWriteCases := []struct {
+		name string
+		ace  string
+	}{
+		{name: "Everyone write", ace: "(A;;FW;;;WD)"},
+		{name: "Users modify", ace: "(A;;0x1301bf;;;BU)"},
+		{name: "Users WriteDAC", ace: "(A;;WD;;;BU)"},
+		{name: "Users WriteOwner", ace: "(A;;WO;;;BU)"},
+	}
+	for _, tc := range broadWriteCases {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			setTestACL(t, cfgPath, baseDacl+tc.ace)
+			outPath := filepath.Join(tmp, "staged-bad-"+strings.ReplaceAll(tc.name, " ", "-")+".json")
+			out, err := runDist("$null = Copy-EnrollmentConfig $env:TEST_IN $env:TEST_OUT", cfgPath, outPath)
+			if err == nil {
+				t.Fatalf("Copy-EnrollmentConfig accepted %s", tc.name)
+			}
+			text := string(out)
+			if !strings.Contains(text, "icacls") || strings.Contains(text, cfg.InstallerKey) {
+				t.Fatalf("unexpected refusal for %s: %s", tc.name, text)
+			}
+			if _, statErr := os.Stat(outPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("staged file remained after refusal: %v", statErr)
+			}
+		})
+	}
+
+	t.Run("refuses reparse point", func(t *testing.T) {
+		setTestACL(t, cfgPath, baseDacl)
+		linkPath := filepath.Join(tmp, "link-enrollment.json")
+		if err := os.Symlink(cfgPath, linkPath); err != nil {
+			t.Skipf("symlink creation unavailable in this Windows session: %v", err)
+		}
+		outPath := filepath.Join(tmp, "staged-link.json")
+		if out, err := runDist("$null = Copy-EnrollmentConfig $env:TEST_IN $env:TEST_OUT", linkPath, outPath); err == nil {
+			t.Fatalf("Copy-EnrollmentConfig accepted reparse point: %s", out)
+		}
+		if _, statErr := os.Stat(outPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("staged file remained after reparse point refusal: %v", statErr)
+		}
+	})
+
+	t.Run("keeps strict -Secret refusal with exact icacls fix", func(t *testing.T) {
+		bootstrapPath := filepath.Join(tmp, "bootstrap.json")
+		if err := os.WriteFile(bootstrapPath, []byte(`{"token":"fixture"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { setTestACL(t, bootstrapPath, baseDacl) })
+		setTestACL(t, bootstrapPath, baseDacl+"(A;;FR;;;BU)")
+		outPath := filepath.Join(tmp, "staged-bootstrap.json")
+		out, err := runDist("Copy-Input $env:TEST_IN $env:TEST_OUT 16KB -Secret", bootstrapPath, outPath)
+		if err == nil {
+			t.Fatalf("Copy-Input -Secret accepted broad read ACL")
+		}
+		text := string(out)
+		wantFix := fmt.Sprintf(`icacls "%s" /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"`, bootstrapPath)
+		if !strings.Contains(text, "Restrict the enrollment credential file") || !strings.Contains(text, wantFix) {
+			t.Fatalf("Copy-Input -Secret refusal missing expected icacls fix %q:\n%s", wantFix, text)
+		}
+		if _, statErr := os.Stat(outPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("staged bootstrap remained after refusal: %v", statErr)
+		}
+	})
+}

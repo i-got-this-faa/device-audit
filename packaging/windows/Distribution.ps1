@@ -1,3 +1,397 @@
+$script:EnrollmentConfigMaxBytes = 32KB
+$script:EnrollmentConfigCAPEMMaxBytes = 16KB
+$script:BroadPrincipalSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-32-546', 'S-1-5-7', 'S-1-5-4')
+# Mutating file rights: WriteData, AppendData, WriteExtendedAttributes,
+# DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions
+# (WriteDAC), TakeOwnership (WriteOwner), GenericAll and GenericWrite.
+$script:MutatingFileRightsMask = [uint32]0x500D0156
+
+function ConvertTo-FileRightsMask([object]$Rights) {
+    if ($null -eq $Rights) { throw 'ACL entry is missing file rights.' }
+    if ($Rights -is [Security.AccessControl.FileSystemRights] -or $Rights -is [int] -or $Rights -is [long] -or $Rights -is [uint32]) {
+        return [uint32]([long]$Rights -band 0xFFFFFFFFL)
+    }
+    if ($Rights -is [string]) {
+        $mask = [uint32]0
+        $tokens = $Rights.Split(',', [StringSplitOptions]::RemoveEmptyEntries)
+        if ($tokens.Length -eq 0) { throw 'ACL entry has empty file rights.' }
+        foreach ($raw in $tokens) {
+            $token = $raw.Trim()
+            switch -Exact ($token) {
+                'WriteDAC'       { $mask = $mask -bor [uint32]0x00040000 }
+                'WriteOwner'     { $mask = $mask -bor [uint32]0x00080000 }
+                'GenericAll'     { $mask = $mask -bor [uint32]0x10000000 }
+                'GenericExecute' { $mask = $mask -bor [uint32]0x20000000 }
+                'GenericWrite'   { $mask = $mask -bor [uint32]0x40000000 }
+                'GenericRead'    { $mask = $mask -bor 0x80000000u }
+                default {
+                    $parsed = [Security.AccessControl.FileSystemRights]0
+                    if (-not [Enum]::TryParse([Security.AccessControl.FileSystemRights], $token, $true, [ref]$parsed)) {
+                        throw "Unsupported ACL right '$token'."
+                    }
+                    $mask = $mask -bor [uint32]([long]$parsed -band 0xFFFFFFFFL)
+                }
+            }
+        }
+        return $mask
+    }
+    throw "Unsupported ACL rights value of type '$($Rights.GetType().FullName)'."
+}
+
+function Get-FileAclDescriptor([IO.FileStream]$Stream) {
+    if (-not $IsWindows) {
+        throw 'Windows ACL inspection requires Windows.'
+    }
+    if (-not ('DeviceAudit.VolumeNative' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+namespace DeviceAudit {
+    public static class VolumeNative {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool GetVolumeInformationByHandleW(
+            SafeFileHandle hFile,
+            StringBuilder lpVolumeNameBuffer,
+            int nVolumeNameSize,
+            out uint lpVolumeSerialNumber,
+            out uint lpMaximumComponentLength,
+            out uint lpFileSystemFlags,
+            StringBuilder lpFileSystemNameBuffer,
+            int nFileSystemNameSize);
+    }
+}
+'@
+    }
+    $serial = [uint32]0
+    $maxComp = [uint32]0
+    $fsFlags = [uint32]0
+    $fsNameBuf = [Text.StringBuilder]::new(64)
+    $supportsAcls = $true
+    $fileSystem = ''
+    if ([DeviceAudit.VolumeNative]::GetVolumeInformationByHandleW(
+            $Stream.SafeFileHandle, $null, 0, [ref]$serial, [ref]$maxComp, [ref]$fsFlags, $fsNameBuf, $fsNameBuf.Capacity)) {
+        # FILE_PERSISTENT_ACLS = 0x00000008
+        $supportsAcls = (($fsFlags -band [uint32]0x00000008) -ne 0)
+        $fileSystem = $fsNameBuf.ToString()
+    }
+    if (-not $supportsAcls) {
+        return @{
+            SupportsAcls = $false
+            FileSystem   = $fileSystem
+            HasDacl      = $false
+            OwnerSid     = $null
+            Aces         = @()
+        }
+    }
+    $acl = [IO.FileSystemAclExtensions]::GetAccessControl($Stream)
+    $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    $ownerSid = if ($null -ne $descriptor.Owner) { $descriptor.Owner.Value } else { $null }
+    $hasDacl = ($null -ne $descriptor.DiscretionaryAcl)
+    $aces = [Collections.Generic.List[hashtable]]::new()
+    if ($hasDacl) {
+        foreach ($ace in $descriptor.DiscretionaryAcl) {
+            if ($ace -is [Security.AccessControl.CommonAce]) {
+                if (($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }
+                $aceType = switch ($ace.AceQualifier) {
+                    ([Security.AccessControl.AceQualifier]::AccessAllowed) { 'Allow' }
+                    ([Security.AccessControl.AceQualifier]::AccessDenied)  { 'Deny' }
+                    default { $ace.AceQualifier.ToString() }
+                }
+                $aces.Add(@{
+                    Sid    = $ace.SecurityIdentifier.Value
+                    Rights = [uint32]([long]$ace.AccessMask -band 0xFFFFFFFFL)
+                    Type   = $aceType
+                })
+            } else {
+                $aces.Add(@{ Sid = ''; Rights = [uint32]0; Type = 'Unsupported' })
+            }
+        }
+    }
+    return @{
+        SupportsAcls = $true
+        FileSystem   = $fileSystem
+        HasDacl      = $hasDacl
+        OwnerSid     = $ownerSid
+        Aces         = $aces.ToArray()
+    }
+}
+
+# Pure ACL check for enrollment-config.v1: integrity matters, not secrecy.
+# Broad read is accepted, and filesystems without ACLs (FAT/exFAT) are accepted
+# with a removable-media note, while any non-admin/non-owner write or
+# permission-change grant on an ACL-capable volume is refused.
+function Test-EnrollmentConfigAcl {
+    param(
+        [AllowNull()][string]$OwnerSid,
+        [AllowNull()][object[]]$Aces,
+        [string[]]$TrustedSids = @('S-1-5-18', 'S-1-5-32-544'),
+        [bool]$SupportsAcls = $true,
+        [bool]$HasDacl = $true
+    )
+    if (-not $SupportsAcls) {
+        return @{ Allowed = $true; RemovableMedia = $true; Reason = $null }
+    }
+    if (-not $HasDacl) {
+        return @{ Allowed = $false; RemovableMedia = $false; Reason = 'the file has no DACL on an ACL-capable filesystem' }
+    }
+    if ([string]::IsNullOrWhiteSpace($OwnerSid)) {
+        return @{ Allowed = $false; RemovableMedia = $false; Reason = 'the file owner could not be determined' }
+    }
+    if ($OwnerSid -in $script:BroadPrincipalSids) {
+        return @{ Allowed = $false; RemovableMedia = $false; Reason = "the file is owned by a shared group ($OwnerSid)" }
+    }
+    $allowedWriters = @($TrustedSids | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) + @($OwnerSid)
+    foreach ($ace in @($Aces)) {
+        if ($null -eq $ace) { continue }
+        $aceType = $ace['Type']
+        if ([string]::IsNullOrWhiteSpace($aceType)) {
+            return @{ Allowed = $false; RemovableMedia = $false; Reason = 'an ACL entry is missing its access type' }
+        }
+        if ($aceType -ieq 'Deny' -or $aceType -ieq 'AccessDenied') { continue }
+        if ($aceType -ine 'Allow' -and $aceType -ine 'AccessAllowed') {
+            return @{ Allowed = $false; RemovableMedia = $false; Reason = "the file contains an unsupported ACL entry ($aceType)" }
+        }
+        $aceSid = $ace['Sid']
+        if ([string]::IsNullOrWhiteSpace($aceSid)) {
+            return @{ Allowed = $false; RemovableMedia = $false; Reason = 'an ACL entry is missing its principal SID' }
+        }
+        if ($aceSid -in $allowedWriters) { continue }
+        $mask = ConvertTo-FileRightsMask $ace['Rights']
+        if (($mask -band $script:MutatingFileRightsMask) -ne 0) {
+            return @{ Allowed = $false; RemovableMedia = $false; Reason = "principal $aceSid has write, modify, full control, WriteDAC or WriteOwner access" }
+        }
+    }
+    return @{ Allowed = $true; RemovableMedia = $false; Reason = $null }
+}
+
+# Pure strict ACL check for -BootstrapFile (-Secret): secrecy and integrity
+# both require an ACL-capable volume restricted to SYSTEM, Administrators and
+# the installing administrator.
+function Test-SecretFileAcl {
+    param(
+        [AllowNull()][string]$OwnerSid,
+        [AllowNull()][object[]]$Aces,
+        [string[]]$TrustedSids = @('S-1-5-18', 'S-1-5-32-544'),
+        [bool]$SupportsAcls = $true,
+        [bool]$HasDacl = $true
+    )
+    $trusted = @($TrustedSids | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if (-not $SupportsAcls -or -not $HasDacl -or [string]::IsNullOrWhiteSpace($OwnerSid) -or $OwnerSid -notin $trusted) {
+        return @{ Allowed = $false; Kind = 'OwnerOrDacl' }
+    }
+    foreach ($ace in @($Aces)) {
+        if ($null -eq $ace) { continue }
+        $aceType = $ace['Type']
+        $aceSid = $ace['Sid']
+        if ($aceType -ine 'Allow' -and $aceType -ine 'AccessAllowed' -and $aceType -ine 'Deny' -and $aceType -ine 'AccessDenied') {
+            return @{ Allowed = $false; Kind = 'Principal' }
+        }
+        if ([string]::IsNullOrWhiteSpace($aceSid) -or $aceSid -notin $trusted) {
+            return @{ Allowed = $false; Kind = 'Principal' }
+        }
+    }
+    return @{ Allowed = $true; Kind = $null }
+}
+
+function Test-CanonicalEnrollmentOrigin([string]$Origin) {
+    if ([string]::IsNullOrEmpty($Origin) -or $Origin -cnotmatch '\Ahttps://') { return $false }
+    $authority = $Origin.Substring(8)
+    if ([string]::IsNullOrEmpty($authority) -or $authority.EndsWith(':') -or
+        $authority -cmatch '[/?#@\s]' -or $authority -cne $authority.ToLowerInvariant()) {
+        return $false
+    }
+    $uri = $null
+    if (-not [Uri]::TryCreate($Origin, [UriKind]::Absolute, [ref]$uri)) { return $false }
+    if ($uri.Scheme -cne 'https' -or [string]::IsNullOrEmpty($uri.Host) -or $uri.UserInfo -ne '' -or
+        $uri.AbsolutePath -cne '/' -or $uri.Query -ne '' -or $uri.Fragment -ne '') {
+        return $false
+    }
+    return $true
+}
+
+function Assert-EnrollmentCAPEM([string]$Value) {
+    $utf8Bytes = [Text.Encoding]::UTF8.GetByteCount($Value)
+    if ($utf8Bytes -lt 1 -or $utf8Bytes -gt $script:EnrollmentConfigCAPEMMaxBytes) {
+        throw 'ca_pem exceeds the 16 KiB size limit'
+    }
+    $rest = $Value.TrimStart(" `t`r`n")
+    $count = 0
+    while ($rest.Length -gt 0) {
+        if (-not $rest.StartsWith('-----BEGIN CERTIFICATE-----', [StringComparison]::Ordinal)) {
+            throw 'ca_pem must contain only CERTIFICATE blocks'
+        }
+        $fields = [Security.Cryptography.PemFields]::new()
+        if (-not [Security.Cryptography.PemEncoding]::TryFind($rest, [ref]$fields) -or $fields.Location.Start.Value -ne 0) {
+            throw 'ca_pem contains an invalid PEM block'
+        }
+        $label = $rest.Substring($fields.Label.Start.Value, $fields.Label.End.Value - $fields.Label.Start.Value)
+        if ($label -cne 'CERTIFICATE') {
+            throw 'ca_pem must contain only CERTIFICATE blocks'
+        }
+        $block = $rest.Substring(0, $fields.Location.End.Value)
+        try {
+            $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($block)
+            $cert.Dispose()
+        } catch {
+            throw 'ca_pem contains an invalid X.509 certificate'
+        }
+        $count++
+        $rest = $rest.Substring($fields.Location.End.Value).TrimStart(" `t`r`n")
+    }
+    if ($count -lt 1) { throw 'ca_pem must contain at least one certificate' }
+}
+
+function Assert-EnrollmentConfigBytes([byte[]]$Bytes) {
+    if ($null -eq $Bytes -or $Bytes.Length -lt 1 -or $Bytes.Length -gt $script:EnrollmentConfigMaxBytes) {
+        throw 'The enrollment config exceeds the 32 KiB size limit. Download a fresh config from Onboarding in the console.'
+    }
+    $doc = $null
+    try {
+        try {
+            $ms = [IO.MemoryStream]::new($Bytes)
+            try { $doc = [Text.Json.JsonDocument]::Parse($ms) } finally { $ms.Dispose() }
+        } catch {
+            throw 'The enrollment config is not valid JSON. Download a fresh config from Onboarding in the console.'
+        }
+        if ($doc.RootElement.ValueKind -ne [Text.Json.JsonValueKind]::Object) {
+            throw 'The enrollment config must be a JSON object. Download a fresh config from Onboarding in the console.'
+        }
+        $expectedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($key in 'schema_version', 'deployment_id', 'installer_id', 'origins', 'ca_pem', 'device_prefix', 'installer_key', 'expires_at') {
+            $null = $expectedKeys.Add($key)
+        }
+        $fields = @{}
+        foreach ($prop in $doc.RootElement.EnumerateObject()) {
+            if (-not $expectedKeys.Contains($prop.Name) -or $fields.ContainsKey($prop.Name)) {
+                throw "The enrollment config has an unexpected or duplicate field '$($prop.Name)'. Download a fresh config from Onboarding in the console."
+            }
+            $fields[$prop.Name] = $prop.Value
+        }
+        if ($fields.Count -ne $expectedKeys.Count) {
+            throw 'The enrollment config is missing required device-audit.enrollment-config.v1 fields. Download a fresh config from Onboarding in the console.'
+        }
+        if ($fields['schema_version'].ValueKind -ne [Text.Json.JsonValueKind]::String -or
+            $fields['schema_version'].GetString() -cne 'device-audit.enrollment-config.v1') {
+            throw 'The enrollment config does not match schema device-audit.enrollment-config.v1. Download a fresh config from Onboarding in the console.'
+        }
+        if ($fields['deployment_id'].ValueKind -ne [Text.Json.JsonValueKind]::String -or
+            $fields['deployment_id'].GetString() -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z') {
+            throw 'The enrollment config has an invalid deployment_id. Download a fresh config from Onboarding in the console.'
+        }
+        if ($fields['installer_id'].ValueKind -ne [Text.Json.JsonValueKind]::String -or
+            $fields['installer_id'].GetString() -cnotmatch '\A[0-9a-f]{32}\z') {
+            throw 'The enrollment config has an invalid installer_id. Download a fresh config from Onboarding in the console.'
+        }
+        if ($fields['device_prefix'].ValueKind -ne [Text.Json.JsonValueKind]::String -or
+            $fields['device_prefix'].GetString() -cnotmatch '\A[a-z0-9][a-z0-9-]{0,31}\z') {
+            throw 'The enrollment config has an invalid device_prefix. Download a fresh config from Onboarding in the console.'
+        }
+        if ($fields['installer_key'].ValueKind -ne [Text.Json.JsonValueKind]::String -or
+            $fields['installer_key'].GetString() -cnotmatch '\A[0-9a-f]{64}\z') {
+            throw 'The enrollment config has an invalid installer_key. Download a fresh config from Onboarding in the console.'
+        }
+        $expiresText = if ($fields['expires_at'].ValueKind -eq [Text.Json.JsonValueKind]::String) { $fields['expires_at'].GetString() } else { '' }
+        $parsedExpiry = [DateTimeOffset]::MinValue
+        if ($expiresText -cnotmatch '\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z' -or
+            -not [DateTimeOffset]::TryParseExact($expiresText, 'yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedExpiry) -or
+            $parsedExpiry.Year -lt 2) {
+            throw 'The enrollment config has an invalid expires_at timestamp. Download a fresh config from Onboarding in the console.'
+        }
+        if ($fields['origins'].ValueKind -ne [Text.Json.JsonValueKind]::Array) {
+            throw 'The enrollment config origins must be an array of HTTPS origins. Download a fresh config from Onboarding in the console.'
+        }
+        $seenOrigins = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $originCount = 0
+        foreach ($entry in $fields['origins'].EnumerateArray()) {
+            $originCount++
+            if ($originCount -gt 8 -or $entry.ValueKind -ne [Text.Json.JsonValueKind]::String) {
+                throw 'The enrollment config must contain 1 to 8 distinct lowercase https://host[:port] origins. Download a fresh config from Onboarding in the console.'
+            }
+            $originValue = $entry.GetString()
+            if (-not (Test-CanonicalEnrollmentOrigin $originValue) -or -not $seenOrigins.Add($originValue)) {
+                throw 'The enrollment config must contain 1 to 8 distinct lowercase https://host[:port] origins. Download a fresh config from Onboarding in the console.'
+            }
+        }
+        if ($originCount -lt 1) {
+            throw 'The enrollment config must contain 1 to 8 distinct lowercase https://host[:port] origins. Download a fresh config from Onboarding in the console.'
+        }
+        $caKind = $fields['ca_pem'].ValueKind
+        if ($caKind -ne [Text.Json.JsonValueKind]::Null) {
+            if ($caKind -ne [Text.Json.JsonValueKind]::String) {
+                throw 'The enrollment config ca_pem must be null or a PEM certificate bundle. Download a fresh config from Onboarding in the console.'
+            }
+            try {
+                Assert-EnrollmentCAPEM $fields['ca_pem'].GetString()
+            } catch {
+                throw "The enrollment config has an invalid ca_pem ($($_.Exception.Message)). Download a fresh config from Onboarding in the console."
+            }
+        }
+    } finally {
+        if ($null -ne $doc) { $doc.Dispose() }
+    }
+}
+
+function Copy-EnrollmentConfig([string]$InputPath, [string]$OutputPath, [hashtable]$Acl, [string[]]$TrustedSids) {
+    $file = Get-Item -LiteralPath $InputPath -Force
+    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The enrollment config must be an ordinary file, not a directory or link.'
+    }
+    $stream = [IO.File]::Open($file.FullName, 'Open', 'Read', 'Read')
+    $removableMedia = $false
+    $created = $false
+    try {
+        if ($stream.Length -lt 1 -or $stream.Length -gt $script:EnrollmentConfigMaxBytes) {
+            throw 'The enrollment config exceeds the 32 KiB size limit. Download a fresh config from Onboarding in the console.'
+        }
+        $aclState = if ($null -ne $Acl) { $Acl } else { Get-FileAclDescriptor $stream }
+        $trusted = if ($TrustedSids) { $TrustedSids } elseif (Test-Path variable:trustedAccounts) { $trustedAccounts } else { @('S-1-5-18', 'S-1-5-32-544') }
+        $supportsAcls = if ($aclState.ContainsKey('SupportsAcls')) { [bool]$aclState['SupportsAcls'] } else { $true }
+        $hasDacl = if ($aclState.ContainsKey('HasDacl')) { [bool]$aclState['HasDacl'] } else { $true }
+        $decision = Test-EnrollmentConfigAcl -OwnerSid $aclState['OwnerSid'] -Aces $aclState['Aces'] -TrustedSids $trusted -SupportsAcls $supportsAcls -HasDacl $hasDacl
+        if (-not $decision.Allowed) {
+            $icacls = "icacls `"$($file.FullName)`" /inheritance:r /grant:r `"*S-1-5-18:(F)`" `"*S-1-5-32-544:(F)`""
+            throw "Refusing enrollment config because $($decision.Reason). Move the file to a private folder or run: $icacls"
+        }
+        $removableMedia = [bool]$decision.RemovableMedia
+        $outputStream = [IO.File]::Open($OutputPath, 'CreateNew', 'Write', 'None')
+        $created = $true
+        try {
+            $buffer = [byte[]]::new(4096)
+            $total = 0L
+            while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $total += $read
+                if ($total -gt $script:EnrollmentConfigMaxBytes) {
+                    throw 'The enrollment config exceeds the 32 KiB size limit. Download a fresh config from Onboarding in the console.'
+                }
+                $outputStream.Write($buffer, 0, $read)
+            }
+        } finally { $outputStream.Dispose() }
+    } catch {
+        if ($created) { Remove-Item -LiteralPath $OutputPath -Force -ErrorAction SilentlyContinue }
+        throw
+    } finally { $stream.Dispose() }
+    try {
+        $copied = [IO.File]::ReadAllBytes($OutputPath)
+        Assert-EnrollmentConfigBytes $copied
+    } catch {
+        Remove-Item -LiteralPath $OutputPath -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    return @{ RemovableMedia = $removableMedia }
+}
+
+function Format-EnrollmentCompletionReport([string]$Report, [bool]$RemovableMedia) {
+    $note = if ($RemovableMedia) {
+        'Enrollment config was read from removable media without ACLs. Delete the downloaded copy.'
+    } else {
+        'Delete the downloaded enrollment config copy.'
+    }
+    if ([string]::IsNullOrWhiteSpace($Report)) { return $note }
+    return "$Report$([Environment]::NewLine)$note"
+}
+
 function New-PrivateDirectory([string]$Path) {
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm($privateDacl, 'Access')
@@ -11,7 +405,7 @@ function New-PrivateDirectory([string]$Path) {
     }
 }
 
-function Copy-Input([string]$InputPath, [string]$OutputPath, [long]$Limit, [switch]$Secret) {
+function Copy-Input([string]$InputPath, [string]$OutputPath, [long]$Limit, [switch]$Secret, [hashtable]$Acl, [string[]]$TrustedSids) {
     $file = Get-Item -LiteralPath $InputPath -Force
     if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'An installation input must be an ordinary file.'
@@ -20,15 +414,20 @@ function Copy-Input([string]$InputPath, [string]$OutputPath, [long]$Limit, [swit
     try {
         if ($stream.Length -lt 1 -or $stream.Length -gt $Limit) { throw 'An installation input exceeds its size limits.' }
         if ($Secret) {
-            $acl = [IO.FileSystemAclExtensions]::GetAccessControl($stream)
-            $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
-            if ($descriptor.Owner.Value -notin $trustedAccounts -or $null -eq $descriptor.DiscretionaryAcl) {
-                throw 'The enrollment credential file must have a private owner and DACL.'
-            }
-            foreach ($ace in $descriptor.DiscretionaryAcl) {
-                if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.SecurityIdentifier.Value -notin $trustedAccounts) {
-                    throw 'Restrict the enrollment credential file to SYSTEM, Administrators and the installing administrator.'
+            $aclState = if ($null -ne $Acl) { $Acl } else { Get-FileAclDescriptor $stream }
+            $trusted = if ($TrustedSids) { $TrustedSids } elseif (Test-Path variable:trustedAccounts) { $trustedAccounts } else { @('S-1-5-18', 'S-1-5-32-544') }
+            $supportsAcls = if ($aclState.ContainsKey('SupportsAcls')) { [bool]$aclState['SupportsAcls'] } else { $true }
+            $hasDacl = if ($aclState.ContainsKey('HasDacl')) { [bool]$aclState['HasDacl'] } else { $true }
+            $check = Test-SecretFileAcl -OwnerSid $aclState['OwnerSid'] -Aces $aclState['Aces'] -TrustedSids $trusted -SupportsAcls $supportsAcls -HasDacl $hasDacl
+            if (-not $check.Allowed) {
+                $icacls = "icacls `"$($file.FullName)`" /inheritance:r /grant:r `"*S-1-5-18:(F)`" `"*S-1-5-32-544:(F)`""
+                if ($check.Kind -eq 'OwnerOrDacl') {
+                    if (-not $supportsAcls) {
+                        throw "The enrollment credential file must live on an NTFS volume with a private owner and DACL. Move it to an administrator-only NTFS folder and run: $icacls"
+                    }
+                    throw "The enrollment credential file must have a private owner and DACL. Run: icacls `"$($file.FullName)`" /setowner `"*S-1-5-32-544`" && $icacls"
                 }
+                throw "Restrict the enrollment credential file to SYSTEM, Administrators and the installing administrator. Run: $icacls"
             }
         }
         $outputStream = [IO.File]::Open($OutputPath, 'CreateNew', 'Write', 'None')

@@ -70,9 +70,10 @@ try {
         StartType = 'Manual'
         DeferRecovery = $true
     }
+    $enrollmentCopy = $null
     if ($EnrollmentConfig) {
         $credential = Join-Path $stage 'installer.json'
-        Copy-Input $EnrollmentConfig $credential 32KB -Secret
+        $enrollmentCopy = Copy-EnrollmentConfig $EnrollmentConfig $credential
         $arguments['EnrollmentConfig'] = $credential
     } else {
         $credential = Join-Path $stage 'bootstrap.json'
@@ -141,6 +142,9 @@ try {
     Invoke-Sc @('failureflag', $name, '1')
     Set-Service -Name $name -StartupType Automatic
     if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The endpoint stopped before install completed.' }
+    if ($null -ne $enrollmentCopy) {
+        $report = Format-EnrollmentCompletionReport $report $enrollmentCopy.RemovableMedia
+    }
     Write-SetupMessage $ReportFile $report
     Write-Host "Installed $name from $($release.source_commit). $report"
 } catch {
