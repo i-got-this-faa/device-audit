@@ -2786,3 +2786,47 @@ clean-install test in CI covers `Install-EndpointService.ps1` on the bootstrap
 path. The installer path of the Windows service, `Install-DeviceAudit.ps1
 -EnrollmentConfig` and the Inno Setup build were not run on Windows. The Inno
 script was not compiled.
+
+## Endpoint-reported subsystem health and component inventory
+
+The console's subsystem strip, failure signals and device pages had been
+built against a synthetic preview fleet. Three of its claims had no endpoint
+source: CPU thermal throttling, OS-reported memory errors and component
+models. They are now endpoint evidence, contract first:
+
+- **Thermal throttling.** telemetry v2 adds nullable `thermal_throttle_percent`
+  (`percent`): 100 minus the lowest `\Thermal Zone Information(*)\% Passive
+  Limit`, read in the same PDH counter set as the zone temperature. A
+  passive-limit failure nulls only the throttle readings. condition-rules.v1
+  adds the operational `thermal_throttle` finding (kind `cpu`): degraded when
+  any sample in the window is throttled by 1 % or more, critical when the
+  window average is at least 25 % over 12 or more samples. CPU utilization
+  alone no longer flags the console's CPU subsystem; `cpu_load` stays a
+  reliability cause. Linux exposes cooling-device states, not the passive
+  limit percentage, so Linux does not fill the metric.
+- **Memory errors.** condition.v1 adds an optional `memory` block that counts
+  `Microsoft-Windows-WHEA-Logger` events 47 (corrected) and 46 (fatal) in the
+  System log over 30 days. Records are counted with `EvtNext` and never
+  rendered. condition-rules.v1 grades corrected errors degraded and fatal
+  errors critical, both in the hardware wear domain. Memory percent alone no
+  longer flags the console's RAM subsystem; `memory_pressure` stays a
+  reliability cause.
+- **Network throughput.** This reverses the decision that kept interface byte
+  rates off the wire. `network_received_bytes_per_second` and
+  `network_sent_bytes_per_second` are the sums of the known per-interface
+  rates. They remain context, not a graded health input.
+- **Component inventory.** The agent fills telemetry v2 `inventory` with its
+  SMBIOS profile and components read without WMI or a shell: SMBIOS types 4
+  and 17, SetupAPI display and net classes (physical enumerators only),
+  storage descriptor vendor and product strings, and the battery device name.
+  Serials, UUIDs, asset tags, SKUs, part numbers and firmware revisions are
+  never read. The inventory is read at most hourly and signed once per read.
+  The controller appends an endpoint-authored inventory revision in the
+  evidence transaction only when the report changes the inventory. It never
+  replaces an administrator's value, and membership (group, segment) never
+  comes from the endpoint.
+
+The fleet reliability causes add `thermal_throttle`,
+`corrected_memory_errors` and `uncorrected_memory_errors`. Cross-builds and
+unit tests cover the Windows readers; none was run on the target laptop, so the
+capability matrix rows stay unqualified.
