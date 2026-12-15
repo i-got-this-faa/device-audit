@@ -51,7 +51,8 @@ func (s *EnrollmentService) installerCA(extra *string) (*string, error) {
 		return extra, nil
 	}
 	if extra == nil {
-		return &s.deploymentCA, nil
+		root := s.deploymentCA
+		return &root, nil
 	}
 	canonical, err := contracts.CanonicalEnrollmentCAPEMV1(*extra)
 	if err != nil {

@@ -39,6 +39,7 @@ type doctorConfig struct {
 	relayAdmission          string
 	regionFile              string
 	journalDir              string
+	enrollmentCAFile        string
 	predictionMinInterval   time.Duration
 	predictionMinSet        bool
 	predictionSweepInterval time.Duration
@@ -112,6 +113,14 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 
 	if enrollment || cfg.tlsCertFile != "" || cfg.tlsKeyFile != "" {
 		add(tlsCheck(cfg.tlsCertFile, cfg.tlsKeyFile, origin, now))
+	}
+	if cfg.enrollmentCAFile != "" {
+		if _, err := loadEnrollmentCA(cfg.enrollmentCAFile); err != nil {
+			add(doctorCheck{name: "Enrollment CA", problem: err.Error(),
+				fix: "rerun sh infra/deploy/setup.sh; it mounts $DEVICE_AUDIT_HOME/ca/ca.pem, which must hold one readable public certificate"})
+		} else {
+			add(doctorCheck{name: "Enrollment CA", detail: "included in new installers"})
+		}
 	}
 
 	if enrollment || consoleAuth || cfg.databaseURL != "" {
@@ -387,4 +396,18 @@ func meshCheck(dir string) doctorCheck {
 	}
 	c.detail = "public key " + public
 	return c
+}
+
+// loadEnrollmentCA reads the public deployment root that new installers
+// trust. Startup and --check-config share it so both report the same problem.
+func loadEnrollmentCA(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read enrollment CA: %w", err)
+	}
+	ca, err := contracts.CanonicalEnrollmentCAPEMV1(string(data))
+	if err != nil {
+		return "", fmt.Errorf("invalid enrollment CA: %w", err)
+	}
+	return ca, nil
 }

@@ -165,17 +165,6 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	if !provided["github-client-secret"] {
 		*githubClientSecret = defaults.GitHubClientSecret
 	}
-	var deploymentCA string
-	if *deploymentCAFile != "" {
-		data, err := os.ReadFile(*deploymentCAFile)
-		if err != nil {
-			return fmt.Errorf("read enrollment CA: %w", err)
-		}
-		deploymentCA, err = contracts.CanonicalEnrollmentCAPEMV1(string(data))
-		if err != nil {
-			return fmt.Errorf("invalid enrollment CA: %w", err)
-		}
-	}
 	if *checkConfig {
 		return runDoctor(ctx, doctorConfig{
 			databaseURL: *databaseURL, deploymentID: *deploymentID, transport: *transport, meshState: *meshState,
@@ -183,6 +172,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			diagnosticKey: *diagnosticKeyFile, publisherKey: *publisherKeyFile, relayAdmission: *relayAdmissionFile,
 			regionFile:              *regionFile,
 			journalDir:              *journalDir,
+			enrollmentCAFile:        *deploymentCAFile,
 			predictionMinInterval:   *predictionMinInterval,
 			predictionMinSet:        provided["prediction-min-interval"],
 			predictionSweepInterval: *predictionSweepInterval,
@@ -215,6 +205,13 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	if err := controller.ValidatePredictionInterval("--prediction-sweep-interval", *predictionSweepInterval, health.MaxEvidenceAge); err != nil {
 		return err
+	}
+	var deploymentCA string
+	if *deploymentCAFile != "" {
+		var err error
+		if deploymentCA, err = loadEnrollmentCA(*deploymentCAFile); err != nil {
+			return err
+		}
 	}
 	var tlsConfig *tls.Config
 	if *tlsCertFile != "" || *tlsKeyFile != "" {

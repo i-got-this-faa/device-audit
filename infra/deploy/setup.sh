@@ -90,6 +90,8 @@ echo "docker, compose, openssl and curl are available"
 
 if [ "$(id -u)" = 0 ]; then default_home=/var/lib/device-audit; else default_home=$HOME/.local/share/device-audit; fi
 home=${DEVICE_AUDIT_HOME:-$default_home}
+# Recorded paths compare literally, so /srv/da/ and /srv/da are one home.
+case $home in ?*/) home=${home%/} ;; esac
 single_quoted_safe "$home" || fail "DEVICE_AUDIT_HOME contains a quote or newline" "choose a path without quotes or newlines"
 mkdir -p "$home"
 env_file=$home/.env auth_file=$home/auth.env
@@ -106,7 +108,7 @@ valid() {
 '*) return 1 ;; esac
 	case $1 in
 	DEVICE_AUDIT_ENROLLMENT_CA_FILE) [ "$2" = "$ca/ca.pem" ] ;;
-	DEVICE_AUDIT_ENROLLMENT_CA_SHA256) printf '%s' "$2" | grep -Eq '^[a-f0-9]{64}$' ;;
+	DEVICE_AUDIT_ENROLLMENT_CA_SHA256) [ "$2" = none ] || printf '%s' "$2" | grep -Eq '^[a-f0-9]{64}$' ;;
 	DEVICE_AUDIT_SECRETS_DIR | DEVICE_AUDIT_CONFIG_DIR | DEVICE_AUDIT_STATE_DIR | DEVICE_AUDIT_JOURNAL_DIR)
 		case $2 in /*) single_quoted_safe "$2" ;; *) return 1 ;; esac ;;
 	DEVICE_AUDIT_UID | DEVICE_AUDIT_GID) printf '%s' "$2" | grep -Eq '^[0-9]{1,10}$' ;;
@@ -189,6 +191,9 @@ create_private_ca() {
 		-days 3650 -extfile "$ca/issuing.ext" -out "$ca/issuing.pem" 2>/dev/null
 	rm -f "$ca/root.key" "$ca/ca.pem.srl"
 	mv "$ca/ca.pem.new" "$ca/ca.pem"
+	# The root certificate is public; the controller container may run as
+	# another uid. The 0700 directory still keeps the issuing key private.
+	chmod 0644 "$ca/ca.pem"
 }
 
 # issue NAME SAN DAYS: sign a server certificate with the issuing CA and
@@ -363,6 +368,8 @@ if ! grep -qx "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" "$env_file"; 
 fi
 # Bind only the public root. A changed fingerprint also forces Compose to
 # recreate the controller after an atomic replacement of the mounted file.
+# "none" records an operator certificate, so a later switch to the private
+# CA warns about installers issued without it.
 previous_ca=${DEVICE_AUDIT_ENROLLMENT_CA_SHA256:-}
 unset DEVICE_AUDIT_ENROLLMENT_CA_FILE DEVICE_AUDIT_ENROLLMENT_CA_SHA256
 rm -f "$env_file.new"
@@ -377,7 +384,10 @@ if [ "$private_ca" = 1 ]; then
 	if [ -n "$previous_ca" ] && [ "$previous_ca" != "$digest" ]; then
 		: >"$home/ca-reissue.pending"
 	fi
+	chmod 0644 "$ca/ca.pem"
 	printf "DEVICE_AUDIT_ENROLLMENT_CA_FILE='%s'\nDEVICE_AUDIT_ENROLLMENT_CA_SHA256=%s\n" "$ca/ca.pem" "$digest" >>"$env_file.new"
+else
+	echo "DEVICE_AUDIT_ENROLLMENT_CA_SHA256=none" >>"$env_file.new"
 fi
 mv "$env_file.new" "$env_file"
 load "$env_file"
@@ -464,7 +474,7 @@ fi
 step "Checking the configuration"
 # --wait returns once the PostgreSQL health check passes.
 compose up -d --wait postgres >/dev/null
-if ! compose run --build --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller; then
+if ! compose run --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller; then
 	fail "the configuration check found problems (listed above)" "apply each fix, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
 fi
 
@@ -506,7 +516,8 @@ if [ "$private_ca" = 1 ]; then
 EOF
 fi
 if [ -f "$home/ca-reissue.pending" ]; then
-	echo "  Warning: the controller CA changed. Revoke old installers, create new ones in Onboarding and reinstall affected endpoints."
+	echo "  Warning: the controller CA changed. Endpoints that finished enrolling keep working."
+	echo "           Revoke older installers in Onboarding and create new ones; rerun a new installer on machines that had not finished enrolling."
 	rm -f "$home/ca-reissue.pending"
 fi
 echo "  State:     $home (back up $home and keep $journal on another disk)"

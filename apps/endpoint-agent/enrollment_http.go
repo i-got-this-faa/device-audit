@@ -23,7 +23,7 @@ const (
 	clockFix           = "synchronize this machine's clock (w32tm /resync or timedatectl set-ntp true)"
 )
 
-var errUntrustedEnrollmentCA = errors.New("TLS certificate untrusted. Add the issuing CA in Onboarding and download the updated installer")
+var errUntrustedEnrollmentCA = errors.New("TLS certificate untrusted. Create a new installer in Onboarding: it includes this controller's CA. If the controller uses another certificate, add its CA under Additional CA certificate first")
 
 // Return fixed diagnostics only. Transport errors can contain URLs, headers,
 // certificate contents or text supplied by the remote peer.

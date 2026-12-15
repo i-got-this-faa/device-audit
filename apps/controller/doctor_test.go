@@ -214,3 +214,18 @@ func TestDoctorRejectsInvalidPredictionIntervals(t *testing.T) {
 		}
 	}
 }
+
+// An unusable enrollment CA must reach the report with a fix, not end
+// --check-config before any check runs.
+func TestDoctorReportsEnrollmentCA(t *testing.T) {
+	err := run(context.Background(), []string{"--check-config", "--enrollment-ca-file", filepath.Join(t.TempDir(), "missing.pem")}, environment{})
+	if err == nil || !strings.Contains(err.Error(), "configuration problem(s)") {
+		t.Fatalf("check-config stopped before the report: %v", err)
+	}
+	keyOnly := filepath.Join(t.TempDir(), "ca.pem")
+	writeEd25519Key(t, keyOnly)
+	out, err := doctorReport(t, doctorConfig{enrollmentCAFile: keyOnly})
+	if err == nil || !strings.Contains(out, "FIX  Enrollment CA: invalid enrollment CA") || !strings.Contains(out, "rerun sh infra/deploy/setup.sh") {
+		t.Fatalf("report:\n%s", out)
+	}
+}

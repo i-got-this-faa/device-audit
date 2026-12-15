@@ -131,7 +131,6 @@ or by `--rotate-identity` fails with one of these:
 
 | Message | Meaning and next step |
 | --- | --- |
-| `the controller CA changed` during setup, or an old installer reports an unknown certificate authority | Old installers still trust the previous root. Verify the new `ca.pem` with the administrator, update browser trust, revoke old installers in Onboarding, and create fresh installers. Reinstall affected endpoints with the new files. |
 | `identity storage is in use` | The service holds the identity. Stop `DeviceAuditEndpoint`, then run again. |
 | `queued evidence is signed by the current signing key ...` | A signing rotation needs an empty spool. Run `--spool-drain` until it ends, then rotate. If delivery is blocked, fix that first (spool section above). |
 | `rotate_identity requires delivery settings` | The service config has no `delivery` block, so there is no controller to rotate against. |
@@ -174,6 +173,20 @@ new evidence until it ends; remove the request only after the journal is gone.
    working model when input features are missing. The packaged sampler
    lacks the SMART inputs for scored inference. Readiness and fresh signed
    telemetry establish separate outcomes from a scored prediction.
+
+## Enrollment reports an untrusted certificate
+
+`TLS certificate untrusted` means the installer does not trust the
+controller's certificate. Installers include the CA that setup created, so
+this follows a CA change (setup printed `the controller CA changed`) or an
+installer created before the change.
+
+1. Create a new installer in Onboarding and run it on the machine.
+2. If the controller uses a certificate from another CA, add that CA under
+   **Additional CA certificate** before creating the installer.
+3. Revoke the older installers in Onboarding.
+
+Endpoints that finished enrolling deliver over the mesh and are unaffected.
 
 ## Mesh delivery could not be fetched after admission
 
