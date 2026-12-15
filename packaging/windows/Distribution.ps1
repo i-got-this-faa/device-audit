@@ -187,27 +187,61 @@ function Get-EndpointReport([string]$LogText, [string]$EvidenceDir, [bool]$Deliv
     }
 }
 
+function Read-EndpointAttemptLog([string]$Log, [IO.FileInfo]$Before) {
+    if (-not (Test-Path -LiteralPath $Log)) { return '' }
+    $stream = [IO.File]::Open($Log, 'Open', 'Read', 'ReadWrite, Delete')
+    try {
+        if ($Before.Exists -and $Before.Length -le $stream.Length -and
+            (-not $IsWindows -or [IO.File]::GetCreationTimeUtc($Log) -eq $Before.CreationTimeUtc)) {
+            $stream.Position = $Before.Length
+        }
+        return [IO.StreamReader]::new($stream).ReadToEnd()
+    } finally { $stream.Dispose() }
+}
+
 # Get-EndpointFailure returns the agent's own reason for stopping from the part
 # of service.log this attempt wrote. Callers put it in the thrown message,
 # because rolling back a first install deletes the log. The agent only renames
 # a nearly full log and starts a new one, so a shorter log is read whole.
 # The agent never writes keys or tokens to this log.
 function Get-EndpointFailure([string]$Log, [IO.FileInfo]$Before) {
-    if (-not (Test-Path -LiteralPath $Log)) { return $null }
-    $stream = [IO.File]::Open($Log, 'Open', 'Read', 'ReadWrite, Delete')
-    try {
-        if ($Before.Exists -and $Before.Length -le $stream.Length) { $stream.Position = $Before.Length }
-        $text = [IO.StreamReader]::new($stream).ReadToEnd()
-    } finally { $stream.Dispose() }
+    $text = Read-EndpointAttemptLog $Log $Before
+    if (-not $text) { return $null }
     $found = [regex]::Matches($text, '(?m)^\S+ (?:pipeline failed|refusing to start|refusing upgrade trial): (.+?)\r?$')
     if ($found.Count) { return $found[$found.Count - 1].Groups[1].Value }
+}
+
+function Get-EndpointDeliveryReason([string]$LogText) {
+    if (-not $LogText) { return $null }
+    $found = [regex]::Matches($LogText, '(?m)(?:^\S+ )?delivery failed reason=([a-z0-9_]+):')
+    if ($found.Count) { return $found[$found.Count - 1].Groups[1].Value }
+}
+
+function Get-EndpointDeliveryDiagnosis([string]$Reason, [string]$Relay) {
+    if (-not $Relay) { $Relay = 'the configured relay' }
+    switch -Exact ($Reason) {
+        'relay_cert_pin_mismatch' { return 'The relay TLS certificate does not match the pinned SHA-256 hash in derp-region.json; update the relay certificate pin on the controller and repair or re-provision this endpoint.' }
+        'relay_tls_failed' { return "TLS verification failed when connecting to $Relay; check the relay certificate chain, hostname, and this machine's clock." }
+        'relay_unreachable' { return "Cannot reach the relay at $Relay; allow outbound TCP on the relay port and verify the relay service is running." }
+        'relay_admission_denied' { return "The relay at $Relay closed the session after handshake; confirm this device's X25519 network public key is in the relay admission file and the relay is healthy." }
+        'mesh_admission_denied' { return "The controller denied mesh admission (HTTP 403); verify this device's X25519 network key is admitted and not revoked on the controller." }
+        'controller_unreachable' { return "The relay at $Relay connected, but the controller did not answer over the mesh; check that the controller mesh listener is running and this device's network key is admitted." }
+        'controller_unavailable' { return 'The controller returned a temporary error (HTTP 408/429/5xx); check controller and database health while the endpoint retries.' }
+        'clock_skew_or_expired' { return "The controller rejected the report timestamp (expired or ahead of clock); synchronize this machine's clock (w32tm /resync) and restart the DeviceAuditEndpoint service." }
+        'signature_rejected' { return 'The controller rejected the report signature, digest, or signing key; verify the enrolled Ed25519 signing key matches the controller record and inspect evidence/service.log.' }
+        'device_revoked' { return 'The controller revoked or retired this device; run Uninstall-EndpointService.ps1 -PurgeState and re-enroll with a new installer if this machine should keep reporting.' }
+        'sequence_replay' { return "The controller rejected the report sequence as a replay; reconcile sequence.state with the controller's last accepted sequence before restarting." }
+        'invalid_payload' { return 'The controller rejected the report payload format; check that the endpoint agent and controller versions are compatible.' }
+        'ack_verification_failed' { return "The controller's acknowledgement failed signature or envelope verification; check that controller-ack.pub matches the controller's active acknowledgement signing key." }
+        default { return "Delivery failed with code '$Reason'; check evidence/service.log and connectivity to $Relay, then retry." }
+    }
 }
 
 function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery, [int]$TimeoutSeconds) {
     $evidence = Join-Path $Root 'evidence'
     $log = Join-Path $evidence 'service.log'
     $before = [IO.FileInfo]::new($log)
-    $offset = if ($before.Exists) { $before.Length } else { 0 }
+    $before.Refresh()
     try { Start-Service -Name $Name } catch {
         # The agent can refuse to start before it reports Running to the SCM.
         $reason = Get-EndpointFailure $log $before
@@ -215,32 +249,51 @@ function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery,
         throw 'The endpoint could not start. Check the Windows System event log and retry Setup.'
     }
     $pending = $null
+    $lastReason = $null
+    $lastRelay = 'the configured relay'
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ((Get-Service -Name $Name).Status -ne 'Running') {
             $reason = Get-EndpointFailure $log $before
             if ($reason) { throw "The endpoint stopped: $reason" }
+            $attemptText = Read-EndpointAttemptLog $log $before
+            $deliveryReason = Get-EndpointDeliveryReason $attemptText
+            if ($deliveryReason) {
+                $relay = if ($attemptText -match '(?m) delivery relay "([a-zA-Z0-9.:\[\]%-]+)"\r?$') { $Matches[1] } else { 'the configured relay' }
+                $diagnosis = Get-EndpointDeliveryDiagnosis $deliveryReason $relay
+                throw "The endpoint stopped ($deliveryReason): $diagnosis"
+            }
             throw 'The endpoint stopped before it logged a reason. Check the Device Audit service exit code in the Windows System event log and retry Setup.'
         }
         if ((Test-Path -LiteralPath $log) -and
             -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/bootstrap.json')) -and
             -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/installer.json'))) {
-            $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite, Delete')
-            try {
-                if ($offset -and $offset -le $stream.Length -and [IO.File]::GetCreationTimeUtc($log) -eq $before.CreationTimeUtc) { $stream.Position = $offset }
-                $reader = [IO.StreamReader]::new($stream)
-                $text = $reader.ReadToEnd()
-                $report = Get-EndpointReport $text $evidence $Delivery
-                if ($report) { return $report }
-                if ($text -match '(?m) first endpoint telemetry snapshot queued for controller delivery sequence [0-9]+\r?$') {
-                    $relay = if ($text -match '(?m) delivery relay "([a-zA-Z0-9.:\[\]%-]+)"\r?$') { $Matches[1] } else { 'the configured relay' }
+            $text = Read-EndpointAttemptLog $log $before
+            $report = Get-EndpointReport $text $evidence $Delivery
+            if ($report) { return $report }
+            $relay = if ($text -match '(?m) delivery relay "([a-zA-Z0-9.:\[\]%-]+)"\r?$') { $Matches[1] } else { 'the configured relay' }
+            $deliveryReason = Get-EndpointDeliveryReason $text
+            if ($deliveryReason) {
+                $lastReason = $deliveryReason
+                $lastRelay = $relay
+            }
+            if ($text -match '(?m) first endpoint telemetry snapshot queued for controller delivery sequence [0-9]+\r?$') {
+                if ($deliveryReason) {
+                    $diagnosis = Get-EndpointDeliveryDiagnosis $deliveryReason $relay
+                    $pending = "Installed and enrolled. The first report is queued, but delivery failed ($deliveryReason). $diagnosis The console shows the device once a report is accepted."
+                    if ($text -match '(?m) spool delivery stopped:') { break }
+                } else {
                     $pending = "Installed and enrolled. The first report is queued. The controller has not confirmed receipt yet. Check that this machine can reach $relay. The console shows the device once the report arrives."
                 }
-            } finally { $stream.Dispose() }
+            }
         }
         Start-Sleep -Milliseconds 500
     } while ($deadline.Elapsed.TotalSeconds -lt $TimeoutSeconds)
     if ($pending -and (Test-EndpointAdmission $Root)) { return $pending }
+    if ($lastReason) {
+        $diagnosis = Get-EndpointDeliveryDiagnosis $lastReason $lastRelay
+        throw "Telemetry confirmation timed out ($lastReason). $diagnosis"
+    }
     throw 'Telemetry confirmation timed out. Check evidence/service.log and controller connectivity, then retry Setup.'
 }
 

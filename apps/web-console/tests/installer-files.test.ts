@@ -165,3 +165,54 @@ test("names a missing download tool instead of blaming the network", () => {
     expect(result.exitCode).not.toBe(0);
   });
 });
+
+test("maps machine-readable delivery failure codes to exact causes and fixes on Linux", () => {
+  const cases: Array<[string, string]> = [
+    ["relay_cert_pin_mismatch", "pinned SHA-256"],
+    ["relay_tls_failed", "TLS verification failed"],
+    ["relay_unreachable", "relay.example:443"],
+    ["relay_admission_denied", "relay admission file"],
+    ["mesh_admission_denied", "HTTP 403"],
+    ["controller_unreachable", "controller did not answer"],
+    ["controller_unavailable", "HTTP 408/429/5xx"],
+    ["clock_skew_or_expired", "timedatectl"],
+    ["signature_rejected", "Ed25519 signing key"],
+    ["device_revoked", "re-enroll"],
+    ["sequence_replay", "sequence.state"],
+    ["invalid_payload", "versions are compatible"],
+    ["ack_verification_failed", "controller-ack.pub"],
+    ["unknown_future_code", "unknown_future_code"],
+  ];
+  for (const [code, expected] of cases) {
+    fixture((root, script, _archive, _sha, env) => {
+      const put = (name: string, content: string) =>
+        writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
+      put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
+      put("systemctl", [
+        'case "$1" in',
+        'restart) : > "$MOCK_ROOT/restarted";;',
+        'show) if [ ! -f "$MOCK_ROOT/restarted" ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; else echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; fi;;',
+        'esac',
+      ].join("\n"));
+      put("sleep", ":");
+      put("journalctl", [
+        'echo \'delivery relay "relay.example:443"\'',
+        `echo 'delivery failed reason=${code}: synthetic detail'`,
+      ].join("\n"));
+      mkdirSync(join(root, "systemd-running"));
+      mkdirSync(join(root, "units"));
+      const agent = join(root, "endpoint-agent");
+      const contents = readFileSync(agent, "utf8").replace('echo fixture > "$state/admission.json"',
+        'for f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done');
+      writeFileSync(agent, contents);
+      writeFileSync(script, readFileSync(script, "utf8")
+        .replaceAll("/run/systemd/system", join(root, "systemd-running"))
+        .replaceAll("/etc/systemd/system", join(root, "units")));
+      const result = Bun.spawnSync(["sh", script, agent], { env: { ...env, MOCK_ROOT: root } });
+      const stderr = result.stderr.toString();
+      expect(result.exitCode).not.toBe(0);
+      expect(stderr).toContain(`(${code})`);
+      expect(stderr).toContain(expected);
+    });
+  }
+});

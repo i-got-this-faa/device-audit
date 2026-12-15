@@ -219,6 +219,36 @@ new evidence until it ends; remove the request only after the journal is gone.
    Account for any overflow, expiry or unclassified loss from the outage
    using the spool procedure above. A relay probe alone does not prove drain.
 
+## Delivery failure codes
+
+When delivery fails after enrollment, the endpoint logs one machine-matchable
+line with no keys, tokens, or raw payload bytes:
+
+```text
+delivery failed reason=<code>: <detail>
+```
+
+Windows Setup (`Distribution.ps1`) and the Linux onboarding script match
+`reason=<code>` to report the cause and fix. Match the logged code against this
+table:
+
+| Code | What the agent observed | Fix |
+| --- | --- | --- |
+| `relay_cert_pin_mismatch` | The relay TLS certificate SHA-256 did not match the `sha256-raw:` pin in `derp-region.json`. | Update the relay certificate pin on the controller and repair or re-provision the endpoint. |
+| `relay_tls_failed` | Relay TLS verification or handshake failed (untrusted CA, hostname mismatch, expired/not-yet-valid cert, or non-TLS port). | Verify the relay certificate chain, hostname, and this machine's system clock. |
+| `relay_unreachable` | TCP dial, DNS resolution, timeout, or DERP upgrade failed before handshake completed. | Allow outbound TCP on the configured relay host and port and verify the relay service is running. |
+| `relay_admission_denied` | TCP, TLS, HTTP 101, and the DERP greeting succeeded, and the relay closed the session after receiving this endpoint's X25519 network key. | Confirm this device's X25519 network public key is listed in the relay admission file and verify the relay is healthy. |
+| `mesh_admission_denied` | The controller rejected the mesh peer with HTTP 403 (`unauthorized_peer` or `deployment_mismatch`, unsigned) or a signed admission rejection (`unauthorized_peer`, `deployment_mismatch`, `unknown_device`). | Verify the device's X25519 network key is admitted, belongs to this deployment, and is not revoked on the controller. |
+| `controller_unreachable` | Relay preflight succeeded, then the mesh HTTP request or response to the controller failed (controller offline, mesh path blocked, or Tailcat peer allowlist dropped the key). | Check that the controller mesh listener is running, reachable over the relay, and admits this device's network key. |
+| `controller_unavailable` | The controller returned HTTP 408, 429, or 5xx (for example overload or `storage_unavailable`). | Check controller and PostgreSQL health; the endpoint keeps the report queued and retries with backoff. |
+| `clock_skew_or_expired` | The controller returned a verified signed rejection with `expired` or `future_timestamp`. | Synchronize this machine's clock (`w32tm /resync` on Windows, `timedatectl` / NTP on Linux) and restart the endpoint service. |
+| `signature_rejected` | The controller returned a verified signed rejection with `invalid_signature`, `payload_digest_mismatch`, or `key_mismatch`. | Verify the enrolled Ed25519 signing key matches the controller record and inspect `service.log` / `journalctl` for key or state mismatch. |
+| `device_revoked` | The controller returned a verified signed rejection with `revoked_key`, ending admission and stopping local collection. | Follow the [retirement and retention procedure](../validation/service-uninstall-137.md); purge local state and re-enroll with a new installer if this host should keep reporting. |
+| `sequence_replay` | The controller returned a verified signed rejection with `replay`. | Reconcile `sequence.state` and the controller's last accepted sequence before restarting delivery. |
+| `invalid_payload` | The controller returned a verified signed rejection with `invalid_payload` that could not be recovered automatically. | Check that the endpoint agent and controller versions and payload schemas are compatible. |
+| `ack_verification_failed` | The response did not parse as a valid CT04 acknowledgement, failed Ed25519 signature or envelope verification, or returned an accepted acknowledgement with a non-200 HTTP status. | Verify that `controller-ack.pub` (`controller_ack_key_file`) matches the controller's active acknowledgement signing key. |
+| `unknown` | A delivery failure did not match any known classification. | Inspect the accompanying `service.log` or `journalctl` lines and connectivity to the configured relay. |
+
 ## Dry-run evidence and remaining device checks
 
 The 30 November 2026 dry-run used Linux amd64, Go race tests, synthetic

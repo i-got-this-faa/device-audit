@@ -126,9 +126,11 @@ func (d *diagnosticDelivery) run(ctx context.Context, spool *evidenceSpool, ackK
 			return nil
 		case errors.Is(err, errDeliveryRetry):
 			delay = backoff/2 + rand.N(backoff/2)
+			logDeliveryFailure(logf, err)
 			logf("delivery will retry in %s: %v", delay.Round(time.Millisecond), err)
 			backoff = min(backoff*2, maxDeliveryBackoff)
 		case err != nil:
+			logDeliveryFailure(logf, err)
 			return err
 		default:
 			backoff = initialDeliveryBackoff

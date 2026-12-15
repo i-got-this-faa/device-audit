@@ -182,7 +182,8 @@ func (s *meshEvidenceSender) connect(ctx context.Context) error {
 	}
 	if s.preflight {
 		if err := mesh.CheckRelay(ctx, s.config.DERP, s.config.NetworkPrivateKey); err != nil {
-			return fmt.Errorf("%w: %v", errDeliveryRetry, err)
+			reason, detail := classifyRelayError(err)
+			return withDeliveryReason(reason, detail, fmt.Errorf("%w: %w", errDeliveryRetry, err))
 		}
 		s.preflight = false
 	}
@@ -217,23 +218,43 @@ func postMeshEvidenceWithCaps(ctx context.Context, client *http.Client, key ed25
 	r.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(r)
 	if err != nil {
-		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: mesh request failed; commit outcome may be uncertain", errDeliveryRetry)
+		return contracts.AcknowledgementV1{}, nil, withDeliveryReason(
+			deliveryReasonControllerUnreach,
+			"mesh request to controller failed",
+			fmt.Errorf("%w: mesh request failed; commit outcome may be uncertain", errDeliveryRetry),
+		)
 	}
 	defer response.Body.Close()
 	status := response.StatusCode
 	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 {
-		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: controller returned HTTP %d", errDeliveryRetry, status)
+		return contracts.AcknowledgementV1{}, nil, withDeliveryReason(
+			deliveryReasonControllerUnavail,
+			fmt.Sprintf("controller returned HTTP %d", status),
+			fmt.Errorf("%w: controller returned HTTP %d", errDeliveryRetry, status),
+		)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxSpoolAckBytes+1))
 	if err != nil {
-		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: mesh response was interrupted; commit outcome may be uncertain", errDeliveryRetry)
+		return contracts.AcknowledgementV1{}, nil, withDeliveryReason(
+			deliveryReasonControllerUnreach,
+			"mesh response from controller was interrupted",
+			fmt.Errorf("%w: mesh response was interrupted; commit outcome may be uncertain", errDeliveryRetry),
+		)
 	}
 	var ack contracts.AcknowledgementV1
 	if parseSpoolAck(body, &ack) != nil || ack.VerifyForEvidence(key, envelope) != nil {
 		if status == http.StatusForbidden {
-			return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: mesh admission denied (HTTP 403); check device admission or revocation", errDeliveryBlocked)
+			return contracts.AcknowledgementV1{}, nil, withDeliveryReason(
+				deliveryReasonMeshAdmissionDenied,
+				"controller denied mesh admission (HTTP 403)",
+				fmt.Errorf("%w: mesh admission denied (HTTP 403); check device admission or revocation", errDeliveryBlocked),
+			)
 		}
-		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: missing or invalid controller acknowledgement (HTTP %d)", errDeliveryBlocked, status)
+		return contracts.AcknowledgementV1{}, nil, withDeliveryReason(
+			deliveryReasonAckVerificationFail,
+			fmt.Sprintf("missing or invalid controller acknowledgement (HTTP %d)", status),
+			fmt.Errorf("%w: missing or invalid controller acknowledgement (HTTP %d)", errDeliveryBlocked, status),
+		)
 	}
 	caps := contracts.ParseCapabilitiesHeader(response.Header.Values(contracts.ControllerCapabilitiesHeader)...)
 	if ack.Status != "accepted" {
@@ -241,10 +262,19 @@ func postMeshEvidenceWithCaps(ctx context.Context, client *http.Client, key ed25
 		if ack.RejectionReason != nil && *ack.RejectionReason == contracts.EnvelopeRejectionRevokedKey {
 			base = errAdmissionEnded
 		}
-		return ack, caps, fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason)
+		reason, detail := classifyControllerRejection(*ack.RejectionReason)
+		return ack, caps, withDeliveryReason(
+			reason,
+			detail,
+			fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason),
+		)
 	}
 	if status != http.StatusOK {
-		return contracts.AcknowledgementV1{}, nil, fmt.Errorf("%w: accepted acknowledgement with unexpected HTTP %d", errDeliveryBlocked, status)
+		return contracts.AcknowledgementV1{}, nil, withDeliveryReason(
+			deliveryReasonAckVerificationFail,
+			fmt.Sprintf("accepted acknowledgement with unexpected HTTP %d", status),
+			fmt.Errorf("%w: accepted acknowledgement with unexpected HTTP %d", errDeliveryBlocked, status),
+		)
 	}
 	return ack, caps, nil
 }

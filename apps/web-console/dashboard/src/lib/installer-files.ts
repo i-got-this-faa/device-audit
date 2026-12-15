@@ -130,6 +130,41 @@ sha256() {
   fi
 }
 
+diagnose_delivery() {
+  reason="$1"
+  relay="$2"
+  case "$reason" in
+    relay_cert_pin_mismatch)
+      printf '%s\\n' "The relay TLS certificate does not match the pinned SHA-256 hash in derp-region.json; update the relay certificate pin on the controller and rerun this installer." ;;
+    relay_tls_failed)
+      printf '%s\\n' "TLS verification failed when connecting to $relay; check the relay certificate chain, hostname, and this machine's clock." ;;
+    relay_unreachable)
+      printf '%s\\n' "Cannot reach the relay at $relay; allow outbound TCP on the relay port and verify the relay service is running." ;;
+    relay_admission_denied)
+      printf '%s\\n' "The relay at $relay closed the session after handshake; confirm this device's X25519 network public key is in the relay admission file and the relay is healthy." ;;
+    mesh_admission_denied)
+      printf '%s\\n' "The controller denied mesh admission (HTTP 403); verify this device's X25519 network key is admitted and not revoked on the controller." ;;
+    controller_unreachable)
+      printf '%s\\n' "The relay at $relay connected, but the controller did not answer over the mesh; check that the controller mesh listener is running and this device's network key is admitted." ;;
+    controller_unavailable)
+      printf '%s\\n' "The controller returned a temporary error (HTTP 408/429/5xx); check controller and database health while the service retries." ;;
+    clock_skew_or_expired)
+      printf '%s\\n' "The controller rejected the report timestamp (expired or ahead of clock); synchronize this machine's clock (timedatectl / NTP) and restart $unit." ;;
+    signature_rejected)
+      printf '%s\\n' "The controller rejected the report signature, digest, or signing key; verify the enrolled Ed25519 signing key matches the controller record and inspect journalctl -u $unit." ;;
+    device_revoked)
+      printf '%s\\n' "The controller revoked or retired this device; purge local state under $state_dir and re-enroll with a new installer if this machine should keep reporting." ;;
+    sequence_replay)
+      printf '%s\\n' "The controller rejected the report sequence as a replay; reconcile sequence.state with the controller's last accepted sequence before restarting $unit." ;;
+    invalid_payload)
+      printf '%s\\n' "The controller rejected the report payload format; check that the endpoint agent and controller versions are compatible." ;;
+    ack_verification_failed)
+      printf '%s\\n' "The controller's acknowledgement failed signature or envelope verification; check that controller-ack.pub matches the controller's active acknowledgement signing key." ;;
+    *)
+      printf '%s\\n' "Delivery failed with code '$reason'; check journalctl -u $unit and connectivity to $relay, then retry." ;;
+  esac
+}
+
 # The whole body is one function, so a shell reading this file from a pipe
 # parses all of it before running any of it.
 main() {
@@ -327,8 +362,18 @@ while :; do
   sleep 5
   tries=$((tries + 1))
 done
+logs=
 if [ -n "$invocation" ]; then
-  journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | tail -n 20 >&2 || true
+  logs="$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null || true)"
+  if [ -n "$logs" ]; then
+    printf '%s\\n' "$logs" | tail -n 20 >&2 || true
+  fi
+fi
+reason="$(printf '%s\\n' "$logs" | sed -n 's/.*delivery failed reason=\\([a-z0-9_]*\\):.*/\\1/p' | tail -n 1)"
+relay="$(printf '%s\\n' "$logs" | sed -n 's/.*delivery relay "\\([]a-zA-Z0-9.:[%-]*\\)".*/\\1/p' | tail -n 1)"
+[ -n "$relay" ] || relay="the configured relay"
+if [ -n "$reason" ]; then
+  die "no accepted report within 2 minutes ($reason): $(diagnose_delivery "$reason" "$relay")"
 fi
 die "no accepted report within 2 minutes. The service keeps retrying; follow it with: journalctl -fu $unit"
 }

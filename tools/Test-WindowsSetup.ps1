@@ -152,6 +152,68 @@ Set-Content (Join-Path $Root 'policy') $Retention
             throw 'Keep only an admitted identity''s installer config after rollback.'
         }
     }
+
+    # Post-enrollment delivery diagnostics must map each machine-readable failure
+    # code to a concrete cause and fix, and keep an actionable message for
+    # unknown codes.
+    Set-Content (Join-Path $root 'identity/admission.json') '{}'
+    Remove-Item $retired -ErrorAction SilentlyContinue
+    function Get-Service { return @{ Status = 'Running' } }
+    $diagnosticCases = @(
+        @{ Code = 'relay_cert_pin_mismatch'; Expect = '*pinned SHA-256*' }
+        @{ Code = 'relay_tls_failed'; Expect = '*TLS verification failed*relay.example:443*' }
+        @{ Code = 'relay_unreachable'; Expect = '*relay.example:443*outbound TCP*' }
+        @{ Code = 'relay_admission_denied'; Expect = '*relay admission file*' }
+        @{ Code = 'mesh_admission_denied'; Expect = '*HTTP 403*X25519*' }
+        @{ Code = 'controller_unreachable'; Expect = '*controller did not answer*' }
+        @{ Code = 'controller_unavailable'; Expect = '*HTTP 408/429/5xx*' }
+        @{ Code = 'clock_skew_or_expired'; Expect = '*w32tm /resync*' }
+        @{ Code = 'signature_rejected'; Expect = '*Ed25519 signing key*' }
+        @{ Code = 'device_revoked'; Expect = '*PurgeState*' }
+        @{ Code = 'sequence_replay'; Expect = '*sequence.state*' }
+        @{ Code = 'invalid_payload'; Expect = '*versions are compatible*' }
+        @{ Code = 'ack_verification_failed'; Expect = '*controller-ack.pub*' }
+        @{ Code = 'future_unknown_code'; Expect = '*future_unknown_code*service.log*relay.example:443*' }
+    )
+    foreach ($case in $diagnosticCases) {
+        $code = $case.Code
+        function Start-Service {
+            [IO.File]::AppendAllText($log, "2026-01-01T00:00:00Z delivery relay `"relay.example:443`"`n2026-01-01T00:00:01Z first endpoint telemetry snapshot queued for controller delivery sequence 44`n2026-01-01T00:00:02Z delivery failed reason=$($code): synthetic detail`n")
+        }
+        $diag = Start-EndpointAndConfirm 'fixture' $root $false 0
+        if ($diag -notlike "*($code)*" -or $diag -notlike $case.Expect) {
+            throw "Unexpected Windows Setup diagnosis for '$code': $diag"
+        }
+    }
+
+    # Timeout before a first sample is queued still reports the observed delivery
+    # failure reason rather than a generic connectivity message.
+    function Start-Service {
+        [IO.File]::AppendAllText($log, "2026-01-01T00:00:00Z delivery relay `"relay.example:443`"`n2026-01-01T00:00:02Z delivery failed reason=relay_cert_pin_mismatch: synthetic detail`n")
+    }
+    try {
+        $null = Start-EndpointAndConfirm 'fixture' $root $false 0
+        throw 'Fail when confirmation times out before a sample is queued.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Telemetry confirmation timed out (relay_cert_pin_mismatch).*pinned SHA-256*') {
+            throw "Expected timed-out diagnosis, got: $($_.Exception.Message)"
+        }
+    }
+
+    # A service that stops cleanly on revoked_key without a pipeline failed line
+    # must still report the device_revoked diagnosis instead of an unknown stop.
+    function Start-Service {
+        [IO.File]::AppendAllText($log, "2026-01-01T00:00:00Z delivery relay `"relay.example:443`"`n2026-01-01T00:00:01Z delivery failed reason=device_revoked: controller rejected evidence (revoked_key)`n2026-01-01T00:00:02Z server admission ended; service will not resume this identity`n")
+    }
+    function Get-Service { return @{ Status = 'Stopped' } }
+    try {
+        $null = Start-EndpointAndConfirm 'fixture' $root $false 0
+        throw 'Fail when the service stops on device_revoked.'
+    } catch {
+        if ($_.Exception.Message -notlike '*device_revoked*' -or $_.Exception.Message -notlike '*PurgeState*') {
+            throw "Expected device_revoked stop diagnosis, got: $($_.Exception.Message)"
+        }
+    }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }

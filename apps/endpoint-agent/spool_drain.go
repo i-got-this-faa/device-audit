@@ -65,6 +65,7 @@ func drainEvidenceWithRecovery(ctx context.Context, spool *evidenceSpool, key ed
 		}
 		if errors.Is(err, errDeliveryRetry) {
 			delay := backoff/2 + rand.N(backoff/2)
+			logDeliveryFailure(logf, err)
 			logf("spool sequence %d retained, retry in %s: %v", envelope.Sequence, delay.Round(time.Millisecond), err)
 			timer := time.NewTimer(delay)
 			select {
@@ -87,9 +88,11 @@ func drainEvidenceWithRecovery(ctx context.Context, spool *evidenceSpool, key ed
 					continue
 				}
 			}
+			logDeliveryFailure(logf, err)
 			return fmt.Errorf("spool sequence %d retained: %w", envelope.Sequence, err)
 		}
 		if err := spool.acknowledge(key, ack); err != nil {
+			logDeliveryFailure(logf, withDeliveryReason(deliveryReasonAckVerificationFail, "acknowledgement verification or commit failed", err))
 			return err
 		}
 		backoff = initialDeliveryBackoff
