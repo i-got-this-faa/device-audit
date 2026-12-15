@@ -188,6 +188,13 @@ Set-Content (Join-Path $Root 'policy') $Retention
             throw "Distribution.ps1 Get-EndpointDeliveryDiagnosis fell back to generic text for '$code': $msg"
         }
     }
+    # The installer's enrollment config keys must follow the Go contract.
+    $contractSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../packages/contracts/enrollment_installer_v1.go') -Raw
+    $configStruct = [regex]::Match($contractSource, '(?s)type EnrollmentConfigV1 struct \{(.*?)\n\}').Groups[1].Value
+    $goKeys = [regex]::Matches($configStruct, 'json:"([a-z_]+)"') | ForEach-Object { $_.Groups[1].Value }
+    if (-not $goKeys -or (Compare-Object @($goKeys) @($script:EnrollmentConfigKeys))) {
+        throw "Distribution.ps1 enrollment config keys differ from contracts.EnrollmentConfigV1: $($goKeys -join ',')"
+    }
     # A package that fails release verification names the one remedy.
     $badPackage = Join-Path $Root 'bad-package'
     $null = New-Item -ItemType Directory -Path $badPackage

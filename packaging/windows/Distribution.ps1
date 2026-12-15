@@ -243,6 +243,10 @@ function Assert-EnrollmentCAPEM([string]$Value) {
     if ($count -lt 1) { throw 'ca_pem must contain at least one certificate' }
 }
 
+# EnrollmentConfigKeys mirrors contracts.EnrollmentConfigV1; Test-WindowsSetup
+# compares it with the Go struct tags.
+$script:EnrollmentConfigKeys = @('schema_version', 'deployment_id', 'installer_id', 'origins', 'ca_pem', 'device_prefix', 'installer_key', 'expires_at')
+
 function Assert-EnrollmentConfigBytes([byte[]]$Bytes) {
     if ($null -eq $Bytes -or $Bytes.Length -lt 1 -or $Bytes.Length -gt $script:EnrollmentConfigMaxBytes) {
         throw 'The enrollment config exceeds the 32 KiB size limit. Download a fresh config from Onboarding in the console.'
@@ -259,7 +263,7 @@ function Assert-EnrollmentConfigBytes([byte[]]$Bytes) {
             throw 'The enrollment config must be a JSON object. Download a fresh config from Onboarding in the console.'
         }
         $expectedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach ($key in 'schema_version', 'deployment_id', 'installer_id', 'origins', 'ca_pem', 'device_prefix', 'installer_key', 'expires_at') {
+        foreach ($key in $script:EnrollmentConfigKeys) {
             $null = $expectedKeys.Add($key)
         }
         $fields = @{}
