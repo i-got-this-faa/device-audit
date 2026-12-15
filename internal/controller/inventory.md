@@ -32,21 +32,81 @@ queryable when components or memberships change or become unknown. Device
 signing keys, mesh bindings and telemetry sequence marks are unchanged.
 PostgreSQL stores times to microsecond precision; stored observation and record
 times are truncated to that precision. Observation time cannot exceed the
-receiver clock, checked after lock acquisition. Source and component IDs are
-operator assertions; no model, cohort or identity is inferred from a missing ID.
+receiver clock, checked after lock acquisition. Administrator source and
+component IDs are operator assertions; no model, cohort or identity is inferred
+from a missing ID.
 
-These are off-chain metadata records, not signed observations, a tamper-resistant
+Revision records are off-chain metadata, not signed records, a tamper-resistant
 audit log, a network access policy or an asset integration. A privileged database
 operator can modify them. Membership supports the existing one-group/one-segment
 shape. Historical cohort analytics, hierarchy queries, fleet listing, retention,
 external observation verification and backup recovery remain later work.
 
+### Endpoint-reported revisions
+
+Two kinds of revision are written by the device rather than an administrator.
+Both have `actor_issuer` `device-audit:endpoint` and the device ID as
+`actor_subject`:
+
+- Bootstrap admission writes revision 1 from the signed hardware profile
+  (maker, model, years and class, no components).
+- After an inventory read, roughly hourly, the endpoint agent puts its hardware
+  in the signed telemetry v2 `inventory`: maker, model, manufacture year,
+  hardware class and components such as `cpu-0`, `memory-N`, `gpu-N`,
+  `network-N`, `disk-N` and `battery-N`. The disk and battery IDs match the
+  condition.v1 storage and battery entries. Other samples carry
+  `components: []` and no other fields.
+
+`AcceptEvidence` handles the report in the evidence transaction, while it holds
+the enrollment row lock. It only does so for a newly committed sample with
+`source: "endpoint"` and at least one component or hardware field. Exact
+retries, replays and samples with an empty inventory never read
+`inventory_revisions`. Fixture telemetry never becomes inventory.
+
+The report is merged with the device's latest revision:
+
+- The report supplies only maker, model, manufacture year, hardware class and
+  components. Group, network segment and acquisition year always come from the
+  latest revision, so a device cannot assign its own membership.
+- If no administrator revision exists, the report replaces the hardware fields
+  and the component list, including fields it no longer reports.
+- If an administrator revision exists, the newest one keeps every value it set.
+  The report fills only the hardware fields that are empty there, and the
+  components only when that list is empty. This also applies after later
+  endpoint revisions, which carry the administrator's values forward. Once an
+  administrator saves a snapshot with components, the endpoint stops updating
+  them until an administrator clears the list.
+- Nothing is written when the merge equals the latest revision. Components are
+  compared in ID order, so a changed enumeration order is not a change.
+- Nothing is written when the sample was collected before the latest revision's
+  `observed_at`. The next report replaces a stale one. Without this rule the
+  point-in-time joins, which order by observation time, and the latest-revision
+  reads, which order by revision, would disagree about the current inventory.
+- Nothing is written when the merged record fails inventory record validation,
+  for example because of duplicate component IDs or an acquisition year before
+  the reported manufacture year. The sample is still accepted. A storage error
+  fails the whole transaction, so the sample is not accepted either.
+
+The new revision is `latest + 1`. Its `observed_at` is the sample's
+`collected_at`, capped at the receive time. Its `recorded_at` is the receive
+time and its `source_reference` is `evidence:<sequence>`, naming the signed
+sample in `device_evidence`. The revision row itself is not signed. An
+administrator who read the previous revision gets 409 and must reload.
+
+Inventory revisions do not mark fleet reliability days dirty, for either
+writer. Daily rollups store only findings. Fleet reliability and component
+cohorts join the latest revision observed before each UTC midnight when they
+are read, so a new revision is visible on the next read.
+
 Run `TEST_DATABASE_URL=... make database-check` for real PostgreSQL coverage.
 Inventory tests verify immutable application history, unknown/missing/revoked
 devices, exact source/enrollment/actor provenance, clearing to unknown metadata,
 reopening connections, independent concurrent writers, deferred commit failure,
-storage outages, denied updates and protected queries. Shared fixture review and
-a reviewed merge remain release gates.
+storage outages, denied updates and protected queries. Endpoint inventory tests
+cover the first report, unchanged and reordered reports, changed components,
+administrator values that stay, stale reports, empty and fixture samples,
+invalid reports, exact retries, replays and rollback on a storage error. Shared
+fixture review and a reviewed merge remain release gates.
 
 ## Device list and latest state, API01 #28
 
