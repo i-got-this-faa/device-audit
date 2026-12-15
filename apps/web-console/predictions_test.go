@@ -542,14 +542,19 @@ func TestUnknownExplanationSeparatesWaitingFromFixing(t *testing.T) {
 	}{
 		{"young device building baseline", "insufficient_fault_baseline_for_healthy", window(7, 7), window(21, 5), true,
 			[]string{"low risk so far", "9 more sampled days", "5 of 21", "No action needed"}, []string{"Check"}},
-		{"one-off fault still classifying", "insufficient_fault_history_for_healthy", window(7, 7), window(21, 21), true,
+		{"one-off fault still classifying", "insufficient_fault_history_for_healthy", window(7, 7), window(21, 9), true,
 			[]string{"low risk so far", "No action needed"}, []string{"Check"}},
-		{"device off for some days", "incomplete_feature_vector", window(7, 5), window(21, 21), true,
-			[]string{"5 of them", "7 days in a row", "No action needed if the device was off"}, nil},
-		{"reported daily without SMART", "incomplete_feature_vector", window(7, 7), window(21, 21), false,
-			[]string{"reported every day", "Check SMART access"}, []string{"No action needed"}},
+		{"healthy score without recorded windows", "insufficient_fault_baseline_for_healthy", window(0, 0), window(0, 0), true,
+			[]string{"low risk so far", "No action needed"}, []string{"Check"}},
+		// A device that was off and an agent that stopped look the same.
+		{"missing days, off or stopped agent", "incomplete_feature_vector", window(7, 5), window(21, 21), false,
+			[]string{"5 of them", "check that the agent service is running", "7 days in a row"}, []string{"No action needed"}},
+		{"reported daily without storage readings", "incomplete_feature_vector", window(7, 7), window(21, 21), false,
+			[]string{"reported every day", "SMART data", "SATA SSDs"}, []string{"No action needed"}},
+		{"feature gap without recorded windows", "incomplete_feature_vector", window(0, 0), window(0, 0), false,
+			[]string{"Check storage telemetry"}, []string{"No action needed"}},
 		{"sparse recent samples", "insufficient_current_fault_window", window(7, 3), window(21, 21), false,
-			[]string{"Only 3 of the last 7 days", "agent service"}, nil},
+			[]string{"Only 3 of the last 7 days", "agent service"}, []string{"No action needed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := knownRecord(1, evaluatedAt.Add(-time.Minute), 0.1)

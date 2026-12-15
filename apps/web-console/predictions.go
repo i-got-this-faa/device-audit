@@ -577,10 +577,10 @@ func unknownLabel(reason string) string {
 }
 
 // unknownExplanation tells the admin why a record has no verdict and whether
-// to act. Missing days are split from missing readings: a device that was off
-// needs no action, but one that reported every day without storage readings
-// needs SMART access. The two *_for_healthy rules are reached only after the
-// model scored the device healthy, so they say the device looks fine so far.
+// to act. Missing days are split from missing readings, but a device that was
+// off cannot be told from a stopped agent, so both still ask for a check. The
+// two *_for_healthy rules are reached only after the model scored the device
+// healthy, so they say the device looks fine so far and need no action.
 // waiting is true when the text asks the admin only to wait.
 func unknownExplanation(reason string, r contracts.PredictionHistoryRecordV1) (text string, waiting bool) {
 	current, baseline := r.FaultBaseline.Current, r.FaultBaseline.Baseline
@@ -603,10 +603,10 @@ func unknownExplanation(reason string, r contracts.PredictionHistoryRecordV1) (t
 		case "incomplete_feature_vector":
 			switch {
 			case current.Days > 0 && current.SampledDays < current.Days:
-				return fmt.Sprintf("The forecast needs a storage reading on each of the last %d days, and the device reported on %d of them. It resumes on its own after %d days in a row with readings. No action needed if the device was off.",
-					current.Days, current.SampledDays, current.Days), true
+				return fmt.Sprintf("The forecast needs a storage reading on each of the last %d days, and the device reported on %d of them. If it was on those days, check that the agent service is running. Otherwise the forecast returns after %d days in a row with readings.",
+					current.Days, current.SampledDays, current.Days), false
 			case current.Days > 0:
-				return "The device reported every day, but its storage readings are incomplete. Check SMART access for the agent service.", false
+				return "The device reported every day, but the forecast has no complete storage readings. Check that the agent service can read SMART data. Drives without a forecast model, such as SATA SSDs, are graded by hardware wear only.", false
 			}
 			return "Model inputs incomplete. Check storage telemetry and allow more samples.", false
 		}
