@@ -315,6 +315,8 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 				Components: []contracts.ComponentV2{
 					{ID: "disk:0", Type: "storage", Model: "PM9A3"},
 					{ID: "gpu:0", Type: "gpu"},
+					{ID: "disk:1", Type: "storage", Manufacturer: "Samsung", Model: "MZ-V8P1T0"},
+					{ID: "disk:2", Type: "storage", Manufacturer: "Samsung", Model: "SSD 980 PRO 1TB"},
 				},
 				Manufacturer: "dell", Model: "latitude 7440", ManufactureYear: 2023,
 			},
@@ -331,6 +333,11 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WritePage(rec, status, Page{Title: "device:inv-1", Section: "devices", Subject: "viewer@test", Role: "viewer", Inventory: view})
 	body := rec.Body.String()
+	for i, want := range []string{"no_manufacturer", "no_model", "", "model_not_part_number"} {
+		if got := view.Detail.Components[i].PriceReason; got != want {
+			t.Fatalf("component %d price reason = %q, want %q", i, got, want)
+		}
+	}
 	for _, want := range []string{"group:west", "seg:rack-1", `"missing_model":true`, `/console/fleet?scope=device\u0026device_id=device%3Ainv-1`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("device detail HTML missing %q", want)

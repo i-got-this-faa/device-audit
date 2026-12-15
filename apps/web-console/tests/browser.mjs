@@ -495,6 +495,8 @@ try {
   await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
   await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
   await page.getByRole("button", { name: "Find prices", exact: true }).click();
+  await page.getByText("From one offer, not a market estimate", { exact: false }).waitFor();
+  await page.getByText(/Excludes labor, shipping, tax/).waitFor();
   const transfer = page.getByRole("button", { name: "Send to budget review", exact: true });
   const arrived = page.waitForURL(origin + "/console/replacement-budget");
   await transfer.click();

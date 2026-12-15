@@ -42,6 +42,7 @@ type PublicPart struct {
 
 type Lead struct {
 	Match        string `json:"match"`
+	Condition    string `json:"condition"`
 	Availability string `json:"availability"`
 	Title        string `json:"title"`
 	Seller       string `json:"seller"`
@@ -58,8 +59,12 @@ type SearchResult struct {
 	Market    string    `json:"market"`
 	Currency  string    `json:"currency"`
 	CheckedAt time.Time `json:"checked_at"`
+	// ExpiresAt is set by Catalogue: after it, the cached result is not
+	// served without a new provider check.
+	ExpiresAt time.Time `json:"expires_at"`
 	Leads     []Lead    `json:"leads"`
 	Stale     bool      `json:"stale"`
+	Estimate  Estimate  `json:"estimate"`
 }
 
 type Shopping struct {
@@ -137,6 +142,7 @@ func (s *Shopping) Lookup(ctx context.Context, part PublicPart, market string) (
 			ProductLink    string   `json:"product_link"`
 			Price          string   `json:"price"`
 			ExtractedPrice *float64 `json:"extracted_price"`
+			SecondHand     string   `json:"second_hand_condition"`
 		} `json:"shopping_results"`
 	}
 	if json.Unmarshal(body, &payload) != nil || payload.Error != "" {
@@ -165,7 +171,7 @@ func (s *Shopping) Lookup(ctx context.Context, part PublicPart, market string) (
 			continue
 		}
 		seen[link] = true
-		result.Leads = append(result.Leads, Lead{Title: row.Title, Seller: row.Source, URL: link, Currency: spec.currency, PriceMinor: minor, Match: "title_mentions_part_number", Availability: "unknown"})
+		result.Leads = append(result.Leads, Lead{Title: row.Title, Seller: row.Source, URL: link, Currency: spec.currency, PriceMinor: minor, Match: MatchListingTitle, Availability: "unknown", Condition: listingCondition(row.SecondHand)})
 	}
 	sort.Slice(result.Leads, func(i, j int) bool {
 		if result.Leads[i].PriceMinor != result.Leads[j].PriceMinor {

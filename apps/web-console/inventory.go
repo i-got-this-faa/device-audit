@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
 // DeviceInventoryReader optionally supplies the latest durable component
@@ -25,6 +26,9 @@ type InventoryComponentRow struct {
 	Model        string `json:"model,omitempty"`
 	Manufacturer string `json:"manufacturer,omitempty"`
 	MissingModel bool   `json:"missing_model"`
+	// PriceReason is empty when Manufacturer and Model can prefill a public
+	// part-price lookup, or a pricing.PartReason* code explaining why not.
+	PriceReason string `json:"price_reason,omitempty"`
 }
 
 // TypeShown reports whether the component type adds information beyond an ID
@@ -198,6 +202,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 							Model:        comp.Model,
 							Manufacturer: comp.Manufacturer,
 							MissingModel: missing,
+							PriceReason:  priceReason(comp.Manufacturer, comp.Model),
 						})
 					}
 				}
@@ -307,4 +312,10 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 		sensors = append(sensors, sensor)
 	}
 	return sensors
+}
+
+// priceReason reads only the public manufacturer and model strings.
+func priceReason(manufacturer, model string) string {
+	_, reason := pricing.InventoryPart(manufacturer, model)
+	return reason
 }

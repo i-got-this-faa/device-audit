@@ -235,7 +235,11 @@ func readProducts(value any, part PublicPart, currency, source, seller string, d
 				case schemaType(entry["availability"], "PreOrder"), schemaType(entry["availability"], "BackOrder"):
 					stock = "reported_backorder"
 				}
-				*best = Lead{Title: name, Seller: seller, URL: source, Currency: currency, PriceMinor: price, Match: "retailer_part_number", Availability: stock}
+				condition := schemaCondition(entry["itemCondition"])
+				if condition == ConditionUnknown {
+					condition = schemaCondition(v["itemCondition"])
+				}
+				*best = Lead{Title: name, Seller: seller, URL: source, Currency: currency, PriceMinor: price, Match: MatchRetailerPartNumber, Availability: stock, Condition: condition}
 			}
 			return
 		}
