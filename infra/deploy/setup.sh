@@ -440,7 +440,12 @@ fi
 
 step "Starting"
 # A running relay keeps serving the certificate it loaded at start.
-[ ! -f "$home/relay-reissue.pending" ] || compose rm -sf relay >/dev/null 2>&1 || true
+# rm succeeds when no relay container exists; any other failure must stop
+# setup, or the old certificate keeps serving and the marker is cleared.
+if [ -f "$home/relay-reissue.pending" ]; then
+	compose rm -sf relay >/dev/null ||
+		fail "could not remove the relay container to load its new certificate" "check docker compose -p $project ps relay, then rerun setup"
+fi
 compose up -d --build
 # Endpoints dial the relay by this host's address. Joining Docker's default
 # bridge lets the controller do the same through firewalls that trust docker0
