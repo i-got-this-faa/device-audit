@@ -31,8 +31,11 @@ export type DeviceRow = {
   ssdWear?: string;
   topSignal?: string;
   topSignalId?: string;
-  topSignalTier?: "S" | "A";
-  activeSignals?: string[];
+  topSignalTier?: "S" | "A" | "B";
+  // Server-graded signal IDs and subsystem keys; the browser never re-applies thresholds.
+  activeSignals: string[];
+  flaggedSubsystems: string[];
+  reportingSubsystems: string[];
   readings: Reading[];
 };
 
@@ -51,10 +54,15 @@ export type SignalSummary = {
   devices: number;
 };
 
+// Fleet-wide, counted over every scanned device, not the roster rows.
 export type SubsystemSummary = {
   key: string;
   label: string;
+  // Devices with any reading for this subsystem.
   reporting: number;
+  // Devices whose sample carries the reading the subsystem's signals are graded from
+  // (thermal throttle for CPU, a memory error counter for RAM).
+  checked: number;
   flagged: number;
   critical: number;
   degraded: number;
@@ -67,7 +75,7 @@ export type Snapshot = {
   total: number;
   partial: boolean;
   fixtureCount: number;
-  attentionCount?: number;
+  attentionCount: number;
   averages?: ReadingAverage[];
   signals?: SignalSummary[];
   subsystems?: SubsystemSummary[];

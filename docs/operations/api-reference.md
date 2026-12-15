@@ -197,9 +197,9 @@ controller without a configured UI origin answers `503` for the shell.
 | GET | `/console/{path...}` | console | none (shell); session for its data | 200 Next app shell | 502 when the Next process is unavailable | listed |
 | GET | `/_next/{path...}` | console | none | 200 compiled Next asset | 404 | listed |
 | GET | `/favicon.ico` | console | none | 200 icon | 404 | listed |
-| GET | `/console/api/views` | console | viewer | 200 JSON dashboard read model | 401 | executed: 200 401 |
+| GET | `/console/api/views` | console | viewer | 200 JSON dashboard read model with fleet-wide `Subsystems` and per-row `Condition.Subsystems` | 401 | executed: 200 401 |
 | GET | `/console/api/views/devices` | console | viewer | 200 JSON enrolled-device list | 401 | executed: 200 401 |
-| GET | `/console/api/views/devices/{device}` | console | viewer | 200 JSON device detail | 401, 404 | executed: 200 401 |
+| GET | `/console/api/views/devices/{device}` | console | viewer | 200 JSON device detail with `Detail.Condition` | 401, 404 | executed: 200 401 |
 | GET | `/console/api/views/devices/{device}/history` | console | viewer | 200 JSON history | 401, 404 | executed: 200 401 |
 | GET | `/console/api/views/devices/{device}/predictions` | console | viewer | 200 JSON predictions | 401, 404 | executed: 200 401 |
 | GET | `/console/api/views/devices/{device}/diagnostics` | console | viewer | 200 JSON diagnostics | 401, 404 | executed: 200 401 |
@@ -218,6 +218,43 @@ controller without a configured UI origin answers `503` for the shell.
 | POST | `/console/devices/{device}/lifecycle` | console | fresh admin, form | 303 | 400 `invalid lifecycle form` | executed: 401 403 |
 | GET | `/console/exports/devices/{device}/lifecycle` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | executed: 401 403 |
 | GET | `/console/exports/audit-manifests` | console | admin | 200 bounded JSON attachment | 400 bad query; 403; 404; 500; 503 | executed: 200 401 403 |
+
+#### Condition fields in the dashboard and device reads
+
+The server grades every condition field with `condition-rules.v1`
+(`packages/health/condition.go`); the browser does not apply thresholds.
+
+- Signals. A device's active signals are the degraded or critical findings of
+  its latest `condition.v1` block plus latest-sample checks on
+  `thermal_throttle_percent` (degraded from 1%, critical from 25%),
+  `disk_used_percent`, `temperature_c` and `gpu_temperature_c`, and GPU
+  utilization of 90% or more. CPU is flagged only by `thermal_throttle`. RAM is
+  flagged only by `corrected_memory_errors` (degraded when any) and
+  `uncorrected_memory_errors` (critical when any). `cpu_load` and
+  `memory_pressure` are not dashboard signals. They remain sustained-window
+  findings in the device predictions view and fleet reliability causes.
+- Subsystems. The keys are `battery`, `storage`, `disk`, `ram`, `cpu`,
+  `thermal` and `gpu`. `Reported` means the sample has any reading for the
+  subsystem. `Checked` means it has the reading the subsystem is graded from:
+  the throttle metric for `cpu` and a memory error counter for `ram`. For the
+  other keys `Checked` equals `Reported`. `Status` is `critical` or `degraded`
+  when a mapped signal is active, `healthy` when the reading was checked and no
+  signal is active, and `unknown` otherwise. `TopSignal` is the label of the
+  worst active mapped signal.
+- `GET /console/api/dashboard/overview` counts `subsystems[]`
+  (`reporting`, `checked`, `flagged`, `critical`, `degraded`, `average`) over
+  every scanned device, not only the 12 roster rows, and omits subsystems that no
+  device reports. Each `rows[]` entry carries `activeSignals`,
+  `flaggedSubsystems` and `reportingSubsystems`. These are always arrays, and
+  may be empty.
+- `GET /console/api/views/devices/{device}` adds `Detail.Condition`: `Reported`,
+  `Status`, `BatteryHealth`, `Wear` (worst NVMe percentage used),
+  `ActiveSignals[]`, `MemoryErrors` (`WindowHours`, `Corrected`, `Uncorrected`;
+  null when the endpoint sent no memory block, and a null count was not
+  readable) and `Subsystems[]`. List rows omit it.
+- Device `Sensors[]` also list `GPU temperature`, `CPU thermal throttle`,
+  `Network received` and `Network sent`. Byte rates keep `Value` in
+  `bytes_per_second` and add `Display`, such as `1.53 MB/s`.
 
 Exports are bounded and mark expired evidence; the limits and the browser-free
 tests are in [console exports](../validation/console-exports-131.md).

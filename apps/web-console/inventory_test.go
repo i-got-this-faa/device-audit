@@ -175,3 +175,63 @@ func TestEnrolledDevicesFailuresShowNoMeasurements(t *testing.T) {
 		}
 	}
 }
+
+func TestSensorRowsCarryThrottleGPUTemperatureAndByteRates(t *testing.T) {
+	throttle, gpuTemp, received := 12.5, 71.0, 1_534_000.0
+	sensors := sensorRows(contracts.MetricsV2{
+		ThermalThrottlePercent: &contracts.MetricV2{Value: &throttle, Unit: "percent"},
+		GPUTemperatureC:        &contracts.MetricV2{Value: &gpuTemp, Unit: "celsius"},
+		NetworkReceivedBPS:     &contracts.MetricV2{Value: &received, Unit: "bytes_per_second"},
+		NetworkSentBPS:         &contracts.MetricV2{Unit: "bytes_per_second", MissingReason: "sensor_unavailable"},
+	}, "Reported by the endpoint.")
+	byName := map[string]Sensor{}
+	for _, s := range sensors {
+		byName[s.Name] = s
+	}
+	if s := byName["CPU thermal throttle"]; !s.Measured || s.Value != "12.5" || s.Unit != "percent" || s.Display != "" {
+		t.Fatalf("throttle = %+v", s)
+	}
+	if s := byName["GPU temperature"]; !s.Measured || s.Value != "71" || s.Unit != "celsius" {
+		t.Fatalf("gpu temperature = %+v", s)
+	}
+	if s := byName["Network received"]; !s.Measured || s.Value != "1534000" || s.Unit != "bytes_per_second" || s.Display != "1.53 MB/s" {
+		t.Fatalf("received = %+v", s)
+	}
+	if s := byName["Network sent"]; s.Measured || s.Value != "Unknown" || s.Display != "" || s.Unit != "bytes_per_second" {
+		t.Fatalf("missing sent rate must stay unknown: %+v", s)
+	}
+	for v, want := range map[float64]string{0: "0 B/s", 950: "950 B/s", 999.4: "999 B/s", 1500: "1.5 kB/s", 12_340: "12.3 kB/s",
+		123_400: "123 kB/s", 999_600: "1 MB/s", 2.5e9: "2.5 GB/s"} {
+		if got := byteRate(v); got != want {
+			t.Errorf("byteRate(%g) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestEnrolledDeviceDetailCarriesConditionSummary(t *testing.T) {
+	throttle := 3.0
+	state := conditionDevice(evaluatedAt.Add(-time.Minute))
+	state.Latest.Metrics.ThermalThrottlePercent = &contracts.MetricV2{Value: &throttle, Unit: "percent"}
+	corrected, uncorrected := 2.0, 0.0
+	state.Latest.Condition.Memory = &contracts.MemoryConditionV1{WindowHours: 720,
+		CorrectedErrors: &contracts.MetricV2{Value: &corrected, Unit: "count"}, UncorrectedErrors: &contracts.MetricV2{Value: &uncorrected, Unit: "count"}}
+	view, status, err := EnrolledDevices(context.Background(), &fakeReader{state: state}, nil, "device:cond", evaluatedAt)
+	if err != nil || status != http.StatusOK || view.Detail == nil || view.Detail.Condition == nil {
+		t.Fatalf("detail: %d %v %+v", status, err, view.Detail)
+	}
+	w := httptest.NewRecorder()
+	if err := WritePage(w, status, Page{Title: "Device detail", Section: "devices", Subject: "viewer", Inventory: view}); err != nil {
+		t.Fatal(err)
+	}
+	body := w.Body.String()
+	for _, fragment := range []string{`"BatteryHealth":"58%"`, `"Wear":"86%"`, `"Signal":"thermal_throttle"`, `"Signal":"corrected_memory_errors"`,
+		`"MemoryErrors":{"WindowHours":720,"Corrected":2,"Uncorrected":0}`, `"Key":"cpu","Reported":true,"Checked":true,"Status":"degraded","TopSignal":"CPU thermal throttling"`} {
+		if !strings.Contains(body, fragment) {
+			t.Errorf("detail missing %q", fragment)
+		}
+	}
+	list, _, err := EnrolledDevices(context.Background(), &fakeReader{page: contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{state}}}, nil, "", evaluatedAt)
+	if err != nil || len(list.Rows) != 1 || list.Rows[0].Condition != nil {
+		t.Fatalf("only the detail carries the condition summary: %+v %v", list.Rows, err)
+	}
+}

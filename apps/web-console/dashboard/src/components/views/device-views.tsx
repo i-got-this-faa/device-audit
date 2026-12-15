@@ -10,7 +10,7 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { formatAge, formatCount } from "@/lib/format";
 import {
   DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning,
-  measuredValue, secondsBetween, sensorDisplayValue, unitSymbol, utc, type Sensor,
+  measuredValue, secondsBetween, sensorDisplayValue, sensorUnit, utc, type Sensor,
 } from "./device-ui";
 
 export { HistoryView, PredictionsView, type DeviceHistory, type DevicePredictions } from "./device-history";
@@ -18,6 +18,19 @@ export { DiagnosticsView, type DeviceDiagnostics } from "./device-diagnostics";
 
 type InventoryState = "ready" | "empty" | "not-configured" | "not-found" | "invalid" | "error";
 type ComponentRecord = { id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean; price_reason?: string };
+
+// The server's condition-rules.v1 summary of the latest sample (Go ConditionSummary).
+type ConditionSummary = {
+  Reported: boolean;
+  Status: string;
+  StatusLabel: string;
+  BatteryHealth: string;
+  Wear: string;
+  ActiveSignals: { Signal: string; Label: string; Tier: string; Status: string }[] | null;
+  // Nil when the endpoint sent no memory error block; a nil count was not readable.
+  MemoryErrors: { WindowHours: number; Corrected: number | null; Uncorrected: number | null } | null;
+  Subsystems: { Key: string; Reported: boolean; Checked: boolean; Status: string; TopSignal?: string }[] | null;
+};
 
 type EnrolledDevice = {
   ID: string;
@@ -55,6 +68,7 @@ type EnrolledDevice = {
   FleetDeviceURL: string;
   FleetGroupURL: string;
   FleetSegmentURL: string;
+  Condition?: ConditionSummary | null;
 };
 
 export type DeviceInventory = {
@@ -153,132 +167,99 @@ function Measurements({ sensors }: { sensors: Sensor[] | null }) {
   </Card>;
 }
 
-function DeviceSubsystems({ sensors, components }: { sensors: Sensor[] | null; components: ComponentRecord[] }) {
+function DeviceSubsystems({ sensors, components, condition }: {
+  sensors: Sensor[] | null;
+  components: ComponentRecord[];
+  condition: ConditionSummary | null | undefined;
+}) {
   const listSensors = sensors ?? [];
   const find = (name: string) => listSensors.find((s) => s.Name === name);
-  const compOf = (type: string) => components.filter((c) => c.type === type);
+  const text = (sensor: Sensor | undefined) =>
+    sensor && measuredValue(sensor) !== undefined ? `${sensorDisplayValue(sensor)}${sensorUnit(sensor)}` : undefined;
+  // Model hints come from the endpoint-reported inventory only.
+  const modelOf = (type: string) => {
+    const models = components.filter((c) => c.type === type && c.model && !c.missing_model).map((c) => c.model as string);
+    if (models.length === 0) return undefined;
+    return models.length === 1 ? models[0] : `${models[0]} +${models.length - 1}`;
+  };
+  const graded = (key: string) => condition?.Subsystems?.find((s) => s.Key === key);
+  // Tone and wording follow the server's grade; nothing is re-derived here.
+  const verdict = (key: string, words: { flagged?: string; healthy: string; unchecked: string }): [string, Tone] => {
+    const state = graded(key);
+    const flagged = words.flagged ?? state?.TopSignal ?? "Flagged";
+    switch (state?.Status) {
+      case "critical": return [flagged, "bad"];
+      case "degraded": return [flagged, "warn"];
+      case "healthy": return [words.healthy, "good"];
+      default: return [words.unchecked, "idle"];
+    }
+  };
 
-  const items = [
+  const memory = condition?.MemoryErrors;
+  const memoryWords = () => {
+    const hours = memory?.WindowHours ?? 0;
+    const window = hours > 0 ? ` in ${hours % 24 === 0 ? `${hours / 24} d` : `${hours} h`}` : "";
+    if (memory?.Uncorrected) return `${formatCount(memory.Uncorrected)} uncorrected${window}`;
+    if (memory?.Corrected) return `${formatCount(memory.Corrected)} corrected${window}`;
+    return `No memory errors${window}`;
+  };
+  const throttle = find("CPU thermal throttle");
+  const charge = find("Battery charge");
+  const gpuUtil = text(find("GPU utilization"));
+  const gpuTemp = text(find("GPU temperature"));
+  const received = text(find("Network received"));
+  const sent = text(find("Network sent"));
+
+  const items: { key: string; label: string; value?: string; status: [string, Tone]; model?: string }[] = [
     {
-      key: "cpu",
-      label: "CPU",
-      sensor: find("CPU utilization"),
-      warnAt: 75,
-      badAt: 85,
-      comp: compOf("cpu"),
+      key: "cpu", label: "CPU", value: text(find("CPU utilization")), model: modelOf("cpu"),
+      status: verdict("cpu", { flagged: `Throttling ${text(throttle) ?? ""}`.trim(), healthy: "No throttling", unchecked: "Throttle not reported" }),
     },
     {
-      key: "memory",
-      label: "Memory (RAM)",
-      sensor: find("Memory utilization"),
-      warnAt: 80,
-      badAt: 90,
-      comp: compOf("memory"),
+      key: "memory", label: "Memory (RAM)", value: text(find("Memory utilization")), model: modelOf("memory"),
+      status: verdict("ram", { flagged: memoryWords(), healthy: memoryWords(), unchecked: "Errors not reported" }),
     },
     {
-      key: "disk",
-      label: "Disk space",
-      sensor: find("Disk space used"),
-      warnAt: 80,
-      badAt: 85,
-      comp: compOf("storage"),
+      key: "disk", label: "Disk space", value: text(find("Disk space used")),
+      status: verdict("disk", { healthy: "Healthy", unchecked: "Not reported" }),
     },
     {
-      key: "battery",
-      label: "Battery",
-      sensor: find("Battery charge"),
-      warnAt: -1,
-      badAt: -1,
-      comp: compOf("battery"),
+      key: "storage", label: "Storage", value: condition?.Wear ? `${condition.Wear} wear` : undefined, model: modelOf("storage"),
+      status: verdict("storage", { healthy: "Healthy", unchecked: "Not reported" }),
     },
     {
-      key: "thermal",
-      label: "Thermal",
-      sensor: find("Temperature"),
-      warnAt: 75,
-      badAt: 85,
-      comp: compOf("thermal"),
+      key: "battery", label: "Battery",
+      value: condition?.BatteryHealth ? `${condition.BatteryHealth} health` : text(charge) ? `${text(charge)} charge` : undefined,
+      model: modelOf("battery"),
+      status: verdict("battery", { healthy: "Healthy", unchecked: "Health not reported" }),
     },
     {
-      key: "gpu",
-      label: "GPU",
-      sensor: find("GPU utilization"),
-      warnAt: 85,
-      badAt: 95,
-      comp: compOf("gpu"),
+      key: "thermal", label: "Thermal", value: text(find("Temperature")),
+      status: verdict("thermal", { healthy: "Normal", unchecked: "Not reported" }),
     },
     {
-      key: "network",
-      label: "Network",
-      sensor: find("Network latency"),
-      warnAt: 100,
-      badAt: 250,
-      comp: compOf("network"),
+      key: "gpu", label: "GPU", value: [gpuUtil, gpuTemp].filter(Boolean).join(" · ") || undefined, model: modelOf("gpu"),
+      status: verdict("gpu", { healthy: "Normal", unchecked: "Not reported" }),
+    },
+    {
+      key: "network", label: "Network",
+      value: received || sent ? `↓ ${received ?? "—"} · ↑ ${sent ?? "—"}` : undefined, model: modelOf("network"),
+      status: received || sent ? ["Throughput only", "idle"] : ["Not reported", "idle"],
     },
   ];
 
-  const tempSensor = find("Temperature");
-  const tempVal = measuredValue(tempSensor);
-  const tempNum = tempVal !== undefined ? Number(tempVal) : undefined;
-
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-2xs @xl/main:grid-cols-4 @4xl/main:grid-cols-7" data-device-subsystems="true">
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-2xs @xl/main:grid-cols-4 @5xl/main:grid-cols-8" data-device-subsystems="true">
       {items.map((item) => {
-        const val = measuredValue(item.sensor);
-        const num = val !== undefined ? Number(val) : undefined;
-        const unit = item.sensor ? unitSymbol(item.sensor.Unit) : "";
-        let status = "Not reported";
-        let tone: Tone = "idle";
-        if (item.key === "cpu" && (num !== undefined || tempNum !== undefined)) {
-          if (tempNum !== undefined && tempNum >= 85) {
-            status = "Throttling";
-            tone = "bad";
-          } else if (tempNum !== undefined && tempNum >= 75) {
-            status = "Warm";
-            tone = "warn";
-          } else {
-            status = "No throttle";
-            tone = "good";
-          }
-        } else if (item.key === "memory" && num !== undefined && Number.isFinite(num)) {
-          if (num >= 90) {
-            status = "OS errors";
-            tone = "bad";
-          } else {
-            status = "0 OS errors";
-            tone = "good";
-          }
-        } else if (num !== undefined && Number.isFinite(num)) {
-          if (item.badAt >= 0 && num >= item.badAt) {
-            status = "High";
-            tone = "bad";
-          } else if (item.warnAt >= 0 && num >= item.warnAt) {
-            status = "Elevated";
-            tone = "warn";
-          } else {
-            status = "Normal";
-            tone = "good";
-          }
-        } else if (item.comp.length > 0) {
-          status = `${item.comp.length} tracked`;
-          tone = "idle";
-        }
-        const modelHint = item.comp[0]?.model;
+        const [status, tone] = item.status;
         return (
-          <div key={item.key} className="flex min-w-0 flex-col justify-between gap-1 bg-card/95 px-3 py-2.5 backdrop-blur-[2px]">
+          <div key={item.key} data-subsystem={item.key} className="flex min-w-0 flex-col justify-between gap-1 bg-card/95 px-3 py-2.5 backdrop-blur-[2px]">
             <span className="truncate text-[11px] font-medium text-muted-foreground">{item.label}</span>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-              <span className="min-w-0 font-mono text-sm font-semibold [overflow-wrap:anywhere] tabular-nums" title={val !== undefined ? item.sensor?.Value : undefined}>
-                {val !== undefined && item.sensor ? `${sensorDisplayValue(item.sensor)}${unit}` : "—"}
-              </span>
-              {tone === "idle" ? (
-                <span className="truncate text-[11px] text-muted-foreground">{modelHint || status}</span>
-              ) : (
-                <StatusText tone={tone} className="text-[11px]">
-                  {status}
-                </StatusText>
-              )}
-            </div>
+            <span className="min-w-0 font-mono text-sm font-semibold [overflow-wrap:anywhere] tabular-nums">{item.value ?? "—"}</span>
+            {tone === "idle"
+              ? <span className="truncate text-[11px] text-muted-foreground">{status}</span>
+              : <StatusText tone={tone} className="text-[11px]">{status}</StatusText>}
+            {item.model && <span className="truncate text-[11px] text-muted-foreground" title={item.model}>{item.model}</span>}
           </div>
         );
       })}
@@ -328,7 +309,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
     {device.Freshness === "no-sample" && <Warning>
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Device condition is unknown.
     </Warning>}
-    <DeviceSubsystems sensors={device.Sensors} components={components} />
+    <DeviceSubsystems sensors={device.Sensors} components={components} condition={device.Condition} />
     <div><Link href="/console/part-prices" className="text-sm underline underline-offset-4">Look up a replacement part price</Link></div>
     <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
@@ -368,7 +349,7 @@ const rowColumn = columnsFor<EnrolledRow>();
 
 const readingColumns = [
   ["cpu", "CPU", "CPU utilization"], ["memory", "Memory", "Memory utilization"], ["disk", "Disk used", "Disk space used"],
-  ["battery", "Battery", "Battery charge"], ["temp", "Temp", "Temperature"], ["latency", "Latency", "Network latency"],
+  ["battery", "Battery", "Battery charge"], ["temp", "Temp", "Temperature"], ["received", "Received", "Network received"],
 ] as const;
 
 function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluatedAt: string }) {
@@ -399,7 +380,7 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
         id, header,
         cell: ({ row }) => {
           const sensor = row.original.Sensors?.find((item) => item.Name === name);
-          return !sensor || measuredValue(sensor) === undefined ? <span className="text-muted-foreground" aria-label="Not reported">—</span> : `${sensorDisplayValue(sensor)}${unitSymbol(sensor.Unit)}`;
+          return !sensor || measuredValue(sensor) === undefined ? <span className="text-muted-foreground" aria-label="Not reported">—</span> : `${sensorDisplayValue(sensor)}${sensorUnit(sensor)}`;
         },
       })),
     ];

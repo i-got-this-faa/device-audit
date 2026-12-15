@@ -70,6 +70,9 @@ type Sensor struct {
 	// Measured marks a reported value, whose explanation is the sample-wide
 	// source note; pages state that note once instead of on every row.
 	Measured bool
+	// Display, when set, is the readable form of Value with its unit, as in
+	// "1.5 MB/s". Value stays the reported number in Unit.
+	Display string `json:",omitempty"`
 }
 
 type DeviceRow struct {

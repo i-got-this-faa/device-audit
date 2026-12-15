@@ -2,6 +2,8 @@ package webconsole
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
@@ -69,7 +71,14 @@ type ConditionSummary struct {
 	TopSignal           string // highest-severity active S/A/B-tier signal label
 	TopSignalID         string // signal key (e.g. "failure_predicted")
 	TopSignalTier       string // "S", "A", or "B"
-	ActiveSignals       []ConditionSignalHit
+	// ActiveSignals is ordered worst first: critical before degraded, then
+	// by tier and label.
+	ActiveSignals []ConditionSignalHit
+	// MemoryErrors is the latest sample's OS-reported memory error block, or
+	// nil when the endpoint sent none. Nil never means error-free.
+	MemoryErrors *MemoryErrorSummary
+	// Subsystems has one entry per SubsystemOrder key.
+	Subsystems []SubsystemState
 }
 
 // ConditionSignalHit records one active hardware or operational signal on a device.
@@ -80,6 +89,57 @@ type ConditionSignalHit struct {
 	Status string // "critical" or "degraded"
 }
 
+// MemoryErrorSummary counts the memory errors the operating system recorded
+// in the WindowHours before collection. A nil count was not readable.
+type MemoryErrorSummary struct {
+	WindowHours            int
+	Corrected, Uncorrected *float64
+}
+
+// SubsystemOrder is the fixed order of the dashboard subsystems.
+var SubsystemOrder = []string{"battery", "storage", "disk", "ram", "cpu", "thermal", "gpu"}
+
+// SubsystemState is one dashboard subsystem of one device's latest sample.
+// Reported means the sample carries any reading for the subsystem. Checked
+// means it carries the reading the subsystem's signals are graded from: the
+// thermal throttle metric for cpu and a memory error counter for ram; for the
+// other subsystems Checked equals Reported. Status is critical or degraded
+// when one of the subsystem's signals is active, healthy when it was checked
+// and no signal is active, and unknown otherwise.
+type SubsystemState struct {
+	Key               string
+	Reported, Checked bool
+	Status            string
+	// TopSignal is the label of the subsystem's worst active signal, or empty.
+	TopSignal string `json:",omitempty"`
+}
+
+// signalSubsystem maps a dashboard signal to the subsystem it flags.
+func signalSubsystem(signal string) string {
+	switch signal {
+	case "battery_health":
+		return "battery"
+	case "failure_predicted", "reallocated_sectors", "pending_sectors", "percentage_used",
+		"available_spare", "media_errors", "uncorrectable_sectors", "critical_warning_flags",
+		"warning_temperature_minutes", "critical_temperature_minutes", "error_log_entries":
+		return "storage"
+	case "disk_used_percent":
+		return "disk"
+	case "corrected_memory_errors", "uncorrected_memory_errors":
+		return "ram"
+	case "thermal_throttle":
+		return "cpu"
+	case "acpi_temperature_c":
+		return "thermal"
+	case "gpu_temperature_c", "gpu_utilization":
+		return "gpu"
+	}
+	return ""
+}
+
+// hardwareSignalMeta labels and tiers every dashboard signal. S marks wear or
+// failure evidence that predicts replacement, A error counters, warnings and
+// active throttling, and B operational load.
 var hardwareSignalMeta = map[string]struct {
 	label string
 	tier  string
@@ -90,15 +150,16 @@ var hardwareSignalMeta = map[string]struct {
 	"percentage_used":              {"SSD endurance used", "S"},
 	"available_spare":              {"NVMe spare low", "S"},
 	"battery_health":               {"Battery capacity worn", "S"},
+	"uncorrected_memory_errors":    {"Uncorrected memory errors", "S"},
 	"media_errors":                 {"NVMe media errors", "A"},
 	"uncorrectable_sectors":        {"Uncorrectable sectors", "A"},
 	"critical_warning_flags":       {"NVMe critical warning", "A"},
 	"warning_temperature_minutes":  {"Drive warning temp", "A"},
 	"critical_temperature_minutes": {"Drive critical temp", "A"},
 	"error_log_entries":            {"NVMe error log", "A"},
-	"cpu_load":                     {"High CPU load", "A"},
+	"corrected_memory_errors":      {"Corrected memory errors", "A"},
+	"thermal_throttle":             {"CPU thermal throttling", "A"},
 	"disk_used_percent":            {"Disk almost full", "B"},
-	"memory_pressure":              {"Memory pressure", "B"},
 	"acpi_temperature_c":           {"System running hot", "B"},
 	"gpu_temperature_c":            {"GPU running hot", "B"},
 	"gpu_utilization":              {"High GPU load", "B"},
@@ -120,13 +181,17 @@ func signalPriority(hit ConditionSignalHit) int {
 	return p
 }
 
-// SummarizeCondition grades a latest sample's condition block and checks
-// operational thresholds on CPU, RAM, disk space, system temperature, and GPU.
+// SummarizeCondition grades a latest sample's condition block with
+// condition-rules.v1 and checks the latest thermal throttle, disk space,
+// system temperature and GPU readings against the same rules' thresholds.
+// CPU is flagged only by thermal throttling and RAM only by OS-reported memory
+// errors; utilization alone never flags either.
 func SummarizeCondition(latest *contracts.LatestSampleV1) ConditionSummary {
-	if latest == nil {
-		return ConditionSummary{Status: health.ConditionUnknown, StatusLabel: "Not reported"}
-	}
 	s := ConditionSummary{Status: health.ConditionUnknown, StatusLabel: "Not reported"}
+	if latest == nil {
+		s.Subsystems = subsystemStates(nil, nil)
+		return s
+	}
 	seen := map[string]ConditionSignalHit{}
 	addHit := func(signal, status string) {
 		meta, ok := hardwareSignalMeta[signal]
@@ -173,52 +238,120 @@ func SummarizeCondition(latest *contracts.LatestSampleV1) ConditionSummary {
 			v := worstWear
 			s.WearVal = &v
 		}
+		if m := latest.Condition.Memory; m != nil {
+			s.MemoryErrors = &MemoryErrorSummary{WindowHours: m.WindowHours, Corrected: knownCopy(m.CorrectedErrors), Uncorrected: knownCopy(m.UncorrectedErrors)}
+		}
 	}
 
-	// Operational thresholds on CPU, RAM, disk space, thermal, and GPU (when reported).
+	// Latest-sample thresholds from condition-rules.v1.
 	m := latest.Metrics
-	if m.CPUUtilization != nil && m.CPUUtilization.Value != nil && *m.CPUUtilization.Value >= 85 {
-		addHit("cpu_load", health.ConditionDegraded)
-	}
-	if m.MemoryPercent != nil && m.MemoryPercent.Value != nil && *m.MemoryPercent.Value >= 90 {
-		addHit("memory_pressure", health.ConditionDegraded)
-	}
-	if m.DiskUsedPercent != nil && m.DiskUsedPercent.Value != nil && *m.DiskUsedPercent.Value >= 85 {
-		status := health.ConditionDegraded
-		if *m.DiskUsedPercent.Value >= 95 {
-			status = health.ConditionCritical
+	grade := func(signal string, metric *contracts.MetricV2, degradedAt, criticalAt float64) {
+		if v, ok := knownValue(metric); ok {
+			switch {
+			case v >= criticalAt:
+				addHit(signal, health.ConditionCritical)
+			case v >= degradedAt:
+				addHit(signal, health.ConditionDegraded)
+			}
 		}
-		addHit("disk_used_percent", status)
 	}
-	if m.TemperatureC != nil && m.TemperatureC.Value != nil && *m.TemperatureC.Value >= 85 {
-		status := health.ConditionDegraded
-		if *m.TemperatureC.Value >= 95 {
-			status = health.ConditionCritical
-		}
-		addHit("acpi_temperature_c", status)
-	}
-	if m.GPUTemperatureC != nil && m.GPUTemperatureC.Value != nil && *m.GPUTemperatureC.Value >= 85 {
-		status := health.ConditionDegraded
-		if *m.GPUTemperatureC.Value >= 95 {
-			status = health.ConditionCritical
-		}
-		addHit("gpu_temperature_c", status)
-	}
-	if m.GPUUtilization != nil && m.GPUUtilization.Value != nil && *m.GPUUtilization.Value >= 90 {
+	grade("thermal_throttle", m.ThermalThrottlePercent, health.ThermalThrottleDegradedPercent, health.ThermalThrottleCriticalPercent)
+	grade("disk_used_percent", m.DiskUsedPercent, health.DiskUsedDegradedPercent, health.DiskUsedCriticalPercent)
+	grade("acpi_temperature_c", m.TemperatureC, health.SustainedACPITempDegradedC, health.SustainedACPITempCriticalC)
+	grade("gpu_temperature_c", m.GPUTemperatureC, health.SustainedGPUTempDegradedC, health.SustainedGPUTempCriticalC)
+	if v, ok := knownValue(m.GPUUtilization); ok && v >= 90 {
 		addHit("gpu_utilization", health.ConditionDegraded)
 	}
 
-	bestPrio := -1
 	for _, hit := range seen {
 		s.ActiveSignals = append(s.ActiveSignals, hit)
-		if p := signalPriority(hit); p > bestPrio || (p == bestPrio && hit.Label < s.TopSignal) {
-			bestPrio = p
-			s.TopSignal = hit.Label
-			s.TopSignalID = hit.Signal
-			s.TopSignalTier = hit.Tier
+	}
+	sort.Slice(s.ActiveSignals, func(i, j int) bool {
+		a, b := s.ActiveSignals[i], s.ActiveSignals[j]
+		if pa, pb := signalPriority(a), signalPriority(b); pa != pb {
+			return pa > pb
+		}
+		return a.Label < b.Label
+	})
+	if len(s.ActiveSignals) > 0 {
+		top := s.ActiveSignals[0]
+		s.TopSignal, s.TopSignalID, s.TopSignalTier = top.Label, top.Signal, top.Tier
+	}
+	s.Subsystems = subsystemStates(latest, &s)
+	return s
+}
+
+// subsystemStates grades every SubsystemOrder key for one sample from the
+// summary's active signals. A nil latest reports nothing.
+func subsystemStates(latest *contracts.LatestSampleV1, s *ConditionSummary) []SubsystemState {
+	rank := map[string]int{health.ConditionDegraded: 1, health.ConditionCritical: 2}
+	flagged, top := map[string]string{}, map[string]string{}
+	if s != nil {
+		// ActiveSignals is ordered worst first, so the first hit per key is its top signal.
+		for _, hit := range s.ActiveSignals {
+			key := signalSubsystem(hit.Signal)
+			if key == "" {
+				continue
+			}
+			if top[key] == "" {
+				top[key] = hit.Label
+			}
+			if rank[hit.Status] > rank[flagged[key]] {
+				flagged[key] = hit.Status
+			}
 		}
 	}
-	return s
+	out := make([]SubsystemState, 0, len(SubsystemOrder))
+	for _, key := range SubsystemOrder {
+		state := SubsystemState{Key: key, Status: health.ConditionUnknown, TopSignal: top[key]}
+		if latest != nil {
+			m, c := latest.Metrics, latest.Condition
+			has := func(metric *contracts.MetricV2) bool { _, ok := knownValue(metric); return ok }
+			switch key {
+			case "battery":
+				state.Reported = s.BatteryHealthVal != nil
+			case "storage":
+				state.Reported = c != nil && len(c.Storage) > 0
+			case "disk":
+				state.Reported = has(m.DiskUsedPercent)
+			case "ram":
+				state.Checked = s.MemoryErrors != nil && (s.MemoryErrors.Corrected != nil || s.MemoryErrors.Uncorrected != nil)
+				state.Reported = has(m.MemoryPercent) || (c != nil && c.Memory != nil)
+			case "cpu":
+				state.Checked = has(m.ThermalThrottlePercent)
+				state.Reported = has(m.CPUUtilization) || state.Checked
+			case "thermal":
+				state.Reported = has(m.TemperatureC)
+			case "gpu":
+				state.Reported = has(m.GPUUtilization) || has(m.GPUTemperatureC)
+			}
+			if key != "ram" && key != "cpu" {
+				state.Checked = state.Reported
+			}
+		}
+		switch {
+		case flagged[key] != "":
+			state.Status = flagged[key]
+		case state.Checked:
+			state.Status = health.ConditionHealthy
+		}
+		out = append(out, state)
+	}
+	return out
+}
+
+func knownValue(m *contracts.MetricV2) (float64, bool) {
+	if m == nil || m.Value == nil {
+		return 0, false
+	}
+	return *m.Value, true
+}
+
+func knownCopy(m *contracts.MetricV2) *float64 {
+	if v, ok := knownValue(m); ok {
+		return &v
+	}
+	return nil
 }
 
 // DeviceCondition reads the latest sample and the CPU history windows and
@@ -313,6 +446,17 @@ func humanWindowLabel(d time.Duration) string {
 	return strconv.Itoa(int(d/time.Hour)) + " hours"
 }
 
+// humanHours names a memory error window: "24 hours", "7 days".
+func humanHours(hours int) string {
+	switch {
+	case hours == 1:
+		return "hour"
+	case hours%24 == 0 && hours > 24:
+		return strconv.Itoa(hours/24) + " days"
+	}
+	return strconv.Itoa(hours) + " hours"
+}
+
 var unitLabels = map[string]string{"percent": "%", "celsius": "°C", "hours": "h", "minutes": "min", "count": "", "flag": "", "bitmask": "", "milliwatt_hours": "mWh"}
 
 var missingLabels = map[string]string{
@@ -350,9 +494,16 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 					g.Title, g.Subtitle = storageTitle(s), f.Component
 				}
 			case "cpu":
-				g.Title, g.Subtitle = "Processor load", "Operational workload"
+				g.Title, g.Subtitle = "Processor", "Workload and thermal throttling"
 			case "memory":
-				g.Title, g.Subtitle = "Memory pressure", "Operational load"
+				if f.Domain == health.DomainHardwareWear {
+					g.Title, g.Subtitle = "Memory errors", "OS-reported"
+					if condition != nil && condition.Memory != nil {
+						g.Subtitle = fmt.Sprintf("OS-reported, last %s", humanHours(condition.Memory.WindowHours))
+					}
+				} else {
+					g.Title, g.Subtitle = "Memory pressure", "Operational load"
+				}
 			case "disk":
 				g.Title, g.Subtitle = "Volume space", "Operational capacity"
 			case "thermal":

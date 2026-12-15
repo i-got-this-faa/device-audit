@@ -19,6 +19,8 @@ export type Sensor = {
   Unit: string;
   Explanation: string;
   Measured: boolean;
+  // Readable value with its unit, such as "1.5 MB/s"; set for byte rates.
+  Display?: string;
 };
 
 export type TimeWindow = {
@@ -48,8 +50,14 @@ export function unitSymbol(unit: string) {
     case "percent": return "%";
     case "celsius": return "°C";
     case "milliseconds": return " ms";
+    case "bytes_per_second": return " B/s";
     default: return unit ? ` ${unit}` : "";
   }
+}
+
+// The unit shown after sensorDisplayValue; a server Display already carries it.
+export function sensorUnit(sensor: Sensor) {
+  return sensor.Display ? "" : unitSymbol(sensor.Unit);
 }
 
 export function measuredValue(sensor: Sensor | undefined) {
@@ -66,6 +74,7 @@ const compactPercent = new Intl.NumberFormat("en-US", {
 // Round only at render time. Thresholds, utilization bars and history
 // evidence still use the measured value from the controller.
 export function sensorDisplayValue(sensor: Sensor) {
+  if (sensor.Display && sensor.Measured) return sensor.Display;
   const numeric = measuredValue(sensor);
   return sensor.Unit === "percent" && numeric !== undefined
     ? compactPercent.format(numeric === 0 ? 0 : numeric)
@@ -165,7 +174,7 @@ export function SensorList({ sensors, className }: { sensors: Sensor[] | null; c
                 )}
                 <span className={cn("min-w-0 text-right font-mono text-[13px] font-semibold [overflow-wrap:anywhere]", clamped !== undefined && "min-w-[7ch] whitespace-nowrap")}>
                   <span className="sensor-value" title={sensor.Value}>{sensorDisplayValue(sensor)}</span>
-                  <span className="sensor-unit text-xs font-normal text-muted-foreground">{unitSymbol(sensor.Unit)}</span>
+                  <span className="sensor-unit text-xs font-normal text-muted-foreground">{sensorUnit(sensor)}</span>
                 </span>
               </>
             ) : (
