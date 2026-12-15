@@ -304,7 +304,7 @@ if issued_here; then private_ca=1; fi
 if [ ! -f "$secrets/relay.crt" ] && [ ! -f "$secrets/relay.key" ]; then
 	issue relay "DNS:$relay_name,IP:$DEVICE_AUDIT_RELAY_IPV4" 3650
 fi
-installed_pair relay || fail "$secrets/relay.crt and $secrets/relay.key are missing or do not match" "restore both files from your backup of $home; a new relay certificate breaks every installed endpoint. If no endpoint was ever enrolled, delete both files and rerun setup"
+installed_pair relay || fail "$secrets/relay.crt and $secrets/relay.key are missing or do not match" "restore both files from your backup of $home; a new relay certificate breaks every installed endpoint. If they are lost, delete both files and rerun setup, then reinstall every endpoint with a new installer"
 relay_pin=$(openssl x509 -in "$secrets/relay.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
 # The model publisher's private key stays outside the controller's secrets.
 # A missing public key is derived again, never replaced by a new key pair.
@@ -336,6 +336,20 @@ DEVICE_AUDIT_PROJECT=$project
 DEVICE_AUDIT_IMAGE_TAG=${DEVICE_AUDIT_IMAGE_TAG:-local}
 EOF
 	mv "$env_file.new" "$env_file"
+fi
+# A reissued relay certificate needs a new pin, or every new installer would
+# carry the old one. Endpoints installed before keep the old pin. The env file
+# changes last, so an interrupted run repeats these steps; the marker keeps
+# the relay restart pending until the controller is ready again.
+if ! grep -qx "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" "$env_file"; then
+	: >"$home/relay-reissue.pending"
+	# The controller's stored mesh address embeds the relay region and pin;
+	# removing it is the explicit reprovisioning the controller asks for.
+	rm -f "$config/derp-region.json" "$state/mesh/mesh-address"
+	sed "s/^DEVICE_AUDIT_RELAY_CERT_NAME=.*/DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin/" "$env_file" >"$env_file.new"
+	grep -qx "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" "$env_file.new" || echo "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" >>"$env_file.new"
+	mv "$env_file.new" "$env_file"
+	echo "the relay certificate changed: new installers carry its new pin. Reinstall endpoints installed before this change with a new installer"
 fi
 load "$env_file"
 
@@ -391,6 +405,8 @@ if ! compose run --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller; th
 fi
 
 step "Starting"
+# A running relay keeps serving the certificate it loaded at start.
+[ ! -f "$home/relay-reissue.pending" ] || compose rm -sf relay >/dev/null 2>&1 || true
 compose up -d --build
 # Endpoints dial the relay by this host's address. Joining Docker's default
 # bridge lets the controller do the same through firewalls that trust docker0
@@ -407,6 +423,7 @@ until curl -fsS "$@" --resolve "$DEVICE_AUDIT_HOST:$controller_port:127.0.0.1" "
 	fi
 	sleep 2
 done
+rm -f "$home/relay-reissue.pending"
 
 cat <<EOF
 

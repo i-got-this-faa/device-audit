@@ -220,11 +220,11 @@ function Get-EndpointDeliveryReason([string]$LogText) {
 function Get-EndpointDeliveryDiagnosis([string]$Reason, [string]$Relay) {
     if (-not $Relay) { $Relay = 'the configured relay' }
     switch -Exact ($Reason) {
-        'relay_cert_pin_mismatch' { return "The relay certificate changed after this device enrolled. Restore the previous relay.crt and relay.key on the controller host. If they are lost, run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer." }
+        'relay_cert_pin_mismatch' { return "The relay certificate changed after this device enrolled. Restore the previous relay.crt and relay.key on the controller host. If they are lost, delete both there and rerun setup, which issues a new certificate and pin; then on this device run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer." }
         'relay_tls_failed' { return "TLS verification failed when connecting to $Relay; check the relay certificate chain, hostname, and this machine's clock." }
         'relay_unreachable' { return "Cannot reach the relay at $Relay; allow outbound TCP on the relay port and verify the relay service is running." }
-        'relay_admission_denied' { return "The relay at $Relay refused this device's network key. Open the device in Devices > Manage device: a revoked, retired or removed device needs a new installer. If it is active, look for 'relay admission could not be published' in the controller log." }
-        'mesh_admission_denied' { return "The controller refused this device (HTTP 403). Open the device in Devices > Manage device: a revoked, retired or removed device needs a new installer." }
+        'relay_admission_denied' { return "The relay at $Relay refused this device's network key. Open the device in Devices > Manage device. If it is revoked, retired or removed, run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer. If it is active, look for 'relay admission could not be published' in the controller log." }
+        'mesh_admission_denied' { return "The controller refused this device (HTTP 403). Open the device in Devices > Manage device. If it is revoked, retired or removed, run Uninstall-EndpointService.ps1 -PurgeState and install it with a new installer." }
         'controller_unreachable' { return "The relay at $Relay connected, but the controller did not answer over the mesh; check that the controller mesh listener is running and this device's network key is admitted." }
         'controller_unavailable' { return 'The controller returned a temporary error (HTTP 408/429/5xx); check controller and database health while the endpoint retries.' }
         'clock_skew_or_expired' { return "The controller rejected the report timestamp (expired or ahead of clock); synchronize this machine's clock (w32tm /resync) and restart the DeviceAuditEndpoint service." }
