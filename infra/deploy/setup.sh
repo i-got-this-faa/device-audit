@@ -322,6 +322,7 @@ fi
 [ -f "$secrets/model-publisher.pub" ] || openssl pkey -in "$home/model-publisher.key" -pubout -out "$secrets/model-publisher.pub"
 
 if [ ! -f "$env_file" ]; then
+	rm -f "$env_file.new"
 	cat >"$env_file.new" <<EOF
 DEVICE_AUDIT_SECRETS_DIR='$secrets'
 DEVICE_AUDIT_CONFIG_DIR='$config'
@@ -352,6 +353,7 @@ if ! grep -qx "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" "$env_file"; 
 	# The controller's stored mesh address embeds the relay region and pin;
 	# removing it is the explicit reprovisioning the controller asks for.
 	rm -f "$config/derp-region.json" "$state/mesh/mesh-address"
+	rm -f "$env_file.new"
 	sed "s/^DEVICE_AUDIT_RELAY_CERT_NAME=.*/DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin/" "$env_file" >"$env_file.new"
 	grep -qx "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" "$env_file.new" || echo "DEVICE_AUDIT_RELAY_CERT_NAME=sha256-raw:$relay_pin" >>"$env_file.new"
 	mv "$env_file.new" "$env_file"
@@ -418,8 +420,15 @@ if [ "$pricing" = 1 ]; then
 	else
 		valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
 			fail "missing or invalid SerpApi key" "rerun setup with --part-prices and enter the key at the hidden prompt"
-		# Fallback provider lines stay; the primary settings are replaced.
-		{ grep -Ev '^DEVICE_AUDIT_PART_PRICES_(ENABLED|PROVIDER|API_KEY)=' "$auth_file" || true; } >"$auth_file.new"
+		# Fallback provider lines stay; the primary settings are replaced. grep
+		# exits 1 when it keeps no line; any other failure would drop sign-in
+		# settings, so it stops setup before the file is replaced.
+		rm -f "$auth_file.new"
+		if grep -Ev '^DEVICE_AUDIT_PART_PRICES_(ENABLED|PROVIDER|API_KEY)=' "$auth_file" >"$auth_file.new"; then :
+		elif [ $? -ne 1 ]; then
+			rm -f "$auth_file.new"
+			fail "could not read $auth_file" "check that the disk is healthy and the file is readable, then rerun setup with --part-prices"
+		fi
 		cat >>"$auth_file.new" <<EOF
 DEVICE_AUDIT_PART_PRICES_ENABLED=true
 DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
