@@ -299,9 +299,12 @@ if ! installed_pair controller; then
 fi
 if issued_here; then private_ca=1; fi
 # Endpoints pin the relay certificate by hash, so it needs no public CA.
-[ -f "$secrets/relay.crt" ] || issue relay "DNS:$relay_name,IP:$DEVICE_AUDIT_RELAY_IPV4" 3650
-# A new relay certificate would break every endpoint's pin, so never reissue it.
-installed_pair relay || fail "$secrets/relay.crt does not match $secrets/relay.key" "restore both files from your backup of $home; a new relay certificate breaks every installed endpoint"
+# A new relay certificate would break every endpoint's pin, so issue one only
+# when neither file exists, and otherwise finish or refuse.
+if [ ! -f "$secrets/relay.crt" ] && [ ! -f "$secrets/relay.key" ]; then
+	issue relay "DNS:$relay_name,IP:$DEVICE_AUDIT_RELAY_IPV4" 3650
+fi
+installed_pair relay || fail "$secrets/relay.crt and $secrets/relay.key are missing or do not match" "restore both files from your backup of $home; a new relay certificate breaks every installed endpoint. If no endpoint was ever enrolled, delete both files and rerun setup"
 relay_pin=$(openssl x509 -in "$secrets/relay.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
 # The model publisher's private key stays outside the controller's secrets.
 # A missing public key is derived again, never replaced by a new key pair.
