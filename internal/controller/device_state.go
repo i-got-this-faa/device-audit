@@ -24,10 +24,18 @@ var (
 	ErrDeviceStateScope = errors.New("selected deployment is not served by this controller")
 )
 
+// Latest is the newest retained evidence row, not the row at last_sequence:
+// probe results, federated updates and key rotations advance last_sequence
+// without writing evidence, and must not hide the device's current reading.
 const deviceStateSelect = `SELECT d.device_id, d.signing_key_id, d.enrolled_at, d.revoked_at, d.last_sequence,
-	e.payload_bytes, e.request_sha256, e.collected_at, e.received_at
+	e.sequence, e.payload_bytes, e.request_sha256, e.collected_at, e.received_at
 	FROM device_enrollments d
-	LEFT JOIN device_evidence e ON e.deployment_id=d.deployment_id AND e.device_id=d.device_id AND e.sequence=d.last_sequence
+	LEFT JOIN LATERAL (
+		SELECT sequence, payload_bytes, request_sha256, collected_at, received_at
+		FROM device_evidence
+		WHERE deployment_id=d.deployment_id AND device_id=d.device_id
+		ORDER BY sequence DESC LIMIT 1
+	) e ON true
 	WHERE d.deployment_id=$1`
 
 type deviceStateScanner interface{ Scan(...any) error }
@@ -35,9 +43,10 @@ type deviceStateScanner interface{ Scan(...any) error }
 func (s *PostgresRepository) scanDeviceState(row deviceStateScanner) (contracts.DeviceStateV1, error) {
 	state := contracts.DeviceStateV1{SchemaVersion: contracts.DeviceStateV1Version, DeploymentID: s.deploymentID}
 	var payload, digest []byte
+	var sequence *uint64
 	var collectedAt, receivedAt *time.Time
 	if err := row.Scan(&state.DeviceID, &state.SigningKeyID, &state.EnrolledAt, &state.RevokedAt, &state.LastSequence,
-		&payload, &digest, &collectedAt, &receivedAt); err != nil {
+		&sequence, &payload, &digest, &collectedAt, &receivedAt); err != nil {
 		return contracts.DeviceStateV1{}, repositoryReadError(err)
 	}
 	state.EnrolledAt = state.EnrolledAt.UTC()
@@ -53,7 +62,7 @@ func (s *PostgresRepository) scanDeviceState(row deviceStateScanner) (contracts.
 		return contracts.DeviceStateV1{}, repositoryUnavailable(err)
 	}
 	state.Latest = &contracts.LatestSampleV1{
-		Sequence: state.LastSequence, Source: telemetry.Source, CollectedAt: collectedAt.UTC(), ReceivedAt: receivedAt.UTC(),
+		Sequence: *sequence, Source: telemetry.Source, CollectedAt: collectedAt.UTC(), ReceivedAt: receivedAt.UTC(),
 		RequestSHA256: hex.EncodeToString(digest), Metrics: telemetry.Metrics, Sensors: contracts.SensorStates(telemetry.Metrics),
 		Condition: telemetry.Condition,
 	}

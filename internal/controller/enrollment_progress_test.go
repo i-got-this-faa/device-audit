@@ -76,7 +76,8 @@ func TestEnrollmentProgress(t *testing.T) {
 	}
 	backfill := string(migration)[strings.Index(string(migration), "UPDATE"):]
 	backfill = backfill[:strings.Index(backfill, ";")]
-	if _, err := b.db.Exec(`UPDATE device_enrollments SET first_endpoint_report_at=NULL`); err != nil {
+	// A probe result or key rotation advances last_sequence without evidence.
+	if _, err := b.db.Exec(`UPDATE device_enrollments SET first_endpoint_report_at=NULL, last_sequence=last_sequence+1`); err != nil {
 		t.Fatal(err)
 	}
 	check(false, false)

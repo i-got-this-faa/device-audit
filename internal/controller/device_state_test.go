@@ -144,6 +144,17 @@ func TestDeviceStateHTTPPaginationProvenanceAndRestart(t *testing.T) {
 		!reflect.DeepEqual(all.Devices[:2], first.Devices) {
 		t.Fatalf("list after restart: %+v", all)
 	}
+
+	// A probe result advances last_sequence without writing evidence; the
+	// device must keep its current reading instead of looking unreported.
+	if _, err := b.db.Exec(`UPDATE device_enrollments SET last_sequence=3 WHERE device_id='device:b'`); err != nil {
+		t.Fatal(err)
+	}
+	var probed contracts.DeviceStateV1
+	if err := json.Unmarshal(get(restarted, "/console/api/devices/device:b"+scope, viewer, 200), &probed); err != nil ||
+		probed.LastSequence != 3 || probed.Latest == nil || probed.Latest.Sequence != 2 || probed.Latest.RequestSHA256 != digest {
+		t.Fatalf("latest sample hidden by a non-evidence sequence: %+v %v", probed, err)
+	}
 }
 
 // TestConsoleFreshnessFromSignedEvidence drives two enrolled devices through

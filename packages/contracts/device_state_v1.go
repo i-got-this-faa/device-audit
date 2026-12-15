@@ -41,8 +41,9 @@ type LatestSampleV1 struct {
 }
 
 // DeviceStateV1 is one enrolled device with its latest durable sample.
-// Latest is null when no sample body is retained for the device's newest
-// sequence; LastSequence still reports the committed replay mark.
+// Latest is the newest retained sample, or null when none is retained.
+// LastSequence is the committed replay mark, which probe results, federated
+// updates and key rotations also advance, so it can exceed Latest.Sequence.
 type DeviceStateV1 struct {
 	SchemaVersion string          `json:"schema_version"`
 	DeploymentID  string          `json:"deployment_id"`

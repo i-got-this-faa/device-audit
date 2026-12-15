@@ -112,6 +112,10 @@ func TestSignedTelemetryFleetBracket(t *testing.T) {
 	keys := enrollTestDevice(t, b, device)
 	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "component:ram-0", Type: "memory", Manufacturer: "kingston", PartNumber: "KVR32S22S8/16"})
 	ctx := context.Background()
+	// A later probe result advances last_sequence without writing evidence.
+	if _, err := b.db.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence = last_sequence + 1 WHERE device_id = $1`, device); err != nil {
+		t.Fatal(err)
+	}
 	parts, _, err := b.repo.FleetParts(ctx, "US")
 	if err != nil || len(parts) != 1 {
 		t.Fatalf("signed component missing: %d %v", len(parts), err)
