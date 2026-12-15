@@ -44,8 +44,11 @@ const (
 
 // Reading metric names and units.
 const (
-	MetricBatteryCharge         = "battery_charge"
-	MetricACPIZoneTemperature   = "acpi_zone_temperature"
+	MetricBatteryCharge       = "battery_charge"
+	MetricACPIZoneTemperature = "acpi_zone_temperature"
+	// MetricACPIZoneThrottle is 100 minus one zone's passive cooling limit:
+	// the share of processor performance that zone withholds.
+	MetricACPIZoneThrottle      = "acpi_zone_throttle"
 	MetricGPUAdapterUtilization = "gpu_adapter_utilization"
 	MetricNvidiaUtilization     = "nvidia_gpu_utilization"
 	MetricNvidiaTemperature     = "nvidia_gpu_temperature"
@@ -378,10 +381,14 @@ func sourceOutcome(readings []SensorReading) string {
 // the highest vendor GPU temperature reading (nvidia_gpu_temperature) and never
 // fills a missing ACPI temperature_c value.
 // gpu_utilization is the highest adapter or vendor utilization reading.
-// Network rates have no v2 field and stay in the collector output. Each is a
-// provisional aggregation, not a qualified health input. A field is omitted
-// when its source was not configured. When nothing is known, the null keeps
-// the most specific reason.
+// thermal_throttle_percent is the highest per-zone throttle reading
+// (acpi_zone_throttle), which is 100 minus the lowest zone passive limit.
+// network_received_bytes_per_second and network_sent_bytes_per_second are the
+// sums of the known per-interface rates; an interface with a null rate is left
+// out of the sum, so the sum is then a lower bound. Each is a provisional
+// aggregation, not a qualified health input. A field is omitted when its
+// source was not configured. When nothing is known, the null keeps the most
+// specific reason.
 func (s SensorSample) MetricsV2() contracts.MetricsV2 {
 	var m contracts.MetricsV2
 	m.CPUUtilization = s.aggregate(UnitPercent, map[string]bool{MetricCPUUtilization: true})
@@ -391,11 +398,30 @@ func (s SensorSample) MetricsV2() contracts.MetricsV2 {
 	m.TemperatureC = s.aggregate(UnitCelsius, map[string]bool{MetricACPIZoneTemperature: true})
 	m.GPUTemperatureC = s.aggregate(UnitCelsius, map[string]bool{MetricNvidiaTemperature: true})
 	m.GPUUtilization = s.aggregate(UnitPercent, map[string]bool{MetricGPUAdapterUtilization: true, MetricNvidiaUtilization: true})
+	m.ThermalThrottlePercent = s.aggregate(UnitPercent, map[string]bool{MetricACPIZoneThrottle: true})
+	m.NetworkReceivedBPS = s.combine(UnitBytesPerSecond, map[string]bool{MetricNetworkReceivedRate: true}, sumKnown)
+	m.NetworkSentBPS = s.combine(UnitBytesPerSecond, map[string]bool{MetricNetworkSentRate: true}, sumKnown)
 	return m
 }
 
 func (s SensorSample) aggregate(unit string, metrics map[string]bool) *contracts.MetricV2 {
-	var best *float64
+	return s.combine(unit, metrics, maxKnown)
+}
+
+func maxKnown(a, b float64) float64 {
+	if b > a {
+		return b
+	}
+	return a
+}
+
+func sumKnown(a, b float64) float64 { return a + b }
+
+// combine folds the known readings of metrics with join. Without a known
+// reading it returns a null that keeps the most specific reason, and nil when
+// no reading of metrics exists at all.
+func (s SensorSample) combine(unit string, metrics map[string]bool, join func(acc, v float64) float64) *contracts.MetricV2 {
+	var acc *float64
 	reason := ""
 	found := false
 	for _, src := range s.Sources {
@@ -405,10 +431,11 @@ func (s SensorSample) aggregate(unit string, metrics map[string]bool) *contracts
 			}
 			found = true
 			if r.Value != nil {
-				if best == nil || *r.Value > *best {
-					v := *r.Value
-					best = &v
+				v := *r.Value
+				if acc != nil {
+					v = join(*acc, v)
 				}
+				acc = &v
 				continue
 			}
 			if reasonRank(r.MissingReason) > reasonRank(reason) {
@@ -419,8 +446,8 @@ func (s SensorSample) aggregate(unit string, metrics map[string]bool) *contracts
 	if !found {
 		return nil
 	}
-	if best != nil {
-		return &contracts.MetricV2{Value: best, Unit: unit}
+	if acc != nil {
+		return &contracts.MetricV2{Value: acc, Unit: unit}
 	}
 	return &contracts.MetricV2{Unit: unit, MissingReason: reason}
 }

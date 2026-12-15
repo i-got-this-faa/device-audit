@@ -310,7 +310,7 @@ func TestServiceSamplingContinuesThroughActivationRejection(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- runServicePipelineWithCollectors(serviceCtx, cfg, cpuSource(new(atomic.Bool), false), nil, telemetry.ErrorCollector{}, logf, run)
+			done <- runServicePipelineWithCollectors(serviceCtx, cfg, cpuSource(new(atomic.Bool), false), nil, nil, telemetry.ErrorCollector{}, logf, run)
 		}()
 		select {
 		case <-probing:

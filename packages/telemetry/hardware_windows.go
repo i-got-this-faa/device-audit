@@ -10,30 +10,39 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// readSMBIOS reads the raw SMBIOS table through GetSystemFirmwareTable('RSMB')
-// and the battery manufacture date. Only the BIOS, system and chassis strings
-// are kept.
+// readSMBIOS reads the raw SMBIOS table and the battery manufacture date.
+// Only the BIOS, system and chassis strings are kept.
 func readSMBIOS() (SMBIOSSystem, error) {
-	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemFirmwareTable")
-	const rsmb = 'R'<<24 | 'S'<<16 | 'M'<<8 | 'B'
-	size, _, _ := proc.Call(rsmb, 0, 0, 0)
-	if size < 8 || size > 1<<20 {
-		return SMBIOSSystem{}, errors.New("SMBIOS table is unavailable")
+	table, err := readSMBIOSTable()
+	if err != nil {
+		return SMBIOSSystem{}, err
 	}
-	buffer := make([]byte, size)
-	if read, _, _ := proc.Call(rsmb, 0, uintptr(unsafe.Pointer(&buffer[0])), size); read != size {
-		return SMBIOSSystem{}, errors.New("SMBIOS table read failed")
-	}
-	// RawSMBIOSData: four version bytes, a DWORD length, then the table.
-	length := binary.LittleEndian.Uint32(buffer[4:8])
-	if uint64(length) > uint64(len(buffer)-8) {
-		return SMBIOSSystem{}, errSMBIOSTable
-	}
-	system, err := ParseSMBIOS(buffer[8 : 8+length])
+	system, err := ParseSMBIOS(table)
 	if err == nil {
 		system.ComponentYear = batteryManufactureYear()
 	}
 	return system, err
+}
+
+// readSMBIOSTable reads the raw SMBIOS structure table through
+// GetSystemFirmwareTable('RSMB').
+func readSMBIOSTable() ([]byte, error) {
+	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemFirmwareTable")
+	const rsmb = 'R'<<24 | 'S'<<16 | 'M'<<8 | 'B'
+	size, _, _ := proc.Call(rsmb, 0, 0, 0)
+	if size < 8 || size > 1<<20 {
+		return nil, errors.New("SMBIOS table is unavailable")
+	}
+	buffer := make([]byte, size)
+	if read, _, _ := proc.Call(rsmb, 0, uintptr(unsafe.Pointer(&buffer[0])), size); read != size {
+		return nil, errors.New("SMBIOS table read failed")
+	}
+	// RawSMBIOSData: four version bytes, a DWORD length, then the table.
+	length := binary.LittleEndian.Uint32(buffer[4:8])
+	if uint64(length) > uint64(len(buffer)-8) {
+		return nil, errSMBIOSTable
+	}
+	return buffer[8 : 8+length], nil
 }
 
 const batteryManufactureDateLevel = 5 // BatteryManufactureDate

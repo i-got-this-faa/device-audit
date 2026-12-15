@@ -11,6 +11,7 @@ package telemetry
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -23,8 +24,10 @@ import (
 // omits it. A block that does not validate is dropped rather than failing the
 // sample, so a condition fault never costs the rest of the telemetry.
 // errorSummaries is the optional bounded list of digest-only error summaries
-// from SummarizeErrorBatch; nil or empty omits it.
-func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contracts.ConditionV1, errorSummaries []contracts.ErrorSummaryV1) (contracts.TelemetryV2, error) {
+// from SummarizeErrorBatch; nil or empty omits it. inventory is the optional
+// hardware inventory from an InventoryReader; nil or an inventory that does
+// not validate leaves the payload's inventory empty.
+func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contracts.ConditionV1, errorSummaries []contracts.ErrorSummaryV1, inventory *contracts.InventoryV2) (contracts.TelemetryV2, error) {
 	if sample.CollectedAt.IsZero() {
 		return contracts.TelemetryV2{}, errors.New("telemetry: sample has no collection time")
 	}
@@ -36,6 +39,11 @@ func EndpointTelemetryV2(sample SensorSample, deviceID string, condition *contra
 		Metrics:       sample.MetricsV2(),
 		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
 		LogReferences: []contracts.LogReferenceV2{},
+	}
+	if inventory != nil && inventory.Validate() == nil {
+		payload.Inventory = *inventory
+		// The reader caches its inventory; the payload gets its own list.
+		payload.Inventory.Components = slices.Clone(inventory.Components)
 	}
 	if condition != nil && condition.Validate() == nil {
 		payload.Condition = condition

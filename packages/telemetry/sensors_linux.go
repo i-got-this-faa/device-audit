@@ -34,6 +34,9 @@ func PlatformSensorSources() []SensorSource {
 			sources[i].Metrics = []MetricSpec{{MetricBatteryCharge, UnitPercent, "Linux:/sys/class/power_supply/BAT*/capacity"}}
 			sources[i].Read = readLinuxBattery
 		case SensorThermal:
+			// No throttle metric: Linux exposes cooling-device states and
+			// throttle event counts, not the ACPI passive limit percentage
+			// that thermal_throttle_percent is defined by.
 			sources[i].Metrics = []MetricSpec{{MetricACPIZoneTemperature, UnitCelsius, "Linux:/sys/class/thermal/thermal_zone*/temp"}}
 			sources[i].Read = readLinuxThermal
 		default:

@@ -14,6 +14,7 @@ import (
 
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 )
 
 // loadProvisionedDelivery reads the mesh delivery files that enrollment saved
@@ -113,10 +114,18 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			defer stop()
 		}
 	}
+	// The hardware inventory is read at most once per InventoryInterval. A
+	// newly read inventory rides on every report until one is delivered, so
+	// a failed delivery does not lose it until the next read.
+	inventoryReader := telemetry.NewInventoryReader()
+	var pendingInventory *contracts.InventoryV2
 	reportOnce := func() {
 		sampleCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		payload, err := collectEndpointTelemetry(sampleCtx, receipt.DeviceID)
+		if inventory, fresh, _ := inventoryReader.Current(sampleCtx); fresh {
+			pendingInventory = inventory
+		}
+		payload, err := collectEndpointTelemetry(sampleCtx, receipt.DeviceID, pendingInventory)
 		if err != nil {
 			logf("telemetry collection failed: %v", err)
 			return
@@ -149,6 +158,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			logf("mesh delivery failed: %v", err)
 			return
 		}
+		pendingInventory = nil
 		logf("telemetry delivered: status=%s sequence=%d", ack.Status, ack.LastSequence)
 	}
 

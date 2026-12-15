@@ -82,12 +82,16 @@ func WindowsPowerStatus() (PowerStatus, error) {
 	return status, nil
 }
 
+// readThermalWindows reads zone temperatures, then zone passive limits. A
+// failed passive-limit read leaves the temperatures known and nulls only the
+// throttle readings.
 func readThermalWindows(ctx context.Context) ([]SensorReading, error) {
-	items, err := readPDHCounter(ctx, `\Thermal Zone Information(*)\Temperature`, 0)
+	temps, err := readPDHCounter(ctx, `\Thermal Zone Information(*)\Temperature`, 0)
 	if err != nil {
 		return nil, err
 	}
-	return ThermalReadings(items)
+	limits, limitErr := readPDHCounter(ctx, `\Thermal Zone Information(*)\% Passive Limit`, 0)
+	return ThermalZoneReadings(temps, limits, limitErr)
 }
 
 func readGPUEngineWindows(ctx context.Context) ([]SensorReading, error) {

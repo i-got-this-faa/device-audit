@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,9 @@ import (
 const (
 	ProviderBatteryPowerStatus = "Win32:kernel32:GetSystemPowerStatus.BatteryLifePercent"
 	ProviderThermalZonePDH     = `PDH:\Thermal Zone Information(*)\Temperature (kelvin)`
+	// ProviderThermalThrottlePDH reads the zone passive cooling limit, where
+	// 100 is unconstrained and 0 fully constrained, and reports 100 - limit.
+	ProviderThermalThrottlePDH = `PDH:\Thermal Zone Information(*)\% Passive Limit (100 - limit)`
 	ProviderGPUEnginePDH       = `PDH:\GPU Engine(*)\Utilization Percentage (max engine per adapter)`
 	ProviderNvidiaUtilization  = "NVIDIA:nvidia-smi:utilization.gpu"
 	ProviderNvidiaTemperature  = "NVIDIA:nvidia-smi:temperature.gpu"
@@ -35,7 +39,10 @@ func SensorSourceSpecs() []SensorSource {
 		{Name: SensorBattery, Required: []Capability{CapBatteryCharge},
 			Metrics: []MetricSpec{{MetricBatteryCharge, UnitPercent, ProviderBatteryPowerStatus}}},
 		{Name: SensorThermal, Required: []Capability{CapACPIThermal},
-			Metrics: []MetricSpec{{MetricACPIZoneTemperature, UnitCelsius, ProviderThermalZonePDH}}},
+			Metrics: []MetricSpec{
+				{MetricACPIZoneTemperature, UnitCelsius, ProviderThermalZonePDH},
+				{MetricACPIZoneThrottle, UnitPercent, ProviderThermalThrottlePDH},
+			}},
 		{Name: SensorGPUEngine, Required: []Capability{CapGPUEngine},
 			Metrics: []MetricSpec{{MetricGPUAdapterUtilization, UnitPercent, ProviderGPUEnginePDH}}},
 		{Name: SensorGPUVendor, Required: []Capability{CapExistingNvidiaSMI},
@@ -119,6 +126,74 @@ func ThermalReadings(items []CounterItem) ([]SensorReading, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// ThermalZoneReadings pairs each zone's temperature with its throttle
+// reading, 100 minus the zone's % Passive Limit clamped to 0..100. Zones are
+// indexed by the sorted temperature instances, as in ThermalReadings, and a
+// limit is matched to its zone by instance name. A limit instance without a
+// temperature instance gets the next index and a throttle reading only.
+// limitErr is a failed passive-limit read: the temperatures are kept and every
+// zone's throttle reading is null with the error's classified reason. A zone's
+// readings are adjacent, so the per-source reading cap drops whole zones.
+func ThermalZoneReadings(temps, limits []CounterItem, limitErr error) ([]SensorReading, error) {
+	temperatures, err := ThermalReadings(temps)
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]CounterItem, len(limits))
+	for _, item := range limits {
+		if _, dup := byName[item.Name]; !dup {
+			byName[item.Name] = item
+		}
+	}
+	reason, detail := "", ""
+	if limitErr != nil {
+		reason, detail = ClassifySensorError(limitErr)
+	}
+	sorted := sortedItems(temps)
+	matched := make(map[string]bool, len(sorted))
+	out := make([]SensorReading, 0, 2*len(sorted)+len(limits))
+	for i, item := range sorted {
+		throttle := SensorReading{Metric: MetricACPIZoneThrottle, Instance: temperatures[i].Instance}
+		limit, ok := byName[item.Name]
+		switch {
+		case limitErr != nil:
+			throttle.MissingReason, throttle.Detail = reason, detail
+		case !ok || matched[item.Name]:
+			throttle.MissingReason, throttle.Detail = ReasonSensorUnavailable, "passive_limit_absent"
+		default:
+			throttle = throttleReading(throttle, limit)
+		}
+		matched[item.Name] = true
+		out = append(out, temperatures[i], throttle)
+	}
+	if limitErr != nil {
+		return out, nil
+	}
+	next := len(sorted)
+	for _, item := range sortedItems(limits) {
+		if matched[item.Name] {
+			continue
+		}
+		matched[item.Name] = true
+		out = append(out, throttleReading(SensorReading{Metric: MetricACPIZoneThrottle, Instance: fmt.Sprintf("zone-%d", next)}, item))
+		next++
+	}
+	return out, nil
+}
+
+func throttleReading(r SensorReading, limit CounterItem) SensorReading {
+	switch {
+	case !validCounter(limit):
+		r.MissingReason, r.Detail = ReasonCollectionError, "counter_status_invalid"
+	case math.IsNaN(limit.Value) || math.IsInf(limit.Value, 0):
+		r.MissingReason, r.Detail = ReasonCollectionError, "out_of_range"
+	default:
+		v := min(max(100-limit.Value, 0), 100)
+		r.Value = &v
+	}
+	return r
 }
 
 // GPUEngineReadings aggregates per-process GPU engine instances the way the

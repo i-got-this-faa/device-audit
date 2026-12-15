@@ -7,8 +7,8 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
-// smbiosStructure builds one structure: header, formatted bytes, then strings.
-func smbiosStructure(kind byte, formatted []byte, strs ...string) []byte {
+// smbiosBytes builds one structure: header, formatted bytes, then strings.
+func smbiosBytes(kind byte, formatted []byte, strs ...string) []byte {
 	out := append([]byte{kind, byte(4 + len(formatted)), 0, 0}, formatted...)
 	if len(strs) == 0 {
 		return append(out, 0, 0)
@@ -22,20 +22,20 @@ func smbiosStructure(kind byte, formatted []byte, strs ...string) []byte {
 func TestParseSMBIOSReadsBIOSSystemAndChassis(t *testing.T) {
 	var table []byte
 	// Type 0: vendor=1, version=2, start segment, release date string index 3 at offset 8.
-	table = append(table, smbiosStructure(0, []byte{1, 2, 0, 0, 3, 0}, "Dell Inc.", "1.12.0", "03/14/2023")...)
+	table = append(table, smbiosBytes(0, []byte{1, 2, 0, 0, 3, 0}, "Dell Inc.", "1.12.0", "03/14/2023")...)
 	// A structure without strings must not end the walk.
-	table = append(table, smbiosStructure(32, []byte{0, 0, 0, 0, 0, 0})...)
+	table = append(table, smbiosBytes(32, []byte{0, 0, 0, 0, 0, 0})...)
 	// Type 1: manufacturer, product, no version, serial (offset 7) which is never kept.
-	table = append(table, smbiosStructure(1, []byte{1, 2, 0, 3}, "Dell Inc.", "Latitude 7440", "SN-ABC123")...)
-	table = append(table, smbiosStructure(3, []byte{1, 0x8a}, "Dell Inc.")...) // lock bit set, type 10 notebook
-	table = append(table, smbiosStructure(1, []byte{1, 2}, "Second", "Ignored")...)
-	table = append(table, smbiosStructure(127, nil)...)
+	table = append(table, smbiosBytes(1, []byte{1, 2, 0, 3}, "Dell Inc.", "Latitude 7440", "SN-ABC123")...)
+	table = append(table, smbiosBytes(3, []byte{1, 0x8a}, "Dell Inc.")...) // lock bit set, type 10 notebook
+	table = append(table, smbiosBytes(1, []byte{1, 2}, "Second", "Ignored")...)
+	table = append(table, smbiosBytes(127, nil)...)
 	system, err := ParseSMBIOS(table)
 	want := SMBIOSSystem{Manufacturer: "Dell Inc.", Product: "Latitude 7440", BIOSDate: "03/14/2023", Chassis: 10}
 	if err != nil || system != want {
 		t.Fatalf("system=%+v err=%v", system, err)
 	}
-	for _, bad := range [][]byte{{1, 2, 0, 0}, {1, 40, 0, 0, 1}, append(smbiosStructure(1, []byte{1}, "x")[:6], 'y')} {
+	for _, bad := range [][]byte{{1, 2, 0, 0}, {1, 40, 0, 0, 1}, append(smbiosBytes(1, []byte{1}, "x")[:6], 'y')} {
 		if _, err := ParseSMBIOS(bad); err == nil {
 			t.Fatalf("malformed table %v parsed", bad)
 		}

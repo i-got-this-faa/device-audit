@@ -68,12 +68,19 @@ func TestSensorCollectorDistinctNullReasonsDoNotFailOtherSources(t *testing.T) {
 	}
 	for name, reason := range want {
 		got := resultFor(t, sample, name)
-		if got.Outcome != "null" || len(got.Readings) != 1 {
+		// A failed source reports one null reading per declared metric: the
+		// thermal source declares the zone temperature and the zone throttle.
+		wantReadings := 1
+		if name == SensorThermal {
+			wantReadings = 2
+		}
+		if got.Outcome != "null" || len(got.Readings) != wantReadings {
 			t.Fatalf("%s: %+v", name, got)
 		}
-		r := got.Readings[0]
-		if r.Value != nil || r.MissingReason != reason[0] || r.Detail != reason[1] || r.Provider == "" || r.Unit == "" {
-			t.Fatalf("%s reading = %+v, want %v", name, r, reason)
+		for _, r := range got.Readings {
+			if r.Value != nil || r.MissingReason != reason[0] || r.Detail != reason[1] || r.Provider == "" || r.Unit == "" {
+				t.Fatalf("%s reading = %+v, want %v", name, r, reason)
+			}
 		}
 	}
 	vendor := resultFor(t, sample, SensorGPUVendor)
