@@ -34,8 +34,10 @@ func TestCommandWritesReportWithoutOverwriting(t *testing.T) {
 	if n := len(report["samples"].([]any)); n != 2 {
 		t.Fatalf("samples = %d", n)
 	}
+	// The report covers the platform's sources, which may declare fewer
+	// metrics than the generic specs (Linux reads no thermal throttle).
 	want := 0
-	for _, src := range telemetry.SensorSourceSpecs() {
+	for _, src := range telemetry.PlatformSensorSources() {
 		want += len(src.Metrics)
 	}
 	availability := report["availability"].([]any)
