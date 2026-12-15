@@ -78,12 +78,14 @@ and origin. Download `device-audit-enrollment.json` for Windows. Unlike
 `-BootstrapFile`, the primary threat for `-EnrollmentConfig` is integrity
 (preventing a low-privilege user from modifying the controller origins or CA):
 the installer accepts broad read access (such as Users or Authenticated Users
-read), a file in Downloads owned by the standard user who downloaded it, or a
-file on removable media without ACLs (FAT/exFAT, recorded in the completion
-note). On ACL-capable volumes it refuses any file where a principal other than
-SYSTEM, Administrators, the installing administrator or the file owner holds
-write, modify, full control, `WriteDAC` or `WriteOwner` access (for example,
-shared write locations such as `C:\Temp`). In every accepted case, the
+read) on a file owned by SYSTEM, Administrators or the administrator running
+Setup (for example, their own Downloads folder), or a file on removable media
+without ACLs (FAT/exFAT, recorded in the completion note). On ACL-capable
+volumes it refuses a file owned by any other account, because an owner can
+rewrite the ACL at any time; download the config again while signed in as the
+administrator who runs Setup. It also refuses any file where another principal
+holds write, modify, full control, `WriteDAC` or `WriteOwner` access (for
+example, shared write locations such as `C:\Temp`). In every accepted case, the
 installer copies the file into its private staging directory immediately and
 validates the copied bytes as `device-audit.enrollment-config.v1` (32 KiB
 maximum). Delete the downloaded copy after Setup completes. Then run:

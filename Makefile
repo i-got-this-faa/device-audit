@@ -26,10 +26,13 @@ fmt:
 check: lint test model-check survey-helper-check fake-check
 	sh infra/deploy/setup_test.sh
 	test -z "$$($(GO) fmt ./...)"
+# cross-build also vets every package for Windows, as tools/check-windows.ps1
+# does in CI, so Unix-only calls fail here first.
 cross-build:
 	mkdir -p bin
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -o bin/endpoint-agent-windows.exe ./apps/endpoint-agent
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -o bin/endpoint-agent-darwin ./apps/endpoint-agent
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) vet ./...
 .PHONY: release-publish release-publish-check release-publish-test release-evidence release-evidence-check release-evidence-test release-candidate release-candidate-test release-candidate-verify browser-check fleet-load server-requalify server-requalify-verify server-requalify-test
 browser-check: dashboard
 	test -n "$(BROWSER_PATH)" || { echo "BROWSER_PATH must name a Chromium executable" >&2; exit 1; }
