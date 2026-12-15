@@ -3,15 +3,24 @@
 import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { CpuIcon, LaptopIcon, MonitorIcon, RotateCcwIcon, ServerIcon } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, ReferenceLine, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { cn } from "cn";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { StatusText } from "@/components/status-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import {
+  ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/components/ui/chart";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -64,19 +73,39 @@ type Cohort = {
   peers: Comparison | null;
   top_failure_modes: List<{ layer: string; mode: string; issue_device_days: number }>;
   breakdown: Breakdown;
+  trends: List<{ window_start: string; window_end: string; summary: Summary }>;
 };
 type Report = {
-  request: { window_start: string; window_end: string };
+  request: { window_start: string; window_end: string; baseline_window: { window_start: string; window_end: string } | null };
   fleet: Summary;
   fleet_breakdown: Breakdown;
   cohorts: List<Cohort>;
 };
 type CatalogEntry = { manufacturer: string; model: string; manufacture_year: number; hardware_class?: string; devices: number };
-type GroupBy = "maker" | "model" | "model_year";
+type GroupBy = "maker" | "model" | "model_year" | "component";
+
+type Filters = {
+  manufacturer: string;
+  model: string;
+  manufacture_year: number;
+  min_manufacture_year: number;
+  max_manufacture_year: number;
+  hardware_class: string;
+  component_type: string;
+  component_manufacturer: string;
+  component_model: string;
+  group_id: string;
+  network_segment_id: string;
+  group_by: GroupBy;
+  window_days: number;
+  window_start: string;
+  window_end: string;
+  baseline_previous: boolean;
+};
 
 export type InsightsData = {
   state: "ready" | "invalid" | "not-configured" | "pending" | "too-large" | "error";
-  filters: { manufacturer: string; model: string; manufacture_year: number; group_by: GroupBy; window_days: number };
+  filters: Filters;
   window_options: List<number>;
   catalog: List<CatalogEntry>;
   min_cohort_devices: number;
@@ -84,10 +113,30 @@ export type InsightsData = {
   report?: Report;
 };
 
+const defaultFilters: Filters = {
+  manufacturer: "",
+  model: "",
+  manufacture_year: 0,
+  min_manufacture_year: 0,
+  max_manufacture_year: 0,
+  hardware_class: "",
+  component_type: "",
+  component_manufacturer: "",
+  component_model: "",
+  group_id: "",
+  network_segment_id: "",
+  group_by: "maker",
+  window_days: 90,
+  window_start: "",
+  window_end: "",
+  baseline_previous: false,
+};
+
 const groupLabels: Record<GroupBy, string> = {
   maker: "Maker",
   model: "Model",
   model_year: "Model & year",
+  component: "Component",
 };
 
 const knownTokens: Record<string, string> = {
@@ -152,13 +201,30 @@ function formatWindowSpan(startIso: string, endIso: string) {
   return `${sameYear ? shortDate.format(start) : shortDateWithYear.format(start)} – ${shortDateWithYear.format(end)}`;
 }
 
-function pushInsightsQuery(filters: InsightsData["filters"]) {
+// Query names match webconsole.parseInsightsQuery.
+const textParams = [
+  ["hardware_class", "class"],
+  ["component_type", "component_type"],
+  ["component_manufacturer", "component_maker"],
+  ["component_model", "component_model"],
+  ["group_id", "group"],
+  ["network_segment_id", "segment"],
+] as const;
+
+function pushInsightsQuery(filters: Filters) {
   const params = new URLSearchParams();
   if (filters.manufacturer) params.set("manufacturer", filters.manufacturer);
   if (filters.manufacturer && filters.model) params.set("model", filters.model);
   if (filters.manufacture_year) params.set("year", String(filters.manufacture_year));
+  if (!filters.manufacture_year && filters.min_manufacture_year) params.set("min_year", String(filters.min_manufacture_year));
+  if (!filters.manufacture_year && filters.max_manufacture_year) params.set("max_year", String(filters.max_manufacture_year));
+  for (const [field, name] of textParams) if (filters[field]) params.set(name, filters[field]);
   if (filters.group_by !== "maker") params.set("group_by", filters.group_by);
-  if (filters.window_days !== 90) params.set("days", String(filters.window_days));
+  if (filters.window_start && filters.window_end) {
+    params.set("from", filters.window_start);
+    params.set("to", filters.window_end);
+  } else if (filters.window_days !== 90) params.set("days", String(filters.window_days));
+  if (filters.baseline_previous) params.set("baseline", "previous");
   const query = params.toString();
   const next = new URL(query ? `/console/insights?${query}` : "/console/insights", window.location.href);
   if (next.href !== window.location.href) window.history.pushState(null, "", next);
@@ -166,18 +232,69 @@ function pushInsightsQuery(filters: InsightsData["filters"]) {
 
 const unique = <T,>(values: T[]) => [...new Set(values)];
 
+const groupByValues = Object.keys(groupLabels) as GroupBy[];
+const isGroupBy = (value: string | null): value is GroupBy => groupByValues.includes(value as GroupBy);
+
 // The URL holds the selection, so a choice shows at once while its report
 // loads; the server validates it. Choosing a maker clears model and year.
-function useSelectedFilters(): InsightsData["filters"] {
+function useSelectedFilters(): Filters {
   const params = useSearchParams();
   const groupBy = params.get("group_by");
-  return {
+  const filters: Filters = {
+    ...defaultFilters,
     manufacturer: params.get("manufacturer") ?? "",
     model: params.get("model") ?? "",
     manufacture_year: Number(params.get("year")) || 0,
+    min_manufacture_year: Number(params.get("min_year")) || 0,
+    max_manufacture_year: Number(params.get("max_year")) || 0,
     window_days: Number(params.get("days")) || 90,
-    group_by: groupBy === "model" || groupBy === "model_year" ? groupBy : "maker",
+    window_start: params.get("from") ?? "",
+    window_end: params.get("to") ?? "",
+    baseline_previous: params.get("baseline") === "previous",
+    group_by: isGroupBy(groupBy) ? groupBy : "maker",
   };
+  for (const [field, name] of textParams) filters[field] = params.get(name) ?? "";
+  return filters;
+}
+
+// Inputs commit on blur or Enter so typing does not request a report per key.
+function CommitInput({
+  id,
+  label,
+  value,
+  placeholder,
+  type = "text",
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  placeholder?: string;
+  type?: "text" | "date" | "number";
+  onCommit: (value: string) => void;
+}) {
+  const commit = (next: string) => {
+    if (next.trim() !== value) onCommit(next.trim());
+  };
+  return (
+    <div className="grid min-w-28 flex-1 gap-1">
+      <Label htmlFor={id} className="text-[11px] font-medium text-muted-foreground">
+        {label}
+      </Label>
+      <Input
+        key={value}
+        id={id}
+        type={type}
+        defaultValue={value}
+        placeholder={placeholder}
+        className="h-7 text-xs"
+        onBlur={(event) => commit(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit(event.currentTarget.value);
+        }}
+      />
+    </div>
+  );
 }
 
 const classMeta = [
@@ -216,8 +333,10 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
       .filter((entry) => (!f.manufacturer || entry.manufacturer === f.manufacturer) && (!f.model || entry.model === f.model) && entry.manufacture_year)
       .map((entry) => entry.manufacture_year),
   ).sort((a, b) => b - a);
-  const set = (change: Partial<InsightsData["filters"]>) => pushInsightsQuery({ ...f, ...change });
-  const hasCustomFilters = Boolean(f.manufacturer || f.model || f.manufacture_year || f.group_by !== "maker" || f.window_days !== 90);
+  const set = (change: Partial<Filters>) => pushInsightsQuery({ ...f, ...change });
+  const hasCustomFilters = (Object.keys(defaultFilters) as (keyof Filters)[]).some((key) => f[key] !== defaultFilters[key]);
+  const customRange = Boolean(f.window_start && f.window_end);
+  const yearOptions = (value: number) => (value && !years.includes(value) ? [...years, value].sort((a, b) => b - a) : years);
 
   const fleet = report?.fleet;
   const cohorts = list(report?.cohorts);
@@ -229,7 +348,7 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
   const affectedPct = fleet ? percent(fleet.any_issue.affected_devices, fleet.any_issue.observed_devices) : 0;
   const affectedTone = affectedPct >= 35 ? "bg-status-bad" : affectedPct >= 15 ? "bg-status-warn" : "bg-status-good";
   const windowSpan = report ? formatWindowSpan(report.request.window_start, report.request.window_end) : undefined;
-  const omitMaker = Boolean(data.filters.manufacturer && data.filters.group_by !== "maker");
+  const omitMaker = Boolean(data.filters.manufacturer && (data.filters.group_by === "model" || data.filters.group_by === "model_year"));
 
   return (
     <Padded>
@@ -287,7 +406,7 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
               size="sm"
               className="w-full"
               value={f.manufacture_year || ""}
-              onChange={(event) => set({ manufacture_year: Number(event.target.value) || 0 })}
+              onChange={(event) => set({ manufacture_year: Number(event.target.value) || 0, min_manufacture_year: 0, max_manufacture_year: 0 })}
             >
               <NativeSelectOption value="">All years</NativeSelectOption>
               {years.map((year) => (
@@ -305,14 +424,21 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
               id="insights-window"
               size="sm"
               className="w-full"
-              value={f.window_days}
-              onChange={(event) => set({ window_days: Number(event.target.value) })}
+              value={customRange ? "custom" : f.window_days}
+              onChange={(event) => {
+                if (event.target.value === "custom") {
+                  const end = new Date(Date.now() - 86_400_000);
+                  const start = new Date(end.getTime() - (f.window_days - 1) * 86_400_000);
+                  set({ window_start: start.toISOString().slice(0, 10), window_end: end.toISOString().slice(0, 10) });
+                } else set({ window_days: Number(event.target.value), window_start: "", window_end: "" });
+              }}
             >
               {list(data.window_options).map((days) => (
                 <NativeSelectOption key={days} value={days}>
                   Last {days} days
                 </NativeSelectOption>
               ))}
+              <NativeSelectOption value="custom">Date range</NativeSelectOption>
             </NativeSelect>
           </div>
           <div className="grid gap-1">
@@ -326,10 +452,10 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
               aria-labelledby="insights-group-label"
               value={f.group_by}
               onValueChange={(value) => {
-                if (value === "maker" || value === "model" || value === "model_year") set({ group_by: value });
+                if (isGroupBy(value)) set({ group_by: value });
               }}
             >
-              {(Object.keys(groupLabels) as GroupBy[]).map((value) => (
+              {groupByValues.map((value) => (
                 <ToggleGroupItem key={value} value={value} className="h-7 px-2.5 text-xs">
                   {groupLabels[value]}
                 </ToggleGroupItem>
@@ -345,7 +471,7 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
                   variant="ghost"
                   size="sm"
                   className="h-7 px-2 text-xs"
-                  onClick={() => pushInsightsQuery({ manufacturer: "", model: "", manufacture_year: 0, group_by: "maker", window_days: 90 })}
+                  onClick={() => pushInsightsQuery(defaultFilters)}
                 >
                   <RotateCcwIcon className="size-3.5" aria-hidden="true" />
                   Reset
@@ -353,6 +479,64 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
               )}
             </div>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5 border-t px-4 py-3 lg:px-5" aria-label="More filters" role="group">
+          <div className="grid min-w-28 flex-1 gap-1">
+            <Label htmlFor="insights-class" className="text-[11px] font-medium text-muted-foreground">
+              Device type
+            </Label>
+            <NativeSelect id="insights-class" size="sm" className="w-full" value={f.hardware_class} onChange={(event) => set({ hardware_class: event.target.value })}>
+              <NativeSelectOption value="">All types</NativeSelectOption>
+              {classMeta.map((meta) => (
+                <NativeSelectOption key={meta.key} value={meta.key}>
+                  {humanize(meta.plural)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+          {(["min_manufacture_year", "max_manufacture_year"] as const).map((field) => (
+            <div key={field} className="grid min-w-24 flex-1 gap-1">
+              <Label htmlFor={`insights-${field}`} className="text-[11px] font-medium text-muted-foreground">
+                {field === "min_manufacture_year" ? "Made from" : "Made until"}
+              </Label>
+              <NativeSelect
+                id={`insights-${field}`}
+                size="sm"
+                className="w-full"
+                value={f[field] || ""}
+                disabled={Boolean(f.manufacture_year)}
+                onChange={(event) => set({ [field]: Number(event.target.value) || 0 })}
+              >
+                <NativeSelectOption value="">Any year</NativeSelectOption>
+                {yearOptions(f[field]).map((year) => (
+                  <NativeSelectOption key={year} value={year}>
+                    {year}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </div>
+          ))}
+          {customRange && (
+            <>
+              <CommitInput id="insights-from" label="From" type="date" value={f.window_start} onCommit={(value) => value && set({ window_start: value })} />
+              <CommitInput id="insights-to" label="To (inclusive)" type="date" value={f.window_end} onCommit={(value) => value && set({ window_end: value })} />
+            </>
+          )}
+          <CommitInput id="insights-component-type" label="Component type" value={f.component_type} onCommit={(value) => set({ component_type: value })} />
+          <CommitInput
+            id="insights-component-maker"
+            label="Component maker"
+            value={f.component_manufacturer}
+            onCommit={(value) => set({ component_manufacturer: value })}
+          />
+          <CommitInput id="insights-component-model" label="Component model" value={f.component_model} onCommit={(value) => set({ component_model: value })} />
+          <CommitInput id="insights-group" label="Group ID" value={f.group_id} onCommit={(value) => set({ group_id: value })} />
+          <CommitInput id="insights-segment" label="Network segment ID" value={f.network_segment_id} onCommit={(value) => set({ network_segment_id: value })} />
+          <label className="flex items-center gap-2 self-end pb-1.5 text-xs text-muted-foreground" htmlFor="insights-baseline">
+            <Checkbox id="insights-baseline" checked={f.baseline_previous} onCheckedChange={(checked) => set({ baseline_previous: checked === true })} />
+            Compare with the previous period
+          </label>
         </div>
 
         {fleet && (
@@ -657,6 +841,13 @@ const directionNotes = {
   undetermined: "Too few events to compare",
 } as const;
 
+const peerNotes = {
+  elevated: "Above other devices of the same type and manufacture year (95% confidence)",
+  reduced: "Below other devices of the same type and manufacture year (95% confidence)",
+  none: "Similar to other devices of the same type and manufacture year (95% intervals overlap)",
+  undetermined: "Too few events to compare with the same type and manufacture year",
+} as const;
+
 const cohortAlign = { rate: "right", fleet: "right", affected: "right", battery: "right", ssd: "right", past: "right" } as const;
 const cohortColumnLabels = {
   rate: "Issue rate",
@@ -701,11 +892,23 @@ function HardwareBreakdownTable({
         cell: ({ row }) => {
           const cohort = row.original;
           const label = cohortDisplayName(cohort);
+          const component = filters.group_by === "component";
+          const canDrillComponent = component && !filters.component_model && Boolean(cohort.key.manufacturer && cohort.key.model);
           const canDrillMaker = filters.group_by === "maker" && !filters.manufacturer && Boolean(cohort.key.manufacturer);
-          const canDrillModel = filters.group_by !== "maker" && !filters.model && Boolean(cohort.key.manufacturer && cohort.key.model);
+          const canDrillModel = !component && filters.group_by !== "maker" && !filters.model && Boolean(cohort.key.manufacturer && cohort.key.model);
           return (
             <span className="flex items-center gap-2">
-              {canDrillMaker ? (
+              {canDrillComponent ? (
+                <button
+                  type="button"
+                  className="font-medium text-left hover:underline"
+                  onClick={() =>
+                    pushInsightsQuery({ ...filters, component_manufacturer: cohort.key.manufacturer, component_model: cohort.key.model })
+                  }
+                >
+                  {label}
+                </button>
+              ) : canDrillMaker ? (
                 <button
                   type="button"
                   className="font-medium text-left hover:underline"
@@ -770,6 +973,38 @@ function HardwareBreakdownTable({
               <StatusText tone={tone} className="font-mono text-[13px] tabular-nums">
                 {comparison.rate_ratio.toFixed(1)}×
               </StatusText>
+            </span>
+          );
+        },
+      }),
+      column.accessor((row) => row.peers?.rate_ratio ?? -1, {
+        id: "peers",
+        header: "vs. same type & year",
+        sortFn: "basic",
+        sortDescFirst: true,
+        cell: ({ row }) => {
+          const comparison = row.original.peers;
+          if (!comparison || comparison.rate_ratio == null) return dash;
+          const tone = comparison.direction === "elevated" ? "bad" : comparison.direction === "reduced" ? "good" : "idle";
+          return (
+            <span title={peerNotes[comparison.direction]}>
+              <StatusText tone={tone} className="font-mono text-[13px] tabular-nums">
+                {comparison.rate_ratio.toFixed(1)}×
+              </StatusText>
+            </span>
+          );
+        },
+      }),
+      column.accessor((row) => row.summary.any_issue.observed_device_days, {
+        id: "sample",
+        header: "Observed",
+        sortFn: "basic",
+        sortDescFirst: true,
+        cell: ({ row }) => {
+          const m = row.original.summary.any_issue;
+          return (
+            <span className="text-xs text-muted-foreground tabular-nums" title="Observed devices and observed device-days in the period">
+              {formatCount(m.observed_devices)} dev · {formatCount(m.observed_device_days)} days
             </span>
           );
         },
@@ -866,16 +1101,83 @@ function HardwareBreakdownTable({
   );
 }
 
+const trendColors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
+const monthLabel = new Intl.DateTimeFormat("en-US", { month: "short", year: "2-digit", timeZone: "UTC" });
+
+// Monthly issue rate for the most observed ranked groups. A month that fails
+// the sample gates is a gap, never zero.
+function IssueTrendCard({ cohorts, groupBy, omitManufacturer }: { cohorts: Cohort[]; groupBy: GroupBy; omitManufacturer: boolean }) {
+  const shown = useMemo(
+    () =>
+      cohorts
+        .filter((cohort) => cohort.summary.status === "complete")
+        .sort((a, b) => b.summary.any_issue.observed_device_days - a.summary.any_issue.observed_device_days)
+        .slice(0, trendColors.length),
+    [cohorts],
+  );
+  const months = list(shown[0]?.trends);
+  if (shown.length === 0 || months.length < 2) return null;
+  const config: ChartConfig = Object.fromEntries(
+    shown.map((cohort, i) => [`c${i}`, { label: cohortDisplayName(cohort, omitManufacturer), color: trendColors[i] }]),
+  );
+  const rows = months.map((month, m) => {
+    const row: Record<string, string | number | null> = { month: monthLabel.format(new Date(month.window_start)) };
+    shown.forEach((cohort, i) => {
+      const summary = list(cohort.trends)[m]?.summary;
+      row[`c${i}`] = summary?.status === "complete" ? summary.any_issue.rate_per_1000_observed_device_days : null;
+    });
+    return row;
+  });
+  return (
+    <div className="px-4 lg:px-6">
+      <Card className="@container/card flex flex-col gap-2 py-3.5" data-insights-trends="true">
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold">Monthly issue rate by {groupLabels[groupBy].toLowerCase()}</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Issue days per 1,000 observed device-days for the {shown.length} most observed ranked groups. Gaps are months without enough
+            observed devices or days.
+          </p>
+        </CardHeader>
+        <CardContent>
+          <ChartContainer config={config} className="aspect-auto h-56 w-full">
+            <LineChart data={rows} margin={{ left: 4, right: 12, top: 8 }}>
+              <CartesianGrid vertical={false} />
+              <XAxis dataKey="month" tickLine={false} axisLine={false} tickMargin={8} />
+              <YAxis tickLine={false} axisLine={false} width={40} />
+              <ChartTooltip content={<ChartTooltipContent />} />
+              <ChartLegend content={<ChartLegendContent />} />
+              {shown.map((_, i) => (
+                <Line
+                  key={i}
+                  dataKey={`c${i}`}
+                  type="monotone"
+                  stroke={`var(--color-c${i})`}
+                  strokeWidth={2}
+                  dot={{ r: 2.5 }}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                />
+              ))}
+            </LineChart>
+          </ChartContainer>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function Ready({ data, report }: { data: InsightsData; report: Report }) {
   const [selectedPart, setSelectedPart] = useState("all");
   const [tableView, setTableView] = useState("all");
   const fleet = report.fleet;
   const cohorts = list(report.cohorts);
-  const omitManufacturer = Boolean(data.filters.manufacturer && data.filters.group_by !== "maker");
+  const omitManufacturer = Boolean(data.filters.manufacturer && (data.filters.group_by === "model" || data.filters.group_by === "model_year"));
 
   const handleInspectCohort = useCallback(
     (cohort: InsightCohort) => {
-      if (data.filters.group_by === "maker" && cohort.key.manufacturer) {
+      if (data.filters.group_by === "component") {
+        pushInsightsQuery({ ...data.filters, component_manufacturer: cohort.key.manufacturer, component_model: cohort.key.model });
+      } else if (data.filters.group_by === "maker" && cohort.key.manufacturer) {
         pushInsightsQuery({ ...data.filters, manufacturer: cohort.key.manufacturer, model: "", group_by: "model" });
       } else if (cohort.key.manufacturer && cohort.key.model) {
         pushInsightsQuery({
@@ -926,6 +1228,7 @@ function Ready({ data, report }: { data: InsightsData; report: Report }) {
         <FailureCausesCard breakdown={report.fleet_breakdown} selectedPart={selectedPart} onSelectPart={setSelectedPart} />
         <ReplacementOutlookCard breakdown={report.fleet_breakdown} />
       </div>
+      <IssueTrendCard cohorts={cohorts} groupBy={data.filters.group_by} omitManufacturer={omitManufacturer} />
       <HardwareBreakdownTable cohorts={cohorts} filters={data.filters} view={tableView} onViewChange={setTableView} />
     </>
   );

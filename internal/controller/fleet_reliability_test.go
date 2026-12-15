@@ -113,6 +113,29 @@ func TestFleetReliabilityPointInTimeInventoryAndResume(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(report, repeated) {
 		t.Fatalf("idempotent retry changed report: %+v err=%v", repeated, err)
 	}
+	// Rebuilding every rolled device-day from unchanged sources rewrites
+	// identical rows and an identical report.
+	rolledRows := func() string {
+		t.Helper()
+		var rows string
+		if err := b.db.QueryRow(`SELECT COALESCE(string_agg(concat_ws('|', day, device_id, telemetry_observed,
+			device_findings::text, component_findings::text, wear_readings::text), E'\n' ORDER BY day, device_id), '')
+			FROM fleet_reliability_days WHERE deployment_id=$1`, repo.deploymentID).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rolled := rolledRows()
+	if _, err := b.db.Exec(`INSERT INTO fleet_reliability_dirty_days (deployment_id, day, device_id)
+		SELECT deployment_id, day, device_id FROM fleet_reliability_days WHERE deployment_id=$1
+		ON CONFLICT DO NOTHING`, repo.deploymentID); err != nil {
+		t.Fatal(err)
+	}
+	finishReliabilityRollups(t, repo)
+	rebuilt, err := repo.AggregateFleetReliability(ctx, request)
+	if err != nil || rolled == "" || rolledRows() != rolled || !reflect.DeepEqual(report, rebuilt) {
+		t.Fatalf("forced rebuild changed rollups or report: %+v err=%v", rebuilt, err)
+	}
 
 	// A corrupt synthetic source defers only its own device-day. The key stays
 	// dirty, so a window that includes it stays pending, but the worker drains

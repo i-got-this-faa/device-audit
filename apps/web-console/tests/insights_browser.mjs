@@ -111,6 +111,20 @@ try {
   await ready(page);
   await page.getByRole("heading", { name: "These filters are not valid" }).waitFor();
 
+  // Device type and the previous-period baseline narrow the same report.
+  // The monthly trend draws one line per shown group.
+  await page.goto(origin + "/console/insights?class=laptop&baseline=previous");
+  await ready(page);
+  assert.equal(await page.locator("#insights-class").inputValue(), "laptop");
+  assert.equal(await page.locator("#insights-baseline").getAttribute("data-state"), "checked");
+  const trendLines = await page.locator('[data-insights-trends="true"] path.recharts-line-curve').count();
+  assert.ok(trendLines > 0, "monthly trend chart has no lines");
+  // A typed component filter commits on Enter; this fleet lists no components.
+  await page.locator("#insights-component-type").fill("storage");
+  await page.locator("#insights-component-type").press("Enter");
+  await page.waitForURL(/component_type=storage/);
+  await ready(page);
+
   for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(origin + "/console/insights?manufacturer=dell&group_by=model");
