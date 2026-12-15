@@ -113,11 +113,28 @@ try {
   assert.equal(await fixtureDevice().count(), 0);
 
   // An empty queue claims health only when every device reported a healthy
-  // verdict, and a partial scan says which devices it checked.
+  // verdict, keeps actionable fleet stats visible without dead or duplicate
+  // tiles, and a partial scan says which devices it checked.
   await control("all-healthy");
+  await control("predictions-healthy");
   await refresh();
   await page.getByText("All 3 active devices are reporting. No flags in reported readings.", { exact: true }).waitFor();
-  assert.doesNotMatch(await summaryCards().innerText(), /Not yet judged/);
+  assert.doesNotMatch(await summaryCards().innerText(), /Not yet judged|Attention needed/);
+  assert.match(await summaryCards().innerText(), /Enrolled devices[\s\S]*3 \/ 3[\s\S]*All clear/);
+  assert.match(await summaryCards().innerText(), /Last report[\s\S]*Checked /);
+  assert.match(await summaryCards().innerText(), /Open predictions[\s\S]*0[\s\S]*2 assessed/);
+  assert.equal(await page.locator('[data-dashboard-subsystems="true"]').count(), 0);
+  // Every KPI tile on a healthy fleet is an interactive link or button (no dead tiles).
+  assert.equal(await summaryCards().locator(":scope > div > div").count(), 0);
+  assert.equal(await summaryCards().getByRole("link", { name: /Enrolled devices/ }).getAttribute("href"), "/console/devices");
+  assert.equal(await summaryCards().getByRole("link", { name: /Open predictions/ }).getAttribute("href"), "/console/insights");
+  await page.screenshot({ path: resolve(artifacts, "dashboard-healthy-fleet.png"), fullPage: true });
+  await summaryCards().getByRole("button", { name: /Last report/ }).click();
+  await fixtureDevice().waitFor();
+  assert.equal(await rows().count(), 4);
+  await summaryCards().getByRole("button", { name: /Last report/ }).click();
+  await page.getByText("All 3 active devices are reporting. No flags in reported readings.", { exact: true }).waitFor();
+  await control("predictions-restore");
   await control("unjudged");
   await refresh();
   await page.getByText("No offline or flagged devices, but 3 of 3 active devices have not reported hardware condition yet.", { exact: true }).waitFor();
@@ -278,6 +295,43 @@ try {
   await control("admin");
   await signIn();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).waitFor();
+
+  // Admin healthy fleet includes replacement budget total, and empty or failed
+  // sources degrade to one short fix line while remaining stats stay visible.
+  await control("all-healthy");
+  await control("predictions-healthy");
+  await refresh();
+  await summaryCards().getByRole("link", { name: /Replacement budget/ }).waitFor();
+  assert.match(await summaryCards().innerText(), /Enrolled devices[\s\S]*3 \/ 3[\s\S]*All clear/);
+  assert.match(await summaryCards().innerText(), /Replacement budget[\s\S]*580[\s\S]*1 replace · 1 repair/);
+  assert.equal(await summaryCards().getByRole("link", { name: /Replacement budget/ }).getAttribute("href"), "/console/replacement-budget");
+  assert.equal(await summaryCards().locator(":scope > div > div").count(), 0);
+  await page.screenshot({ path: resolve(artifacts, "dashboard-healthy-admin.png"), fullPage: true });
+
+  await control("predictions-empty");
+  await control("budget-empty");
+  await refresh();
+  const sourceNotices = page.locator('[data-dashboard-source-notices="true"]');
+  await sourceNotices.waitFor();
+  assert.match(await summaryCards().innerText(), /Enrolled devices[\s\S]*3 \/ 3/);
+  assert.match(await summaryCards().innerText(), /Last report/);
+  assert.doesNotMatch(await summaryCards().innerText(), /Open predictions|Replacement budget/);
+  assert.match(await sourceNotices.innerText(), /Predictions:.*No predictions recorded yet/);
+  assert.match(await sourceNotices.innerText(), /Replacement budget:.*No replacement budget priced yet/);
+  assert.equal(await sourceNotices.getByRole("link", { name: "Open devices", exact: true }).getAttribute("href"), "/console/devices");
+  assert.equal(await sourceNotices.getByRole("link", { name: "Open budget", exact: true }).getAttribute("href"), "/console/replacement-budget");
+  await page.screenshot({ path: resolve(artifacts, "dashboard-empty-source.png"), fullPage: true });
+
+  await control("predictions-outage");
+  await control("budget-restore");
+  await refresh();
+  await summaryCards().getByRole("link", { name: /Replacement budget/ }).waitFor();
+  assert.match(await summaryCards().innerText(), /Enrolled devices[\s\S]*3 \/ 3/);
+  assert.match(await sourceNotices.innerText(), /Predictions:.*Predictions could not be loaded/);
+  assert.doesNotMatch(await sourceNotices.innerText(), /Replacement budget:/);
+  await control("predictions-restore");
+  await control("budget-restore");
+  await control("offline-b");
 
   // The auth fixture has no enrollment repository. Serve only the admin read models.
   let complete = false;
