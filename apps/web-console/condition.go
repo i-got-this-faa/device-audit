@@ -20,7 +20,8 @@ const (
 )
 
 var conditionStatusLabels = map[string]string{
-	health.ConditionHealthy: "Healthy", health.ConditionDegraded: "Degraded", health.ConditionCritical: "Critical",
+	// Only reported readings are judged, so a clean result is "within limits".
+	health.ConditionHealthy: "Within limits", health.ConditionDegraded: "Degraded", health.ConditionCritical: "Critical",
 	health.ConditionUnknown: "Unknown", health.ConditionInfo: "Context",
 }
 

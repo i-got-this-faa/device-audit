@@ -398,10 +398,12 @@ func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health
 	switch {
 	case current == nil:
 		// No record does not establish whether a model is installed.
-	case current.Expired || current.UnknownReason == health.UnknownReasonStaleEvidence:
-		modelExpired = true
+	// A missing model stays the cause after its record expires: fresh
+	// telemetry would not produce a forecast either.
 	case current.UnknownReason == health.UnknownReasonModelUnavailable || current.Record.ModelStatus == "unavailable":
 		modelUnavailable = true
+	case current.Expired || current.UnknownReason == health.UnknownReasonStaleEvidence:
+		modelExpired = true
 	case latestRecord != nil && latestRecord.SignalCoverage != nil:
 		for _, g := range latestRecord.SignalCoverage.EvaluatedGroups {
 			if g == contracts.SignalGroupModelForecast {
@@ -675,9 +677,14 @@ func currentPrediction(latest contracts.LatestPredictionV1, deviceURL string) *P
 	current.RiskKnown, current.Risk, current.Horizon = riskText(latest.CurrentHealth)
 	current.Expired = latest.Stale || current.Record.Expired
 	reason := predictionReason(latest.CurrentHealth, latest.Record)
-	if current.Expired || current.UnknownReason == health.UnknownReasonStaleEvidence {
+	modelMissing := current.UnknownReason == health.UnknownReasonModelUnavailable || current.Record.UnknownReason == health.UnknownReasonModelUnavailable
+	switch {
+	case modelMissing:
+		// Expiry still withholds risk below, but the fix is a model, not telemetry.
+		reason = health.UnknownReasonModelUnavailable
+	case current.Expired || current.UnknownReason == health.UnknownReasonStaleEvidence:
 		reason = health.UnknownReasonStaleEvidence
-	} else if current.Record.UnknownReason != "" {
+	case current.Record.UnknownReason != "":
 		reason = current.Record.UnknownReason
 	}
 	if reason != "" {

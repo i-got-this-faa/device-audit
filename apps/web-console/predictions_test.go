@@ -449,6 +449,23 @@ func TestDevicePredictionsModelCoverageUsesAssessmentAndDistinguishesExpiry(t *t
 	if mg.Evaluated || mg.Reason != contracts.SignalMissingStaleEvidence || !strings.Contains(mg.Detail, "expired") {
 		t.Fatalf("expired model must report stale_evidence expiry, got %+v", mg)
 	}
+
+	// 3. An expired record from a deployment without a model still names the
+	// missing model, not stale telemetry.
+	noModel := expiredRec
+	noModel.ModelStatus = "unavailable"
+	noModel.Health = contracts.HealthV2{Status: health.HealthStatusUnknown, ProbabilityUnit: "probability", UnknownReason: health.UnknownReasonModelUnavailable}
+	reader.latest = contracts.LatestPredictionV1{EvaluatedAt: evaluatedAt, Stale: true, Record: noModel, CurrentHealth: noModel.Health}
+	noModelView, _, err := DevicePredictions(context.Background(), reader, nil, "device:model-cov", evaluatedAt)
+	if err != nil || noModelView.Assessment == nil || noModelView.Current == nil {
+		t.Fatalf("expired no-model coverage: err=%v view=%+v", err, noModelView)
+	}
+	if mg := findGroup(noModelView.Assessment.Coverage, contracts.SignalGroupModelForecast); mg.Reason != contracts.SignalMissingModelUnavailable {
+		t.Fatalf("expired record without a model must report model_unavailable, got %+v", mg)
+	}
+	if noModelView.Current.UnknownReason != health.UnknownReasonModelUnavailable || noModelView.Current.RiskKnown {
+		t.Fatalf("expired no-model current: %+v", noModelView.Current)
+	}
 }
 
 func TestCurrentPredictionWithholdsUnsupportedRisk(t *testing.T) {
@@ -458,6 +475,10 @@ func TestCurrentPredictionWithholdsUnsupportedRisk(t *testing.T) {
 	}{
 		{"expired without stale flag", "stale_evidence", "fresh", func(r *contracts.PredictionHistoryRecordV1) { r.ExpiresAt = &evaluatedAt }},
 		{"model unavailable", "model_unavailable", "approved model", func(r *contracts.PredictionHistoryRecordV1) { r.ModelStatus = "unavailable" }},
+		{"expired while model unavailable", "model_unavailable", "approved model", func(r *contracts.PredictionHistoryRecordV1) {
+			r.ModelStatus, r.ExpiresAt = "unavailable", &evaluatedAt
+			r.Health = contracts.HealthV2{Status: health.HealthStatusUnknown, ProbabilityUnit: "probability", UnknownReason: health.UnknownReasonModelUnavailable}
+		}},
 		{"missing evidence", "insufficient_evidence", "telemetry", func(r *contracts.PredictionHistoryRecordV1) { r.Evidence = nil }},
 		{"missing features", "insufficient_evidence", "telemetry", func(r *contracts.PredictionHistoryRecordV1) { r.Features.Status = contracts.FeatureStatusIncomplete }},
 		{"missing probability", "insufficient_evidence", "telemetry", func(r *contracts.PredictionHistoryRecordV1) { r.Health.Probability = nil }},
