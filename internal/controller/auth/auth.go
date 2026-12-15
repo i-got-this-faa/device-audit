@@ -249,6 +249,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("POST /console/api/replacement-budget", s.RequireRole(RoleAdmin, http.HandlerFunc(s.replacementBudget)))
 	mux.Handle("GET /console/api/peripheral-surveys", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listPeripheralSurveys)))
 	mux.Handle("POST /console/api/peripheral-surveys", s.RequireFreshAdmin(http.HandlerFunc(s.createPeripheralSurvey)))
+	mux.Handle("POST /console/api/peripheral-surveys/reviews", s.RequireFreshAdmin(http.HandlerFunc(s.reviewPeripheralSurvey)))
 	mux.Handle("GET /console/api/dashboard/overview", s.RequireRole(RoleViewer, http.HandlerFunc(s.dashboardOverview)))
 	mux.Handle("GET /console/api/views/devices", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/views/devices/{device}", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))

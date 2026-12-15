@@ -58,24 +58,30 @@ func (s *meshEvidenceSender) peripheralSurvey(ctx context.Context, in surveyBrid
 		return surveyBridgeReply{Status: "retry"}
 	}
 	defer resp.Body.Close()
-	switch resp.StatusCode {
+	return surveyBridgeStatus(in.Submit != nil, resp.StatusCode, resp.Body)
+}
+
+// surveyBridgeStatus maps a controller reply to the helper protocol. Only
+// "accepted", "unavailable" and "invalid" let a helper drop a saved answer.
+func surveyBridgeStatus(submit bool, code int, body io.Reader) surveyBridgeReply {
+	switch code {
 	case http.StatusOK:
-		if in.Submit != nil {
+		if submit {
 			return surveyBridgeReply{Status: "retry"}
 		}
 		var a peripherals.Assignment
-		d := json.NewDecoder(io.LimitReader(resp.Body, 2048))
-		if d.Decode(&a) != nil || d.Decode(&struct{}{}) != io.EOF || !a.ClosesAt.After(a.OpensAt) || a.SurveyID == "" {
+		d := json.NewDecoder(io.LimitReader(body, 2048))
+		if d.Decode(&a) != nil || d.Decode(&struct{}{}) != io.EOF || !a.Valid() {
 			return surveyBridgeReply{Status: "retry"}
 		}
 		return surveyBridgeReply{Status: "open", Assignment: &a}
 	case http.StatusNoContent:
-		if in.Submit == nil {
+		if !submit {
 			return surveyBridgeReply{Status: "none"}
 		}
 		return surveyBridgeReply{Status: "accepted"}
 	case http.StatusCreated:
-		if in.Submit != nil {
+		if submit {
 			return surveyBridgeReply{Status: "accepted"}
 		}
 	case http.StatusConflict, http.StatusNotFound:

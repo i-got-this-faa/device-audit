@@ -31,10 +31,44 @@ workstations the first accepted response counts. Identical retries are safe.
    to the campaign may submit. A survey is not proof of a physical defect.
 
 The console shows response and nonresponse counts and each condition across
-the latest 32 campaigns. The device Lifecycle view displays its latest
-reported peripheral condition with a timestamp, so an administrator can
-inspect and choose the appropriate repair or replacement. Self-reports do
-not change sensor-based lifecycle decisions automatically.
+the latest 32 campaigns, plus a per-cycle trend of response rate and the
+share of answering devices that reported a problem. Nonrespondents are
+counted separately and never as working.
+
+### Cadence, quiet hours and cooldown
+
+One request can schedule up to 12 cycles (`cycles`), each `days` long and
+starting every `interval_days` (at least `days`, at most 90). The first
+cycle opens immediately; later ones show as scheduled. Optional campaign
+quiet hours (`quiet_from`/`quiet_until`, endpoint-local hours) only add to the
+endpoint's own 20:00–08:00 quiet hours. `defer_hours` (1–72, default 12) sets
+how long "Ask later" or closing the prompt waits. `cooldown_days` (0–90)
+hides a cycle from a device that answered any survey in that many days.
+
+### Time noticed, reviews and lifecycle evidence
+
+When a user reports "works sometimes" or "not working", the helper asks
+when it was first noticed (today, past week, longer, or not sure). Answers
+with a time use submission v2; other answers stay v1. See
+[peripheral recommendations v1](../../packages/contracts/peripheral-recommendations-v1.md).
+
+The device Lifecycle view shows the latest report, up to seven earlier
+answers, and a status per peripheral. An administrator reviews a reported
+problem as repair, replace or no fault found; the decision is immutable and
+attributed to the console session. A peripheral with no report is
+`unknown`, never healthy. Self-reports do not change sensor-based lifecycle
+decisions.
+
+### Support states
+
+| Platform | State |
+| --- | --- |
+| Windows 10/11 desktop with the user logon task | Supported. Not end-to-end tested in CI here; Windows code is cross-compiled only. |
+| Linux desktop with Zenity and the XDG autostart or user timer | Supported; helper unit-tested. |
+| macOS Aqua session with the LaunchAgent | Supported; helper unit-tested. |
+| Headless, server core, SSH-only or no interactive session | Unsupported: no prompt is shown and the device counts as no response. |
+| Windows Session 0 / the service desktop | Unsupported by design: the service never prompts. |
+| Shared workstations | First accepted answer per device and cycle counts; later users are not asked again for that cycle. |
 
 The service uses a local-only, access-controlled named pipe. An interactive
 user can submit survey answers for their machine but has no access to mesh
