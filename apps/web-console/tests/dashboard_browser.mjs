@@ -292,6 +292,7 @@ try {
   await showEmptyDashboard();
   await page.getByRole("link", { name: "Open devices" }).waitFor();
   assert.equal(await openOnboarding.getAttribute("href"), "/console/onboarding");
+  await page.screenshot({ path: resolve(artifacts, "dashboard-empty-admin.png"), fullPage: true });
   await openOnboarding.click();
   const checklist = page.getByRole("region", { name: "First device setup" });
   await checklist.waitFor();
@@ -300,6 +301,7 @@ try {
   assert.equal(await checklist.getByRole("listitem").count(), 3);
   assert.equal(await page.getByRole("button", { name: "Create installer", exact: true }).isEnabled(), true);
   assert.match(await checklist.innerText(), /1 of 4 complete[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
+  await page.screenshot({ path: resolve(artifacts, "onboarding-first-run.png"), fullPage: true });
   await page.route("**/admin/enrollment-settings", route =>
     route.fulfill({ status: 404, json: { reason: "enrollment_settings_required" } }), { times: 1 });
   await refresh();
