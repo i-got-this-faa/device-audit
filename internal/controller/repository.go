@@ -232,6 +232,9 @@ func (s *PostgresRepository) enrollInTransaction(ctx context.Context, tx *sql.Tx
 
 // AcceptEvidence verifies against the locked enrolled key, then commits the
 // exact payload and shared device high-water mark in the same transaction.
+// A new sample's endpoint hardware report appends an inventory revision in
+// that transaction when it changes the latest one; an invalid report is
+// skipped without rejecting the sample.
 // An exact retry returns the original committed receipt time.
 // Callers must authorize the authenticated peer before invoking this method.
 func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contracts.EvidenceEnvelopeV1) (time.Time, error) {
@@ -247,11 +250,11 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	}
 	defer tx.Rollback()
 	var signingKeyID string
-	var publicKey []byte
+	var publicKey, enrollmentDigest []byte
 	var lastSequence uint64
 	var revokedAt *time.Time
-	err = tx.QueryRowContext(ctx, `SELECT signing_key_id, public_key, last_sequence, revoked_at FROM device_enrollments
-		WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, envelope.DeviceID).Scan(&signingKeyID, &publicKey, &lastSequence, &revokedAt)
+	err = tx.QueryRowContext(ctx, `SELECT signing_key_id, public_key, last_sequence, revoked_at, request_sha256 FROM device_enrollments
+		WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, envelope.DeviceID).Scan(&signingKeyID, &publicKey, &lastSequence, &revokedAt, &enrollmentDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, &RepositoryRejection{Reason: contracts.EnvelopeRejectionUnknownDevice}
 	}
@@ -339,6 +342,12 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if _, err := tx.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence=$3
 		WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, envelope.DeviceID, envelope.Sequence); err != nil {
 		return time.Time{}, repositoryUnavailable(err)
+	}
+	// Most samples carry an empty inventory and never read inventory_revisions.
+	if endpointInventoryReported(telemetry) {
+		if err := s.recordEndpointInventory(ctx, tx, envelope.Sequence, enrollmentDigest, telemetry, receivedAt); err != nil {
+			return time.Time{}, err
+		}
 	}
 	if err := repositoryCommit(tx); err != nil {
 		return time.Time{}, err

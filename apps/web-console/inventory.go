@@ -3,6 +3,7 @@ package webconsole
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -123,6 +124,10 @@ type InventoryRow struct {
 	FleetDeviceURL              string
 	FleetGroupURL               string
 	FleetSegmentURL             string
+	// Condition is the server's condition-rules.v1 summary of the latest
+	// sample: active signals, battery health, SSD wear, memory error counts
+	// and per-subsystem grades. Only the device detail carries it.
+	Condition *ConditionSummary `json:",omitempty"`
 }
 
 // InventoryView is the enrolled-device presentation. State is one of ready,
@@ -160,6 +165,8 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 		var state contracts.DeviceStateV1
 		if state, err = reader.DeviceState(ctx, deviceID); err == nil {
 			row := inventoryRow(state, now)
+			summary := SummarizeCondition(state.Latest)
+			row.Condition = &summary
 			row.FleetDeviceURL = "/console/fleet?scope=device&device_id=" + url.QueryEscape(state.DeviceID)
 			if invReader, ok := reader.(DeviceInventoryReader); ok {
 				rev, found, invErr := invReader.LatestDeviceInventory(ctx, state.DeviceID)
@@ -284,6 +291,8 @@ var missingReasons = map[string]string{
 
 // sensorRows lists every telemetry v2 metric with its unit. A missing or
 // unreported metric stays Unknown with its reason; it is never shown as zero.
+// Value keeps the reported number in the metric's own unit; byte rates also
+// carry a readable Display such as "1.5 MB/s".
 func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 	var sensors []Sensor
 	for _, item := range []struct {
@@ -293,7 +302,9 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 		{"CPU utilization", "percent", metrics.CPUUtilization}, {"GPU utilization", "percent", metrics.GPUUtilization},
 		{"Memory utilization", "percent", metrics.MemoryPercent}, {"Disk space used", "percent", metrics.DiskUsedPercent},
 		{"Battery charge", "percent", metrics.BatteryPercent}, {"Temperature", "celsius", metrics.TemperatureC},
-		{"Network latency", "milliseconds", metrics.NetworkLatencyMS},
+		{"Network latency", "milliseconds", metrics.NetworkLatencyMS}, {"GPU temperature", "celsius", metrics.GPUTemperatureC},
+		{"CPU thermal throttle", "percent", metrics.ThermalThrottlePercent},
+		{"Network received", "bytes_per_second", metrics.NetworkReceivedBPS}, {"Network sent", "bytes_per_second", metrics.NetworkSentBPS},
 	} {
 		sensor := Sensor{Name: item.name, Value: "Unknown", Unit: item.unit, Explanation: "Not reported in this sample."}
 		switch {
@@ -301,6 +312,9 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 		case item.metric.Value != nil:
 			sensor.Value, sensor.Unit = strconv.FormatFloat(*item.metric.Value, 'f', -1, 64), item.metric.Unit
 			sensor.Explanation, sensor.Measured = measured, true
+			if sensor.Unit == "bytes_per_second" {
+				sensor.Display = byteRate(*item.metric.Value)
+			}
 		default:
 			sensor.Unit = item.metric.Unit
 			sensor.Denied = item.metric.MissingReason == "permission_denied"
@@ -312,6 +326,24 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 		sensors = append(sensors, sensor)
 	}
 	return sensors
+}
+
+// byteRate renders bytes per second with decimal prefixes and three
+// significant digits: "0 B/s", "950 B/s", "1.5 kB/s", "12.3 MB/s".
+func byteRate(v float64) string {
+	units := []string{"B/s", "kB/s", "MB/s", "GB/s", "TB/s"}
+	i := 0
+	for v >= 999.5 && i < len(units)-1 {
+		v /= 1000
+		i++
+	}
+	switch {
+	case i == 0 || v >= 99.95:
+		return strconv.FormatFloat(math.Round(v), 'f', -1, 64) + " " + units[i]
+	case v >= 9.995:
+		return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) + " " + units[i]
+	}
+	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) + " " + units[i]
 }
 
 // priceReason reads only the public manufacturer and model strings.

@@ -35,10 +35,13 @@ const (
 )
 
 // PlatformCondition reads battery and storage condition with read-only
-// IOCTLs. No shell, WMI or PowerShell is used. A drive or battery the service
-// account may not query is kept with permission_denied counters. Only a failed
-// battery enumeration fails the whole read, because an empty battery list
-// would then claim the device has none.
+// IOCTLs, then counts OS-reported memory errors in the System log. No shell,
+// WMI or PowerShell is used. A drive or battery the service account may not
+// query is kept with permission_denied counters. Only a failed battery
+// enumeration fails the whole read, because an empty battery list would then
+// claim the device has none. A failed memory error query nulls only its own
+// counter; the memory query runs last under a deadline that leaves room for
+// the battery and storage block to be returned.
 func PlatformCondition(ctx context.Context) (*contracts.ConditionV1, error) {
 	batteries, err := probeBatteries(ctx)
 	if err != nil {
@@ -48,7 +51,8 @@ func PlatformCondition(ctx context.Context) (*contracts.ConditionV1, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ConditionFromProbes(batteries, storage)
+	memory := probeMemoryErrors(ctx)
+	return ConditionFromProbes(batteries, storage, &memory)
 }
 
 func win32Code(err error) uint32 {

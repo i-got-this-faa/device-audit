@@ -264,10 +264,10 @@ func runServicePipelineWithInference(ctx context.Context, cfg serviceConfig, new
 }
 
 func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
-	return runServicePipelineWithCollectors(ctx, cfg, newScheduler, telemetry.NewConditionReader(), errorCollector, logf, runInference)
+	return runServicePipelineWithCollectors(ctx, cfg, newScheduler, telemetry.NewConditionReader(), telemetry.NewInventoryReader(), errorCollector, logf, runInference)
 }
 
-func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, inventory *telemetry.InventoryReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
 	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
 		return err
 	}
@@ -386,6 +386,9 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 	firstSample := true
 	// Condition counters change slowly: read them at most once per
 	// telemetry.ConditionInterval and sign the last block with each sample.
+	// The hardware inventory is read at most once per
+	// telemetry.InventoryInterval and signed only into the first sample after
+	// each read; the spool keeps that sample until it is delivered.
 	conditionFailed := false
 	errorPoller := newServiceErrorPoller(store, errorCollector)
 	report, err := newScheduler(sampling).Run(ctx, func(sample telemetry.SensorSample) error {
@@ -395,8 +398,12 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			reason, detail := telemetry.ClassifySensorError(conditionErr)
 			logf("condition block not read (%s, %s); samples are signed without it", reason, detail)
 		}
+		var hardware *contracts.InventoryV2
+		if read, fresh, _ := inventory.Current(ctx); fresh {
+			hardware = read
+		}
 		errorSummaries, commitErrors := errorPoller.poll(ctx, logf)
-		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries)
+		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries, hardware)
 		if err != nil {
 			// A snapshot with no known metric is not valid telemetry v2. It is
 			// counted rather than padded; sampling continues.

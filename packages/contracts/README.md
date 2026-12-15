@@ -68,12 +68,26 @@ nothing about network authentication, device signatures, or chain identity,
 and no device identifier or raw log belongs on-chain.
 
 `metrics` also supports an optional dedicated nullable `gpu_temperature_c`
-(`celsius`), kept separate from ACPI `temperature_c`.
+(`celsius`), kept separate from ACPI `temperature_c`, and three optional
+nullable metrics added for endpoint-reported subsystem health:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `thermal_throttle_percent` | `percent` (0–100) | 100 minus the lowest ACPI thermal-zone passive cooling limit: the share of processor performance withheld to cool down. 0 means no zone is limiting. |
+| `network_received_bytes_per_second` | `bytes_per_second` (≥ 0) | received byte rate summed over the up, hardware, non-filter interfaces |
+| `network_sent_bytes_per_second` | `bytes_per_second` (≥ 0) | sent byte rate summed the same way |
+
+The endpoint fills the telemetry `inventory` with its own hardware: catalog
+maker, model, year and class, plus components `cpu-N`, `memory-N`, `gpu-N`,
+`network-N`, `disk-N` and `battery-N` with free-form `model` text. `disk-N` and
+`battery-N` reuse the condition block IDs. Samples between inventory reads
+carry the empty inventory, which says nothing about the hardware.
 
 A sample may also carry the optional [component condition v1](condition-v1.md)
-block (`condition`): battery capacities and cycle count, and per-drive SMART
+block (`condition`): battery capacities and cycle count, per-drive SMART
 and NVMe health counters (including NVMe `critical_warning_flags`,
-thermal-abuse timers and `error_log_entries`).
+thermal-abuse timers and `error_log_entries`) and OS-reported memory error
+counts (`memory`).
 
 At the telemetry top level, a sample may carry optional bounded
 `error_summaries` (at most 32 digest-only Windows `System`/`Application`

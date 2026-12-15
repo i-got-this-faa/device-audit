@@ -137,62 +137,11 @@ const tailColumns = [
 
 const views: [string, string][] = [["all", "All"], ["current", "Current"], ["stale", "Stale"], ["offline", "Offline"], ["no-sample", "No sample"]];
 
-const storageSignals = new Set([
-  "failure_predicted",
-  "reallocated_sectors",
-  "pending_sectors",
-  "percentage_used",
-  "available_spare",
-  "media_errors",
-  "uncorrectable_sectors",
-  "critical_warning_flags",
-  "warning_temperature_minutes",
-  "critical_temperature_minutes",
-  "error_log_entries",
-]);
-
-function readingNum(row: DeviceRow, short: string): number | undefined {
-  const val = row.readings.find((item) => item.short === short)?.value;
-  if (val == null) return undefined;
-  const n = Number(val);
-  return Number.isFinite(n) ? n : undefined;
-}
-
+// matchesSubsystem reads the server's per-row classification. With any device
+// flagged fleet-wide the filter lists the flagged rows, otherwise the rows that
+// report the subsystem.
 function matchesSubsystem(row: DeviceRow, subsystem: string, onlyFlagged: boolean): boolean {
-  const signals = row.activeSignals ?? [];
-  switch (subsystem) {
-    case "battery":
-      return onlyFlagged ? signals.includes("battery_health") : Boolean(row.batteryHealth) || signals.includes("battery_health");
-    case "storage":
-      return onlyFlagged
-        ? signals.some((s) => storageSignals.has(s))
-        : Boolean(row.ssdWear) || signals.some((s) => storageSignals.has(s));
-    case "disk": {
-      const n = readingNum(row, "Disk");
-      return onlyFlagged ? signals.includes("disk_used_percent") || (n !== undefined && n >= 85) : n !== undefined;
-    }
-    case "ram": {
-      const n = readingNum(row, "Mem");
-      return onlyFlagged ? signals.includes("memory_pressure") || (n !== undefined && n >= 90) : n !== undefined;
-    }
-    case "cpu": {
-      const n = readingNum(row, "CPU");
-      return onlyFlagged ? signals.includes("cpu_load") || (n !== undefined && n >= 85) : n !== undefined;
-    }
-    case "thermal": {
-      const n = readingNum(row, "Temp");
-      return onlyFlagged ? signals.includes("acpi_temperature_c") || (n !== undefined && n >= 85) : n !== undefined;
-    }
-    case "gpu": {
-      const util = readingNum(row, "GPU");
-      const temp = readingNum(row, "GPUTemp");
-      return onlyFlagged
-        ? signals.includes("gpu_temperature_c") || signals.includes("gpu_utilization") || (temp !== undefined && temp >= 85) || (util !== undefined && util >= 90)
-        : util !== undefined || temp !== undefined;
-    }
-    default:
-      return true;
-  }
+  return (onlyFlagged ? row.flaggedSubsystems : row.reportingSubsystems).includes(subsystem);
 }
 
 export function DeviceTable({
@@ -239,7 +188,7 @@ export function DeviceTable({
     () =>
       rows.filter((row) => {
         if (view !== "all" && row.freshness !== view) return false;
-        if (activeSignal && !row.activeSignals?.includes(activeSignal)) return false;
+        if (activeSignal && !row.activeSignals.includes(activeSignal)) return false;
         if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
         return true;
       }),

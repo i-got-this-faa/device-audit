@@ -142,9 +142,14 @@ export function InsightsNextSteps({
         .filter((entry) => entry.due > 0)
         .sort((a, b) => b.due - a.due)
         .slice(0, 3);
+      // Thresholds come from the server's wear gauges (condition-rules.v1 critical bounds).
       const partsText = [
-        dueBatteries > 0 ? `${formatCount(dueBatteries)} ${dueBatteries === 1 ? "battery" : "batteries"} under 60% capacity` : null,
-        dueSSDs > 0 ? `${formatCount(dueSSDs)} ${dueSSDs === 1 ? "SSD" : "SSDs"} at 100% endurance` : null,
+        dueBatteries > 0
+          ? `${formatCount(dueBatteries)} ${dueBatteries === 1 ? "battery" : "batteries"} under ${batteryWear!.replacement_threshold}% capacity`
+          : null,
+        dueSSDs > 0
+          ? `${formatCount(dueSSDs)} ${dueSSDs === 1 ? "SSD" : "SSDs"} at ${ssdWear!.replacement_threshold}% endurance used`
+          : null,
       ]
         .filter(Boolean)
         .join(" and ");
@@ -239,7 +244,7 @@ export function InsightsNextSteps({
         items.push({
           id: "battery-refresh",
           headline: `Plan ${soonestName} battery refreshes first (${formatMonths(soonest.wear.median_months_to_threshold)})`,
-          body: `${soonestName} batteries hit 60% capacity fastest compared to ${formatMonths(longest.wear.median_months_to_threshold)} for ${longestName}. ${batteryWear ? `${formatCount(batteryWear.projected_devices)} fleet batteries are projected within 5 years.` : ""}`,
+          body: `${soonestName} batteries reach ${soonest.wear.replacement_threshold}% capacity fastest compared to ${formatMonths(longest.wear.median_months_to_threshold)} for ${longestName}. ${batteryWear ? `${formatCount(batteryWear.projected_devices)} fleet batteries are projected within ${formatMonths(batteryWear.horizon_months)}.` : ""}`,
           action: groupBy !== "model_year" ? { label: `Inspect ${soonestName}`, onClick: () => onInspectCohort(soonest.cohort) } : undefined,
         });
       }

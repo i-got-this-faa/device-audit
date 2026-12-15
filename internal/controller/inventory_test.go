@@ -2,11 +2,14 @@ package controller
 
 import (
 	"context"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -243,4 +246,173 @@ func TestInventoryHTTPAuthorizationAndQueries(t *testing.T) {
 	if strings.Contains(string(data), record.DeviceID) || strings.Contains(string(data), record.SourceReference) {
 		t.Fatal("expired read leaked inventory")
 	}
+}
+
+// endpointInventoryEvidence signs a fixture-device sample at sequence that
+// reports inventory from source, collected at collectedAt.
+func endpointInventoryEvidence(t *testing.T, sequence uint64, source string, collectedAt time.Time, inventory contracts.InventoryV2) contracts.EvidenceEnvelopeV1 {
+	t.Helper()
+	_, evidence := repositoryEnvelopes(t)
+	payload, err := base64.StdEncoding.DecodeString(evidence.PayloadBase64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var telemetry contracts.TelemetryV2
+	if err := json.Unmarshal(payload, &telemetry); err != nil {
+		t.Fatal(err)
+	}
+	telemetry.Source, telemetry.CollectedAt, telemetry.Inventory = source, collectedAt, inventory
+	encoded, err := json.Marshal(telemetry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setMeshTestPayload(&evidence, encoded)
+	evidence.Sequence = sequence
+	signRepositoryEvidence(t, &evidence)
+	return evidence
+}
+
+func requireInventoryRevisionCount(t *testing.T, db *sql.DB, device string, want int) {
+	t.Helper()
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM inventory_revisions WHERE device_id=$1`, device).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != want {
+		t.Fatalf("inventory revisions=%d want %d", count, want)
+	}
+}
+
+func TestEndpointInventoryRevisionsFromEvidence(t *testing.T) {
+	db, _ := openRepositoryTestDB(t)
+	repo := fixtureRepository(t, db)
+	enrolled := enrollRepositoryFixture(t, repo)
+	ctx, device := context.Background(), enrolled.DeviceID
+	collected := repo.now().Add(-time.Hour)
+	accept := func(sequence uint64, source string, inventory contracts.InventoryV2) contracts.EvidenceEnvelopeV1 {
+		t.Helper()
+		evidence := endpointInventoryEvidence(t, sequence, source, collected, inventory)
+		if _, err := repo.AcceptEvidence(ctx, evidence); err != nil {
+			t.Fatalf("accept sequence %d: %v", sequence, err)
+		}
+		return evidence
+	}
+	empty := contracts.InventoryV2{Components: []contracts.ComponentV2{}}
+	report := endpointTestReport(endpointTestCPU, endpointTestDisk)
+
+	accept(2, "endpoint", empty)
+	requireInventoryRevisionCount(t, db, device, 0)
+	first := accept(3, "endpoint", report)
+	enrollment, err := repo.Device(ctx, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.Inventory(ctx, device, 0)
+	want := contracts.InventoryRecordV1{SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: enrolled.DeploymentID,
+		DeviceID: device, Revision: 1, ObservedAt: collected, RecordedAt: repo.now(), SourceReference: "evidence:3",
+		EnrollmentSHA256: enrollment.RequestSHA256, ActorIssuer: contracts.EndpointInventoryActorIssuer, ActorSubject: device, Inventory: report}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("first report:\n got %+v\nwant %+v\nerr %v", got, want, err)
+	}
+
+	// An exact retry and a replayed sequence never write inventory.
+	if _, err := repo.AcceptEvidence(ctx, first); err != nil {
+		t.Fatalf("exact retry: %v", err)
+	}
+	changed := endpointTestReport(endpointTestCPU, endpointTestDisk, endpointTestBattery)
+	requireRepositoryRejection(t, evidenceErr(repo.AcceptEvidence(ctx, endpointInventoryEvidence(t, 3, "endpoint", collected, changed))),
+		contracts.EnvelopeRejectionReplay)
+	// The same components in another order, an empty sample and fixture
+	// telemetry change nothing.
+	accept(4, "endpoint", endpointTestReport(endpointTestDisk, endpointTestCPU))
+	accept(5, "endpoint", empty)
+	accept(6, "fixture", changed)
+	requireInventoryRevisionCount(t, db, device, 1)
+
+	accept(7, "endpoint", changed)
+	got, err = repo.Inventory(ctx, device, 0)
+	if err != nil || got.Revision != 2 || got.SourceReference != "evidence:7" || got.ActorIssuer != contracts.EndpointInventoryActorIssuer ||
+		!reflect.DeepEqual(got.Inventory, changed) {
+		t.Fatalf("changed components: %+v %v", got, err)
+	}
+
+	// An inventory that cannot form a valid record still admits the sample.
+	accept(8, "endpoint", endpointTestReport(endpointTestCPU, endpointTestCPU))
+	requireRepositoryState(t, db, 8, 7)
+	requireInventoryRevisionCount(t, db, device, 2)
+}
+
+func TestEndpointInventoryKeepsAdministratorRevision(t *testing.T) {
+	db, _ := openRepositoryTestDB(t)
+	repo := fixtureRepository(t, db)
+	enrolled := enrollRepositoryFixture(t, repo)
+	ctx, device, now := context.Background(), enrolled.DeviceID, repo.now()
+	update := inventoryUpdate(device, now.Add(-2*time.Hour))
+	update.Inventory.Components = []contracts.ComponentV2{}
+	update.Inventory.Manufacturer, update.Inventory.AcquisitionYear = "admin maker", 2025
+	admin, err := repo.UpdateInventory(ctx, update, "https://id.example.test", "admin:one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accept := func(sequence uint64, collected time.Time, inventory contracts.InventoryV2) {
+		t.Helper()
+		if _, err := repo.AcceptEvidence(ctx, endpointInventoryEvidence(t, sequence, "endpoint", collected, inventory)); err != nil {
+			t.Fatalf("accept sequence %d: %v", sequence, err)
+		}
+	}
+	report := endpointTestReport(endpointTestCPU, endpointTestDisk)
+	// Collected before the administrator's observation: stale.
+	accept(2, now.Add(-3*time.Hour), report)
+	requireInventoryRevisionCount(t, db, device, 1)
+
+	accept(3, now.Add(-time.Hour), report)
+	filled := report
+	filled.GroupID, filled.NetworkSegmentID, filled.AcquisitionYear = "group:it", "segment:office", 2025
+	filled.Manufacturer = "admin maker"
+	got, err := repo.Inventory(ctx, device, 0)
+	if err != nil || got.Revision != 2 || got.ActorIssuer != contracts.EndpointInventoryActorIssuer || got.ActorSubject != device ||
+		!reflect.DeepEqual(got.Inventory, filled) {
+		t.Fatalf("merged revision: %+v %v", got, err)
+	}
+	// The administrator's maker survives the next reports too.
+	accept(4, now.Add(-time.Hour), report)
+	requireInventoryRevisionCount(t, db, device, 2)
+	other := endpointTestReport(endpointTestCPU, endpointTestDisk, endpointTestBattery)
+	other.Manufacturer = "other maker"
+	accept(5, now.Add(-30*time.Minute), other)
+	filled.Components = slices.Clone(other.Components)
+	if got, err := repo.Inventory(ctx, device, 0); err != nil || got.Revision != 3 || !reflect.DeepEqual(got.Inventory, filled) {
+		t.Fatalf("filled components did not follow the endpoint: %+v %v", got, err)
+	}
+	if got, err := repo.Inventory(ctx, device, 1); err != nil || !reflect.DeepEqual(got, admin) {
+		t.Fatalf("administrator revision changed: %+v %v", got, err)
+	}
+	// An administrator who read revision 1 must reload.
+	update.ExpectedRevision = 1
+	if _, err := repo.UpdateInventory(ctx, update, "https://id.example.test", "admin:one"); !errors.Is(err, ErrInventoryConflict) {
+		t.Fatalf("stale administrator update: %v", err)
+	}
+}
+
+func TestEndpointInventoryStorageFailureRejectsEvidence(t *testing.T) {
+	db, _ := openRepositoryTestDB(t)
+	repo := fixtureRepository(t, db)
+	enrolled := enrollRepositoryFixture(t, repo)
+	evidence := endpointInventoryEvidence(t, 2, "endpoint", repo.now().Add(-time.Hour), endpointTestReport(endpointTestCPU))
+	if _, err := db.Exec(`CREATE FUNCTION reject_inventory_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected inventory failure'; END $$;
+		CREATE TRIGGER reject_inventory_insert BEFORE INSERT ON inventory_revisions FOR EACH ROW EXECUTE FUNCTION reject_inventory_insert()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AcceptEvidence(context.Background(), evidence); !errors.Is(err, ErrRepositoryUnavailable) {
+		t.Fatalf("inventory storage failure accepted: %v", err)
+	}
+	requireRepositoryState(t, db, contracts.EnrollmentSequenceV1, 0)
+	if _, err := db.Exec(`DROP TRIGGER reject_inventory_insert ON inventory_revisions`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AcceptEvidence(context.Background(), evidence); err != nil {
+		t.Fatalf("retry after rollback: %v", err)
+	}
+	requireRepositoryState(t, db, 2, 1)
+	requireInventoryRevisionCount(t, db, enrolled.DeviceID, 1)
 }

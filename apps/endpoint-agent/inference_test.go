@@ -298,7 +298,7 @@ func TestInferenceFailureDoesNotStopSignedServiceSampling(t *testing.T) {
 			return infer(req)
 		}
 		// Keep native disks and logs out of this synthetic failure test.
-		if err := runServicePipelineWithCollectors(ctx, cfg, scheduler, nil, telemetry.ErrorCollector{}, logf, run); err != nil {
+		if err := runServicePipelineWithCollectors(ctx, cfg, scheduler, nil, nil, telemetry.ErrorCollector{}, logf, run); err != nil {
 			t.Fatal(err)
 		}
 	})

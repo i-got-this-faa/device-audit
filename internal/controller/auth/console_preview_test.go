@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,8 +62,49 @@ func newPreviewFleetDevices() *previewFleetDevices {
 	byID := make(map[string]int, len(entries))
 	for i, entry := range entries {
 		byID[entry.id] = i
+		entries[i].node = previewSyntheticReadings(entry.node, i)
 	}
 	return &previewFleetDevices{entries: entries, byID: byID}
+}
+
+// Synthetic preview readings for metrics the dataset predates. They are
+// deterministic functions of the fixture temperature and the sorted device
+// index, are served with Source "fixture", and are not measurements.
+const (
+	previewThrottleFromC      = 68.0 // fixture system temperature where throttling starts
+	previewThrottlePerDegree  = 3.5  // percent of performance withheld per degree above it
+	previewMemoryWindowHours  = 30 * 24
+	previewCorrectedEvery     = 19 // every 19th device (offset 7) logs corrected memory errors
+	previewCorrectedOffset    = 7
+	previewUncorrectedIndex   = 45 // one device also logs an uncorrected memory error
+	previewBaseReceivedBPS    = 40_000.0
+	previewReceivedSpreadBPS  = 2_500_000.0
+	previewSentToReceivedPart = 4.0
+)
+
+func previewSyntheticReadings(node browserNode, index int) browserNode {
+	metric := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+	m := node.Metrics
+	throttle := 0.0
+	if t := m.TemperatureC; t != nil && t.Value != nil && *t.Value > previewThrottleFromC {
+		throttle = math.Round((*t.Value-previewThrottleFromC)*previewThrottlePerDegree*10) / 10
+	}
+	m.ThermalThrottlePercent = metric(math.Min(throttle, 100), "percent")
+	received := previewBaseReceivedBPS + float64((index*7919)%1000)/1000*previewReceivedSpreadBPS
+	m.NetworkReceivedBPS = metric(math.Round(received), "bytes_per_second")
+	m.NetworkSentBPS = metric(math.Round(received/previewSentToReceivedPart), "bytes_per_second")
+	node.Metrics = m
+
+	corrected, uncorrected := 0.0, 0.0
+	if index%previewCorrectedEvery == previewCorrectedOffset {
+		corrected = float64(3 + index%5)
+	}
+	if index == previewUncorrectedIndex {
+		uncorrected = 1
+	}
+	node.Condition.Memory = &contracts.MemoryConditionV1{WindowHours: previewMemoryWindowHours,
+		CorrectedErrors: metric(corrected, "count"), UncorrectedErrors: metric(uncorrected, "count")}
+	return node
 }
 
 func (p *previewFleetDevices) indexOf(id string) (int, bool) {
@@ -179,18 +221,20 @@ func (p *previewFleetDevices) inventoryOf(index int) contracts.InventoryV2 {
 	}
 	cpuModel, memoryModel, networkModel, gpuModel := previewComponentModels(node)
 	components := make([]contracts.ComponentV2, 0, len(node.Condition.Storage)+len(node.Condition.Batteries)+4)
+	// IDs follow the endpoint agent: cpu-0, memory-N, gpu-N, network-N, and
+	// storage and battery IDs equal to the condition block's IDs.
 	components = append(components,
-		contracts.ComponentV2{ID: "cpu:0", Type: "cpu", Model: cpuModel},
-		contracts.ComponentV2{ID: "memory:0", Type: "memory", Model: memoryModel},
-		contracts.ComponentV2{ID: "network:0", Type: "network", Model: networkModel},
+		contracts.ComponentV2{ID: "cpu-0", Type: "cpu", Model: cpuModel},
+		contracts.ComponentV2{ID: "memory-0", Type: "memory", Model: memoryModel},
+		contracts.ComponentV2{ID: "network-0", Type: "network", Model: networkModel},
 	)
 	if gpuModel != "" && node.Metrics.GPUUtilization != nil {
-		components = append(components, contracts.ComponentV2{ID: "gpu:0", Type: "gpu", Model: gpuModel})
+		components = append(components, contracts.ComponentV2{ID: "gpu-0", Type: "gpu", Model: gpuModel})
 	}
 	for i, drive := range node.Condition.Storage {
 		compID := drive.ID
 		if compID == "" {
-			compID = fmt.Sprintf("storage:%d", i)
+			compID = fmt.Sprintf("disk-%d", i)
 		}
 		model := strings.ToUpper(strings.TrimSpace(drive.BusType + " " + drive.MediaType))
 		if model == "" {
@@ -201,7 +245,7 @@ func (p *previewFleetDevices) inventoryOf(index int) contracts.InventoryV2 {
 	for i, batt := range node.Condition.Batteries {
 		compID := batt.ID
 		if compID == "" {
-			compID = fmt.Sprintf("battery:%d", i)
+			compID = fmt.Sprintf("battery-%d", i)
 		}
 		components = append(components, contracts.ComponentV2{ID: compID, Type: "battery", Model: "internal-battery"})
 	}
@@ -519,4 +563,53 @@ func consolePreviewFixture(t *testing.T) *httptest.Server {
 	s.federated = browserFederated{}
 	s.UseInsights(browserInsights{})
 	return app
+}
+
+// The preview fleet carries the agent's newer readings and component IDs, so
+// the dashboard's CPU and RAM tiles have something to grade.
+func TestConsolePreviewFixtureCarriesAgentReadings(t *testing.T) {
+	preview := newPreviewFleetDevices()
+	view, err := webconsole.Overview(context.Background(), preview, false, time.Now())
+	if err != nil || view.State != "ready" {
+		t.Fatalf("overview: %v %+v", err, view)
+	}
+	subs := map[string]webconsole.OverviewSubsystem{}
+	for _, sub := range view.Subsystems {
+		subs[sub.Key] = sub
+	}
+	if cpu := subs["cpu"]; cpu.Checked != view.Total || cpu.Flagged == 0 || cpu.Flagged == view.Total {
+		t.Fatalf("cpu = %+v of %d", cpu, view.Total)
+	}
+	if ram := subs["ram"]; ram.Checked != view.Total || ram.Critical != 1 || ram.Flagged < 2 {
+		t.Fatalf("ram = %+v of %d", ram, view.Total)
+	}
+	for i := range preview.entries {
+		inv := preview.inventoryOf(i)
+		cond := preview.entries[i].node.Condition
+		ids := map[string]string{}
+		for _, c := range inv.Components {
+			ids[c.ID] = c.Type
+		}
+		for _, want := range []string{"cpu-0", "memory-0", "network-0"} {
+			if ids[want] == "" {
+				t.Fatalf("%s lacks %s: %v", preview.entries[i].id, want, ids)
+			}
+		}
+		for _, s := range cond.Storage {
+			if ids[s.ID] != "storage" {
+				t.Fatalf("%s storage %s not in inventory %v", preview.entries[i].id, s.ID, ids)
+			}
+		}
+		for _, b := range cond.Batteries {
+			if ids[b.ID] != "battery" {
+				t.Fatalf("%s battery %s not in inventory %v", preview.entries[i].id, b.ID, ids)
+			}
+		}
+		if err := inv.Validate(); err != nil {
+			t.Fatalf("%s inventory: %v", preview.entries[i].id, err)
+		}
+		if err := cond.Validate(); err != nil {
+			t.Fatalf("%s condition: %v", preview.entries[i].id, err)
+		}
+	}
 }

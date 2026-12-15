@@ -41,6 +41,7 @@ type dashboardSubsystem struct {
 	Key       string `json:"key"`
 	Label     string `json:"label"`
 	Reporting int    `json:"reporting"`
+	Checked   int    `json:"checked"`
 	Flagged   int    `json:"flagged"`
 	Critical  int    `json:"critical"`
 	Degraded  int    `json:"degraded"`
@@ -62,24 +63,28 @@ type dashboardCondition struct {
 }
 
 type dashboardRow struct {
-	ID             string             `json:"id"`
-	URL            string             `json:"url"`
-	Freshness      Freshness          `json:"freshness"`
-	FreshnessLabel string             `json:"freshnessLabel"`
-	FixtureSource  bool               `json:"fixtureSource"`
-	HasSample      bool               `json:"hasSample"`
-	Sequence       string             `json:"sequence"`
-	AgeLabel       string             `json:"ageLabel"`
-	AgeSeconds     int64              `json:"ageSeconds"`
-	Marker         string             `json:"marker"`
-	Condition      string             `json:"condition"`
-	BatteryHealth  string             `json:"batteryHealth,omitempty"`
-	SSDWear        string             `json:"ssdWear,omitempty"`
-	TopSignal      string             `json:"topSignal,omitempty"`
-	TopSignalID    string             `json:"topSignalId,omitempty"`
-	TopSignalTier  string             `json:"topSignalTier,omitempty"`
-	ActiveSignals  []string           `json:"activeSignals,omitempty"`
-	Readings       []dashboardReading `json:"readings"`
+	ID             string    `json:"id"`
+	URL            string    `json:"url"`
+	Freshness      Freshness `json:"freshness"`
+	FreshnessLabel string    `json:"freshnessLabel"`
+	FixtureSource  bool      `json:"fixtureSource"`
+	HasSample      bool      `json:"hasSample"`
+	Sequence       string    `json:"sequence"`
+	AgeLabel       string    `json:"ageLabel"`
+	AgeSeconds     int64     `json:"ageSeconds"`
+	Marker         string    `json:"marker"`
+	Condition      string    `json:"condition"`
+	BatteryHealth  string    `json:"batteryHealth,omitempty"`
+	SSDWear        string    `json:"ssdWear,omitempty"`
+	TopSignal      string    `json:"topSignal,omitempty"`
+	TopSignalID    string    `json:"topSignalId,omitempty"`
+	TopSignalTier  string    `json:"topSignalTier,omitempty"`
+	ActiveSignals  []string  `json:"activeSignals"`
+	// FlaggedSubsystems and ReportingSubsystems are SubsystemOrder keys the
+	// server graded for this row, so the browser never re-applies thresholds.
+	FlaggedSubsystems   []string           `json:"flaggedSubsystems"`
+	ReportingSubsystems []string           `json:"reportingSubsystems"`
+	Readings            []dashboardReading `json:"readings"`
 }
 
 type dashboardReading struct {
@@ -113,7 +118,7 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 	}
 	for _, sub := range v.Subsystems {
 		snapshot.Subsystems = append(snapshot.Subsystems, dashboardSubsystem{
-			Key: sub.Key, Label: sub.Label, Reporting: sub.Reporting,
+			Key: sub.Key, Label: sub.Label, Reporting: sub.Reporting, Checked: sub.Checked,
 			Flagged: sub.Flagged, Critical: sub.Critical, Degraded: sub.Degraded, Average: sub.Average,
 		})
 	}
@@ -141,12 +146,22 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 		for _, hit := range row.Condition.ActiveSignals {
 			activeSignals = append(activeSignals, hit.Signal)
 		}
+		flagged, reporting := []string{}, []string{}
+		for _, sub := range row.Condition.Subsystems {
+			if sub.Status == "critical" || sub.Status == "degraded" {
+				flagged = append(flagged, sub.Key)
+			}
+			if sub.Reported {
+				reporting = append(reporting, sub.Key)
+			}
+		}
 		snapshot.Rows = append(snapshot.Rows, dashboardRow{ID: row.ID, URL: row.URL, Freshness: row.Freshness,
 			FreshnessLabel: row.FreshnessLabel, FixtureSource: row.FixtureSource, HasSample: row.HasSample, Sequence: sequence,
 			AgeLabel: row.AgeLabel, AgeSeconds: row.AgeSeconds, Marker: row.Marker, Condition: status,
 			BatteryHealth: row.Condition.BatteryHealth, SSDWear: row.Condition.Wear,
 			TopSignal: row.Condition.TopSignal, TopSignalID: row.Condition.TopSignalID,
-			TopSignalTier: row.Condition.TopSignalTier, ActiveSignals: activeSignals, Readings: readings})
+			TopSignalTier: row.Condition.TopSignalTier, ActiveSignals: activeSignals,
+			FlaggedSubsystems: flagged, ReportingSubsystems: reporting, Readings: readings})
 	}
 	return snapshot
 }

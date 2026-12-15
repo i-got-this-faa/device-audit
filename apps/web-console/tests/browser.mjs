@@ -205,7 +205,7 @@ try {
     }
     assert.equal((await sensors.locator("div").filter({ hasText: "Network latency" }).locator(".sensor-unit").innerText()).trim(), "ms");
     assert.match(await sensors.locator("div").filter({ hasText: "Battery charge" }).innerText(), /Unknown[\s\S]*Sensor unavailable/);
-    assert.match(await sensors.locator("div").filter({ hasText: "Temperature" }).innerText(), /Unknown[\s\S]*Not reported in this sample/);
+    assert.match(await sensors.locator("div").filter({ hasText: /^Temperature/ }).innerText(), /Unknown[\s\S]*Not reported in this sample/);
     await page.screenshot({ path: resolve(artifacts, `enrolled-offline-detail-${width}.png`), fullPage: true });
   }
   await page.setViewportSize({ width: 1280, height: 900 });

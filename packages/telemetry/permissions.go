@@ -68,6 +68,16 @@ type Token struct {
 }
 
 // Catalog is the fixed source list shared with the Windows probe. Order is stable.
+//
+// The Go thermal source also reads \Thermal Zone Information(*)\% Passive
+// Limit for acpi_zone_throttle. That counter is in the same PDH counter set
+// as the zone temperature, so CapACPIThermal covers it and the row is
+// unchanged. The condition block (battery and storage IOCTLs, WHEA-Logger
+// memory error counts in the System log) and the hardware inventory (SMBIOS,
+// SetupAPI, storage descriptors, battery names) are not catalog sources: they
+// run outside the sampling sources, the drive and battery opens need the
+// LocalSystem service this catalog does not select, and their cost is inside
+// the process CPU and RSS the sampling report measures.
 func Catalog() []SourceSpec {
 	return []SourceSpec{
 		{Source: "cpu", Metric: "cpu_utilization", Unit: "percent", Required: []Capability{CapPerfOSProcessor},

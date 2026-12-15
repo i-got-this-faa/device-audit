@@ -8,7 +8,9 @@ import (
 )
 
 // EndpointInventoryActorIssuer marks an inventory record whose hardware the
-// device reported at enrollment. Its actor subject is the device ID.
+// device reported itself: revision 1 at enrollment, and later revisions the
+// controller records when a signed telemetry sample's inventory changes what
+// the device's inventory says. Its actor subject is the device ID.
 const EndpointInventoryActorIssuer = "device-audit:endpoint"
 
 const (

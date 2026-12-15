@@ -29,7 +29,14 @@ the authenticated console session, never from request fields. The exception is
 revision 1 written at admission from the endpoint's signed `hardware` report:
 its actor is `device-audit:endpoint` with the device ID as subject, its source
 reference is `enrollment:<admission SHA-256>`, and its observation time is the
-admission time. An administrator correction appends revision 2. `source_reference`
+admission time. An administrator correction appends revision 2. Later endpoint
+revisions come from signed telemetry: when a sample's `inventory` changes the
+device's inventory, the controller appends a revision with the same endpoint
+actor, source reference `evidence:<sequence>` and the sample's collection time
+as observation time. It keeps group, network segment and acquisition year from
+earlier revisions and never replaces a value an administrator set (see the
+[controller inventory guide](../../internal/controller/inventory.md)).
+`source_reference`
 is an opaque off-chain observation reference, not a credential or raw log.
 Observation time must not be in the future relative to record time; older
 observations may be explicitly recorded and remain distinguishable from order

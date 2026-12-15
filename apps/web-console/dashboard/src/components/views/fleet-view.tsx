@@ -692,7 +692,7 @@ type InsightsSummaryPayload = {
       };
       fleet_breakdown: {
         hardware: List<{ category: string; issue_device_days: number; affected_devices: number; causes: List<{ cause: string; issue_device_days: number }> }>;
-        wear: List<{ gauge: string; past_threshold_devices: number; projected_devices: number; median_months_to_threshold: number | null; status: string }>;
+        wear: List<{ gauge: string; replacement_threshold: number; past_threshold_devices: number; projected_devices: number; median_months_to_threshold: number | null; status: string }>;
       };
       cohorts: List<{
         key: { manufacturer: string; model: string };
@@ -736,13 +736,17 @@ function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab:
   const [page, setPage] = useState(0);
   const [insights, setInsights] = useState<InsightsSummaryPayload["Insights"] | null>(null);
 
-  const segmentMaker =
-    fleet.Scope === "network_segment" && fleet.NetworkSegmentID?.startsWith("seg:")
-      ? fleet.NetworkSegmentID.slice(4)
-      : "";
-  const insightsQuery = segmentMaker
-    ? `?manufacturer=${encodeURIComponent(segmentMaker)}&group_by=model`
-    : "";
+  // Brand cards read the same group and segment the fleet view is narrowed to,
+  // through the insights inventory filters. A device scope shows them fleet-wide.
+  const scopeFilter = useMemo(() => {
+    const params = new URLSearchParams();
+    if (fleet.Scope !== "device") {
+      if (fleet.GroupID) params.set("group", fleet.GroupID);
+      if (fleet.NetworkSegmentID) params.set("segment", fleet.NetworkSegmentID);
+    }
+    return params.toString();
+  }, [fleet.Scope, fleet.GroupID, fleet.NetworkSegmentID]);
+  const insightsQuery = scopeFilter ? `?${scopeFilter}` : "";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -769,9 +773,11 @@ function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab:
     const hardware = list(report.fleet_breakdown.hardware);
     const wear = list(report.fleet_breakdown.wear);
     const cohorts = list(report.cohorts);
-    const noun = segmentMaker ? "model" : "brand";
-    const pluralNoun = segmentMaker ? "models" : "brands";
+    const noun = "brand";
+    const pluralNoun = "brands";
     const insightsHref = `/console/insights${insightsQuery}`;
+    const brandHref = (manufacturer: string) =>
+      `/console/insights?${new URLSearchParams([...new URLSearchParams(scopeFilter), ["manufacturer", manufacturer], ["group_by", "model"]])}`;
 
     // 1. X components failing across Y devices
     const totalFailingParts = hardware.reduce((sum, h) => sum + h.affected_devices, 0);
@@ -793,7 +799,7 @@ function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab:
     const byFailingParts = cohorts
       .map((c) => ({
         cohort: c,
-        name: niceName(segmentMaker ? "" : c.key.manufacturer, c.key.model),
+        name: niceName(c.key.manufacturer, c.key.model),
         parts: list(c.breakdown.hardware).reduce((sum, h) => sum + h.affected_devices, 0),
         topPart: list(c.breakdown.hardware)[0],
       }))
@@ -808,9 +814,7 @@ function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab:
         id: "most-failing-brand",
         headline: `${top.name} has the most failing components (${formatCount(top.parts)})`,
         body: `${formatCount(top.cohort.summary.any_issue.affected_devices)} of ${formatCount(top.cohort.summary.any_issue.observed_devices)} devices affected${rate != null ? ` (${rate.toFixed(1)} / 1k issue rate)` : ""}. Most failures are in ${topPartName}.`,
-        href: segmentMaker
-          ? `/console/insights?manufacturer=${encodeURIComponent(segmentMaker)}&model=${encodeURIComponent(top.cohort.key.model)}&group_by=model`
-          : `/console/insights?manufacturer=${encodeURIComponent(top.cohort.key.manufacturer)}&group_by=model`,
+        href: brandHref(top.cohort.key.manufacturer),
         actionLabel: `Inspect ${top.name}`,
       });
     }
@@ -819,49 +823,47 @@ function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab:
     const best = cohorts.find((c) => c.lowest_issue_rank === 1);
     const worst = cohorts.find((c) => c.highest_issue_rank === 1);
     if (best && (!worst || best !== worst)) {
-      const bestName = niceName(segmentMaker ? "" : best.key.manufacturer, best.key.model);
+      const bestName = niceName(best.key.manufacturer, best.key.model);
       const bestRate = best.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
       const worstRate = worst?.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
       const healthyPct = Math.round((1 - (best.summary.any_issue.affected_device_share ?? 0)) * 100);
       const compareText =
         worst && bestRate > 0 && worstRate / bestRate >= 1.2
-          ? ` ${(worstRate / bestRate).toFixed(1)}× fewer issues than ${niceName(segmentMaker ? "" : worst.key.manufacturer, worst.key.model)}.`
+          ? ` ${(worstRate / bestRate).toFixed(1)}× fewer issues than ${niceName(worst.key.manufacturer, worst.key.model)}.`
           : "";
       items.push({
         id: "most-reliable",
         headline: `${bestName} is the most reliable ${noun}`,
         body: `${healthyPct}% of ${formatCount(best.summary.any_issue.observed_devices)} devices had zero issues (${bestRate.toFixed(1)} / 1k rate).${compareText}`,
-        href: segmentMaker
-          ? `/console/insights?manufacturer=${encodeURIComponent(segmentMaker)}&model=${encodeURIComponent(best.key.model)}&group_by=model`
-          : `/console/insights?manufacturer=${encodeURIComponent(best.key.manufacturer)}&group_by=model`,
+        href: brandHref(best.key.manufacturer),
         actionLabel: `View ${bestName}`,
       });
     }
 
     // 4. Highest issue rate brand/model (if different from most-failing-count brand)
     if (worst && (!byFailingParts[0] || worst !== byFailingParts[0].cohort)) {
-      const worstName = niceName(segmentMaker ? "" : worst.key.manufacturer, worst.key.model);
+      const worstName = niceName(worst.key.manufacturer, worst.key.model);
       const worstRate = worst.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
       const sharePct = Math.round((worst.summary.any_issue.affected_device_share ?? 0) * 100);
       items.push({
         id: "highest-rate",
         headline: `${worstName} has the highest failure rate (${worstRate.toFixed(1)} / 1k)`,
         body: `${sharePct}% of ${worstName} devices (${formatCount(worst.summary.any_issue.affected_devices)} of ${formatCount(worst.summary.any_issue.observed_devices)}) logged hardware or thermal issues vs. other ${pluralNoun}.`,
-        href: segmentMaker
-          ? `/console/insights?manufacturer=${encodeURIComponent(segmentMaker)}&model=${encodeURIComponent(worst.key.model)}&group_by=model`
-          : `/console/insights?manufacturer=${encodeURIComponent(worst.key.manufacturer)}&group_by=model`,
+        href: brandHref(worst.key.manufacturer),
         actionLabel: `Inspect ${worstName}`,
       });
     }
 
     // 5. Parts past replacement threshold right now
-    const dueBatt = wear.find((w) => w.gauge === "battery_health")?.past_threshold_devices ?? 0;
-    const dueSSD = wear.find((w) => w.gauge === "storage_endurance_used")?.past_threshold_devices ?? 0;
+    const battWear = wear.find((w) => w.gauge === "battery_health");
+    const ssdWear = wear.find((w) => w.gauge === "storage_endurance_used");
+    const dueBatt = battWear?.past_threshold_devices ?? 0;
+    const dueSSD = ssdWear?.past_threshold_devices ?? 0;
     const totalDue = dueBatt + dueSSD;
     if (totalDue > 0) {
       const parts = [
-        dueBatt > 0 ? `${formatCount(dueBatt)} ${dueBatt === 1 ? "battery" : "batteries"} under 60% capacity` : null,
-        dueSSD > 0 ? `${formatCount(dueSSD)} ${dueSSD === 1 ? "SSD" : "SSDs"} at 100% endurance` : null,
+        dueBatt > 0 ? `${formatCount(dueBatt)} ${dueBatt === 1 ? "battery" : "batteries"} under ${battWear!.replacement_threshold}% capacity` : null,
+        dueSSD > 0 ? `${formatCount(dueSSD)} ${dueSSD === 1 ? "SSD" : "SSDs"} at ${ssdWear!.replacement_threshold}% endurance used` : null,
       ]
         .filter(Boolean)
         .join(" and ");
@@ -888,7 +890,7 @@ function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab:
     }
 
     return items;
-  }, [insights, fleet.BatchRecommendations, segmentMaker, insightsQuery, onSelectTab]);
+  }, [insights, fleet.BatchRecommendations, insightsQuery, scopeFilter, onSelectTab]);
 
   if (!tips.length) return null;
   const perPage = 3;

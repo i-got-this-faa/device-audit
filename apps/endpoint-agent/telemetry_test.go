@@ -17,7 +17,7 @@ import (
 func TestCollectedTelemetrySignsAsEvidence(t *testing.T) {
 	s, _, i, receipt := admittedStore(t)
 	defer s.close()
-	payload, err := collectEndpointTelemetry(context.Background(), receipt.DeviceID)
+	payload, err := collectEndpointTelemetry(context.Background(), receipt.DeviceID, nil)
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		if err == nil {
 			t.Fatal("unsupported platform produced endpoint telemetry")
@@ -44,7 +44,7 @@ func TestCollectedTelemetrySignsAsEvidence(t *testing.T) {
 		t.Fatalf("payload schema = %s", got.PayloadSchemaVersion)
 	}
 
-	other, err := collectEndpointTelemetry(context.Background(), "other-device")
+	other, err := collectEndpointTelemetry(context.Background(), "other-device", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

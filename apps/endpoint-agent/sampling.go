@@ -58,13 +58,17 @@ func runSampling(ctx context.Context, scheduler telemetry.Scheduler, deviceID st
 	encoder := json.NewEncoder(out)
 	condition := telemetry.NewConditionReader()
 	conditionFailed := false
+	// The inventory is read at most once per telemetry.InventoryInterval and
+	// written into every payload, so each printed payload is complete.
+	inventory := telemetry.NewInventoryReader()
 	return scheduler.Run(ctx, func(sample telemetry.SensorSample) error {
 		block, conditionErr := condition.Current(ctx)
 		if conditionErr != nil && !conditionFailed {
 			conditionFailed = true
 			fmt.Fprintf(errOut, "condition block not read: %s\n", conditionErr)
 		}
-		payload, err := telemetry.EndpointTelemetryV2(sample, deviceID, block, nil)
+		hardware, _, _ := inventory.Current(ctx)
+		payload, err := telemetry.EndpointTelemetryV2(sample, deviceID, block, nil, hardware)
 		if err != nil {
 			fmt.Fprintf(errOut, "snapshot at %s not emitted: %s\n", sample.CollectedAt.Format(time.RFC3339), err)
 			return nil

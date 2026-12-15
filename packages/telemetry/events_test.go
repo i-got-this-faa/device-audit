@@ -484,7 +484,7 @@ func TestSummarizeErrorBatchGroupingSanitizationAndBounds(t *testing.T) {
 	sample := SensorSample{CollectedAt: t0.Add(10 * time.Minute), Sources: []SourceResult{
 		{Source: SensorCPU, Readings: []SensorReading{{Metric: MetricCPUUtilization, Unit: UnitPercent, Value: f64(15)}}},
 	}}
-	payload, err := EndpointTelemetryV2(sample, "device-1", nil, summaries)
+	payload, err := EndpointTelemetryV2(sample, "device-1", nil, summaries, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -295,7 +295,7 @@ func main() {
 		if modes > 0 || *fixture || !deviceSet {
 			fail(fmt.Errorf("--collect-telemetry runs alone and requires an explicit --device-id"))
 		}
-		payload, err := collectEndpointTelemetry(context.Background(), *deviceID)
+		payload, err := collectEndpointTelemetry(context.Background(), *deviceID, readInventoryOnce(context.Background()))
 		if err != nil {
 			fail(fmt.Errorf("endpoint telemetry collection failed: %s", err))
 		}

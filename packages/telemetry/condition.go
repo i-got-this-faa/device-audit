@@ -2,9 +2,7 @@ package telemetry
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -118,7 +116,10 @@ func StorageCondition(p StorageProbe) contracts.StorageConditionV1 {
 // ConditionFromProbes assembles and validates a condition.v1 block. Batteries
 // that are not system batteries are left out; a battery that could not be read
 // is kept with null counters. Both lists are capped at the contract bounds.
-func ConditionFromProbes(batteries []BatteryProbe, storage []StorageProbe) (*contracts.ConditionV1, error) {
+// memory is the optional memory error count; nil omits the memory block. A
+// memory block that does not validate is dropped and never costs the battery
+// and storage lists.
+func ConditionFromProbes(batteries []BatteryProbe, storage []StorageProbe, memory *MemoryErrorProbe) (*contracts.ConditionV1, error) {
 	c := &contracts.ConditionV1{
 		SchemaVersion: contracts.ConditionV1Version,
 		Batteries:     []contracts.BatteryConditionV1{},
@@ -152,6 +153,12 @@ func ConditionFromProbes(batteries []BatteryProbe, storage []StorageProbe) (*con
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	if memory != nil {
+		c.Memory = MemoryCondition(*memory)
+		if c.Validate() != nil {
+			c.Memory = nil
+		}
+	}
 	return c, nil
 }
 
@@ -166,11 +173,7 @@ type ConditionReader struct {
 	Interval time.Duration
 	Now      func() time.Time
 
-	mu       sync.Mutex
-	last     *contracts.ConditionV1
-	readAt   time.Time
-	read     bool
-	inFlight bool
+	cache cachedRead[contracts.ConditionV1]
 }
 
 // NewConditionReader returns the platform reader with DefaultSensorDeadline
@@ -187,69 +190,10 @@ func (r *ConditionReader) Current(ctx context.Context) (*contracts.ConditionV1, 
 	if r == nil || r.Read == nil {
 		return nil, nil
 	}
-	now := r.Now
-	if now == nil {
-		now = time.Now
-	}
 	interval := r.Interval
 	if interval <= 0 {
 		interval = ConditionInterval
 	}
-	deadline := r.Deadline
-	if deadline <= 0 || deadline > MaxSensorDeadline {
-		deadline = DefaultSensorDeadline
-	}
-	r.mu.Lock()
-	if r.inFlight || (r.read && now().Sub(r.readAt) < interval) {
-		last := r.last
-		r.mu.Unlock()
-		return last, nil
-	}
-	r.inFlight, r.read, r.readAt = true, true, now()
-	r.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(ctx, deadline)
-	defer cancel()
-	type outcome struct {
-		c   *contracts.ConditionV1
-		err error
-	}
-	done := make(chan outcome, 1)
-	// The worker publishes its result and frees the slot in one critical
-	// section, before the caller can see the outcome. Only one read runs at
-	// a time, so no older read can overwrite a newer one, and a call after
-	// the interval always finds the slot free.
-	go func() {
-		out := outcome{err: errors.New("telemetry: condition reader panicked")}
-		defer func() {
-			recover()
-			r.mu.Lock()
-			r.last = out.c
-			if out.err != nil {
-				r.last = nil
-			}
-			r.inFlight = false
-			r.mu.Unlock()
-			done <- out
-		}()
-		c, err := r.Read(ctx)
-		out = outcome{c: c, err: err}
-		if err == nil && c != nil {
-			if verr := c.Validate(); verr != nil {
-				out = outcome{err: verr}
-			}
-		}
-	}()
-	var out outcome
-	select {
-	case out = <-done:
-	case <-ctx.Done():
-		// The worker is still running and keeps the slot until it returns.
-		// Its late result is published then.
-		out.err = ctx.Err()
-	}
-	if out.err != nil {
-		return nil, out.err
-	}
-	return out.c, nil
+	c, _, err := r.cache.current(ctx, "condition", r.Read, (*contracts.ConditionV1).Validate, r.Deadline, interval, r.Now)
+	return c, err
 }

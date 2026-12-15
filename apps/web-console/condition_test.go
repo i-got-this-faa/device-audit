@@ -169,3 +169,89 @@ func TestDeviceConditionSeparatesDriveThermalFromWearAndUsesLatestDiskSpace(t *t
 		t.Fatalf("disk capacity did not use latest sample 96%%: %+v", diskGroup)
 	}
 }
+
+func subsystemOf(t *testing.T, s ConditionSummary, key string) SubsystemState {
+	t.Helper()
+	for _, sub := range s.Subsystems {
+		if sub.Key == key {
+			return sub
+		}
+	}
+	t.Fatalf("no %s subsystem in %+v", key, s.Subsystems)
+	return SubsystemState{}
+}
+
+func signalIDs(s ConditionSummary) []string {
+	var ids []string
+	for _, hit := range s.ActiveSignals {
+		ids = append(ids, hit.Signal+"="+hit.Status)
+	}
+	return ids
+}
+
+// Utilization alone never flags CPU or RAM; only the thermal throttle metric
+// and the OS memory error counters do.
+func TestSummarizeConditionGradesCPUByThrottleAndRAMByMemoryErrors(t *testing.T) {
+	busy := contracts.MetricsV2{CPUUtilization: cmetric(99, "percent"), MemoryPercent: cmetric(99, "percent")}
+	got := SummarizeCondition(&contracts.LatestSampleV1{Metrics: busy})
+	if len(got.ActiveSignals) != 0 {
+		t.Fatalf("busy device without throttle or memory errors flagged %v", signalIDs(got))
+	}
+	for _, key := range []string{"cpu", "ram"} {
+		if sub := subsystemOf(t, got, key); !sub.Reported || sub.Checked || sub.Status != health.ConditionUnknown {
+			t.Fatalf("%s without its graded reading = %+v, want reported, unchecked, unknown", key, sub)
+		}
+	}
+	if got.MemoryErrors != nil {
+		t.Fatalf("no memory block must leave MemoryErrors nil, got %+v", got.MemoryErrors)
+	}
+
+	for _, test := range []struct {
+		throttle, corrected, uncorrected float64
+		cpu, ram                         string
+		signals                          []string
+	}{
+		{0, 0, 0, health.ConditionHealthy, health.ConditionHealthy, nil},
+		{health.ThermalThrottleDegradedPercent, 2, 0, health.ConditionDegraded, health.ConditionDegraded,
+			[]string{"thermal_throttle=degraded", "corrected_memory_errors=degraded"}},
+		{health.ThermalThrottleCriticalPercent, 0, 1, health.ConditionCritical, health.ConditionCritical,
+			[]string{"uncorrected_memory_errors=critical", "thermal_throttle=critical"}},
+	} {
+		metrics := busy
+		metrics.ThermalThrottlePercent = cmetric(test.throttle, "percent")
+		latest := &contracts.LatestSampleV1{Metrics: metrics, Condition: &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
+			Batteries: []contracts.BatteryConditionV1{}, Storage: []contracts.StorageConditionV1{},
+			Memory: &contracts.MemoryConditionV1{WindowHours: 720, CorrectedErrors: cmetric(test.corrected, "count"), UncorrectedErrors: cmetric(test.uncorrected, "count")}}}
+		got := SummarizeCondition(latest)
+		if cpu, ram := subsystemOf(t, got, "cpu"), subsystemOf(t, got, "ram"); !cpu.Checked || cpu.Status != test.cpu || !ram.Checked || ram.Status != test.ram {
+			t.Errorf("throttle %g, errors %g/%g: cpu = %+v, ram = %+v", test.throttle, test.corrected, test.uncorrected, cpu, ram)
+		}
+		if ids := signalIDs(got); strings.Join(ids, ",") != strings.Join(test.signals, ",") {
+			t.Errorf("throttle %g: signals = %v, want %v", test.throttle, ids, test.signals)
+		}
+		if m := got.MemoryErrors; m == nil || m.WindowHours != 720 || m.Corrected == nil || *m.Corrected != test.corrected || m.Uncorrected == nil || *m.Uncorrected != test.uncorrected {
+			t.Errorf("memory errors = %+v", m)
+		}
+		if test.signals != nil && subsystemOf(t, got, "cpu").TopSignal != "CPU thermal throttling" {
+			t.Errorf("cpu top signal = %q", subsystemOf(t, got, "cpu").TopSignal)
+		}
+	}
+}
+
+func TestSummarizeConditionMapsThermalAndGPUSignals(t *testing.T) {
+	got := SummarizeCondition(&contracts.LatestSampleV1{Metrics: contracts.MetricsV2{
+		TemperatureC: cmetric(health.SustainedACPITempDegradedC, "celsius"), GPUTemperatureC: cmetric(health.SustainedGPUTempCriticalC, "celsius"),
+	}})
+	if thermal := subsystemOf(t, got, "thermal"); thermal.Status != health.ConditionDegraded || thermal.TopSignal != "System running hot" {
+		t.Fatalf("thermal = %+v", thermal)
+	}
+	if gpu := subsystemOf(t, got, "gpu"); gpu.Status != health.ConditionCritical || !gpu.Reported {
+		t.Fatalf("gpu = %+v", gpu)
+	}
+	if cpu := subsystemOf(t, got, "cpu"); cpu.Status != health.ConditionUnknown || cpu.Reported {
+		t.Fatalf("a hot system zone must not grade the CPU: %+v", cpu)
+	}
+	if nilSummary := SummarizeCondition(nil); len(nilSummary.Subsystems) != len(SubsystemOrder) {
+		t.Fatalf("nil summary subsystems = %+v", nilSummary.Subsystems)
+	}
+}

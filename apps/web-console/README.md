@@ -30,6 +30,16 @@ sidebar, site header, section cards, charts and data table. There is no custom
 stylesheet; [the console UI spec](dashboard/DESIGN.md)
 lists which block part each kind of content uses. The freshness and
 component-condition charts show the fleet snapshot.
+The subsystem strip, signal list and device tiles read server-graded fields:
+CPU status comes only from the endpoint's `thermal_throttle_percent`, RAM status
+only from the OS memory error counts in `condition.memory`, and the strip's
+counts cover every scanned device, not only the roster. A subsystem whose
+graded reading no device reports says "Not reported". The field list is in the
+[API reference](../../docs/operations/api-reference.md#condition-fields-in-the-dashboard-and-device-reads).
+The device page tiles show CPU and memory utilization, battery health (charge
+only when health is not reported), SSD wear, GPU utilization and temperature,
+and network receive and send rates. Model hints come from the
+endpoint-reported inventory components.
 Device search and sorting apply to the rows the overview returned. Page actions
 such as enrollment, fixture selection, fleet filters and report export live in
 the shared workspace header.

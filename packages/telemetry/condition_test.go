@@ -295,7 +295,7 @@ func TestConditionPermissionDenied(t *testing.T) {
 			{Index: 0, Descriptor: descriptor(BusTypeNVMe), SeekPenaltyErr: denied, NVMeErr: denied},
 			{Index: 1, Descriptor: descriptor(BusTypeSATA), SeekPenalty: seek(false), PredictErr: denied},
 			{Index: 2, OpenErr: denied},
-		})
+		}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestConditionFromProbesValidates(t *testing.T) {
 			{Index: 0, Descriptor: descriptor(BusTypeNVMe), SeekPenalty: seek(false), NVMeResponse: nvmeResponse(nvmeLog())},
 			{Index: 1, Descriptor: descriptor(BusTypeUSB), SeekPenalty: seek(true), PredictErr: IOCTLFailure(win32ErrorInvalidFunction, "predict_failure")},
 			{Index: 2, DescriptorErr: errors.New("x"), SeekPenaltyErr: errors.New("x"), Predict: predict(0, nil)},
-		})
+		}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestConditionFromProbesValidates(t *testing.T) {
 	sample := SensorSample{CollectedAt: time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC), Sources: []SourceResult{
 		{Source: SensorCPU, Readings: []SensorReading{{Metric: MetricCPUUtilization, Unit: UnitPercent, Value: f64(10)}}},
 	}}
-	payload, err := EndpointTelemetryV2(sample, "device-1", c, nil)
+	payload, err := EndpointTelemetryV2(sample, "device-1", c, nil, nil)
 	if err != nil || payload.Condition == nil {
 		t.Fatalf("payload condition = %v, %v", payload.Condition, err)
 	}
@@ -365,12 +365,12 @@ func TestConditionFromProbesValidates(t *testing.T) {
 
 	// An invalid block is dropped, not the sample.
 	bad := &contracts.ConditionV1{SchemaVersion: "wrong"}
-	payload, err = EndpointTelemetryV2(sample, "device-1", bad, nil)
+	payload, err = EndpointTelemetryV2(sample, "device-1", bad, nil, nil)
 	if err != nil || payload.Condition != nil {
 		t.Fatalf("invalid condition: %v, %v", payload.Condition, err)
 	}
 
-	empty, err := ConditionFromProbes(nil, nil)
+	empty, err := ConditionFromProbes(nil, nil, nil)
 	if err != nil || empty.Batteries == nil || len(empty.Batteries) != 0 || empty.Storage == nil {
 		t.Fatalf("no hardware = %+v, %v", empty, err)
 	}
@@ -383,7 +383,7 @@ func TestConditionFromProbesBounds(t *testing.T) {
 		batteries = append(batteries, BatteryProbe{Index: i, Info: batteryInfoBytes(BatterySystemBattery, 1, 1, 1)})
 		storage = append(storage, StorageProbe{Index: i, OpenErr: IOCTLFailure(win32ErrorAccessDenied, "disk_open")})
 	}
-	c, err := ConditionFromProbes(batteries, storage)
+	c, err := ConditionFromProbes(batteries, storage, nil)
 	if err != nil || len(c.Batteries) != contracts.MaxConditionBatteriesV1 || len(c.Storage) != contracts.MaxConditionStorageV1 {
 		t.Fatalf("bounded = %d/%d, %v", len(c.Batteries), len(c.Storage), err)
 	}
@@ -392,7 +392,7 @@ func TestConditionFromProbesBounds(t *testing.T) {
 func TestConditionReaderCachesAndBounds(t *testing.T) {
 	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
 	var reads atomic.Int32
-	block, _ := ConditionFromProbes(nil, nil)
+	block, _ := ConditionFromProbes(nil, nil, nil)
 	r := &ConditionReader{
 		Read:     func(context.Context) (*contracts.ConditionV1, error) { reads.Add(1); return block, nil },
 		Interval: 10 * time.Minute,

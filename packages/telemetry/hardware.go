@@ -194,10 +194,50 @@ var errSMBIOSTable = errors.New("malformed SMBIOS table")
 func ParseSMBIOS(table []byte) (SMBIOSSystem, error) {
 	var system SMBIOSSystem
 	seen := map[byte]bool{}
+	err := walkSMBIOS(table, func(s smbiosStructure) {
+		if seen[s.kind] {
+			return
+		}
+		seen[s.kind] = true
+		switch s.kind {
+		case 0:
+			system.BIOSDate = s.text(8)
+		case 1:
+			system.Manufacturer, system.Product, system.Version = s.text(4), s.text(5), s.text(6)
+		case 3:
+			if len(s.formatted) > 5 {
+				system.Chassis = int(s.formatted[5] & 0x7f)
+			}
+		}
+	})
+	return system, err
+}
+
+// smbiosStructure is one structure of a table: the formatted area, header
+// included, so field offsets match the SMBIOS specification, and its strings.
+type smbiosStructure struct {
+	kind      byte
+	formatted []byte
+	strs      []string
+}
+
+// text returns the trimmed string a formatted-area byte at offset names, or
+// "" when the offset is outside the structure or the string is absent.
+func (s smbiosStructure) text(at int) string {
+	if at >= len(s.formatted) || s.formatted[at] == 0 || int(s.formatted[at]) > len(s.strs) {
+		return ""
+	}
+	return strings.TrimSpace(s.strs[s.formatted[at]-1])
+}
+
+// walkSMBIOS visits every structure up to the end-of-table structure (127).
+// Structures before a malformed one are still visited; the walk then stops
+// with errSMBIOSTable.
+func walkSMBIOS(table []byte, visit func(smbiosStructure)) error {
 	for offset := 0; offset+4 <= len(table); {
 		kind, length := table[offset], int(table[offset+1])
 		if length < 4 || offset+length > len(table) {
-			return system, errSMBIOSTable
+			return errSMBIOSTable
 		}
 		formatted := table[offset : offset+length]
 		var strs []string
@@ -205,7 +245,7 @@ func ParseSMBIOS(table []byte) (SMBIOSSystem, error) {
 		for {
 			next := indexZero(table, end)
 			if next < 0 {
-				return system, errSMBIOSTable
+				return errSMBIOSTable
 			}
 			if next == end {
 				// An empty string ends the set; a set with no strings is two zeros.
@@ -219,31 +259,13 @@ func ParseSMBIOS(table []byte) (SMBIOSSystem, error) {
 			strs = append(strs, string(table[end:next]))
 			end = next + 1
 		}
-		text := func(at int) string {
-			if at >= len(formatted) || formatted[at] == 0 || int(formatted[at]) > len(strs) {
-				return ""
-			}
-			return strings.TrimSpace(strs[formatted[at]-1])
-		}
-		if !seen[kind] {
-			seen[kind] = true
-			switch kind {
-			case 0:
-				system.BIOSDate = text(8)
-			case 1:
-				system.Manufacturer, system.Product, system.Version = text(4), text(5), text(6)
-			case 3:
-				if length > 5 {
-					system.Chassis = int(formatted[5] & 0x7f)
-				}
-			}
-		}
+		visit(smbiosStructure{kind: kind, formatted: formatted, strs: strs})
 		if kind == 127 {
 			break
 		}
 		offset = end
 	}
-	return system, nil
+	return nil
 }
 
 func indexZero(data []byte, from int) int {

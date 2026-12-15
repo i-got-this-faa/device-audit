@@ -57,6 +57,15 @@
         },
         "network_latency_ms": {
           "$ref": "#/$defs/latencyMetric"
+        },
+        "thermal_throttle_percent": {
+          "$ref": "#/$defs/percentMetric"
+        },
+        "network_received_bytes_per_second": {
+          "$ref": "#/$defs/rateMetric"
+        },
+        "network_sent_bytes_per_second": {
+          "$ref": "#/$defs/rateMetric"
         }
       },
       "anyOf": [
@@ -138,6 +147,36 @@
           },
           "required": [
             "network_latency_ms"
+          ]
+        },
+        {
+          "properties": {
+            "thermal_throttle_percent": {
+              "$ref": "#/$defs/knownPercent"
+            }
+          },
+          "required": [
+            "thermal_throttle_percent"
+          ]
+        },
+        {
+          "properties": {
+            "network_received_bytes_per_second": {
+              "$ref": "#/$defs/knownRate"
+            }
+          },
+          "required": [
+            "network_received_bytes_per_second"
+          ]
+        },
+        {
+          "properties": {
+            "network_sent_bytes_per_second": {
+              "$ref": "#/$defs/knownRate"
+            }
+          },
+          "required": [
+            "network_sent_bytes_per_second"
           ]
         }
       ]
@@ -275,6 +314,27 @@
         }
       ]
     },
+    "rateMetric": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/metricBase"
+        },
+        {
+          "properties": {
+            "unit": {
+              "const": "bytes_per_second"
+            },
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
     "knownPercent": {
       "type": "object",
       "required": [
@@ -298,6 +358,17 @@
       }
     },
     "knownLatency": {
+      "type": "object",
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "type": "number"
+        }
+      }
+    },
+    "knownRate": {
       "type": "object",
       "required": [
         "value"
@@ -1033,6 +1104,65 @@
                 }
               }
             ]
+          }
+        },
+        "memory": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "window_hours"
+          ],
+          "minProperties": 2,
+          "properties": {
+            "window_hours": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2160
+            },
+            "corrected_errors": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/metricBase"
+                },
+                {
+                  "properties": {
+                    "unit": {
+                      "const": "count"
+                    },
+                    "value": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 1000000000
+                    }
+                  }
+                }
+              ]
+            },
+            "uncorrected_errors": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/metricBase"
+                },
+                {
+                  "properties": {
+                    "unit": {
+                      "const": "count"
+                    },
+                    "value": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 1000000000
+                    }
+                  }
+                }
+              ]
+            }
           }
         }
       }

@@ -2756,6 +2756,1156 @@
       }
     },
     {"name": "synthetic sample with canonical hardware metadata", "telemetry": {"schema_version": "device-audit.telemetry.v2", "device_id": "synthetic-device-01", "collected_at": "2026-10-13T06:00:00Z", "source": "fixture", "metrics": {"cpu_utilization": {"value": 15, "unit": "percent"}, "gpu_utilization": {"value": null, "unit": "percent", "missing_reason": "not_applicable"}, "memory_percent": {"value": 64, "unit": "percent"}, "disk_used_percent": {"value": 48, "unit": "percent"}, "battery_percent": {"value": null, "unit": "percent", "missing_reason": "sensor_unavailable"}, "temperature_c": {"value": -10.5, "unit": "celsius"}, "network_latency_ms": {"value": 3.2, "unit": "milliseconds"}}, "inventory": {"group_id": "group:it", "network_segment_id": "segment:office", "components": [{"id": "component:disk-1", "type": "storage", "model": "fixture-model", "manufacturer": "synthetic storage", "manufacture_year": 2019}], "manufacturer": "synthetic maker", "model": "synthetic laptop 2", "manufacture_year": 2020, "hardware_class": "laptop", "acquisition_year": 2022}, "log_references": [{"reference_id": "log:boot-01", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "byte_size": 4096, "window_start": "2026-10-13T05:00:00Z", "window_end": "2026-10-13T06:00:00Z"}]}, "valid": true},
-    {"name": "synthetic sample with null component year", "telemetry": {"schema_version": "device-audit.telemetry.v2", "device_id": "synthetic-device-01", "collected_at": "2026-10-13T06:00:00Z", "source": "fixture", "metrics": {"cpu_utilization": {"value": 15, "unit": "percent"}, "gpu_utilization": {"value": null, "unit": "percent", "missing_reason": "not_applicable"}, "memory_percent": {"value": 64, "unit": "percent"}, "disk_used_percent": {"value": 48, "unit": "percent"}, "battery_percent": {"value": null, "unit": "percent", "missing_reason": "sensor_unavailable"}, "temperature_c": {"value": -10.5, "unit": "celsius"}, "network_latency_ms": {"value": 3.2, "unit": "milliseconds"}}, "inventory": {"group_id": "group:it", "network_segment_id": "segment:office", "components": [{"id": "component:disk-1", "type": "storage", "model": "fixture-model", "manufacturer": "synthetic storage", "manufacture_year": null}], "manufacturer": "synthetic maker", "model": "synthetic laptop 2", "manufacture_year": 2020, "hardware_class": "laptop", "acquisition_year": 2022}, "log_references": [{"reference_id": "log:boot-01", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "byte_size": 4096, "window_start": "2026-10-13T05:00:00Z", "window_end": "2026-10-13T06:00:00Z"}]}, "valid": false}
+    {"name": "synthetic sample with null component year", "telemetry": {"schema_version": "device-audit.telemetry.v2", "device_id": "synthetic-device-01", "collected_at": "2026-10-13T06:00:00Z", "source": "fixture", "metrics": {"cpu_utilization": {"value": 15, "unit": "percent"}, "gpu_utilization": {"value": null, "unit": "percent", "missing_reason": "not_applicable"}, "memory_percent": {"value": 64, "unit": "percent"}, "disk_used_percent": {"value": 48, "unit": "percent"}, "battery_percent": {"value": null, "unit": "percent", "missing_reason": "sensor_unavailable"}, "temperature_c": {"value": -10.5, "unit": "celsius"}, "network_latency_ms": {"value": 3.2, "unit": "milliseconds"}}, "inventory": {"group_id": "group:it", "network_segment_id": "segment:office", "components": [{"id": "component:disk-1", "type": "storage", "model": "fixture-model", "manufacturer": "synthetic storage", "manufacture_year": null}], "manufacturer": "synthetic maker", "model": "synthetic laptop 2", "manufacture_year": 2020, "hardware_class": "laptop", "acquisition_year": 2022}, "log_references": [{"reference_id": "log:boot-01", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "byte_size": 4096, "window_start": "2026-10-13T05:00:00Z", "window_end": "2026-10-13T06:00:00Z"}]}, "valid": false},
+    {
+      "name": "endpoint inventory thermal throttle network rates and memory errors",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 3,
+              "unit": "count"
+            },
+            "uncorrected_errors": {
+              "value": 0,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "network rate as sole known metric",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "network_received_bytes_per_second": {
+            "value": 0,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": null,
+            "unit": "bytes_per_second",
+            "missing_reason": "sensor_unavailable"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 3,
+              "unit": "count"
+            },
+            "uncorrected_errors": {
+              "value": 0,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "memory errors unreadable with missing reason",
+      "valid": true,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": null,
+              "unit": "count",
+              "missing_reason": "permission_denied"
+            },
+            "uncorrected_errors": {
+              "value": null,
+              "unit": "count",
+              "missing_reason": "permission_denied"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "thermal throttle above 100 percent",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 101,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 3,
+              "unit": "count"
+            },
+            "uncorrected_errors": {
+              "value": 0,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "network rate wrong unit",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 10,
+            "unit": "bits_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 3,
+              "unit": "count"
+            },
+            "uncorrected_errors": {
+              "value": 0,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "network rate negative",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": -1,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 3,
+              "unit": "count"
+            },
+            "uncorrected_errors": {
+              "value": 0,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "thermal throttle null object",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": null,
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 3,
+              "unit": "count"
+            },
+            "uncorrected_errors": {
+              "value": 0,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "memory errors fractional count",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 1.5,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "memory errors without window",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "corrected_errors": {
+              "value": 1,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "memory errors window above 90 days",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 2161,
+            "corrected_errors": {
+              "value": 1,
+              "unit": "count"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "memory errors without counters",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720
+          }
+        }
+      }
+    },
+    {
+      "name": "memory errors unknown property",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": {
+            "window_hours": 720,
+            "corrected_errors": {
+              "value": 1,
+              "unit": "count"
+            },
+            "dimm_serial": "x"
+          }
+        }
+      }
+    },
+    {
+      "name": "null memory block",
+      "valid": false,
+      "telemetry": {
+        "schema_version": "device-audit.telemetry.v2",
+        "device_id": "asset:inventory-01",
+        "collected_at": "2026-12-15T06:00:00Z",
+        "source": "endpoint",
+        "metrics": {
+          "cpu_utilization": {
+            "value": 41.5,
+            "unit": "percent"
+          },
+          "temperature_c": {
+            "value": 88.1,
+            "unit": "celsius"
+          },
+          "thermal_throttle_percent": {
+            "value": 22,
+            "unit": "percent"
+          },
+          "network_received_bytes_per_second": {
+            "value": 18432.5,
+            "unit": "bytes_per_second"
+          },
+          "network_sent_bytes_per_second": {
+            "value": 2048,
+            "unit": "bytes_per_second"
+          }
+        },
+        "inventory": {
+          "manufacturer": "hp",
+          "model": "victus 15-fb0xxx",
+          "manufacture_year": 2023,
+          "hardware_class": "laptop",
+          "components": [
+            {
+              "id": "cpu-0",
+              "type": "cpu",
+              "model": "AMD Ryzen 5 7535HS with Radeon Graphics"
+            },
+            {
+              "id": "memory-0",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "memory-1",
+              "type": "memory",
+              "model": "8 GB DDR5-4800 SODIMM"
+            },
+            {
+              "id": "gpu-0",
+              "type": "gpu",
+              "model": "NVIDIA GeForce RTX 2050"
+            },
+            {
+              "id": "network-0",
+              "type": "network",
+              "model": "Realtek RTL8852BE WiFi 6 802.11ax PCIe Adapter"
+            },
+            {
+              "id": "disk-0",
+              "type": "storage",
+              "model": "WD PC SN740 SDDPNQD-512G-1006"
+            },
+            {
+              "id": "battery-0",
+              "type": "battery",
+              "model": "Primary"
+            }
+          ]
+        },
+        "log_references": [],
+        "condition": {
+          "schema_version": "device-audit.condition.v1",
+          "batteries": [],
+          "storage": [],
+          "memory": null
+        }
+      }
+    }
   ]
 }

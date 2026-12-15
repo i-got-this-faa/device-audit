@@ -3,6 +3,7 @@ package webconsole
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,5 +166,77 @@ func TestOverviewAttentionAndAveragesBeforeTruncation(t *testing.T) {
 	snap := view.DashboardSnapshot()
 	if snap.AttentionCount != 5 || len(snap.Averages) != 1 || snap.Averages[0].Avg != 80 {
 		t.Fatalf("snapshot = %+v", snap)
+	}
+}
+
+// Subsystem counts come from server signals over every scanned device, and
+// each roster row carries the signals and subsystems the server graded.
+func TestOverviewSubsystemsFromServerSignalsBeforeTruncation(t *testing.T) {
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	metric := func(v float64, unit string) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: unit} }
+	build := func(age time.Duration) *OverviewView {
+		sample := func(id string, metrics contracts.MetricsV2, memory *contracts.MemoryConditionV1) contracts.DeviceStateV1 {
+			latest := &contracts.LatestSampleV1{Sequence: 1, Source: "endpoint", CollectedAt: now.Add(-age), Metrics: metrics}
+			if memory != nil {
+				latest.Condition = &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
+					Batteries: []contracts.BatteryConditionV1{}, Storage: []contracts.StorageConditionV1{}, Memory: memory}
+			}
+			return contracts.DeviceStateV1{DeviceID: id, Latest: latest}
+		}
+		devices := make([]contracts.DeviceStateV1, 0, OverviewRosterLimit+4)
+		for i := range OverviewRosterLimit {
+			devices = append(devices, contracts.DeviceStateV1{DeviceID: "d-none-" + string(rune('a'+i))})
+		}
+		// Busy but unthrottled and without memory counters: reported, never flagged.
+		devices = append(devices, sample("d-busy", contracts.MetricsV2{CPUUtilization: metric(99, "percent"), MemoryPercent: metric(99, "percent")}, nil))
+		devices = append(devices, sample("d-cool", contracts.MetricsV2{CPUUtilization: metric(20, "percent"), ThermalThrottlePercent: metric(0, "percent")},
+			&contracts.MemoryConditionV1{WindowHours: 720, CorrectedErrors: metric(0, "count"), UncorrectedErrors: metric(0, "count")}))
+		devices = append(devices, sample("d-throttled", contracts.MetricsV2{CPUUtilization: metric(40, "percent"), ThermalThrottlePercent: metric(30, "percent")}, nil))
+		devices = append(devices, sample("d-ecc", contracts.MetricsV2{MemoryPercent: metric(30, "percent")},
+			&contracts.MemoryConditionV1{WindowHours: 720, CorrectedErrors: metric(4, "count")}))
+		view, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{devices}}, false, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.MoreRows != 4 {
+			t.Fatalf("more rows = %d, want 4", view.MoreRows)
+		}
+		return view
+	}
+	// Current rows sort after the 12 no-sample rows and are truncated, yet
+	// still count; offline rows sort first and stay on the roster.
+	for _, age := range []time.Duration{10 * time.Second, 20 * time.Minute} {
+		view := build(age)
+		subs := map[string]OverviewSubsystem{}
+		for _, sub := range view.Subsystems {
+			subs[sub.Key] = sub
+		}
+		if cpu := subs["cpu"]; cpu.Reporting != 3 || cpu.Checked != 2 || cpu.Flagged != 1 || cpu.Critical != 1 || cpu.Average != "53%" {
+			t.Fatalf("age %s: cpu = %+v", age, cpu)
+		}
+		if ram := subs["ram"]; ram.Reporting != 3 || ram.Checked != 2 || ram.Flagged != 1 || ram.Degraded != 1 {
+			t.Fatalf("age %s: ram = %+v", age, ram)
+		}
+		if _, ok := subs["battery"]; ok {
+			t.Fatalf("battery reported by nobody must be omitted: %+v", view.Subsystems)
+		}
+	}
+	view := build(20 * time.Minute)
+	rows := map[string]dashboardRow{}
+	for _, row := range view.DashboardSnapshot().Rows {
+		rows[row.ID] = row
+	}
+	if len(rows) != OverviewRosterLimit {
+		t.Fatalf("roster = %d rows", len(rows))
+	}
+	busy := rows["d-busy"]
+	if len(busy.ActiveSignals) != 0 || len(busy.FlaggedSubsystems) != 0 || strings.Join(busy.ReportingSubsystems, ",") != "ram,cpu" {
+		t.Fatalf("busy row = %+v", busy)
+	}
+	if row := rows["d-throttled"]; strings.Join(row.ActiveSignals, ",") != "thermal_throttle" || strings.Join(row.FlaggedSubsystems, ",") != "cpu" {
+		t.Fatalf("throttled row = %+v", row)
+	}
+	if row := rows["d-ecc"]; strings.Join(row.ActiveSignals, ",") != "corrected_memory_errors" || strings.Join(row.FlaggedSubsystems, ",") != "ram" {
+		t.Fatalf("ecc row = %+v", row)
 	}
 }

@@ -182,10 +182,45 @@ endpoint-agent --sign-evidence --state-dir /private/parent/endpoint-identity < t
 validated `device-audit.telemetry.v2` payload with `source = endpoint`. It
 needs no state directory and never reads a hardware identifier; `--device-id`
 must be given explicitly. Signing rejects a payload whose `device_id` differs
-from the admission receipt. Per-source providers, observation times and network
-rates are not on the v2 wire. On non-Windows hosts no source is selected, so the
-command fails rather than emitting nulls only. See
+from the admission receipt. Per-source providers, observation times and
+per-interface rates stay in the collector sample. On the wire,
+`thermal_throttle_percent` is the highest zone throttle (100 minus the zone's
+`\Thermal Zone Information(*)\% Passive Limit`, Windows only), and
+`network_received_bytes_per_second` / `network_sent_bytes_per_second` are the
+sums of the known per-interface rates (a null interface is left out, so the
+sum is then a lower bound). On hosts without a selected source the command
+fails rather than emitting nulls only. See
 [telemetry-91.md](../../docs/validation/telemetry-91.md).
+
+## Hardware inventory
+
+`--collect-telemetry`, `--sample`, `--service` and the Linux daemon fill the
+telemetry v2 `inventory` with the machine's own hardware, read by
+`packages/telemetry/inventory_*.go` with read-only calls under the sensor
+deadline. No shell, WMI or PowerShell is used, and serial numbers, UUIDs,
+asset tags, SKUs, part numbers, firmware revisions and device instance paths
+are never read.
+
+| Component | Windows source | Model text |
+| --- | --- | --- |
+| maker, model, year, class | SMBIOS types 0, 1, 3 (same profile as enrollment) | catalog labels |
+| `cpu-N` | SMBIOS type 4, populated sockets | processor version, `(R)`/`(TM)` removed |
+| `memory-N` | SMBIOS type 17, populated devices | for example `16 GB DDR5-5600 SODIMM` |
+| `gpu-N` | SetupAPI display class, present, `PCI` enumerator | device description |
+| `network-N` | SetupAPI net class, present, `PCI` or `USB` enumerator | device description |
+| `disk-N` | `StorageDeviceProperty` vendor and product ID strings | same `N` as condition storage |
+| `battery-N` | `IOCTL_BATTERY_QUERY_INFORMATION` `BatteryDeviceName` | same `N` as condition batteries |
+
+Each source fails on its own and only omits its components; a component that
+does not validate is dropped, not the inventory. Linux reports the DMI profile
+and `cpu-0` from `/proc/cpuinfo`; other platforms report the profile only. The
+inventory is read at most once an hour (`telemetry.InventoryInterval`). The
+service signs it only into the first sample after each read, because the spool
+keeps that sample until delivery. The Linux daemon attaches it to every report
+until one is delivered. `--sample` and `--collect-telemetry` print it in every
+payload. The controller records a new inventory revision only when the report
+changes the device's inventory, and never replaces administrator assertions
+(see [inventory.md](../../internal/controller/inventory.md)).
 
 ## Component condition (condition.v1)
 
@@ -201,6 +236,7 @@ read-only IOCTLs only, under its own 5 s deadline, by
 | `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProperty`, `StorageDeviceSeekPenaltyProperty` on `\\.\PhysicalDrive0`-`15` opened with zero access | bus type; seek penalty | `bus_type`; `media_type` (`hdd`/`ssd`) |
 | `IOCTL_STORAGE_QUERY_PROPERTY` `StorageDeviceProtocolSpecificProperty`, NVMe log page 02h | SMART / Health Information log | NVMe counters, temperature, `critical_warning_flags`, thermal timers, `error_log_entries` |
 | `IOCTL_STORAGE_PREDICT_FAILURE` | failure flag and the ATA SMART attribute table | `failure_predicted`; on SATA also SMART 5, 9, 192, 197, 198 raw |
+| `EvtQuery` on the `System` channel, `Microsoft-Windows-WHEA-Logger` events 47 and 46 in the last 30 days, counted with `EvtNext` and never rendered | corrected and fatal memory error records | `memory.corrected_errors`, `memory.uncorrected_errors` (`window_hours` 720) |
 
 Only `BusType` is read from the storage descriptor; its vendor, product,
 revision and serial strings are discarded inside the wrapper. Relative battery
@@ -211,7 +247,11 @@ request becomes `sensor_unavailable`. A value outside the contract range
 becomes `collection_error` and is never clamped. A drive that does not exist or
 cannot be opened for any reason other than denial is skipped. Only a failed
 battery enumeration drops the whole block, because an empty battery list
-would claim there is none.
+would claim there is none. A failed memory error query nulls only its own
+counter with its reason; it runs last, under a deadline 500 ms short of the
+block's, so a slow event log scan cannot cost the battery and storage counters.
+A count is a lower bound when the System log rolled over inside the window or
+the count reached 100 000.
 
 The counters change over days, so sampling and the service read them at most
 once every 10 minutes (`telemetry.ConditionInterval`) and attach the last block

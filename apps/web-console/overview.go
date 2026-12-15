@@ -103,11 +103,15 @@ type OverviewSignal struct {
 }
 
 // OverviewSubsystem summarizes fleet-wide coverage, average value, and flagged
-// device count for one subsystem (battery, storage, disk, ram, cpu, thermal, gpu).
+// device count for one subsystem (battery, storage, disk, ram, cpu, thermal,
+// gpu). Reporting counts devices with any reading for the subsystem; Checked
+// counts devices whose sample carries the reading its signals are graded from
+// (see SubsystemState). Flagged = Critical + Degraded.
 type OverviewSubsystem struct {
 	Key       string
 	Label     string
 	Reporting int
+	Checked   int
 	Flagged   int
 	Critical  int
 	Degraded  int
@@ -201,16 +205,13 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 		"Disk": {},
 	}
 	type subAcc struct {
-		label     string
-		unit      string
-		reporting int
-		flagged   int
-		critical  int
-		degraded  int
-		sum       float64
-		avgCount  int
+		label              string
+		unit               string
+		reporting, checked int
+		critical, degraded int
+		sum                float64
+		avgCount           int
 	}
-	subOrder := []string{"battery", "storage", "disk", "ram", "cpu", "thermal", "gpu"}
 	subs := map[string]*subAcc{
 		"battery": {label: "Battery", unit: "%"},
 		"storage": {label: "Storage", unit: "% wear"},
@@ -220,19 +221,21 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 		"thermal": {label: "Thermal", unit: "°C"},
 		"gpu":     {label: "GPU", unit: "%"},
 	}
-	markSub := func(key, status string, seen map[string]string) {
-		if prev := seen[key]; prev == "critical" {
-			return
+	addAverage := func(key string, value *float64) {
+		if value != nil {
+			subs[key].sum += *value
+			subs[key].avgCount++
 		}
-		seen[key] = status
 	}
+	// GPU averages utilization. Only a fleet with no GPU utilization reading
+	// averages GPU temperature instead; the two are never mixed.
+	var gpuTemperature readingAcc
 
 	signalTotals := map[string]*OverviewSignal{}
 	rows := make([]OverviewRow, 0, len(states))
 	for _, state := range states {
 		row := overviewRow(state, now)
 		counts[row.Freshness]++
-		devSubFlag := map[string]string{}
 		for _, hit := range row.Condition.ActiveSignals {
 			agg, ok := signalTotals[hit.Signal]
 			if !ok {
@@ -245,77 +248,34 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 			} else {
 				agg.Degraded++
 			}
-			switch hit.Signal {
-			case "battery_health":
-				markSub("battery", hit.Status, devSubFlag)
-			case "failure_predicted", "reallocated_sectors", "pending_sectors", "percentage_used",
-				"available_spare", "media_errors", "uncorrectable_sectors", "critical_warning_flags",
-				"warning_temperature_minutes", "critical_temperature_minutes", "error_log_entries":
-				markSub("storage", hit.Status, devSubFlag)
-			case "disk_used_percent":
-				markSub("disk", hit.Status, devSubFlag)
-			case "memory_pressure":
-				markSub("ram", hit.Status, devSubFlag)
-			case "cpu_load":
-				markSub("cpu", hit.Status, devSubFlag)
-			case "acpi_temperature_c":
-				markSub("thermal", hit.Status, devSubFlag)
-			case "gpu_temperature_c", "gpu_utilization":
-				markSub("gpu", hit.Status, devSubFlag)
+		}
+		for _, sub := range row.Condition.Subsystems {
+			acc := subs[sub.Key]
+			if sub.Reported {
+				acc.reporting++
+			}
+			if sub.Checked {
+				acc.checked++
+			}
+			switch sub.Status {
+			case "critical":
+				acc.critical++
+			case "degraded":
+				acc.degraded++
 			}
 		}
-		if row.Condition.BatteryHealthVal != nil {
-			subs["battery"].reporting++
-			subs["battery"].sum += *row.Condition.BatteryHealthVal
-			subs["battery"].avgCount++
-		}
-		if state.Latest != nil && state.Latest.Condition != nil && len(state.Latest.Condition.Storage) > 0 {
-			subs["storage"].reporting++
-			if row.Condition.WearVal != nil {
-				subs["storage"].sum += *row.Condition.WearVal
-				subs["storage"].avgCount++
-			}
-		}
+		addAverage("battery", row.Condition.BatteryHealthVal)
+		addAverage("storage", row.Condition.WearVal)
 		if state.Latest != nil {
 			m := state.Latest.Metrics
-			if m.DiskUsedPercent != nil && m.DiskUsedPercent.Value != nil {
-				subs["disk"].reporting++
-				subs["disk"].sum += *m.DiskUsedPercent.Value
-				subs["disk"].avgCount++
-			}
-			if m.MemoryPercent != nil && m.MemoryPercent.Value != nil {
-				subs["ram"].reporting++
-				subs["ram"].sum += *m.MemoryPercent.Value
-				subs["ram"].avgCount++
-			}
-			if m.CPUUtilization != nil && m.CPUUtilization.Value != nil {
-				subs["cpu"].reporting++
-				subs["cpu"].sum += *m.CPUUtilization.Value
-				subs["cpu"].avgCount++
-			}
-			if m.TemperatureC != nil && m.TemperatureC.Value != nil {
-				subs["thermal"].reporting++
-				subs["thermal"].sum += *m.TemperatureC.Value
-				subs["thermal"].avgCount++
-			}
-			if (m.GPUUtilization != nil && m.GPUUtilization.Value != nil) || (m.GPUTemperatureC != nil && m.GPUTemperatureC.Value != nil) {
-				subs["gpu"].reporting++
-				if m.GPUUtilization != nil && m.GPUUtilization.Value != nil {
-					subs["gpu"].sum += *m.GPUUtilization.Value
-					subs["gpu"].avgCount++
-				} else if m.GPUTemperatureC != nil && m.GPUTemperatureC.Value != nil {
-					subs["gpu"].unit = "°C"
-					subs["gpu"].sum += *m.GPUTemperatureC.Value
-					subs["gpu"].avgCount++
-				}
-			}
-		}
-		for key, status := range devSubFlag {
-			subs[key].flagged++
-			if status == "critical" {
-				subs[key].critical++
-			} else {
-				subs[key].degraded++
+			addAverage("disk", knownCopy(m.DiskUsedPercent))
+			addAverage("ram", knownCopy(m.MemoryPercent))
+			addAverage("cpu", knownCopy(m.CPUUtilization))
+			addAverage("thermal", knownCopy(m.TemperatureC))
+			addAverage("gpu", knownCopy(m.GPUUtilization))
+			if v, ok := knownValue(m.GPUTemperatureC); ok {
+				gpuTemperature.sum += v
+				gpuTemperature.count++
 			}
 		}
 		switch c := &view.Condition; {
@@ -364,7 +324,10 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 			})
 		}
 	}
-	for _, key := range subOrder {
+	if gpu := subs["gpu"]; gpu.avgCount == 0 && gpuTemperature.count > 0 {
+		gpu.unit, gpu.sum, gpu.avgCount = "°C", gpuTemperature.sum, gpuTemperature.count
+	}
+	for _, key := range SubsystemOrder {
 		acc := subs[key]
 		if acc.reporting == 0 {
 			continue
@@ -377,7 +340,8 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 			Key:       key,
 			Label:     acc.label,
 			Reporting: acc.reporting,
-			Flagged:   acc.flagged,
+			Checked:   acc.checked,
+			Flagged:   acc.critical + acc.degraded,
 			Critical:  acc.critical,
 			Degraded:  acc.degraded,
 			Average:   avgText,
