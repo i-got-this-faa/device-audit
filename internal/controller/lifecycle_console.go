@@ -364,8 +364,12 @@ LIMIT 50`, a.repo.deploymentID, deviceID)
 		}
 		snap.Manifests = append(snap.Manifests, summary)
 	}
-	if condition, err := a.repo.latestPeripheralResponse(ctx, deviceID); err == nil {
-		snap.PeripheralCondition = condition
+	if history, rec, err := a.repo.peripheralLifecycle(ctx, deviceID); err == nil {
+		snap.PeripheralHistory, snap.PeripheralRecommendations = history, rec
+		if len(history) > 0 {
+			latest := history[0]
+			snap.PeripheralCondition = &latest
+		}
 	} else {
 		snap.PeripheralConditionUnavailable = true
 	}

@@ -108,6 +108,7 @@ type AuditManifestDetail struct {
 // DeviceLifecycleSnapshot is the live controller bundle rendered on the device
 // lifecycle & audit inspection page.
 type PeripheralConditionSnapshot struct {
+	SurveyID                 string
 	ReceivedAt               time.Time
 	Monitor, Keyboard, Mouse string
 }
@@ -115,17 +116,22 @@ type PeripheralConditionSnapshot struct {
 type DeviceLifecycleSnapshot struct {
 	PeripheralCondition            *PeripheralConditionSnapshot
 	PeripheralConditionUnavailable bool
-	DeviceID                       string
-	EnrolledAt                     time.Time
-	Saved                          SavedLifecycleInputs
-	AvailableEvidence              []contracts.AuditEvidenceV1
-	Recommendation                 *contracts.LifecycleRecommendationV1
-	RecommendationErr              string
-	Sustainability                 *contracts.SustainabilityAssessmentV1
-	SustainabilityErr              string
-	Longevity                      *contracts.LongevityEstimateV1
-	LongevityErr                   string
-	Manifests                      []AuditManifestSummary
+	// PeripheralHistory is the device's most recent self-reports, newest
+	// first. PeripheralRecommendations is derived from the latest report and
+	// its administrator reviews; it is self-report evidence, not telemetry.
+	PeripheralHistory         []PeripheralConditionSnapshot
+	PeripheralRecommendations *contracts.PeripheralRecommendationsV1
+	DeviceID                  string
+	EnrolledAt                time.Time
+	Saved                     SavedLifecycleInputs
+	AvailableEvidence         []contracts.AuditEvidenceV1
+	Recommendation            *contracts.LifecycleRecommendationV1
+	RecommendationErr         string
+	Sustainability            *contracts.SustainabilityAssessmentV1
+	SustainabilityErr         string
+	Longevity                 *contracts.LongevityEstimateV1
+	LongevityErr              string
+	Manifests                 []AuditManifestSummary
 }
 
 // LifecycleFormState holds exact raw string inputs so valid refreshes and
@@ -212,6 +218,8 @@ type AuditManifestReferenceRow struct {
 type LifecycleView struct {
 	PeripheralCondition            *PeripheralConditionSnapshot
 	PeripheralConditionUnavailable bool
+	PeripheralHistory              []PeripheralConditionSnapshot
+	PeripheralRecommendations      *contracts.PeripheralRecommendationsV1
 	DeviceID                       string
 	DeviceURL                      string
 	URL                            string
@@ -671,6 +679,8 @@ func BuildLifecycleActionFailureView(
 func populateLifecycleView(v *LifecycleView, snap DeviceLifecycleSnapshot, form LifecycleFormState) {
 	v.PeripheralCondition = snap.PeripheralCondition
 	v.PeripheralConditionUnavailable = snap.PeripheralConditionUnavailable
+	v.PeripheralHistory = snap.PeripheralHistory
+	v.PeripheralRecommendations = snap.PeripheralRecommendations
 	v.HasSavedInputs = snap.Saved.Saved
 	if snap.Saved.UpdatedAt != nil {
 		v.SavedAt = formatConsoleTime(*snap.Saved.UpdatedAt)

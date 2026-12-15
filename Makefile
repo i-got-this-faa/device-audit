@@ -2,7 +2,7 @@ GO ?= go
 PYTHON ?= python3
 BUN ?= bun
 
-.PHONY: e2e-check security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo demo-fleet tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
+.PHONY: e2e-check survey-helper-check security-boundary-gate restore-proof build test lint fmt check cross-build model-check telemetry-check contract-check replay-check demo demo-fleet tailcat-lab-check tailcat-lab-proof derp-lab-proof relay-fallback-proof recovery-proof fake-check database-check storage-crash-check collector-budget
 build:
 	mkdir -p bin
 	$(GO) build -o bin/controller ./apps/controller
@@ -23,7 +23,7 @@ lint:
 	$(GO) vet ./...
 fmt:
 	$(GO) fmt ./...
-check: lint test model-check fake-check
+check: lint test model-check survey-helper-check fake-check
 	test -z "$$($(GO) fmt ./...)"
 cross-build:
 	mkdir -p bin
@@ -35,6 +35,8 @@ browser-check: dashboard
 	cd apps/web-console && $(BUN) install --ignore-scripts --no-save
 	$(BUN) test apps/web-console/tests/installer-files.test.ts
 	CONSOLE_BROWSER_TEST=1 DASHBOARD_BROWSER_TEST=1 DASHBOARD_BUN="$(BUN)" BROWSER_PATH="$(BROWSER_PATH)" bash apps/web-console/with-console-ui.sh $(GO) test -race -count=1 -v -run '^Test(Dashboard|Console)Browser$$' ./internal/controller/auth
+survey-helper-check:
+	cd tools/service && $(PYTHON) -m unittest test_show_peripheral_survey
 model-check:
 	PYTHONPATH=models/src $(PYTHON) -m unittest discover -s models/tests
 telemetry-check:
