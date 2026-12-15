@@ -397,8 +397,9 @@ export function FleetOverview({
       stale > 0 ? `${formatCount(stale)} stale` : null,
       condition.critical > 0 ? `${formatCount(condition.critical)} critical` : null,
       condition.degraded > 0 ? `${formatCount(condition.degraded)} degraded` : null,
+      (snapshot.operationalCount ?? 0) > 0 ? `${formatCount(snapshot.operationalCount ?? 0)} full disk, memory pressure or heat` : null,
     ].filter(Boolean);
-    const tone: Tone = offline > 0 || condition.critical > 0 ? "bad" : stale > 0 || noSample > 0 || condition.degraded > 0 ? "warn" : "good";
+    const tone: Tone = offline > 0 || condition.critical > 0 ? "bad" : stale > 0 || noSample > 0 || condition.degraded > 0 || (snapshot.operationalCount ?? 0) > 0 ? "warn" : "good";
     return { attentionCount: totalIssues, attentionParts: parts, attentionTone: tone };
   }, [snapshot, stale, offline, noSample, condition]);
 
@@ -448,7 +449,7 @@ export function FleetOverview({
       {snapshot.partial && <div className="px-4 lg:px-6">
         <Alert>
           <AlertTitle>Partial scan</AlertTitle>
-          <AlertDescription>Counts and the list below cover the first {formatCount(snapshot.total)} enrolled devices. Devices beyond them are not shown here; search for one by ID.</AlertDescription>
+          <AlertDescription>Counts and the list below cover the first {formatCount(snapshot.total)} enrolled devices. Devices beyond them are not counted or searched here. <Link className="underline underline-offset-4" href="/console/devices">Open Devices</Link> to find one.</AlertDescription>
         </Alert>
       </div>}
 

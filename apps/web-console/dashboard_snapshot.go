@@ -5,22 +5,25 @@ import "strconv"
 // DashboardSnapshot is the browser projection of the fleet overview. Its
 // readings preserve explicit units and distinguish unknown values from zero.
 type DashboardSnapshot struct {
-	State          string               `json:"state"`
-	EvaluatedAt    string               `json:"evaluatedAt"`
-	Total          int                  `json:"total"`
-	Partial        bool                 `json:"partial"`
-	FixtureCount   int                  `json:"fixtureCount"`
-	AttentionCount int                  `json:"attentionCount"`
-	Averages       []dashboardAverage   `json:"averages,omitempty"`
-	Signals        []dashboardSignal    `json:"signals,omitempty"`
-	Subsystems     []dashboardSubsystem `json:"subsystems,omitempty"`
-	StaleSeconds   int64                `json:"staleSeconds"`
-	OfflineSeconds int64                `json:"offlineSeconds"`
-	Counts         []dashboardCount     `json:"counts"`
-	Condition      dashboardCondition   `json:"condition"`
-	Rows           []dashboardRow       `json:"rows"`
-	MoreRows       int                  `json:"moreRows"`
-	Filter         *dashboardFilter     `json:"filter,omitempty"`
+	State          string `json:"state"`
+	EvaluatedAt    string `json:"evaluatedAt"`
+	Total          int    `json:"total"`
+	Partial        bool   `json:"partial"`
+	FixtureCount   int    `json:"fixtureCount"`
+	AttentionCount int    `json:"attentionCount"`
+	// OperationalCount is the queued devices flagged only for disk space,
+	// memory or temperature.
+	OperationalCount int                  `json:"operationalCount"`
+	Averages         []dashboardAverage   `json:"averages,omitempty"`
+	Signals          []dashboardSignal    `json:"signals,omitempty"`
+	Subsystems       []dashboardSubsystem `json:"subsystems,omitempty"`
+	StaleSeconds     int64                `json:"staleSeconds"`
+	OfflineSeconds   int64                `json:"offlineSeconds"`
+	Counts           []dashboardCount     `json:"counts"`
+	Condition        dashboardCondition   `json:"condition"`
+	Rows             []dashboardRow       `json:"rows"`
+	MoreRows         int                  `json:"moreRows"`
+	Filter           *dashboardFilter     `json:"filter,omitempty"`
 }
 
 type dashboardFilter struct {
@@ -106,7 +109,7 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 	condition := v.Condition
 	snapshot := DashboardSnapshot{
 		State: v.State, EvaluatedAt: v.EvaluatedAt, Total: v.Total, Partial: v.Partial,
-		FixtureCount: v.FixtureCount, AttentionCount: v.AttentionCount,
+		FixtureCount: v.FixtureCount, AttentionCount: v.AttentionCount, OperationalCount: v.OperationalCount,
 		Averages:     make([]dashboardAverage, 0, len(v.Averages)),
 		Signals:      make([]dashboardSignal, 0, len(v.Signals)),
 		Subsystems:   make([]dashboardSubsystem, 0, len(v.Subsystems)),

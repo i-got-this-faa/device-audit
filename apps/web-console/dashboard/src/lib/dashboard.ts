@@ -82,7 +82,8 @@ export type Snapshot = {
   total: number;
   partial: boolean;
   fixtureCount: number;
-  attentionCount: number;
+  attentionCount?: number;
+  operationalCount?: number;
   averages?: ReadingAverage[];
   signals?: SignalSummary[];
   subsystems?: SubsystemSummary[];

@@ -492,3 +492,46 @@ func TestOverviewSeparatesGPUUnitsAndTracksGradedStorageEvidence(t *testing.T) {
 		t.Fatalf("info-only storage must have Reporting=1 Graded=0 Flagged=0, got %+v", stor)
 	}
 }
+
+// A full disk needs action even when SMART and battery are healthy, high load
+// alone does not, and a revoked device's last sample is not fleet condition.
+func TestOverviewQueuesOperationalFaultsAndIgnoresRevokedHistory(t *testing.T) {
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	metric := func(v float64) *contracts.MetricV2 { return &contracts.MetricV2{Value: &v, Unit: "percent"} }
+	sample := func(id string, metrics contracts.MetricsV2, condition *contracts.ConditionV1) contracts.DeviceStateV1 {
+		return contracts.DeviceStateV1{DeviceID: id, Latest: &contracts.LatestSampleV1{Sequence: 1, Source: "endpoint",
+			CollectedAt: now.Add(-10 * time.Second), Metrics: metrics, Condition: condition}}
+	}
+	storage := func(wear float64) *contracts.ConditionV1 {
+		return &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version, Storage: []contracts.StorageConditionV1{{
+			ID: "disk-0", MediaType: "ssd", BusType: "nvme", PercentageUsed: metric(wear)}}}
+	}
+	revokedAt := now.Add(-time.Hour)
+	revoked := sample("d-revoked", contracts.MetricsV2{}, storage(100))
+	revoked.RevokedAt = &revokedAt
+	devices := []contracts.DeviceStateV1{
+		sample("d-healthy", contracts.MetricsV2{}, storage(5)),
+		sample("d-disk-full", contracts.MetricsV2{DiskUsedPercent: metric(98)}, storage(5)),
+		sample("d-busy", contracts.MetricsV2{CPUUtilization: metric(99)}, storage(5)),
+		revoked,
+	}
+	view, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{devices}}, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Rows) != 1 || view.Rows[0].ID != "d-disk-full" || view.AttentionCount != 1 || view.OperationalCount != 1 {
+		t.Fatalf("queue = %+v, attention = %d", view.Rows, view.AttentionCount)
+	}
+	if view.Condition.Critical != 0 || view.Condition.Healthy != 3 || view.Condition.Reported != 3 {
+		t.Fatalf("revoked history counted in condition: %+v", view.Condition)
+	}
+	for _, signal := range view.Signals {
+		if signal.Signal == "percentage_used" {
+			t.Fatalf("revoked device's wear counted as a fleet signal: %+v", view.Signals)
+		}
+	}
+	filtered, err := OverviewFiltered(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{devices}}, false, now, OverviewFilter{Search: "d-revoked"})
+	if err != nil || len(filtered.Rows) != 1 {
+		t.Fatalf("a revoked device must stay searchable: %+v %v", filtered.Rows, err)
+	}
+}

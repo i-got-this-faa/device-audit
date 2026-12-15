@@ -147,7 +147,7 @@ try {
   await heading("Needs action");
   // All three devices are current with no hardware condition: the queue is
   // empty and says so without claiming they are healthy.
-  assert.match(await page.locator("#dashboard-devices").innerText(), /No offline or flagged devices, but 3 of 3 have not reported hardware condition yet\./);
+  assert.match(await page.locator("#dashboard-devices").innerText(), /No offline or flagged devices, but 3 of 3 active devices have not reported hardware condition yet\./);
   assert.match(await page.locator('[data-slot="section-cards"]').innerText(), /Enrolled devices[\s\S]*3[\s\S]*1 reporting fixture telemetry/);
   assert.doesNotMatch(await page.locator('[data-slot="section-cards"]').innerText(), /Fleet CPU average|Audit snapshot/);
   for (const width of [1280, 320]) {

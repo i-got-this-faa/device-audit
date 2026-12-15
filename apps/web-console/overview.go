@@ -23,8 +23,9 @@ const OverviewPageLimit = 20
 const OverviewRosterLimit = 20
 
 // needsAttention reports whether a device belongs in the landing action
-// queue: it stopped reporting, never reported, or its hardware is flagged.
-// A revoked device needs no action. AttentionCount counts the same set.
+// queue: it stopped reporting, never reported, or its hardware, disk space,
+// memory or temperature is flagged. A revoked device needs no action.
+// AttentionCount counts the same set.
 func needsAttention(row OverviewRow) bool {
 	switch row.Freshness {
 	case FreshnessRevoked:
@@ -32,7 +33,28 @@ func needsAttention(row OverviewRow) bool {
 	case FreshnessOffline, FreshnessStale, FreshnessNoSample:
 		return true
 	}
-	return row.Condition.Reported && (row.Condition.Status == "critical" || row.Condition.Status == "degraded")
+	severity := conditionSeverity(row.Condition)
+	return severity == "critical" || severity == "degraded"
+}
+
+// conditionSeverity is the worse of the hardware grade and the active
+// operational signals, such as a full disk or a hot CPU. High utilization
+// alone is load, not a fault, so it does not raise the severity.
+func conditionSeverity(c ConditionSummary) string {
+	severity := ""
+	if c.Reported {
+		severity = c.Status
+	}
+	for _, hit := range c.ActiveSignals {
+		switch {
+		case hit.Signal == "cpu_load" || hit.Signal == "gpu_utilization":
+		case hit.Status == "critical":
+			severity = "critical"
+		case hit.Status == "degraded" && severity != "critical":
+			severity = "degraded"
+		}
+	}
+	return severity
 }
 
 // FreshnessRevoked is a workspace-only category: a revoked device is counted
@@ -201,15 +223,18 @@ type OverviewView struct {
 	Reporting                  int
 	FixtureCount               int
 	AttentionCount             int
-	Averages                   []OverviewAverage
-	Signals                    []OverviewSignal
-	Subsystems                 []OverviewSubsystem
-	Headline                   string
-	Rows                       []OverviewRow
-	MoreRows                   int
-	Filter                     OverviewFilter
-	Condition                  OverviewConditionCounts
-	CanAdmin                   bool
+	// OperationalCount is the reporting devices in the action queue only for
+	// disk space, memory or temperature: their hardware grade is not flagged.
+	OperationalCount int
+	Averages         []OverviewAverage
+	Signals          []OverviewSignal
+	Subsystems       []OverviewSubsystem
+	Headline         string
+	Rows             []OverviewRow
+	MoreRows         int
+	Filter           OverviewFilter
+	Condition        OverviewConditionCounts
+	CanAdmin         bool
 }
 
 // OverviewConditionCounts counts devices by their latest condition-rules.v1
@@ -318,6 +343,15 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 	for _, state := range states {
 		row := overviewRow(state, now)
 		counts[row.Freshness]++
+		if row.FixtureSource {
+			view.FixtureCount++
+		}
+		// A revoked device's last sample is history, not fleet condition: it
+		// stays searchable but is left out of every condition total.
+		if row.Revoked {
+			scanned = append(scanned, scannedRow{row: row})
+			continue
+		}
 		for _, hit := range row.Condition.ActiveSignals {
 			agg, ok := signalTotals[hit.Signal]
 			if !ok {
@@ -374,6 +408,9 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 		}
 		if needsAttention(row) {
 			view.AttentionCount++
+			if row.Freshness == FreshnessCurrent && row.Condition.Status != "critical" && row.Condition.Status != "degraded" {
+				view.OperationalCount++
+			}
 		}
 		if state.Latest != nil {
 			for _, item := range []struct {
@@ -390,9 +427,6 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 					acc.count++
 				}
 			}
-		}
-		if row.FixtureSource {
-			view.FixtureCount++
 		}
 		scanned = append(scanned, scannedRow{row: row, subFlag: devSubFlag, subReport: devSubReport})
 	}
@@ -467,10 +501,10 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 		rank[state] = i
 	}
 	severityRank := func(row OverviewRow) int {
-		if row.Revoked || !row.Condition.Reported {
+		if row.Revoked {
 			return 2
 		}
-		switch row.Condition.Status {
+		switch conditionSeverity(row.Condition) {
 		case "critical":
 			return 0
 		case "degraded":
@@ -525,7 +559,7 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 			if filter.Freshness != "" && item.row.Freshness != filter.Freshness {
 				continue
 			}
-			if filter.Signal != "" && !hasActiveSignal(item.row.Condition.ActiveSignals, filter.Signal) {
+			if filter.Signal != "" && (item.row.Revoked || !hasActiveSignal(item.row.Condition.ActiveSignals, filter.Signal)) {
 				continue
 			}
 			if filter.Subsystem != "" {
@@ -556,7 +590,7 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 		}
 	}
 	view.Rows = rows
-	view.Condition.Reported = view.Total - view.Condition.NotReported
+	view.Condition.Reported = view.Total - counts[FreshnessRevoked] - view.Condition.NotReported
 	view.Condition.UnknownTotal = view.Condition.Unknown + view.Condition.NotReported
 
 	offset := 0.0
