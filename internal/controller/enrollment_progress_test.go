@@ -69,8 +69,8 @@ func TestEnrollmentProgress(t *testing.T) {
 		check(false, source == "endpoint")
 	}
 
-	// Migration 033 backfills deployments that reported before the column existed.
-	migration, err := os.ReadFile("../../infra/database/migrations/033_first_endpoint_report.sql")
+	// Migration 034 backfills deployments that reported before the column existed.
+	migration, err := os.ReadFile("../../infra/database/migrations/034_first_endpoint_report.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

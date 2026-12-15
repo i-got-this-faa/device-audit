@@ -354,7 +354,7 @@ separately.
 
 An administrator’s correction stays in effect until the endpoint reports a different nonempty component list from its previous report, ignoring component order.
 
-On the first startup after migration 034, the controller restores component
+On the first startup after migration 035, the controller restores component
 inventory before opening its listener. Allow extra startup time for large
 fleets and long fixture histories. Each transaction checks up to 16 reports
 for one device. Restarting resumes from the last committed page.

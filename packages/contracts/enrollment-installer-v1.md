@@ -106,7 +106,7 @@ checks and a sign-in from the last five minutes.
 
 `POST /v1/enrollment/challenges` checks the full signing key ID and
 network key against the reservation for v2 installer tokens. All installer
-tokens, including unbound v1 tokens issued before migration 030, require
+tokens, including unbound v1 tokens issued before migration 031, require
 the device ID derived from the presented signing key. A leaked installer
 key therefore cannot enroll under a device ID chosen by the attacker, and it
 cannot take over an existing device. It can still enroll new devices until the

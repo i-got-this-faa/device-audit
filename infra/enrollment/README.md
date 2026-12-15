@@ -109,7 +109,7 @@ Migration 028 adds `enrollment_settings` and `enrollment_installers`. Tokens
 issued from an installer appear in `bootstrap_tokens` with issuer
 `device-audit:installer` and the installer ID as subject.
 
-Migration 030 adds a unique current reservation per deployment, installer and
+Migration 031 adds a unique current reservation per deployment, installer and
 full signing key ID. Upgrade the controller first. Preserve the
 `X-Device-Audit-Capabilities` response header on discovery, admission, and
 evidence responses through any proxy. New agents require
