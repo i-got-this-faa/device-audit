@@ -330,7 +330,7 @@ func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, mark
 
 type browserBudgetLifecycle struct{ *browserLifecycleFixture }
 
-func (browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, error) {
+func (browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {
 	return (testBudgetLifecycle{}).ReplacementBudgetDevice(ctx, id)
 }
 
