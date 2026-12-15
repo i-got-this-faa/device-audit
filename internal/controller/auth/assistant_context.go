@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/url"
+	"strings"
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
@@ -25,6 +26,7 @@ func (s *Service) assistantDeviceEvidence(ctx context.Context, deviceID, path st
 	page, err := s.devices.TelemetryHistory(ctx, deviceID, from, now, "", limit)
 	history := assistant.DeviceHistory{State: "unavailable", From: from, To: now}
 	if err == nil && page.DeviceID == deviceID {
+		var newest *time.Time
 		history.State = "ready"
 		history.Partial = page.NextAfter != nil || len(page.Samples) > limit
 		for _, sample := range page.Samples[:min(len(page.Samples), limit)] {
@@ -37,12 +39,14 @@ func (s *Service) assistantDeviceEvidence(ctx context.Context, deviceID, path st
 				continue
 			}
 			history.EndpointSamples++
+			assistantLatest(&newest, sample.CollectedAt)
 			assistantPeak(&history.PeakCPUPercent, sample.Metrics.CPUUtilization)
 			assistantPeak(&history.PeakMemoryPercent, sample.Metrics.MemoryPercent)
 			assistantPeak(&history.PeakTemperatureC, sample.Metrics.TemperatureC)
 		}
 		query := url.Values{"from": {from.Format(time.RFC3339Nano)}, "to": {now.Format(time.RFC3339Nano)}}
-		sources = append(sources, assistant.Source{Label: "Recent telemetry", Path: path + "/history?" + query.Encode()})
+		sources = append(sources, assistant.Source{Label: "Recent telemetry", Path: path + "/history?" + query.Encode(),
+			Kind: assistant.SourceObserved, AsOf: newest})
 	}
 	out.History = &history
 
@@ -81,10 +85,15 @@ func (s *Service) assistantDeviceEvidence(ctx context.Context, deviceID, path st
 			diagnostics.State = "ready"
 			diagnostics.Partial = page.NextAfter != nil || len(page.Assignments) > limit
 			diagnostics.StatusCounts = map[string]int{}
+			var newest *time.Time
 			for _, assignment := range page.Assignments[:min(len(page.Assignments), limit)] {
 				if assignment.DeviceID != deviceID {
 					diagnostics.Partial = true
 					continue
+				}
+				assistantLatest(&newest, assignment.CreatedAt)
+				if assignment.TerminalAt != nil {
+					assistantLatest(&newest, *assignment.TerminalAt)
 				}
 				status := string(assignment.Status)
 				switch assignment.Status {
@@ -96,7 +105,8 @@ func (s *Service) assistantDeviceEvidence(ctx context.Context, deviceID, path st
 				}
 				diagnostics.StatusCounts[status]++
 			}
-			sources = append(sources, assistant.Source{Label: "Diagnostic status", Path: path + "/diagnostics"})
+			sources = append(sources, assistant.Source{Label: "Diagnostic status", Path: path + "/diagnostics",
+				Kind: assistant.SourceObserved, AsOf: newest})
 		}
 	}
 	out.Diagnostics = &diagnostics
@@ -115,10 +125,19 @@ func (s *Service) assistantDeviceEvidence(ctx context.Context, deviceID, path st
 				}
 			}
 			out.Faults = &counts
-			sources = append(sources, assistant.Source{Label: "Reported fault history", Path: path + "/predictions"})
+			asOf := history.AsOf.UTC()
+			sources = append(sources, assistant.Source{Label: "Reported fault history", Path: path + "/predictions",
+				Kind: assistant.SourceObserved, AsOf: &asOf})
 		}
 	}
 	return sources
+}
+
+func assistantLatest(newest **time.Time, t time.Time) {
+	if !t.IsZero() && (*newest == nil || t.After(**newest)) {
+		value := t.UTC()
+		*newest = &value
+	}
 }
 
 func assistantPeak(peak **float64, metric *contracts.MetricV2) {
@@ -164,16 +183,18 @@ func (s *Service) assistantReliability(ctx context.Context, now time.Time) assis
 
 // Only opted-in administrators request this projection. Exclude campaign IDs,
 // individual answers and small or sparsely answered campaigns.
-func (s *Service) assistantPeripheralSurveySummary(ctx context.Context) assistant.PeripheralSurveySummary {
+// The returned time is the latest close of an included cycle.
+func (s *Service) assistantPeripheralSurveySummary(ctx context.Context) (assistant.PeripheralSurveySummary, *time.Time) {
 	out := assistant.PeripheralSurveySummary{State: "unavailable"}
+	var newest *time.Time
 	if s.surveys == nil {
-		return out
+		return out, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	campaigns, err := s.surveys.ListPeripheralSurveys(ctx)
 	if err != nil {
-		return out
+		return out, nil
 	}
 	out.State = "no_reportable_cycles"
 	if len(campaigns) > 32 {
@@ -191,12 +212,35 @@ func (s *Service) assistantPeripheralSurveySummary(ctx context.Context) assistan
 			KeyboardIssues: t.Keyboard.Intermittent + t.Keyboard.NotWorking,
 			MouseIssues:    t.Mouse.Intermittent + t.Mouse.NotWorking,
 		})
+		assistantLatest(&newest, c.ClosesAt)
 		if len(out.Cycles) == 8 {
 			break
 		}
 	}
 	if len(out.Cycles) != 0 {
 		out.State = "ready"
+	}
+	return out, newest
+}
+
+// assistantLifecycleCosts projects the administrator-entered inputs behind a
+// lifecycle recommendation. Values that are not finite and non-negative are
+// dropped rather than sent.
+func assistantLifecycleCosts(in contracts.CostAgeInputsV2) *assistant.LifecycleCosts {
+	if len(in.Currency) != 3 || strings.ToUpper(in.Currency) != in.Currency || strings.Trim(in.Currency, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+		return nil
+	}
+	clean := func(v *float64) *float64 {
+		if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
+			return nil
+		}
+		value := *v
+		return &value
+	}
+	out := &assistant.LifecycleCosts{Currency: in.Currency, AgeMonths: clean(in.AgeMonths), RepairCostMajor: clean(in.RepairCostMajor),
+		UpgradeCostMajor: clean(in.UpgradeCostMajor), ReplacementCostMajor: clean(in.ReplacementCostMajor)}
+	if out.AgeMonths == nil && out.RepairCostMajor == nil && out.UpgradeCostMajor == nil && out.ReplacementCostMajor == nil {
+		return nil
 	}
 	return out
 }

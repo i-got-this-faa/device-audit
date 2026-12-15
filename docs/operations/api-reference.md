@@ -829,6 +829,12 @@ The read-only assistant accepts a `question`, optional `device_id` and optional
 device it can summarize its latest readings, up to 50 samples from the last
 30 minutes, hardware category counts, and up to 50 recorded diagnostic statuses.
 Partial pages are marked. The response links back to the permitted console
-views. The provider never receives source URLs, device IDs from the selector,
+views. Each source carries `kind` (`observed` for recorded data, `estimate`
+for the lifecycle recommendation and its administrator-entered costs) and,
+when known, `as_of`, the newest time the linked evidence describes. The
+controller also returns `missing`, a plain-English list of gaps such as
+devices without condition data or an unread inventory; the model cannot
+change the links, kinds or gaps. For administrators, a selected device's
+lifecycle cost inputs are included as estimates in major currency units. The provider never receives source URLs, device IDs from the selector,
 raw logs, inventory model strings or diagnostic arguments. Free-text questions
 are sent to the provider, so do not enter sensitive data.

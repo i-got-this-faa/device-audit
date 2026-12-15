@@ -115,6 +115,13 @@ try {
   assert.equal((await assistantPayload("What’s the observed fleet reliability?")).include_reliability, true);
   await page.getByRole("link", { name: "Fleet reliability report", exact: true }).waitFor();
   console.log("PASS fleet assistant attaches an authorized reliability aggregate");
+  await page.goto(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("link", { name: "Ask the assistant", exact: true }).click();
+  await page.getByRole("button", { name: "Why should this device be repaired?", exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Device ID (optional)", { exact: true }).inputValue(), "endpoint:browser-a");
+  assert.equal((await assistantPayload("Explain this device for me.")).device_id, "endpoint:browser-a");
+  await page.getByText("(observed", { exact: false }).first().waitFor();
+  console.log("PASS fleet assistant opens from a device page with device questions and labelled sources");
 
 
   await page.getByRole("link", { name: "Part prices", exact: true }).click();

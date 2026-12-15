@@ -121,14 +121,15 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		report := s.assistantReliability(ctx, now)
 		summary.Reliability = &report
 		if report.State != "unavailable" {
-			sources = append(sources, assistant.Source{Label: "Fleet reliability report", Path: "/console/insights"})
+			asOf := report.To
+			sources = append(sources, assistant.Source{Label: "Fleet reliability report", Path: "/console/insights", Kind: assistant.SourceObserved, AsOf: &asOf})
 		}
 	}
 	if input.IncludeSurveys {
-		report := s.assistantPeripheralSurveySummary(ctx)
+		report, asOf := s.assistantPeripheralSurveySummary(ctx)
 		summary.PeripheralSurveys = &report
 		if report.State != "unavailable" {
-			sources = append(sources, assistant.Source{Label: "Peripheral survey trends", Path: "/console/peripheral-surveys"})
+			sources = append(sources, assistant.Source{Label: "Peripheral survey trends", Path: "/console/peripheral-surveys", Kind: assistant.SourceObserved, AsOf: asOf})
 		}
 	}
 	if input.DeviceID != "" {
@@ -144,14 +145,18 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		selected := readAssistantDevice(d)
+		var recommendedAt *time.Time
 		if current, ok := sessionFrom(ctx); ok && current.Role == RoleAdmin && s.lifecycle != nil {
 			lifecycleCtx, stopLifecycle := context.WithTimeout(ctx, 500*time.Millisecond)
 			lifecycle, err := s.lifecycle.DeviceLifecycle(lifecycleCtx, input.DeviceID, 0, now)
 			stopLifecycle()
-			if err == nil && lifecycle.Recommendation != nil {
+			if err == nil && lifecycle.Recommendation != nil && lifecycle.Recommendation.DeviceID == input.DeviceID {
 				switch flag := lifecycle.Recommendation.Recommendation.Action; flag {
 				case "replace", "retain", "repair", "upgrade", "insufficient_evidence":
 					selected.LifecycleRecommendation = flag
+					selected.LifecycleCosts = assistantLifecycleCosts(lifecycle.Recommendation.Recommendation.Inputs)
+					generated := lifecycle.Recommendation.GeneratedAt.UTC()
+					recommendedAt = &generated
 				}
 			}
 		}
@@ -159,7 +164,11 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		sources = s.assistantDeviceEvidence(ctx, input.DeviceID, evidencePath, now, &selected)
 		summary.Device = &selected
 		if selected.LifecycleRecommendation != "" {
-			sources = append(sources, assistant.Source{Label: "Lifecycle recommendation", Path: evidencePath + "/lifecycle"})
+			label := "Lifecycle recommendation"
+			if selected.LifecycleCosts != nil {
+				label = "Lifecycle recommendation and cost estimates"
+			}
+			sources = append(sources, assistant.Source{Label: label, Path: evidencePath + "/lifecycle", Kind: assistant.SourceEstimate, AsOf: recommendedAt})
 		}
 	}
 	answer, err := s.assistant.Explain(ctx, input.Question, summary)
@@ -177,6 +186,7 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 	answer.EvidencePartly = summary.EvidencePartial()
 	answer.EvidencePath = evidencePath
 	answer.Sources = sources
+	answer.Missing = summary.MissingEvidence()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
 }
