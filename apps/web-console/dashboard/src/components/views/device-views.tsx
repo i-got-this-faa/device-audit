@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusText, type Tone } from "@/components/status-text";
 import { formatAge, formatCount } from "@/lib/format";
 import {
-  DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning,
+  DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning, isIrrelevantSensor,
   measuredValue, secondsBetween, sensorDisplayValue, sensorUnit, utc, type Sensor,
 } from "./device-ui";
 
@@ -163,11 +163,13 @@ function ComponentsTable({ components, missingModel, canPrice = false }: { compo
 // ---- measurements -------------------------------------------------------
 
 function Measurements({ sensors }: { sensors: Sensor[] | null }) {
+  const relevant = (sensors ?? []).filter((sensor) => !isIrrelevantSensor(sensor));
+  if (relevant.length === 0) return null;
   return <Card className="gap-2 py-3.5">
     <CardHeader className="pb-0">
       <CardTitle className="text-sm font-semibold"><h2>Measurements</h2></CardTitle>
     </CardHeader>
-    <CardContent><SensorList sensors={sensors} /></CardContent>
+    <CardContent><SensorList sensors={relevant} /></CardContent>
   </Card>;
 }
 
@@ -252,9 +254,11 @@ function DeviceSubsystems({ sensors, components, condition }: {
     },
   ];
 
+  const shown = items.filter((item) => item.comp.length > 0 || !isIrrelevantSensor(item.sensor));
+  if (shown.length === 0) return null;
   return (
     <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-2xs @xl/main:grid-cols-4 @5xl/main:grid-cols-8" data-device-subsystems="true">
-      {items.map((item) => {
+      {shown.map((item) => {
         const [status, tone] = item.status;
         return (
           <div key={item.key} data-subsystem={item.key} className="flex min-w-0 flex-col justify-between gap-1 bg-card/95 px-3 py-2.5 backdrop-blur-[2px]">

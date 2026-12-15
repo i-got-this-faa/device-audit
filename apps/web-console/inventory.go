@@ -308,10 +308,11 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 		{"CPU thermal throttle", "percent", metrics.ThermalThrottlePercent},
 		{"Network received", "bytes_per_second", metrics.NetworkReceivedBPS}, {"Network sent", "bytes_per_second", metrics.NetworkSentBPS},
 	} {
-		sensor := Sensor{Name: item.name, Value: "Unknown", Unit: item.unit, Explanation: "Not reported in this sample."}
+		sensor := Sensor{Name: item.name, Value: "Unknown", Unit: item.unit, Explanation: "Not reported in this sample.", Missing: SensorUnreported}
 		switch {
 		case item.metric == nil:
 		case item.metric.Value != nil:
+			sensor.Missing = ""
 			sensor.Value, sensor.Unit = strconv.FormatFloat(*item.metric.Value, 'f', -1, 64), item.metric.Unit
 			sensor.Explanation, sensor.Measured = measured, true
 			if sensor.Unit == "bytes_per_second" {
@@ -319,6 +320,7 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 			}
 		default:
 			sensor.Unit = item.metric.Unit
+			sensor.Missing = item.metric.MissingReason
 			sensor.Denied = item.metric.MissingReason == "permission_denied"
 			sensor.Explanation = missingReasons[item.metric.MissingReason]
 			if sensor.Explanation == "" {

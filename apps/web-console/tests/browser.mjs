@@ -212,7 +212,9 @@ try {
     }
     assert.equal((await sensors.locator("div").filter({ hasText: "Network latency" }).locator(".sensor-unit").innerText()).trim(), "ms");
     assert.match(await sensors.locator("div").filter({ hasText: "Battery charge" }).innerText(), /Unknown[\s\S]*Sensor unavailable/);
-    assert.match(await sensors.locator("div").filter({ hasText: /^Temperature/ }).innerText(), /Unknown[\s\S]*Not reported in this sample/);
+    // A metric the sample does not carry is noise: no row and no tile.
+    assert.equal(await sensors.getByText("Temperature", { exact: true }).count(), 0);
+    assert.equal(await subsystems.getByText("Thermal", { exact: true }).count(), 0);
     await page.screenshot({ path: resolve(artifacts, `enrolled-offline-detail-${width}.png`), fullPage: true });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -256,9 +258,10 @@ try {
         const sensors = page.locator(".sensor-list");
         if (id === "fixture-laptop") {
           assert.equal(await sensors.locator("div").filter({ hasText: "CPU utilization" }).locator(".sensor-value").innerText(), "0");
-          for (const reason of ["Sensor unavailable", "Sensor does not apply", "Collection permission denied", "Collection failed"]) {
+          for (const reason of ["Sensor unavailable", "Collection permission denied", "Collection failed"]) {
             assert.ok(await sensors.getByText(reason, { exact: false }).isVisible());
           }
+          assert.equal(await sensors.getByText("Sensor does not apply", { exact: false }).count(), 0);
           assert.match(await page.locator(".component-list").innerText(), /Model unknown: not reported/);
           await sensors.getByText("Network latency", { exact: true }).scrollIntoViewIfNeeded();
           const badge = await page.locator(".fixture-context .fixture-badge").boundingBox();
@@ -270,7 +273,7 @@ try {
           assert.match(await page.locator(".inventory-empty").innerText(), /Inventory unknown/);
         } else {
           assert.match(await page.locator(".inventory-empty").innerText(), /No components reported/);
-          assert.match(await sensors.innerText(), /Not reported in this sample/);
+          assert.doesNotMatch(await page.locator("main").innerText(), /Not reported in this sample/);
         }
         if (device.state === "offline") assert.match(await page.locator(".state-warning").innerText(), /historical.*current device condition is unknown/);
         await page.getByRole("link", { name: "Back to device list", exact: false }).click();
