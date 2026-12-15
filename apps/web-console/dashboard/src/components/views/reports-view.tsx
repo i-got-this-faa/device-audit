@@ -29,9 +29,37 @@ export type AuditData = {
   Manifests: List<LifecycleManifestRow>; Detail: AuditManifestDetailViewData | null;
 };
 
+const verdictFixes: Record<string, string> = {
+  pending: "Use Verify now again after the chain reaches finality.",
+  reverted: "Check the transaction receipt and controller signer logs before requesting another anchor.",
+  wrong_digest: "Compare the signed manifest with a trusted backup and the on-chain commitment before using this report.",
+  wrong_chain: "Check the chain ID and registry address in the controller’s --chain-descriptor-file against both nodes.",
+  evidence_missing: "Check the missing IDs in Signed evidence basis and locate a trusted backup within retention.",
+  evidence_expired: "Use a newer manifest in Reports that is still within retention.",
+  evidence_invalid: "Compare the signing key ID with the controller audit key or the device’s enrolled key in Devices.",
+  unverified: "Confirm an anchor was requested and check both controller RPC connections before using Verify now again.",
+};
+
+const evidenceFixes: Record<string, string> = {
+  evidence_missing: "Find the missing manifest or record in a trusted backup within retention.",
+  evidence_expired: "Select a newer manifest in Reports that is still within retention.",
+  digest_mismatch: "Compare the retained bytes with a trusted backup before relying on this report.",
+  invalid_signature: "Check the manifest signer against --audit-signing-key-file and device signers against their enrolled keys in Devices.",
+  edited: "Compare this record with a trusted backup using the signed digest and size.",
+  missing: "Locate this reference ID in a trusted backup within retention.",
+  expired: "Choose a report in Reports with a more recent sample.",
+  wrong_version: "Compare the schema, model and methodology versions with the signed manifest in Reports.",
+  unknown_signer: "Check the signing key ID against the device’s enrollment history in Devices.",
+  malformed: "Validate the original record against the schema version listed in Signed evidence basis.",
+};
+
+function guidance(fixes: Record<string, string>, code?: string) {
+  return code && Object.hasOwn(fixes, code) ? " " + fixes[code] : "";
+}
+
 const verdicts: Record<string, [label: string, state: string, explanation: string]> = {
   verified: ["Finalized and verified", "current", "The evidence was recomputed, the commitment matches and two nodes agree it is finalized on chain. This shows integrity and finality only, not that an endpoint reported truthfully."],
-  pending: ["Pending finality", "blocked", "The anchor is not final yet. It may still finalize; refresh later. Nothing is verified."],
+  pending: ["Pending finality", "blocked", "The anchor is not final yet. Nothing is verified."],
   reverted: ["Reverted", "denied", "The anchoring transaction failed, was reorganized away or can no longer land. The manifest is not anchored."],
   wrong_digest: ["Digest mismatch", "denied", "A recomputed digest differs from the recorded or on-chain commitment. Do not rely on this anchor."],
   wrong_chain: ["Wrong chain or contract", "denied", "The anchor request or node does not match the pinned chain and registry contract."],
@@ -102,12 +130,12 @@ function ChainVerificationPanel({ manifestID }: { manifestID: string }) {
     const data = result.data;
     const [label, state, text] = verdicts[data.verdict] ?? ["Unrecognized result", "blocked", "The service returned a verdict this console does not recognise, so nothing is verified."];
     badge = [label, state, data.verdict];
-    explanation = text;
+    explanation = text + guidance(verdictFixes, data.verdict);
     const references = Array.isArray(data.references) ? data.references : [];
     details = <>
       <FactList className="@xl/main:grid-cols-3" items={[
         ["Verdict", `${data.verdict}${data.reason ? ` (${data.reason})` : ""}`, true],
-        ["Off-chain evidence", data.evidence_status || "unknown", true],
+        ["Off-chain evidence", (data.evidence_status || "unknown") + guidance(evidenceFixes, data.evidence_status), true],
         ["Anchor state", data.anchor_state || "unverified", true],
         ["Chain adapter", data.adapter_id || "none", true],
         ["Commitment ID", data.commitment_id || "none", true],
@@ -118,7 +146,7 @@ function ChainVerificationPanel({ manifestID }: { manifestID: string }) {
         ["Scope", `${data.scope || "integrity_only"} · endpoint truthfulness ${data.endpoint_truthfulness || "not_established"}`, true],
       ]} />
       {references.length > 0 && <ul className="grid gap-1 text-xs">
-        {references.map((reference) => <li key={reference.reference_id}><span className={monoClass}>{reference.reference_id}</span>: {reference.status}{reference.reason ? ` (${reference.reason})` : ""}</li>)}
+        {references.map((reference) => <li key={reference.reference_id}><span className={monoClass}>{reference.reference_id}</span>: {reference.status}{reference.reason ? ` (${reference.reason})` : ""}{guidance(evidenceFixes, reference.status)}</li>)}
       </ul>}
     </>;
   }
@@ -158,7 +186,7 @@ const refColumns = [
   refColumn.accessor("ModelVersion", { id: "model", header: "Model", enableSorting: false }),
   refColumn.accessor("CheckStatus", {
     id: "verification", header: "Verification", enableSorting: false,
-    cell: ({ row }) => <StatusText state={row.original.CheckClass}>{row.original.CheckStatus}</StatusText>,
+    cell: ({ row }) => <><StatusText state={row.original.CheckClass}>{row.original.CheckStatus}</StatusText>{guidance(evidenceFixes, row.original.CheckStatus)}</>,
   }),
   refColumn.accessor("CheckReason", {
     id: "reason", header: "Reason", enableSorting: false,
@@ -178,7 +206,7 @@ function ManifestDetail({ detail }: { detail: AuditManifestDetailViewData }) {
         <StatusText state={row.StatusClass} className="text-sm">{row.EvidenceStatus}</StatusText>
       </div>
       {row.VerifyError ? <Notice error><strong>Audit manifest verification refused:</strong> {row.VerifyError}</Notice>
-        : row.EvidenceStatus !== "verified" && <Notice error><strong>Verification failed ({row.EvidenceStatus}):</strong> One or more signed evidence checks failed verification and cannot be relied upon.</Notice>}
+        : row.EvidenceStatus !== "verified" && <Notice error><strong>Verification failed ({row.EvidenceStatus}):</strong> One or more signed evidence checks failed verification and cannot be relied upon.{guidance(evidenceFixes, row.EvidenceStatus)}</Notice>}
     </Padded>
 
     <SectionCards items={[

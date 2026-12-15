@@ -9,11 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -163,6 +168,15 @@ func TestDeliveryDiagnosticsHTTPAndControllerRejections(t *testing.T) {
 			status:     http.StatusBadRequest,
 			changeAck: func(a *contracts.AcknowledgementV1) {
 				r := contracts.EnvelopeRejectionInvalidPayload
+				a.Status, a.RejectionReason, a.LastSequence = "rejected", &r, nil
+			},
+		},
+		{
+			name:       "enrollment rejected",
+			wantReason: "enrollment_rejected",
+			status:     http.StatusConflict,
+			changeAck: func(a *contracts.AcknowledgementV1) {
+				r := contracts.EnvelopeRejectionEnrollmentConflict
 				a.Status, a.RejectionReason, a.LastSequence = "rejected", &r, nil
 			},
 		},
@@ -424,4 +438,143 @@ func TestDeliveryDiagnosticsDiagnosticLoopLogsReason(t *testing.T) {
 		t.Fatalf("diagnosticDelivery.run did not emit reason line; got:\n%s", strings.Join(lines, "\n"))
 	}
 	_ = os.DevNull
+}
+
+func astStringConstants(t *testing.T, path, prefix string) map[string]string {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	out := map[string]string{}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, prefix) || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				val, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("unquote %s.%s: %v", path, name.Name, err)
+				}
+				out[name.Name] = val
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("no %s* string constants found in %s", prefix, path)
+	}
+	return out
+}
+
+func TestDeliveryDiagnosticsCoversAllRejectionsAndSurfaces(t *testing.T) {
+	reasons := astStringConstants(t, "delivery_diagnostics.go", "deliveryReason")
+	knownReasons := map[string]bool{}
+	for _, v := range reasons {
+		knownReasons[v] = true
+	}
+
+	// Every EnvelopeRejection* constant must classify to a specific non-unknown delivery reason.
+	rejections := astStringConstants(t, filepath.Join("..", "..", "packages", "contracts", "envelopes_v1.go"), "EnvelopeRejection")
+	for name, code := range rejections {
+		got, detail := classifyControllerRejection(code)
+		if got == deliveryReasonUnknown || !knownReasons[got] || strings.TrimSpace(detail) == "" {
+			t.Errorf("classifyControllerRejection(%s=%q) = (%q, %q); want known non-unknown delivery reason", name, code, got, detail)
+		}
+	}
+	if got, _ := classifyControllerRejection(contracts.EnvelopeRejectionStorageUnavailable); got != deliveryReasonControllerUnavail {
+		t.Errorf("storage_unavailable classified as %q, want %q", got, deliveryReasonControllerUnavail)
+	}
+
+	readFile := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		return string(b)
+	}
+
+	// 1. Windows Setup (packaging/windows/Distribution.ps1)
+	ps1 := readFile("packaging/windows/Distribution.ps1")
+	psStart := strings.Index(ps1, "function Get-EndpointDeliveryDiagnosis")
+	if psStart < 0 {
+		t.Fatal("Get-EndpointDeliveryDiagnosis not found in Distribution.ps1")
+	}
+	psBody := ps1[psStart:]
+	if end := strings.Index(psBody, "\n}"); end > 0 {
+		psBody = psBody[:end]
+	}
+	psArm := regexp.MustCompile(`'([a-z0-9_]+)'\s*\{\s*return\s+(?:"([^"]+)"|'([^']+)')\s*\}`)
+	psMapped := map[string]string{}
+	for _, m := range psArm.FindAllStringSubmatch(psBody, -1) {
+		val := m[2]
+		if val == "" {
+			val = m[3]
+		}
+		psMapped[m[1]] = strings.TrimSpace(val)
+	}
+
+	// 2. Linux onboarding script (apps/web-console/dashboard/src/lib/installer-files.ts)
+	ts := readFile("apps/web-console/dashboard/src/lib/installer-files.ts")
+	tsStart := strings.Index(ts, "diagnose_delivery()")
+	if tsStart < 0 {
+		t.Fatal("diagnose_delivery() not found in installer-files.ts")
+	}
+	tsBody := ts[tsStart:]
+	if end := strings.Index(tsBody, "\n}"); end > 0 {
+		tsBody = tsBody[:end]
+	}
+	tsArm := regexp.MustCompile(`([a-z0-9_]+)\)\s*\n?\s*printf '%s\\\\n' "([^"]+)" ;;`)
+	tsMapped := map[string]string{}
+	for _, m := range tsArm.FindAllStringSubmatch(tsBody, -1) {
+		tsMapped[m[1]] = strings.TrimSpace(m[2])
+	}
+
+	// 3. Docs troubleshooting table (docs/operations/endpoint-troubleshooting.md)
+	doc := readFile("docs/operations/endpoint-troubleshooting.md")
+	docStart := strings.Index(doc, "## Delivery failure codes")
+	if docStart < 0 {
+		t.Fatal("## Delivery failure codes section not found in endpoint-troubleshooting.md")
+	}
+	docSection := doc[docStart:]
+	if next := strings.Index(docSection[3:], "\n## "); next > 0 {
+		docSection = docSection[:next+3]
+	}
+	docRow := regexp.MustCompile("(?m)^\\|\\s*`([a-z0-9_]+)`\\s*\\|([^|]+)\\|([^|]+)\\|")
+	docMapped := map[string]string{}
+	for _, m := range docRow.FindAllStringSubmatch(docSection, -1) {
+		docMapped[m[1]] = strings.TrimSpace(m[3])
+	}
+
+	for name, code := range reasons {
+		if code == deliveryReasonUnknown {
+			if docMapped[code] == "" {
+				t.Errorf("endpoint-troubleshooting.md missing fix for %s (%q)", name, code)
+			}
+			continue
+		}
+		if psMapped[code] == "" {
+			t.Errorf("Distribution.ps1 Get-EndpointDeliveryDiagnosis missing fix for %s (%q)", name, code)
+		}
+		if tsMapped[code] == "" {
+			t.Errorf("installer-files.ts diagnose_delivery missing fix for %s (%q)", name, code)
+		}
+		if docMapped[code] == "" {
+			t.Errorf("docs/operations/endpoint-troubleshooting.md missing Delivery failure codes fix for %s (%q)", name, code)
+		}
+	}
 }

@@ -14,6 +14,22 @@ const cacheTTL = 6 * time.Hour
 
 var ErrBusy = errors.New("part price lookup limit reached")
 
+// Readiness reason values returned by Catalogue.Readiness on provider failure.
+const (
+	ReadinessBadKey        = "bad_key"
+	ReadinessQuota         = "quota"
+	ReadinessNetwork       = "network"
+	ReadinessResponseShape = "response_shape"
+)
+
+// ReadinessReasons lists every non-empty provider failure reason Readiness can return.
+var ReadinessReasons = []string{
+	ReadinessBadKey,
+	ReadinessQuota,
+	ReadinessNetwork,
+	ReadinessResponseShape,
+}
+
 // Provider reports public price leads only, never a procurement approval.
 type Provider interface {
 	Lookup(context.Context, PublicPart, string) (SearchResult, error)
@@ -127,13 +143,13 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 	switch {
 	case ctx.Err() != nil, errors.Is(err, ErrMarket):
 	case errors.Is(err, errKey):
-		c.reason = "bad_key"
+		c.reason = ReadinessBadKey
 	case errors.Is(err, errQuota):
-		c.reason = "quota"
+		c.reason = ReadinessQuota
 	case errors.Is(err, errShape):
-		c.reason = "response_shape"
+		c.reason = ReadinessResponseShape
 	case err != nil:
-		c.reason = "network"
+		c.reason = ReadinessNetwork
 	default:
 		// A valid empty answer still proves the key, quota and network work.
 		c.reason = ""

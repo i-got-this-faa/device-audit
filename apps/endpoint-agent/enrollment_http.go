@@ -82,7 +82,21 @@ func (e *enrollmentRejection) Error() string {
 		fix = "signature rejected. Restore the original endpoint signing key"
 	case contracts.EnvelopeRejectionEnrollmentConflict, contracts.EnvelopeRejectionChallengeReused:
 		fix = "identity conflict. Have the operator reconcile the retained identity with the console device record"
-	case contracts.EnvelopeRejectionFutureTimestamp:
+	case contracts.EnvelopeRejectionKeyMismatch:
+		fix = "key mismatch. Check the device ID in Devices and restore its original signing key"
+	case contracts.EnvelopeRejectionChallengeExpired:
+		fix = "challenge expired. Restart enrollment with the same identity to request a fresh challenge"
+	case contracts.EnvelopeRejectionStorageUnavailable:
+		fix = "storage unavailable. Run controller --check-config and restore database access before retrying"
+	case contracts.EnvelopeRejectionInvalidPayload:
+		fix = "invalid enrollment request. Download a matching installer from Onboarding"
+	case contracts.EnrollmentRejectionSettingsRequired:
+		fix = "missing enrollment settings. Save the controller addresses in Onboarding"
+	case contracts.EnrollmentRejectionCAPEMTooLarge:
+		fix = "controller CA bundle exceeds 16 KiB. Shorten the additional CA in Onboarding and create a new installer"
+	case "tls_required":
+		fix = "HTTPS required. Use the HTTPS controller address from Onboarding"
+	case contracts.EnvelopeRejectionExpired, contracts.EnvelopeRejectionFutureTimestamp:
 		fix = clockFix
 	case contracts.EnrollmentRejectionMeshDeliveryUnavailable:
 		fix = "no mesh server configured. Enable mesh delivery on the controller"

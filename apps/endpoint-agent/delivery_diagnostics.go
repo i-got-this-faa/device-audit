@@ -30,6 +30,7 @@ const (
 	deliveryReasonSequenceReplay       = "sequence_replay"
 	deliveryReasonInvalidPayload       = "invalid_payload"
 	deliveryReasonAckVerificationFail  = "ack_verification_failed"
+	deliveryReasonEnrollmentRejected   = "enrollment_rejected"
 	deliveryReasonUnknown              = "unknown"
 )
 
@@ -71,6 +72,11 @@ func classifyControllerRejection(rejection string) (string, string) {
 		return deliveryReasonDeviceRevoked, fmt.Sprintf("controller rejected evidence (%s)", rejection)
 	case contracts.EnvelopeRejectionReplay:
 		return deliveryReasonSequenceReplay, fmt.Sprintf("controller rejected evidence (%s)", rejection)
+	case contracts.EnvelopeRejectionStorageUnavailable:
+		return deliveryReasonControllerUnavail, fmt.Sprintf("controller rejected evidence (%s)", rejection)
+	case contracts.EnvelopeRejectionBootstrapInvalid, contracts.EnvelopeRejectionChallengeExpired,
+		contracts.EnvelopeRejectionChallengeReused, contracts.EnvelopeRejectionEnrollmentConflict:
+		return deliveryReasonEnrollmentRejected, fmt.Sprintf("controller rejected evidence (%s)", rejection)
 	case contracts.EnvelopeRejectionInvalidPayload:
 		return deliveryReasonInvalidPayload, fmt.Sprintf("controller rejected evidence (%s)", rejection)
 	case contracts.EnvelopeRejectionUnauthorizedPeer, contracts.EnvelopeRejectionDeploymentMismatch, contracts.EnvelopeRejectionUnknownDevice:

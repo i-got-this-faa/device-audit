@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -46,6 +47,9 @@ const (
 	// EnrollmentRejectionMeshDeliveryUnavailable answers a mesh delivery
 	// request to a controller that runs without a mesh server.
 	EnrollmentRejectionMeshDeliveryUnavailable = "mesh_delivery_unavailable"
+	// EnrollmentRejectionCAPEMTooLarge answers settings or installer requests
+	// whose CA certificate bundle exceeds MaxEnrollmentCAPEMBytesV1.
+	EnrollmentRejectionCAPEMTooLarge = "ca_pem_too_large"
 
 	MaxEnrollmentOriginsV1      = 8
 	MaxEnrollmentCAPEMBytesV1   = 16 << 10
@@ -57,7 +61,11 @@ const (
 	InstallerDeviceSuffixHexV1 = 20
 )
 
-var installerPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+var (
+	installerPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	// ErrEnrollmentCAPEMTooLarge is returned when a CA PEM bundle exceeds MaxEnrollmentCAPEMBytesV1.
+	ErrEnrollmentCAPEMTooLarge = errors.New("CA PEM exceeds 16 KiB size limit")
+)
 
 // EnrollmentDiscoveryV1 answers GET /v1/enrollment/discovery. An endpoint uses
 // it to find a live controller of its own deployment before sending a key.
@@ -231,8 +239,11 @@ func ValidEnrollmentCAPEMV1(value string) error {
 // settings use this form, so padding cannot push an installer config past
 // MaxEnrollmentConfigBytesV1.
 func CanonicalEnrollmentCAPEMV1(value string) (string, error) {
-	if value == "" || len(value) > MaxEnrollmentCAPEMBytesV1 {
+	if value == "" {
 		return "", fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
+	}
+	if len(value) > MaxEnrollmentCAPEMBytesV1 {
+		return "", fmt.Errorf("%w (%d bytes max)", ErrEnrollmentCAPEMTooLarge, MaxEnrollmentCAPEMBytesV1)
 	}
 	var canonical []byte
 	begin := []byte("-----BEGIN ")
@@ -264,7 +275,7 @@ func CanonicalEnrollmentCAPEMV1(value string) (string, error) {
 	}
 	// Re-encoding can lengthen unusually long input lines.
 	if len(canonical) > MaxEnrollmentCAPEMBytesV1 {
-		return "", fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
+		return "", fmt.Errorf("%w (%d bytes max)", ErrEnrollmentCAPEMTooLarge, MaxEnrollmentCAPEMBytesV1)
 	}
 	return string(canonical), nil
 }

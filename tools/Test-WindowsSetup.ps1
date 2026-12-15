@@ -171,10 +171,23 @@ Set-Content (Join-Path $Root 'policy') $Retention
         @{ Code = 'signature_rejected'; Expect = '*signing key*Revoke*-PurgeState*' }
         @{ Code = 'device_revoked'; Expect = '*PurgeState*' }
         @{ Code = 'sequence_replay'; Expect = '*snapshot or cloned*-PurgeState*' }
+        @{ Code = 'enrollment_rejected'; Expect = '*Manage device*Onboarding*' }
         @{ Code = 'invalid_payload'; Expect = '*versions are compatible*' }
         @{ Code = 'ack_verification_failed'; Expect = '*acknowledgement key differs*' }
         @{ Code = 'future_unknown_code'; Expect = '*future_unknown_code*service.log*relay.example:443*' }
     )
+    # Derive every deliveryReason* constant from Go source so a new reason without
+    # a dedicated Windows diagnosis fails this check.
+    $diagSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../apps/endpoint-agent/delivery_diagnostics.go') -Raw
+    $goReasons = [regex]::Matches($diagSource, 'deliveryReason\w+\s*=\s*"([a-z0-9_]+)"') |
+        ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'unknown' }
+    if (-not $goReasons) { throw 'No deliveryReason constants found in delivery_diagnostics.go.' }
+    foreach ($code in $goReasons) {
+        $msg = Get-EndpointDeliveryDiagnosis $code 'relay.example:443'
+        if (-not $msg -or $msg -like "Delivery failed with code '$code'*") {
+            throw "Distribution.ps1 Get-EndpointDeliveryDiagnosis fell back to generic text for '$code': $msg"
+        }
+    }
     foreach ($case in $diagnosticCases) {
         $code = $case.Code
         function Start-Service {

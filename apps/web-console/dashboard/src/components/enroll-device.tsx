@@ -7,6 +7,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { adminRejectionFix } from "@/lib/admin-request";
 import { isRecord } from "@/lib/use-console-data";
 
 export function EnrollDevice({ csrf }: { csrf: string }) {
@@ -53,10 +54,9 @@ function EnrollmentForm({ csrf }: { csrf: string }) {
       const raw: unknown = await response.json().catch(() => undefined);
       if (!response.ok) {
         const message = response.status === 401 ? "Your session has ended. Sign in again." :
-          response.status === 403 && isRecord(raw) && raw.reason === "tls_required" ? "Enrollment needs HTTPS." :
-          response.status === 403 ? "Sign in again as an administrator to issue a token." :
+          adminRejectionFix(isRecord(raw) ? raw.reason : undefined) ?? (response.status === 403 ? "Sign in again as an administrator to issue a token." :
           response.status === 409 ? "This device ID is already enrolled or has an unused token." :
-          `Token issuance failed (HTTP ${response.status}).`;
+          `Token issuance failed (HTTP ${response.status}).`);
         if (!controller.signal.aborted) setResult({ kind: "error", message });
         return;
       }

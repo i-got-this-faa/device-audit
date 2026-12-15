@@ -6,6 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -195,4 +203,148 @@ func TestVerifyManifestReportsTombstonedEvidenceAsExpiredNeverVerified(t *testin
 	check("tombstone of the signed digest", &Tombstone{RecordedSHA256: signed}, contracts.AuditReferenceExpired, "tombstoned_after_retention")
 	check("tombstone of another digest", &Tombstone{RecordedSHA256: strings.Repeat("0", 64)}, contracts.AuditReferenceMissing, "tombstone_digest_differs")
 	check("no tombstone", nil, contracts.AuditReferenceMissing, "no_record")
+}
+
+func astTypedStringConsts(t *testing.T, path, typeName string) map[string]bool {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	out := map[string]bool{}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			id, ok := vs.Type.(*ast.Ident)
+			if !ok || id.Name != typeName {
+				continue
+			}
+			for i := range vs.Names {
+				if i >= len(vs.Values) {
+					continue
+				}
+				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					val, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatalf("unquote %s: %v", lit.Value, err)
+					}
+					out[val] = true
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("no %s constants found in %s", typeName, path)
+	}
+	return out
+}
+
+func parseTSStringMap(t *testing.T, src, name string) map[string]string {
+	t.Helper()
+	marker := "const " + name + ":"
+	start := strings.Index(src, marker)
+	if start < 0 {
+		t.Fatalf("map %s not found", name)
+	}
+	body := src[start:]
+	end := strings.Index(body, "};")
+	if end < 0 {
+		t.Fatalf("map %s unterminated", name)
+	}
+	entryRe := regexp.MustCompile(`(?m)^\s*([a-z0-9_]+)\s*:\s*"([^"]+)"`)
+	out := map[string]string{}
+	for _, m := range entryRe.FindAllStringSubmatch(body[:end], -1) {
+		out[m[1]] = strings.TrimSpace(m[2])
+	}
+	return out
+}
+
+// TestAuditVerdictsAndEvidenceStatusesHaveFixes derives every non-verified
+// receipt verdict, manifest evidence status, and reference status from source
+// and asserts reports-view.tsx provides a remediation step for each one.
+func TestAuditVerdictsAndEvidenceStatusesHaveFixes(t *testing.T) {
+	verdicts := astTypedStringConsts(t, filepath.Join("..", "contracts", "audit_receipt_verification_v1.go"), "AuditReceiptVerdictV1")
+	delete(verdicts, string(contracts.AuditReceiptVerified))
+
+	refStatuses := astTypedStringConsts(t, filepath.Join("..", "contracts", "audit_manifest_verification_v1.go"), "AuditReferenceStatusV1")
+	delete(refStatuses, string(contracts.AuditReferenceVerified))
+
+	fset := token.NewFileSet()
+	verifyFile, err := parser.ParseFile(fset, "verify.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse verify.go: %v", err)
+	}
+	evidenceStatuses := map[string]bool{}
+	ast.Inspect(verifyFile, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+			return true
+		}
+		sel, ok := as.Lhs[0].(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "EvidenceStatus" {
+			return true
+		}
+		if lit, ok := as.Rhs[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			val, err := strconv.Unquote(lit.Value)
+			if err == nil && val != "" && val != "verified" {
+				evidenceStatuses[val] = true
+			}
+		}
+		return true
+	})
+	if len(evidenceStatuses) == 0 {
+		t.Fatal("no non-verified EvidenceStatus assignments found in verify.go")
+	}
+	allEvidence := map[string]bool{}
+	for k := range evidenceStatuses {
+		allEvidence[k] = true
+	}
+	for k := range refStatuses {
+		allEvidence[k] = true
+	}
+
+	reportsPath := filepath.Join("..", "..", "apps", "web-console", "dashboard", "src", "components", "views", "reports-view.tsx")
+	raw, err := os.ReadFile(reportsPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", reportsPath, err)
+	}
+	reports := string(raw)
+	forbidden := regexp.MustCompile(`(?i)private|signing_key|-----BEGIN`)
+
+	check := func(name string, want map[string]bool) {
+		t.Helper()
+		got := parseTSStringMap(t, reports, name)
+		var missing, dead []string
+		for k := range want {
+			if got[k] == "" {
+				missing = append(missing, k)
+			} else if forbidden.MatchString(got[k]) {
+				t.Errorf("%s[%q] contains forbidden secret-like token: %q", name, k, got[k])
+			}
+		}
+		for k := range got {
+			if !want[k] {
+				dead = append(dead, k)
+			}
+		}
+		sort.Strings(missing)
+		sort.Strings(dead)
+		if len(missing) > 0 {
+			t.Errorf("reports-view.tsx %s missing remediation for: %v", name, missing)
+		}
+		if len(dead) > 0 {
+			t.Errorf("reports-view.tsx %s has dead entries: %v", name, dead)
+		}
+	}
+
+	check("verdictFixes", verdicts)
+	check("evidenceFixes", allEvidence)
 }

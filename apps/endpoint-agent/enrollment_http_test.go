@@ -7,10 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -133,5 +138,108 @@ func TestEnrollmentRetryCancellation(t *testing.T) {
 	_, _, _, err := enrollmentHTTP(ctx, server.Client(), server.URL, "", nil, 4096)
 	if !errors.Is(err, context.Canceled) || count.Load() != 1 || time.Since(start) > 2*time.Second {
 		t.Fatalf("cancellation failed: %v", err)
+	}
+}
+
+func TestEnrollmentRejectionCoversAllContractReasons(t *testing.T) {
+	contractsDir := filepath.Join("..", "..", "packages", "contracts")
+	consts := map[string]string{}
+	entries, err := filepath.Glob(filepath.Join(contractsDir, "*.go"))
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("glob contracts: %v", err)
+	}
+	fset := token.NewFileSet()
+	var bootstrapFile *ast.File
+	for _, path := range entries {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		if filepath.Base(path) == "bootstrap_v1.go" {
+			bootstrapFile = f
+		}
+		for _, decl := range f.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range vs.Names {
+					if i >= len(vs.Values) {
+						continue
+					}
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if val, err := strconv.Unquote(lit.Value); err == nil {
+							consts[name.Name] = val
+						}
+					}
+				}
+			}
+		}
+	}
+	if bootstrapFile == nil {
+		t.Fatal("bootstrap_v1.go not found")
+	}
+
+	var reasons []string
+	for _, decl := range bootstrapFile.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "Validate" || fn.Recv == nil || len(fn.Recv.List) != 1 {
+			continue
+		}
+		recv, ok := fn.Recv.List[0].Type.(*ast.Ident)
+		if !ok || recv.Name != "EnrollmentErrorV1" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			cc, ok := n.(*ast.CaseClause)
+			if !ok {
+				return true
+			}
+			for _, expr := range cc.List {
+				switch e := expr.(type) {
+				case *ast.Ident:
+					val, ok := consts[e.Name]
+					if !ok {
+						t.Fatalf("unresolved EnrollmentErrorV1.Validate() constant %s", e.Name)
+					}
+					reasons = append(reasons, val)
+				case *ast.BasicLit:
+					if e.Kind == token.STRING {
+						val, err := strconv.Unquote(e.Value)
+						if err != nil {
+							t.Fatalf("unquote %s: %v", e.Value, err)
+						}
+						reasons = append(reasons, val)
+					}
+				}
+			}
+			return true
+		})
+	}
+	if len(reasons) == 0 {
+		t.Fatal("no reasons found in EnrollmentErrorV1.Validate()")
+	}
+
+	fallback := (&enrollmentRejection{status: 418}).Error()
+	for _, reason := range reasons {
+		if err := (contracts.EnrollmentErrorV1{SchemaVersion: contracts.EnrollmentErrorV1Version, Reason: reason}).Validate(); err != nil {
+			t.Errorf("contract rejected extracted reason %q: %v", reason, err)
+		}
+		got := (&enrollmentRejection{status: 418, reason: reason}).Error()
+		if got == fallback {
+			t.Errorf("enrollmentRejection.Error() fell through to default for reason %q: %s", reason, got)
+		}
+		fix := strings.TrimSpace(strings.TrimPrefix(got, "HTTP 418:"))
+		if fix == "" {
+			t.Errorf("enrollmentRejection.Error() returned empty fix for reason %q", reason)
+		}
 	}
 }

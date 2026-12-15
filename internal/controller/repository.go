@@ -354,8 +354,6 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 		telemetry.Source == "endpoint", receivedAt); err != nil {
 		return time.Time{}, repositoryUnavailable(err)
 	}
-	// Most samples carry an empty inventory and never read inventory_revisions.
-	}
 	if err := repositoryCommit(tx); err != nil {
 		return time.Time{}, err
 	}

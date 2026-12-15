@@ -86,6 +86,10 @@ func decodeEnrollmentBody(w http.ResponseWriter, r *http.Request, value interfac
 		return false
 	}
 	if err := value.Validate(); err != nil {
+		if errors.Is(err, contracts.ErrEnrollmentCAPEMTooLarge) {
+			enrollmentError(w, contracts.EnrollmentRejectionCAPEMTooLarge, http.StatusBadRequest)
+			return false
+		}
 		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return false
 	}

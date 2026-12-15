@@ -10,9 +10,14 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -227,5 +232,338 @@ func TestDoctorReportsEnrollmentCA(t *testing.T) {
 	out, err := doctorReport(t, doctorConfig{enrollmentCAFile: keyOnly})
 	if err == nil || !strings.Contains(out, "FIX  Enrollment CA: invalid enrollment CA") || !strings.Contains(out, "rerun sh infra/deploy/setup.sh") {
 		t.Fatalf("report:\n%s", out)
+	}
+}
+
+func isNonEmptyFixExpr(expr ast.Expr) bool {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind == token.STRING {
+			val, err := strconv.Unquote(e.Value)
+			return err == nil && strings.TrimSpace(val) != ""
+		}
+	case *ast.Ident:
+		return e.Name != ""
+	case *ast.BinaryExpr:
+		return e.Op == token.ADD && (isNonEmptyFixExpr(e.X) || isNonEmptyFixExpr(e.Y))
+	case *ast.CallExpr:
+		return true
+	}
+	return false
+}
+
+// TestDoctorEveryFailingCheckHasFix verifies statically (AST) and at runtime
+// that every failing doctor check produces a non-empty fix.
+func TestDoctorEveryFailingCheckHasFix(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "doctor.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse doctor.go: %v", err)
+	}
+	compositeProblems := 0
+	assignProblems := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.CompositeLit:
+			id, ok := node.Type.(*ast.Ident)
+			if !ok || id.Name != "doctorCheck" {
+				return true
+			}
+			hasProblem := false
+			hasFix := false
+			for _, elt := range node.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				k, ok := kv.Key.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if k.Name == "problem" {
+					hasProblem = true
+				}
+				if k.Name == "fix" && isNonEmptyFixExpr(kv.Value) {
+					hasFix = true
+				}
+			}
+			if hasProblem {
+				compositeProblems++
+				if !hasFix {
+					t.Errorf("%s: doctorCheck with problem lacks non-empty fix", fset.Position(node.Pos()))
+				}
+			}
+		case *ast.CallExpr:
+			id, ok := node.Fun.(*ast.Ident)
+			if !ok || id.Name != "keyCheck" || len(node.Args) != 5 {
+				return true
+			}
+			if req, ok := node.Args[3].(*ast.Ident); ok && req.Name == "false" {
+				return true
+			}
+			if !isNonEmptyFixExpr(node.Args[4]) {
+				t.Errorf("%s: required keyCheck lacks non-empty fix", fset.Position(node.Pos()))
+			}
+		case *ast.BlockStmt:
+			for i, stmt := range node.List {
+				as, ok := stmt.(*ast.AssignStmt)
+				if !ok {
+					continue
+				}
+				setsProblem := false
+				setsFix := false
+				for idx, lhs := range as.Lhs {
+					sel, ok := lhs.(*ast.SelectorExpr)
+					if !ok {
+						continue
+					}
+					if sel.Sel.Name == "problem" {
+						setsProblem = true
+					}
+					if sel.Sel.Name == "fix" && idx < len(as.Rhs) && isNonEmptyFixExpr(as.Rhs[idx]) {
+						setsFix = true
+					}
+				}
+				if !setsProblem {
+					continue
+				}
+				assignProblems++
+				if !setsFix && i+1 < len(node.List) {
+					if next, ok := node.List[i+1].(*ast.AssignStmt); ok {
+						for idx, lhs := range next.Lhs {
+							if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "fix" && idx < len(next.Rhs) && isNonEmptyFixExpr(next.Rhs[idx]) {
+								setsFix = true
+							}
+						}
+					}
+				}
+				if !setsFix {
+					t.Errorf("%s: assignment to .problem lacks matching non-empty .fix", fset.Position(as.Pos()))
+				}
+			}
+		}
+		return true
+	})
+	if compositeProblems == 0 || assignProblems == 0 {
+		t.Fatalf("AST scan found unexpected counts: composite=%d assign=%d", compositeProblems, assignProblems)
+	}
+
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing", "target")
+	checks := doctorChecks(context.Background(), doctorConfig{
+		deploymentID:          "prod",
+		transport:             "invalid",
+		meshState:             missing,
+		tlsCertFile:           missing,
+		tlsKeyFile:            missing,
+		ackKeyFile:            missing,
+		auditKeyFile:          missing,
+		diagnosticKey:         missing,
+		publisherKey:          missing,
+		relayAdmission:        missing,
+		regionFile:            missing,
+		journalDir:            missing,
+		enrollmentCAFile:      missing,
+		sustainabilityFactors: missing,
+		chainDescriptor:       missing,
+		metricsTokenFile:      missing,
+		windowsSetupFile:      missing,
+		windowsSetupURL:       "http://insecure.example/setup.exe",
+		predictionMinInterval: 2 * time.Hour,
+		predictionMinSet:      true,
+		auth:                  authFlags{publicOrigin: "http://audit.example.org"},
+	}, doctorNow)
+	failed := 0
+	for _, c := range checks {
+		if c.problem != "" {
+			failed++
+			if strings.TrimSpace(c.fix) == "" {
+				t.Errorf("failing check %q (%q) returned empty fix", c.name, c.problem)
+			}
+		}
+	}
+	if failed < 10 {
+		t.Fatalf("expected many failing checks in runtime sweep, got %d", failed)
+	}
+}
+
+// TestDoctorCoversAllStartupFileFlags derives every -file and -dir flag from
+// apps/controller/main.go and asserts that passing an unreadable/missing path
+// under --check-config routes through runDoctor and reports a configuration
+// problem rather than bypassing runDoctor or passing silently.
+func TestDoctorCoversAllStartupFileFlags(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse main.go: %v", err)
+	}
+	var flagNames []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) < 1 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "String" {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		name, err := strconv.Unquote(lit.Value)
+		if err == nil && (strings.HasSuffix(name, "-file") || strings.HasSuffix(name, "-dir")) {
+			flagNames = append(flagNames, name)
+		}
+		return true
+	})
+	if len(flagNames) == 0 {
+		t.Fatal("no -file/-dir flags discovered in main.go")
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing", "target")
+	for _, name := range flagNames {
+		t.Run(name, func(t *testing.T) {
+			err := run(context.Background(), []string{"--check-config", "--" + name, missing}, environment{})
+			if err == nil || !strings.Contains(err.Error(), "configuration problem(s)") {
+				t.Fatalf("--check-config --%s %s did not report a doctor configuration problem: err=%v", name, missing, err)
+			}
+		})
+	}
+}
+
+// tokenizeShellLine splits one POSIX shell line (after line-continuation joining)
+// into word and operator tokens while respecting quotes and comments.
+func tokenizeShellLine(line string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inToken := false
+	flush := func() {
+		if inToken {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+			inToken = false
+		}
+	}
+	i := 0
+	for i < len(line) {
+		ch := line[i]
+		if ch == ' ' || ch == '\t' {
+			flush()
+			i++
+			continue
+		}
+		if ch == '#' && !inToken {
+			break
+		}
+		if ch == ';' || ch == '|' || ch == '&' {
+			flush()
+			if i+1 < len(line) && line[i+1] == ch {
+				tokens = append(tokens, line[i:i+2])
+				i += 2
+			} else {
+				tokens = append(tokens, string(ch))
+				i++
+			}
+			continue
+		}
+		if ch == '\'' {
+			inToken = true
+			i++
+			for i < len(line) && line[i] != '\'' {
+				cur.WriteByte(line[i])
+				i++
+			}
+			if i < len(line) {
+				i++
+			}
+			continue
+		}
+		if ch == '"' {
+			inToken = true
+			i++
+			for i < len(line) && line[i] != '"' {
+				if line[i] == '\\' && i+1 < len(line) {
+					i++
+					cur.WriteByte(line[i])
+					i++
+					continue
+				}
+				cur.WriteByte(line[i])
+				i++
+			}
+			if i < len(line) {
+				i++
+			}
+			continue
+		}
+		if ch == '\\' && i+1 < len(line) {
+			inToken = true
+			i++
+			cur.WriteByte(line[i])
+			i++
+			continue
+		}
+		inToken = true
+		cur.WriteByte(ch)
+		i++
+	}
+	flush()
+	return tokens
+}
+
+// TestDeployScriptsFailCallsHaveFixes checks setup.sh and bootstrap.sh so every
+// fail() call supplies a non-empty fix argument and every ${VAR:?msg} check has
+// a non-empty message.
+func TestDeployScriptsFailCallsHaveFixes(t *testing.T) {
+	isOperator := func(tok string) bool {
+		return tok == "||" || tok == "&&" || tok == ";" || tok == "|" || tok == "&"
+	}
+	paramErrRe := regexp.MustCompile(`\$\{[A-Za-z0-9_]+:\?([^}]*)\}`)
+	failCounts := map[string]int{}
+	paramCounts := map[string]int{}
+
+	for _, name := range []string{"setup.sh", "bootstrap.sh"} {
+		path := filepath.Join("..", "..", "infra", "deploy", name)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		joined := strings.ReplaceAll(string(raw), "\\\n", " ")
+		for lineNo, line := range strings.Split(joined, "\n") {
+			tokens := tokenizeShellLine(line)
+			for i := 0; i < len(tokens); i++ {
+				if tokens[i] != "fail" {
+					continue
+				}
+				// Ignore function definition `fail()` and non-command positions.
+				if i > 0 && !isOperator(tokens[i-1]) && tokens[i-1] != "then" && tokens[i-1] != "else" && tokens[i-1] != "do" && tokens[i-1] != "{" {
+					continue
+				}
+				failCounts[name]++
+				if i+2 >= len(tokens) || isOperator(tokens[i+1]) || isOperator(tokens[i+2]) {
+					t.Errorf("%s:%d: fail() call missing problem or fix argument: %s", name, lineNo+1, strings.TrimSpace(line))
+					continue
+				}
+				if strings.TrimSpace(tokens[i+1]) == "" {
+					t.Errorf("%s:%d: fail() call has empty problem argument", name, lineNo+1)
+				}
+				if strings.TrimSpace(tokens[i+2]) == "" {
+					t.Errorf("%s:%d: fail() call has empty fix argument", name, lineNo+1)
+				}
+			}
+			for _, m := range paramErrRe.FindAllStringSubmatch(line, -1) {
+				paramCounts[name]++
+				if strings.TrimSpace(m[1]) == "" {
+					t.Errorf("%s:%d: parameter error ${VAR:?...} has empty message", name, lineNo+1)
+				}
+			}
+		}
+	}
+	if failCounts["setup.sh"] == 0 {
+		t.Fatal("expected fail() calls in setup.sh")
+	}
+	if paramCounts["bootstrap.sh"] == 0 {
+		t.Fatal("expected ${VAR:?msg} checks in bootstrap.sh")
 	}
 }

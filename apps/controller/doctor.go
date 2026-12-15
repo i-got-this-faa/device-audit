@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,14 @@ type doctorConfig struct {
 	regionFile              string
 	journalDir              string
 	enrollmentCAFile        string
+	sustainabilityFactors   string
+	chainDescriptor         string
+	chainRPCURL             string
+	chainSignerURL          string
+	chainIndependentRPCURL  string
+	metricsTokenFile        string
+	windowsSetupFile        string
+	windowsSetupURL         string
 	predictionMinInterval   time.Duration
 	predictionMinSet        bool
 	predictionSweepInterval time.Duration
@@ -174,8 +183,11 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 		}
 	}
 
-	if mesh || cfg.relayAdmission != "" {
+	if mesh || cfg.relayAdmission != "" || cfg.meshState != "" {
 		add(meshCheck(cfg.meshState))
+	}
+	if cfg.relayAdmission != "" {
+		add(relayAdmissionCheck(cfg.relayAdmission))
 	}
 	if mesh || cfg.regionFile != "" {
 		add(regionCheck(cfg.regionFile))
@@ -192,7 +204,104 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 			add(doctorCheck{name: "Revocation journal", detail: cfg.journalDir})
 		}
 	}
+	if cfg.sustainabilityFactors != "" {
+		if factors, err := loadSustainabilityFactors(cfg.sustainabilityFactors); err != nil {
+			add(doctorCheck{name: "Sustainability factors", problem: err.Error(),
+				fix: "provide a valid device-audit.sustainability-factors.v1 JSON file for --sustainability-factors-file, or drop the flag"})
+		} else {
+			add(doctorCheck{name: "Sustainability factors", detail: factors.Set.FactorSetVersion})
+		}
+	}
+	if err := requireDescriptorForChainURLs(cfg.chainDescriptor, cfg.chainRPCURL, cfg.chainSignerURL, cfg.chainIndependentRPCURL); err != nil {
+		add(doctorCheck{name: "Audit anchoring", problem: err.Error(),
+			fix: "set DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE (--chain-descriptor-file) or clear the DEVICE_AUDIT_CHAIN_* URLs"})
+	} else if cfg.chainDescriptor != "" {
+		add(chainCheck(cfg.chainDescriptor, cfg.auditKeyFile, cfg.chainRPCURL, cfg.chainSignerURL, cfg.chainIndependentRPCURL))
+	}
+	if cfg.metricsTokenFile != "" {
+		if _, err := loadMetricsToken(cfg.metricsTokenFile); err != nil {
+			add(doctorCheck{name: "Metrics token", problem: err.Error(),
+				fix: "write at least 24 random bytes to " + cfg.metricsTokenFile + " readable by the controller user, or drop --metrics-token-file"})
+		} else {
+			add(doctorCheck{name: "Metrics token", detail: "GET /metrics enabled"})
+		}
+	}
+	if cfg.windowsSetupFile != "" {
+		if info, err := os.Stat(cfg.windowsSetupFile); err != nil || !info.Mode().IsRegular() || !readable(cfg.windowsSetupFile) {
+			add(doctorCheck{name: "Windows setup file", problem: "cannot read " + cfg.windowsSetupFile,
+				fix: "point --windows-setup-file (DEVICE_AUDIT_WINDOWS_SETUP_FILE) to a readable DeviceAuditSetup.exe, or unset it to redirect to releases"})
+		} else {
+			add(doctorCheck{name: "Windows setup file", detail: cfg.windowsSetupFile})
+		}
+	}
+	if cfg.windowsSetupURL != "" {
+		u, err := url.Parse(cfg.windowsSetupURL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			add(doctorCheck{name: "Windows setup URL", problem: "must be an HTTPS URL",
+				fix: "set --windows-setup-url (DEVICE_AUDIT_WINDOWS_SETUP_URL) to an https:// URL without credentials, or unset it"})
+		} else {
+			add(doctorCheck{name: "Windows setup URL", detail: cfg.windowsSetupURL})
+		}
+	}
 	return checks
+}
+
+func relayAdmissionCheck(path string) doctorCheck {
+	c := doctorCheck{name: "Relay admission"}
+	if !filepath.IsAbs(path) {
+		c.problem = "must be an absolute path"
+		c.fix = "pass an absolute path to --relay-admission-file, such as /config/relay-admission.json"
+		return c
+	}
+	dir := filepath.Dir(path)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		c.problem = "directory " + dir + " does not exist"
+		c.fix = "create " + dir + " writable by the controller user (infra/deploy/bootstrap.sh creates it)"
+		return c
+	}
+	c.detail = path
+	return c
+}
+
+func chainCheck(descriptorFile, auditKeyFile, rpcURL, signerURL, independentURL string) doctorCheck {
+	c := doctorCheck{name: "Audit anchoring"}
+	deployment, err := loadChainDescriptor(descriptorFile)
+	if err != nil {
+		c.problem = err.Error()
+		c.fix = "provide an enabled CHAIN01 descriptor JSON at --chain-descriptor-file, or unset it to run without anchoring"
+		return c
+	}
+	if auditKeyFile == "" {
+		c.problem = "audit signing key not configured"
+		c.fix = "pass --audit-signing-key-file alongside --chain-descriptor-file"
+		return c
+	}
+	if rpcURL == "" || signerURL == "" || rpcURL == signerURL {
+		c.problem = "requires distinct DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL"
+		c.fix = "set distinct DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL environment variables"
+		return c
+	}
+	if independentURL != "" && (independentURL == rpcURL || independentURL == signerURL) {
+		c.problem = "DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL matches RPC or signer URL"
+		c.fix = "set DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL to a separate RPC node URL, or unset it"
+		return c
+	}
+	c.detail = deployment.AdapterID
+	return c
+}
+
+// loadMetricsToken reads and validates the bearer token for GET /metrics.
+// Startup and --check-config share it so both report the same problem.
+func loadMetricsToken(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", errors.New("read --metrics-token-file")
+	}
+	token := strings.TrimSpace(string(data))
+	if len(token) < 24 {
+		return "", errors.New("metrics token must be at least 24 bytes")
+	}
+	return token, nil
 }
 
 // regionCheck decodes the self-hosted DERP region the mesh transport dials.

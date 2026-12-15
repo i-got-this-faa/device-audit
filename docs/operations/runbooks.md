@@ -292,8 +292,11 @@ Use the [alert runbook](health-metrics.md#runbook) and
 | --- | --- | --- |
 | `admission_overload` | Read `device_audit_admission_refused_total{class,cause}`. Endpoints keep their spool and retry with backoff, so nothing is lost. Check disk and PostgreSQL. | Raise `--*-max-in-flight` past the free share of the pool of ten without raising the pool and rerunning `make fleet-load PROFILE=full`. Raise any queue beyond its coded bound. |
 | `database_unavailable` | Check PostgreSQL and the network path; verify `/readyz` returns `200` afterwards. | Start a second controller on an empty database. |
+| `relay_unavailable` | Check the relay container (`docker compose ps relay`, `docker compose logs relay`), its certificate and TCP port; HTTPS enrollment and console keep working while new mesh sessions wait. | Reissue `relay.crt` while the previous pair is recoverable; that breaks every endpoint's pin. |
+| `relay_admission_stale` | Check controller write access to `relay-admission.json`, disk space, and `relay admission could not be published` in the controller log; until publication recovers, remove any revoked key by hand (section 3). | Leave a revoked key in `relay-admission.json` while waiting for recovery. |
 | `storage_errors` | Read the log around the first failure: restart, pool exhaustion or a full disk. | Delete rows by hand. |
 | `ingestion_lag` | Check endpoint reachability and that devices are running. A quiet fleet at night also fires it. | Treat one silent device as visible here; it is not. |
+| `federated_round_failures` | Open `/console/federated` and read the failed aggregation reasons (`no_updates`, `insufficient_participants`, `aggregation_failed`; section 4). | Promote a candidate from a round whose integrity check failed. |
 | `anchor_reverted`, `anchor_pending_too_long`, `chain_unavailable` | Section 6. | Resubmit before finding the cause. |
 
 Measured limits (one host, synthetic devices) are in

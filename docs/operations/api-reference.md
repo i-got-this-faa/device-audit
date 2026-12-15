@@ -379,9 +379,9 @@ Installer onboarding is described in the
 | GET | `/v1/enrollment/mesh-delivery` | console | installer bearer | 200 the `mesh_delivery` object that `enrollment-accepted.v1` carries, for an identity admitted without it. Its address holds the mesh PSK | 403 `bootstrap_invalid`, `installer_revoked` or `installer_expired` (spends no use, so a used-up installer still answers); 404 `mesh_delivery_unavailable` when the controller runs without a mesh server; 503 | executed: 403 |
 | GET | `/admin/enrollment-progress` | console | admin | 200 JSON booleans `mesh_configured`, `endpoint_reported`, `deployment_ca_included` | 503 storage unavailable | executed: 200 401 403 |
 | GET | `/admin/enrollment-settings` | console | admin | 200 `enrollment-settings.v1` | 404 `enrollment_settings_required` until saved | executed: 401 403 404 |
-| PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload`; 503 | executed: 400 401 403 |
+| PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload` or `ca_pem_too_large` (combined CA over 16 KiB); 503 | executed: 400 401 403 |
 | GET | `/admin/enrollment-installers` | console | admin | 200 `enrollment-installer-list.v1`, newest first, without keys | 503 | executed: 200 401 403 |
-| POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key | 400 `invalid_payload`; 409 `enrollment_settings_required`; 503 | executed: 400 401 403 |
+| POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key | 400 `invalid_payload` or `ca_pem_too_large`; 409 `enrollment_settings_required`; 503 | executed: 400 401 403 |
 | POST | `/admin/enrollment-installers/{id}/revocation` | console | fresh admin | 200 revoked installer; repeating keeps the first revocation | 400 malformed ID; 404; 503 | executed: 401 403 404 |
 | GET | `/admin/enrollment-setup/windows` | console | admin | 200 `DeviceAuditSetup.exe` (when local file is configured) or 302 redirect to the configured release URL | 404 local file missing | executed: 302 401 403 |
 

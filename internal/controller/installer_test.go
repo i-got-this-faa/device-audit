@@ -566,5 +566,15 @@ func TestInstallerDeploymentCA(t *testing.T) {
 	if _, err := b.service.installerCA(&large); err == nil {
 		t.Fatal("accepted oversized combined CA")
 	}
-
+	status, body := b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: []string{"https://audit.example.org"}, CAPEM: &large}, b.adminHeaders())
+	var rejection c.EnrollmentErrorV1
+	if status != http.StatusBadRequest || json.Unmarshal(body, &rejection) != nil || rejection.Reason != c.EnrollmentRejectionCAPEMTooLarge {
+		t.Fatalf("combined oversized CA: status=%d body=%s", status, body)
+	}
+	oversized := large + large
+	status, body = b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: []string{"https://audit.example.org"}, CAPEM: &oversized}, b.adminHeaders())
+	rejection = c.EnrollmentErrorV1{}
+	if status != http.StatusBadRequest || json.Unmarshal(body, &rejection) != nil || rejection.Reason != c.EnrollmentRejectionCAPEMTooLarge {
+		t.Fatalf("single oversized CA: status=%d body=%s", status, body)
+	}
 }

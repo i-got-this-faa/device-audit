@@ -73,7 +73,7 @@ func (s *EnrollmentService) installerCA(extra *string) (*string, error) {
 		rest = next
 	}
 	if len(bundle) > contracts.MaxEnrollmentCAPEMBytesV1 {
-		return nil, errors.New("combined installer CA exceeds size limit")
+		return nil, contracts.ErrEnrollmentCAPEMTooLarge
 	}
 	result := string(bundle)
 	return &result, nil
@@ -199,6 +199,10 @@ func (s *EnrollmentService) saveSettings(w http.ResponseWriter, r *http.Request)
 	}
 	_, err := s.installerCA(settings.CAPEM)
 	if err != nil {
+		if errors.Is(err, contracts.ErrEnrollmentCAPEMTooLarge) {
+			enrollmentError(w, contracts.EnrollmentRejectionCAPEMTooLarge, http.StatusBadRequest)
+			return
+		}
 		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return
 	}
@@ -240,6 +244,10 @@ func (s *EnrollmentService) createInstaller(w http.ResponseWriter, r *http.Reque
 	}
 	settings.CAPEM, err = s.installerCA(settings.CAPEM)
 	if err != nil {
+		if errors.Is(err, contracts.ErrEnrollmentCAPEMTooLarge) {
+			enrollmentError(w, contracts.EnrollmentRejectionCAPEMTooLarge, http.StatusBadRequest)
+			return
+		}
 		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return
 	}

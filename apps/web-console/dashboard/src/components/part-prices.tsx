@@ -21,20 +21,6 @@ type Estimate = { status: "sourced" | "ambiguous" | "no_offers"; basis?: "single
 type Result = { provider: string; bracket?: Bracket; checked_at: string; expires_at: string; market: string; currency: string; leads: Lead[]; stale: boolean; estimate: Estimate };
 type Values = { manufacturer: string; part_number: string; market: string };
 
-function readStatus(value: unknown) {
-  if (!isRecord(value) || typeof value.enabled !== "boolean") return undefined;
-  const fixes: Record<string, string> = {
-    bad_key: "Provider rejected the key. On the controller host, run sh infra/deploy/setup.sh --part-prices and enter a new key.",
-    quota: "Provider quota exceeded. Retry after the quota resets.",
-    network: "Provider unreachable. Check outbound HTTPS connectivity from the controller.",
-    response_shape: "Unexpected provider response. Check the provider API for format changes.",
-  };
-  const message = typeof value.reason === "string" && Object.hasOwn(fixes, value.reason) ? fixes[value.reason] :
-    typeof value.last_success === "string" && Number.isFinite(Date.parse(value.last_success)) ?
-      "Last successful price lookup " + new Date(value.last_success).toLocaleString() : "Price provider configured. No lookup since controller startup.";
-  return { enabled: value.enabled, message };
-}
-
 // A fallback lookup reports every provider it used, joined by "+".
 function providerLabel(provider: string) {
   return provider.split("+").map(name => providers[name]).join(" and ");
@@ -98,7 +84,7 @@ function EstimateSummary({ estimate, expiresAt }: { estimate: Estimate; expiresA
 
 export function PartPrices({ maker = "", model = "", device = "" }: { maker?: string; model?: string; device?: string }) {
   const { session, sessionExpired } = useConsoleWorkspace();
-  const { state, refresh: refreshStatus } = useConsoleData(api, readStatus);
+  const { state, refresh: refreshStatus } = useConsoleData(api, readPartPriceStatus);
   const [values, setValues] = useState<Values>({ manufacturer: maker, part_number: model, market: markets[0][0] });
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<{ values: Values; reply: Result }>();

@@ -29,21 +29,31 @@ func requireDescriptorForChainURLs(descriptorFile string, urls ...string) error 
 	return nil
 }
 
+// loadChainDescriptor parses and validates the CHAIN01 descriptor JSON.
+// Startup and --check-config share it so both report the same problem.
+func loadChainDescriptor(descriptorFile string) (audit.AnchorDeployment, error) {
+	data, err := os.ReadFile(descriptorFile)
+	if err != nil {
+		return audit.AnchorDeployment{}, errors.New("read --chain-descriptor-file")
+	}
+	descriptor, err := policy.Parse(data)
+	if err != nil {
+		return audit.AnchorDeployment{}, fmt.Errorf("chain descriptor: %w", err)
+	}
+	deployment, err := audit.DeploymentFromDescriptor(descriptor)
+	if err != nil {
+		return audit.AnchorDeployment{}, fmt.Errorf("chain descriptor: %w", err)
+	}
+	return deployment, nil
+}
+
 // configureAnchoring wires CHAIN03 #52. The descriptor must be enabled and
 // valid; the RPC, signer and independent node URLs come from the environment, never from the
 // descriptor, manifests or requests, and are not logged.
 func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *auth.Service, descriptorFile, rpcURL, signerURL, independentURL string) (*controller.AuditAnchorService, error) {
-	data, err := os.ReadFile(descriptorFile)
+	deployment, err := loadChainDescriptor(descriptorFile)
 	if err != nil {
-		return nil, errors.New("read --chain-descriptor-file")
-	}
-	descriptor, err := policy.Parse(data)
-	if err != nil {
-		return nil, fmt.Errorf("chain descriptor: %w", err)
-	}
-	deployment, err := audit.DeploymentFromDescriptor(descriptor)
-	if err != nil {
-		return nil, fmt.Errorf("chain descriptor: %w", err)
+		return nil, err
 	}
 	if rpcURL == "" || signerURL == "" || rpcURL == signerURL {
 		return nil, errors.New("audit anchoring requires distinct DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")

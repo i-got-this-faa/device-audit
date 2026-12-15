@@ -156,6 +156,8 @@ diagnose_delivery() {
       printf '%s\\n' "The controller revoked or retired this device; run systemctl stop $unit, delete $state_dir and re-enroll with a new installer if this machine should keep reporting." ;;
     sequence_replay)
       printf '%s\\n' "This device's saved state is older than reports the controller already accepted, usually because the machine was restored from a snapshot or cloned from another enrolled machine. Give it its own enrollment: run systemctl stop $unit, delete $state_dir and rerun onboarding with a new installer." ;;
+    enrollment_rejected)
+      printf '%s\\n' "The controller rejected enrollment. Check the device identity in Devices > Manage device, then retry enrollment with a fresh installer from Onboarding." ;;
     invalid_payload)
       printf '%s\\n' "The controller rejected the report payload format; check that the endpoint agent and controller versions are compatible." ;;
     ack_verification_failed)

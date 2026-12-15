@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { acceptsInstallers, linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
+import { adminRejectionFix, adminRejectionFixes } from "../dashboard/src/lib/admin-request";
+import { partPriceReadinessFixes, readPartPriceStatus } from "../dashboard/src/lib/part-prices";
 
 const config: EnrollmentConfig = {
   schema_version: "device-audit.enrollment-config.v1",
@@ -179,6 +181,7 @@ test("maps machine-readable delivery failure codes to exact causes and fixes on 
     ["signature_rejected", "rerun onboarding with a new installer"],
     ["device_revoked", "re-enroll"],
     ["sequence_replay", "snapshot or cloned"],
+    ["enrollment_rejected", "Devices > Manage device"],
     ["invalid_payload", "versions are compatible"],
     ["ack_verification_failed", "acknowledgement key differs"],
     ["unknown_future_code", "unknown_future_code"],
@@ -215,4 +218,53 @@ test("maps machine-readable delivery failure codes to exact causes and fixes on 
       expect(stderr).toContain(expected);
     });
   }
+});
+
+test("Linux diagnose_delivery maps every deliveryReason constant from delivery_diagnostics.go without falling back", () => {
+  const goSource = readFileSync(join(import.meta.dir, "../../../apps/endpoint-agent/delivery_diagnostics.go"), "utf8");
+  const reasons = [...goSource.matchAll(/deliveryReason\w+\s*=\s*"([a-z0-9_]+)"/g)]
+    .map((m) => m[1])
+    .filter((r) => r !== "unknown");
+  expect(reasons.length).toBeGreaterThan(0);
+
+  const script = linuxScript(config, "Test");
+  const fnStart = script.indexOf("diagnose_delivery()");
+  const fnEnd = script.indexOf("\n}", fnStart);
+  expect(fnStart).toBeGreaterThan(0);
+  expect(fnEnd).toBeGreaterThan(fnStart);
+  const helper = script.slice(fnStart, fnEnd + 2);
+
+  for (const reason of reasons) {
+    const result = Bun.spawnSync(["sh", "-eu", "-c", `unit=device-audit-endpoint.service; state_dir=/var/lib/device-audit/identity\n${helper}\ndiagnose_delivery "$1" "relay.example:443"`, "sh", reason]);
+    const out = result.stdout.toString().trim();
+    expect(result.exitCode).toBe(0);
+    expect(out.length).toBeGreaterThan(0);
+    expect(out).not.toContain(`Delivery failed with code '${reason}'`);
+  }
+});
+
+test("part price readiness maps every reason from packages/pricing and surfaces unknown reasons", () => {
+  const pricingSource = readFileSync(join(import.meta.dir, "../../../packages/pricing/catalog.go"), "utf8");
+  const reasons = [...pricingSource.matchAll(/Readiness[A-Z]\w*\s*=\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  expect(reasons.length).toBeGreaterThan(0);
+  for (const reason of reasons) {
+    expect(partPriceReadinessFixes[reason]?.trim().length).toBeGreaterThan(0);
+    const parsed = readPartPriceStatus({ enabled: true, reason, last_success: "2026-12-01T10:00:00Z" });
+    expect(parsed?.message).toBe(partPriceReadinessFixes[reason]);
+  }
+  const unknown = readPartPriceStatus({ enabled: true, reason: "provider_throttled", last_success: "2026-12-01T10:00:00Z" });
+  expect(unknown?.message).toContain("provider_throttled");
+  expect(unknown?.message).not.toContain("Last successful price lookup");
+  expect(unknown?.message).not.toContain("Price provider configured");
+});
+
+test("adminRejectionFix returns named 16 KiB guidance for ca_pem_too_large and rejects unknown codes", () => {
+  expect(adminRejectionFix("ca_pem_too_large")).toContain("16 KiB");
+  expect(adminRejectionFix("tls_required")).toContain("HTTPS");
+  expect(adminRejectionFix("enrollment_settings_required")).toContain("Onboarding");
+  for (const [code, fix] of Object.entries(adminRejectionFixes)) {
+    expect(adminRejectionFix(code)).toBe(fix);
+    expect(fix.trim().length).toBeGreaterThan(0);
+  }
+  expect(adminRejectionFix("unknown_mesh_code")).toBeUndefined();
 });

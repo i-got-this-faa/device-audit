@@ -16,7 +16,8 @@ checks and a sign-in from the last five minutes.
 1. `PUT /admin/enrollment-settings` saves `enrollment-settings.v1`: an ordered
    list of 1 to 8 distinct controller origins and a nullable `ca_pem`. Each
    origin is exactly `https://host[:port]` in lowercase. `ca_pem` holds only PEM
-   `CERTIFICATE` blocks separated by whitespace, up to 16 KiB; any other text,
+   `CERTIFICATE` blocks separated by whitespace, up to 16 KiB (including any
+   configured deployment root; larger bundles return 400 `ca_pem_too_large`); any other text,
    including an unterminated block, is refused. The controller stores and
    returns the certificates re-encoded without surrounding whitespace, so every
    installer config stays within the endpoint's 32 KiB limit. The endpoint tries

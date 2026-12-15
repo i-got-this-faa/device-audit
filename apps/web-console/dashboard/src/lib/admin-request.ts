@@ -1,4 +1,18 @@
-import { isRecord } from "@/lib/use-console-data";
+import { isRecord } from "./record";
+
+// Fixes for every EnrollmentErrorV1 reason emitted by /admin/* routes.
+export const adminRejectionFixes: Record<string, string> = {
+  tls_required: "Use the controller’s HTTPS address; onboarding and enrollment require TLS.",
+  enrollment_settings_required: "Save the controller addresses in Onboarding first.",
+  ca_pem_too_large: "Keep the combined controller and additional CA certificates within 16 KiB (PEM), then save again.",
+  bootstrap_invalid: "Sign in again as an administrator and retry.",
+  storage_unavailable: "Run controller --check-config and restore PostgreSQL access, then retry.",
+  invalid_payload: "Check the submitted fields and reload Onboarding if the controller was updated.",
+};
+
+export function adminRejectionFix(reason: unknown) {
+  return typeof reason === "string" && Object.hasOwn(adminRejectionFixes, reason) ? adminRejectionFixes[reason] : undefined;
+}
 
 export type Outcome = { ok: true; raw: unknown } | { ok: false; message: string };
 
@@ -19,9 +33,7 @@ export async function adminRequest(url: string, method: string, csrf: string, bo
     return {
       ok: false, message:
         response.status === 401 ? "Your session has ended. Sign in again." :
-        reason === "tls_required" ? "Onboarding needs HTTPS." :
-        reason === "enrollment_settings_required" ? "Save the controller addresses first." :
-        statusMessages[response.status] ??
+        adminRejectionFix(reason) ?? statusMessages[response.status] ??
         (response.status === 403 ? "Administrator changes need a sign-in from the last five minutes. Sign in again, then retry." :
         response.status === 400 ? "The controller rejected these values. Check each field." :
         `The change could not be saved (HTTP ${response.status}).`),

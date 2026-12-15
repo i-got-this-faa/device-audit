@@ -2,15 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
+export { isRecord } from "./record";
 
 export type RequestState<T> =
   | { kind: "loading" }
   | { kind: "error"; status: number }
   | { kind: "data"; value: T };
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function useConsoleData<T>(url: string, read: (value: unknown) => T | undefined, keepQueryResults = false) {
   const { revision, session, sessionExpired } = useConsoleWorkspace();

@@ -173,6 +173,14 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			regionFile:              *regionFile,
 			journalDir:              *journalDir,
 			enrollmentCAFile:        *deploymentCAFile,
+			sustainabilityFactors:   *sustainabilityFactorsFile,
+			chainDescriptor:         *chainDescriptorFile,
+			chainRPCURL:             defaults.ChainRPCURL,
+			chainSignerURL:          defaults.ChainSignerURL,
+			chainIndependentRPCURL:  defaults.ChainIndependentRPCURL,
+			metricsTokenFile:        *metricsTokenFile,
+			windowsSetupFile:        *windowsSetupFile,
+			windowsSetupURL:         *windowsSetupURL,
 			predictionMinInterval:   *predictionMinInterval,
 			predictionMinSet:        provided["prediction-min-interval"],
 			predictionSweepInterval: *predictionSweepInterval,
@@ -496,11 +504,10 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	if repository != nil {
 		metricsToken := ""
 		if *metricsTokenFile != "" {
-			data, err := os.ReadFile(*metricsTokenFile)
-			if err != nil {
-				return errors.New("read --metrics-token-file")
+			var err error
+			if metricsToken, err = loadMetricsToken(*metricsTokenFile); err != nil {
+				return err
 			}
-			metricsToken = string(data)
 		}
 		var err error
 		if ops, err = controller.NewOpsHealthService(repository, consoleAuth, metricsToken, controller.OpsThresholds{}); err != nil {

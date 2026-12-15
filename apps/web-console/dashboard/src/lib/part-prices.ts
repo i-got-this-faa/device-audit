@@ -1,4 +1,24 @@
-import { isRecord } from "@/lib/use-console-data";
+import { isRecord } from "./record";
+
+export const partPriceReadinessFixes: Record<string, string> = {
+  bad_key: "Provider rejected the key. On the controller host, run sh infra/deploy/setup.sh --part-prices and enter a new key.",
+  quota: "Provider quota exceeded. Retry after the quota resets.",
+  network: "Provider unreachable. Check outbound HTTPS connectivity from the controller.",
+  response_shape: "Unexpected provider response. Check the provider API for format changes.",
+};
+
+export function readPartPriceStatus(value: unknown) {
+  if (!isRecord(value) || typeof value.enabled !== "boolean") return undefined;
+  const reason = typeof value.reason === "string" ? value.reason.trim() : "";
+  const message = reason
+    ? (Object.hasOwn(partPriceReadinessFixes, reason)
+      ? partPriceReadinessFixes[reason]
+      : `Price provider reported an unrecognized error (${reason}). Check controller logs and run controller --check-config.`)
+    : typeof value.last_success === "string" && Number.isFinite(Date.parse(value.last_success))
+      ? "Last successful price lookup " + new Date(value.last_success).toLocaleString()
+      : "Price provider configured. No lookup since controller startup.";
+  return { enabled: value.enabled, message };
+}
 
 export const conditions: Record<string, string> = { new: "New", refurbished: "Refurbished", unknown: "Condition not stated" };
 

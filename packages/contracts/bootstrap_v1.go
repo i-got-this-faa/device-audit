@@ -382,7 +382,7 @@ func (v EnrollmentErrorV1) Validate() error {
 	}
 	switch v.Reason {
 	case EnrollmentRejectionInstallerRevoked, EnrollmentRejectionInstallerExpired, EnrollmentRejectionInstallerExhausted,
-		EnvelopeRejectionInvalidPayload, EnvelopeRejectionBootstrapInvalid, EnvelopeRejectionChallengeExpired, EnvelopeRejectionChallengeReused, EnvelopeRejectionEnrollmentConflict, EnvelopeRejectionInvalidSignature, EnvelopeRejectionKeyMismatch, EnvelopeRejectionDeploymentMismatch, EnvelopeRejectionExpired, EnvelopeRejectionFutureTimestamp, EnvelopeRejectionStorageUnavailable, EnrollmentRejectionSettingsRequired, EnrollmentRejectionMeshDeliveryUnavailable, "tls_required":
+		EnvelopeRejectionInvalidPayload, EnvelopeRejectionBootstrapInvalid, EnvelopeRejectionChallengeExpired, EnvelopeRejectionChallengeReused, EnvelopeRejectionEnrollmentConflict, EnvelopeRejectionInvalidSignature, EnvelopeRejectionKeyMismatch, EnvelopeRejectionDeploymentMismatch, EnvelopeRejectionExpired, EnvelopeRejectionFutureTimestamp, EnvelopeRejectionStorageUnavailable, EnrollmentRejectionSettingsRequired, EnrollmentRejectionMeshDeliveryUnavailable, EnrollmentRejectionCAPEMTooLarge, "tls_required":
 		return nil
 	default:
 		return fmt.Errorf("invalid enrollment error")
