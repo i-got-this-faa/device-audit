@@ -140,6 +140,8 @@ load() {
 	done <"$1"
 }
 
+# A key from the environment replaces a saved one, so read it before the files.
+pricing_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
 # A rerun reads the answers recorded by the first run.
 [ ! -f "$env_file" ] || load "$env_file"
 [ ! -f "$auth_file" ] || load "$auth_file"
@@ -401,16 +403,31 @@ else
 	echo "keeping the sign-in settings in $auth_file"
 fi
 
-if [ "$pricing" = 1 ] && ! grep -q '^DEVICE_AUDIT_PART_PRICES_ENABLED=' "$auth_file"; then
-	ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "SerpApi key for public part prices"
-	valid DEVICE_AUDIT_PART_PRICES_API_KEY "${DEVICE_AUDIT_PART_PRICES_API_KEY:-}" ||
-		fail "missing or invalid SerpApi key" "rerun setup with --part-prices and enter the key at the hidden prompt"
-	cat >>"$auth_file" <<EOF
-
+# --part-prices also replaces a saved key, for example after the provider
+# rejected it. An empty answer keeps the saved key.
+if [ "$pricing" = 1 ]; then
+	saved_key=$(grep '^DEVICE_AUDIT_PART_PRICES_API_KEY=' "$auth_file" || true)
+	DEVICE_AUDIT_PART_PRICES_API_KEY=$pricing_key
+	if [ -n "$saved_key" ]; then
+		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "New SerpApi key for public part prices (empty keeps the saved key)"
+	else
+		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "SerpApi key for public part prices"
+	fi
+	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ -n "$saved_key" ]; then
+		echo "keeping the saved part-price key in $auth_file"
+	else
+		valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
+			fail "missing or invalid SerpApi key" "rerun setup with --part-prices and enter the key at the hidden prompt"
+		# Fallback provider lines stay; the primary settings are replaced.
+		{ grep -Ev '^DEVICE_AUDIT_PART_PRICES_(ENABLED|PROVIDER|API_KEY)=' "$auth_file" || true; } >"$auth_file.new"
+		cat >>"$auth_file.new" <<EOF
 DEVICE_AUDIT_PART_PRICES_ENABLED=true
 DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
 DEVICE_AUDIT_PART_PRICES_API_KEY=$DEVICE_AUDIT_PART_PRICES_API_KEY
 EOF
+		mv "$auth_file.new" "$auth_file"
+		echo "saved the part-price key to $auth_file; the controller restarts with it"
+	fi
 	load "$auth_file"
 fi
 

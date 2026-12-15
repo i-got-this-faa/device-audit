@@ -71,12 +71,10 @@ show an older estimate.
 
 | Last outcome | Action |
 | --- | --- |
-| Key rejected | Replace the credential in `auth.env` and recreate the controller. |
+| Key rejected | Run `sh infra/deploy/setup.sh --part-prices` on the controller host and enter a new key. |
 | Quota exceeded | Retry after the quota resets. |
-| No matching prices | Verify the manufacturer part number and market. |
 | Provider unreachable | Check outbound HTTPS from the controller. |
 | Unexpected response | Check the provider API for format changes. |
-| Market unsupported | Choose a supported market. |
 
 For a missing part, check that the latest signed endpoint sample contains a
 manufacturer and public part number. The controller uses the recorded inventory

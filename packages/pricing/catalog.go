@@ -121,21 +121,22 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 	result, err := c.provider.Lookup(ctx, part, market)
 	c.mu.Lock()
 	delete(c.flight, key)
-	c.reason = ""
+	// Readiness tracks provider health only. One unlisted part, a market the
+	// provider does not cover, or a caller that went away says nothing about
+	// the key, quota or network, so those outcomes leave readiness unchanged.
 	switch {
+	case ctx.Err() != nil, errors.Is(err, ErrMarket):
 	case errors.Is(err, errKey):
 		c.reason = "bad_key"
 	case errors.Is(err, errQuota):
 		c.reason = "quota"
 	case errors.Is(err, errShape):
 		c.reason = "response_shape"
-	case errors.Is(err, ErrMarket):
-		c.reason = "market"
 	case err != nil:
 		c.reason = "network"
-	case MakeBracket(result).TypicalMinor == nil:
-		c.reason = "no_results"
 	default:
+		// A valid empty answer still proves the key, quota and network work.
+		c.reason = ""
 		c.lastSuccess = c.now().UTC()
 	}
 	if err != nil {

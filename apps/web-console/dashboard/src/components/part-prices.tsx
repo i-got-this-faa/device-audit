@@ -24,12 +24,10 @@ type Values = { manufacturer: string; part_number: string; market: string };
 function readStatus(value: unknown) {
   if (!isRecord(value) || typeof value.enabled !== "boolean") return undefined;
   const fixes: Record<string, string> = {
-    bad_key: "Provider rejected the key. Replace the credential in auth.env and recreate the controller.",
+    bad_key: "Provider rejected the key. On the controller host, run sh infra/deploy/setup.sh --part-prices and enter a new key.",
     quota: "Provider quota exceeded. Retry after the quota resets.",
     network: "Provider unreachable. Check outbound HTTPS connectivity from the controller.",
     response_shape: "Unexpected provider response. Check the provider API for format changes.",
-    no_results: "No matching prices. Verify the public part number and market.",
-    market: "Provider does not cover this market. Choose a supported market.",
   };
   const message = typeof value.reason === "string" && Object.hasOwn(fixes, value.reason) ? fixes[value.reason] :
     typeof value.last_success === "string" && Number.isFinite(Date.parse(value.last_success)) ?

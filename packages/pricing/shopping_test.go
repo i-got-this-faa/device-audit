@@ -93,7 +93,7 @@ func TestProviderReadiness(t *testing.T) {
 			{"success", 200, source.success, ""},
 			{"key", 401, `{"error":"Invalid API key"}`, "bad_key"},
 			{"quota", 429, `{"error":"Search limit exceeded"}`, "quota"},
-			{"empty", 200, source.empty, "no_results"},
+			{"empty", 200, source.empty, ""},
 			{"shape", 200, `{"products":[]}`, "response_shape"},
 			{"network", 0, "", "network"},
 		} {
@@ -135,10 +135,40 @@ func TestProviderReadiness(t *testing.T) {
 				c := NewCatalogue(provider, nil)
 				_, err := c.Lookup(context.Background(), PublicPart{"Dell", "ABC-123"}, "US", false)
 				reason, success := c.Readiness()
-				if reason != tc.reason || success.IsZero() != (tc.reason != "") || (err != nil) != (tc.reason != "" && tc.reason != "no_results") {
+				if reason != tc.reason || success.IsZero() != (tc.reason != "") || (err != nil) != (tc.reason != "") {
 					t.Fatalf("unexpected outcome %q", reason)
 				}
 			})
 		}
+	}
+}
+
+// One part, market or caller must not change the readiness every admin sees.
+func TestReadinessIgnoresPerRequestOutcomes(t *testing.T) {
+	provider := &stubProvider{err: errKey}
+	c := NewCatalogue(provider, nil)
+	part := PublicPart{"Dell", "ABC-123"}
+	if _, err := c.Lookup(context.Background(), part, "US", true); !errors.Is(err, errKey) {
+		t.Fatalf("lookup error = %v", err)
+	}
+	provider.err = ErrMarket
+	if _, err := c.Lookup(context.Background(), part, "IN", true); !errors.Is(err, ErrMarket) {
+		t.Fatalf("market error = %v", err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	provider.err = context.Canceled
+	if _, err := c.Lookup(canceled, part, "US", true); err == nil {
+		t.Fatal("canceled lookup succeeded")
+	}
+	if reason, success := c.Readiness(); reason != "bad_key" || !success.IsZero() {
+		t.Fatalf("readiness after per-request outcomes = %q %v", reason, success)
+	}
+	provider.err, provider.result = nil, SearchResult{Provider: "serpapi", Currency: "USD", Leads: []Lead{}}
+	if _, err := c.Lookup(context.Background(), part, "US", true); err != nil {
+		t.Fatalf("empty lookup error = %v", err)
+	}
+	if reason, success := c.Readiness(); reason != "" || success.IsZero() {
+		t.Fatalf("readiness after a valid empty answer = %q %v", reason, success)
 	}
 }

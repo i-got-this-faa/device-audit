@@ -295,7 +295,9 @@ Pricing is off by default. Run `sh infra/deploy/setup.sh --part-prices`
 to enter a SerpApi key at a hidden prompt. With `--yes`, supply
 `DEVICE_AUDIT_PART_PRICES_API_KEY` through the secret environment.
 Setup saves the settings alongside OAuth credentials in the owner-only
-`auth.env` and keeps them on rerun. Never paste keys into command arguments.
+`auth.env` and keeps them on rerun. To replace a rejected key, rerun with
+`--part-prices`; an empty answer keeps the saved key. Never paste keys into
+command arguments.
 
 For manual configuration set `DEVICE_AUDIT_PART_PRICES_ENABLED=true`,
 `DEVICE_AUDIT_PART_PRICES_PROVIDER` and `DEVICE_AUDIT_PART_PRICES_API_KEY`.

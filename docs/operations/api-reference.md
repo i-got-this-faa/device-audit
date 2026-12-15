@@ -274,7 +274,7 @@ The other device reads require `deployment_id`.
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
-| GET | `/console/api/part-prices` | console | viewer | 200 enabled flag plus optional admin reason (bad_key, quota, network, response_shape, no_results, market) and last_success (RFC3339) | 400 query; 401 | executed: 200 401 |
+| GET | `/console/api/part-prices` | console | viewer | 200 enabled flag plus optional admin provider-health reason (bad_key, quota, network, response_shape) and last_success (RFC3339) | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with a low, typical and high bracket | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled | executed: 401 503 |
 | GET | `/console/api/part-prices/fleet` | console | viewer | 200 catalog part numbers with stored market estimates, optionally filtered by device_id; never calls a provider | 400 market; 401; 503 disabled or unavailable | executed: 401 503 |
 | POST | `/console/api/part-prices/fleet` | console | admin + same-origin CSRF | 200 parts priced in this batch (at most 6) and parts remaining; sends only maker, part number and market | 400 not confirmed or market; 401; 403; 502 provider; 503 disabled | executed: 401 403 503 |
