@@ -12,7 +12,9 @@ import { signInTarget } from "@/lib/console-routes";
 import { isRecord } from "@/lib/use-console-data";
 
 type State = "active" | "revoked" | "retired" | "removed";
-type Lifecycle = { state: State; cleanupAfter?: string };
+type Lifecycle = { state: State; cleanupAfter?: string; cleanedAt?: string };
+// Why the lifecycle could not be read: each has its own next step.
+type Unreadable = "not-enrolled" | "no-storage" | "retry";
 type Action = "retire" | "revoke" | "remove";
 
 // Every action is permanent; each says when to use it and what it does.
@@ -22,29 +24,37 @@ const actions: Record<Action, { label: string; when: string; route: string; sche
   revoke: { label: "Revoke", route: "revocation", schema: "device-audit.device-revocation-request.v1",
     when: "Lost, stolen or compromised. The controller refuses anything it sends from now on." },
   remove: { label: "Remove records", route: "removal", schema: "device-audit.device-lifecycle-request.v1",
-    when: "Schedule its audit records for deletion under the retention schedule. Its history stays until then." },
+    when: "Schedule its audit evidence for deletion under the retention schedule. Its lifecycle record stays." },
 };
-const available: Record<State, Action[]> = { active: ["retire", "revoke"], revoked: ["remove"], retired: ["remove"], removed: [] };
+const available: Record<State, Action[]> = { active: ["retire", "revoke"], revoked: ["retire", "remove"], retired: ["remove"], removed: [] };
 const stateText: Record<State, string> = {
   active: "Active. The controller accepts its reports.",
   revoked: "Revoked. The controller refuses its reports.",
   retired: "Retired. The controller no longer accepts its reports.",
-  removed: "Removed. Its audit records are scheduled for deletion.",
+  removed: "Removed.",
 };
 // The controller accepts an opaque ticket or incident reference, never free text.
 const referencePattern = "[A-Za-z0-9][A-Za-z0-9._:\\-]{0,127}";
 
 function parseLifecycle(raw: unknown): Lifecycle | undefined {
   if (!isRecord(raw) || typeof raw.state !== "string" || !(raw.state in available)) return;
-  const cleanup = isRecord(raw.evidence_cleanup) && typeof raw.evidence_cleanup.complete_after === "string" ? raw.evidence_cleanup.complete_after : undefined;
-  return { state: raw.state as State, cleanupAfter: cleanup };
+  const cleanup = isRecord(raw.evidence_cleanup) ? raw.evidence_cleanup : {};
+  return { state: raw.state as State,
+    cleanupAfter: typeof cleanup.complete_after === "string" ? cleanup.complete_after : undefined,
+    cleanedAt: typeof cleanup.completed_at === "string" ? cleanup.completed_at : undefined };
+}
+
+function cleanupText(lifecycle: Lifecycle) {
+  if (lifecycle.cleanedAt) return ` Its audit evidence was deleted on ${new Date(lifecycle.cleanedAt).toLocaleDateString()}.`;
+  if (lifecycle.cleanupAfter) return ` Its audit evidence is deleted under the retention schedule, no earlier than ${new Date(lifecycle.cleanupAfter).toLocaleDateString()}.`;
+  return "";
 }
 
 // DeviceLifecycle lets an administrator retire, revoke or remove one enrolled
 // device. It stays collapsed so the device page leads with its condition.
 export function DeviceLifecycle({ deviceId }: { deviceId: string }) {
   const { session, sessionExpired, requestRefresh } = useConsoleWorkspace();
-  const [lifecycle, setLifecycle] = useState<Lifecycle | "unavailable">();
+  const [lifecycle, setLifecycle] = useState<Lifecycle | Unreadable>();
   const [reload, setReload] = useState(0);
   const [action, setAction] = useState<Action>();
   const [reference, setReference] = useState("");
@@ -59,9 +69,13 @@ export function DeviceLifecycle({ deviceId }: { deviceId: string }) {
     fetch(`${base}/lifecycle-history`, { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" }, signal: controller.signal })
       .then(async (response) => {
         if (response.status === 401) sessionExpired();
-        setLifecycle((response.ok && parseLifecycle(await response.json().catch(() => undefined))) || "unavailable");
+        if (response.ok) return setLifecycle(parseLifecycle(await response.json().catch(() => undefined)) ?? "retry");
+        // The controller names a device it does not know; any other 404 means
+        // it has no lifecycle routes, which only its PostgreSQL storage adds.
+        if (response.status === 404) return setLifecycle((await response.text()).includes("enrolled device not found") ? "not-enrolled" : "no-storage");
+        setLifecycle("retry");
       })
-      .catch(() => { if (!controller.signal.aborted) setLifecycle("unavailable"); });
+      .catch(() => { if (!controller.signal.aborted) setLifecycle("retry"); });
     return () => controller.abort();
   }, [admin, base, reload, sessionExpired]);
 
@@ -92,10 +106,12 @@ export function DeviceLifecycle({ deviceId }: { deviceId: string }) {
   }
 
   return <DeviceDisclosure label="Manage device">
-    {lifecycle === "unavailable"
-      ? <p className="text-sm text-muted-foreground">Device actions need the controller’s database. Reload; if this persists, rerun infra/deploy/setup.sh to check it.</p>
+    {lifecycle === "not-enrolled" ? <p className="text-sm text-muted-foreground">This controller has no enrollment for this device, so there is nothing to retire or revoke.</p>
+      : lifecycle === "no-storage" ? <p className="text-sm text-muted-foreground">Device actions need the controller’s PostgreSQL storage, which this controller runs without.</p>
+      : lifecycle === "retry" ? <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">The controller did not return this device’s lifecycle.
+        <Button type="button" size="sm" variant="outline" onClick={() => setReload((n) => n + 1)}>Try again</Button></p>
       : <div className="grid gap-3">
-        <p className="text-sm">{stateText[lifecycle.state]}{lifecycle.cleanupAfter && ` Deletion completes after ${new Date(lifecycle.cleanupAfter).toLocaleDateString()}.`}</p>
+        <p className="text-sm">{stateText[lifecycle.state]}{cleanupText(lifecycle)}</p>
         {available[lifecycle.state].length > 0 && <div className="flex flex-wrap gap-2">
           {available[lifecycle.state].map((name) => <Button key={name} type="button" size="sm" variant={action === name ? "default" : "outline"}
             onClick={() => { setAction(name); setProblem(undefined); }}>{actions[name].label}</Button>)}
