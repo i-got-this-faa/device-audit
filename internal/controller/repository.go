@@ -13,6 +13,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"io"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -64,6 +65,9 @@ type PostgresRepository struct {
 	journal *revocationjournal.Journal
 	// admission republishes the relay admission file after a change (SEC13 #312).
 	admission *RelayAdmission
+	// predictions schedules asynchronous, debounced health evaluation after
+	// accepted telemetry commits without slowing ingestion (WP15).
+	predictions atomic.Pointer[PredictionRecorder]
 }
 
 type EnrollmentChallenge struct {
@@ -356,6 +360,7 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if err := repositoryCommit(tx); err != nil {
 		return time.Time{}, err
 	}
+	s.evidenceAccepted(envelope.DeviceID)
 	return receivedAt, nil
 }
 

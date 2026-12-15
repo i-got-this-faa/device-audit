@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/infra/database"
+	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 )
 
 // certificateRenewalWindow is how early --check-config asks for a renewal.
@@ -24,20 +26,24 @@ const certificateRenewalWindow = 21 * 24 * time.Hour
 
 // doctorConfig is the resolved startup configuration --check-config inspects.
 type doctorConfig struct {
-	databaseURL    string
-	deploymentID   string
-	transport      string
-	meshState      string
-	tlsCertFile    string
-	tlsKeyFile     string
-	ackKeyFile     string
-	auditKeyFile   string
-	diagnosticKey  string
-	publisherKey   string
-	relayAdmission string
-	regionFile     string
-	journalDir     string
-	auth           authFlags
+	databaseURL             string
+	deploymentID            string
+	transport               string
+	meshState               string
+	tlsCertFile             string
+	tlsKeyFile              string
+	ackKeyFile              string
+	auditKeyFile            string
+	diagnosticKey           string
+	publisherKey            string
+	relayAdmission          string
+	regionFile              string
+	journalDir              string
+	predictionMinInterval   time.Duration
+	predictionMinSet        bool
+	predictionSweepInterval time.Duration
+	predictionSweepSet      bool
+	auth                    authFlags
 }
 
 // doctorCheck is one requirement. An empty problem means it passed.
@@ -78,6 +84,18 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 	if cfg.transport != "loopback" && cfg.transport != "mesh" {
 		add(doctorCheck{name: "Transport", problem: "unknown transport " + strconv.Quote(cfg.transport),
 			fix: "set DEVICE_AUDIT_TRANSPORT (--transport) to mesh for endpoints, or loopback for local testing"})
+	}
+	if cfg.predictionMinSet || cfg.predictionMinInterval != 0 {
+		if err := controller.ValidatePredictionInterval("--prediction-min-interval", cfg.predictionMinInterval, health.MaxEvidenceAge); err != nil {
+			add(doctorCheck{name: "Prediction minimum interval", problem: err.Error(),
+				fix: "set --prediction-min-interval to a positive duration up to 1h (default 15m)"})
+		}
+	}
+	if cfg.predictionSweepSet || cfg.predictionSweepInterval != 0 {
+		if err := controller.ValidatePredictionInterval("--prediction-sweep-interval", cfg.predictionSweepInterval, health.MaxEvidenceAge); err != nil {
+			add(doctorCheck{name: "Prediction sweep interval", problem: err.Error(),
+				fix: "set --prediction-sweep-interval to a positive duration up to 1h (default 5m)"})
+		}
 	}
 
 	origin, originErr := parsePublicOrigin(cfg.auth.publicOrigin)

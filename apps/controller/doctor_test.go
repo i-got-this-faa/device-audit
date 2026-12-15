@@ -194,3 +194,23 @@ func TestDoctorCatchesWhatStartupRejects(t *testing.T) {
 		t.Fatal("report printed the provider key")
 	}
 }
+
+func TestDoctorRejectsInvalidPredictionIntervals(t *testing.T) {
+	out, err := doctorReport(t, doctorConfig{
+		predictionMinInterval:   2 * time.Hour,
+		predictionMinSet:        true,
+		predictionSweepInterval: 0,
+		predictionSweepSet:      true,
+	})
+	if err == nil {
+		t.Fatalf("doctor accepted invalid prediction intervals:\n%s", out)
+	}
+	for _, want := range []string{
+		"FIX  Prediction minimum interval",
+		"FIX  Prediction sweep interval",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}

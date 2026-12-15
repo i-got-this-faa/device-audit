@@ -30,6 +30,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 	"github.com/i-got-this-faa/device-audit/packages/pricing"
 	"tailscale.com/tailcfg"
 )
@@ -130,6 +131,8 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	windowsSetupFile := flags.String("windows-setup-file", defaults.WindowsSetupFile, "optional local DeviceAuditSetup.exe file served at /admin/enrollment-setup/windows")
 	windowsSetupURL := flags.String("windows-setup-url", defaults.WindowsSetupURL, "optional HTTPS URL redirected from /admin/enrollment-setup/windows when no local file is set")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
+	predictionMinInterval := flags.Duration("prediction-min-interval", controller.DefaultPredictionMinInterval, "minimum interval between recorded health predictions per device (positive, at most 1h)")
+	predictionSweepInterval := flags.Duration("prediction-sweep-interval", controller.DefaultPredictionSweepInterval, "how often the controller sweeps enrolled active devices for due health predictions (positive, at most 1h)")
 	journalDir := flags.String("revocation-journal-dir", "", "directory of the append-only revocation journal kept outside the database; every revocation, retirement, removal and console role change is written and fsynced there before it commits. A restore re-applies it. Needs --ack-key-file and --deployment-id (SEC12 #311)")
 	journalCheckpoint := flags.Duration("revocation-journal-checkpoint", 15*time.Minute, "how often the journal gets a checkpoint entry, which bounds how stale it can look to the DR drill")
 	relayAdmissionFile := flags.String("relay-admission-file", "", "relay admission JSON this controller writes: its own mesh key plus every enrolled device network key that is not revoked or retired, republished after each enrollment, rotation, revocation, retirement and removal. The relay reads it and nothing else (SEC13 #312). Needs --deployment-id and --mesh-state-dir")
@@ -166,8 +169,12 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			databaseURL: *databaseURL, deploymentID: *deploymentID, transport: *transport, meshState: *meshState,
 			tlsCertFile: *tlsCertFile, tlsKeyFile: *tlsKeyFile, ackKeyFile: *ackKeyFile, auditKeyFile: *auditKeyFile,
 			diagnosticKey: *diagnosticKeyFile, publisherKey: *publisherKeyFile, relayAdmission: *relayAdmissionFile,
-			regionFile: *regionFile,
-			journalDir: *journalDir,
+			regionFile:              *regionFile,
+			journalDir:              *journalDir,
+			predictionMinInterval:   *predictionMinInterval,
+			predictionMinSet:        provided["prediction-min-interval"],
+			predictionSweepInterval: *predictionSweepInterval,
+			predictionSweepSet:      provided["prediction-sweep-interval"],
 			auth: authFlags{clientID: *githubClientID, clientSecret: *githubClientSecret, org: *githubOrg,
 				adminTeam: *githubAdminTeam, redirectURL: *githubRedirectURL, publicOrigin: *publicOrigin},
 		}, time.Now(), os.Stdout)
@@ -190,6 +197,12 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	if *transport != "loopback" && *transport != "mesh" {
 		return errors.New("transport must be loopback or mesh")
+	}
+	if err := controller.ValidatePredictionInterval("--prediction-min-interval", *predictionMinInterval, health.MaxEvidenceAge); err != nil {
+		return err
+	}
+	if err := controller.ValidatePredictionInterval("--prediction-sweep-interval", *predictionSweepInterval, health.MaxEvidenceAge); err != nil {
+		return err
 	}
 	var tlsConfig *tls.Config
 	if *tlsCertFile != "" || *tlsKeyFile != "" {
@@ -325,13 +338,15 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	var deviceState *controller.DeviceStateService
 	var revocation *controller.RevocationService
 	var modelRegistry *controller.ModelRegistryService
+	var publisherKey ed25519.PublicKey
 	var diagnostics *controller.DiagnosticService
 	var diagnosticKeyID string
 	if *publisherKeyFile != "" {
 		if repository == nil || consoleAuth == nil {
 			return errors.New("the model registry requires --deployment-id, a durable database and administrator authentication")
 		}
-		publisherKey, err := loadPublisherKey(*publisherKeyFile)
+		var err error
+		publisherKey, err = loadPublisherKey(*publisherKeyFile)
 		if err != nil {
 			return err
 		}
@@ -436,6 +451,21 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return err
 		}
 	}
+	var predictionRecorder *controller.PredictionRecorder
+	if repository != nil {
+		var err error
+		predictionRecorder, err = controller.NewPredictionRecorder(repository, controller.PredictionRecorderConfig{
+			Health: controller.HealthConfig{
+				PublisherKey:      publisherKey,
+				EvaluationReports: repository,
+			},
+			MinInterval:   *predictionMinInterval,
+			SweepInterval: *predictionSweepInterval,
+		})
+		if err != nil {
+			return fmt.Errorf("prediction recorder startup failed: %w", err)
+		}
+	}
 	listener, err := listenController(*address, *transport, tlsConfig != nil, repository != nil)
 	if err != nil {
 		return fmt.Errorf("listen failed: %w", err)
@@ -513,6 +543,18 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		rollupCtx, stopRollup := context.WithCancel(ctx)
 		defer stopRollup()
 		go repository.RunFleetReliability(rollupCtx)
+	}
+	if predictionRecorder != nil {
+		predCtx, stopPredictions := context.WithCancel(ctx)
+		predDone := make(chan struct{})
+		go func() {
+			defer close(predDone)
+			predictionRecorder.Run(predCtx)
+		}()
+		defer func() {
+			stopPredictions()
+			<-predDone
+		}()
 	}
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	if *transport == "mesh" {

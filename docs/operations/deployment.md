@@ -171,6 +171,18 @@ the session and role binding by the numeric GitHub user ID, not the login.
 - **Models.** `model-publisher.pub` is the trust root for model manifests. The
   controller refuses to start the registry without a deployment ID, a database
   and administrator sign-in.
+- **Health predictions.** For every enrolled, active device that sends telemetry,
+  the controller records health predictions asynchronously after accepted
+  evidence commits and reconciles due devices on a bounded periodic sweep
+  (`--prediction-sweep-interval`, default `5m`), respecting a per-device minimum
+  interval (`--prediction-min-interval`, default `15m`; both must be positive
+  and at most `1h`). Before a device delivers its first accepted telemetry
+  sample and the first prediction commits, the console shows no recorded
+  prediction rather than assuming the device is healthy. Without an approved
+  active model, records are still written with deterministic hardware and fault
+  assessment, explicit missing-signal coverage and `model_unavailable`. Revoked,
+  retired and removed devices are skipped; fixture-sourced telemetry stays
+  labelled as `fixture`. Predictions expire after `1h` without fresh telemetry.
 - **Chain.** Anchoring is optional and off by default. Set
   `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json` to enable
   it; `DEVICE_AUDIT_CHAIN_RPC_URL` and `DEVICE_AUDIT_CHAIN_SIGNER_URL` are then

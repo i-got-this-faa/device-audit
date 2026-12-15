@@ -98,7 +98,7 @@ function EstimateSummary({ estimate, expiresAt }: { estimate: Estimate; expiresA
   </div>;
 }
 
-export function PartPrices({ maker = "", model = "" }: { maker?: string; model?: string }) {
+export function PartPrices({ maker = "", model = "", device = "" }: { maker?: string; model?: string; device?: string }) {
   const { session, sessionExpired } = useConsoleWorkspace();
   const { state, refresh: refreshStatus } = useConsoleData(api, readStatus);
   const [values, setValues] = useState<Values>({ manufacturer: maker, part_number: model, market: markets[0][0] });
