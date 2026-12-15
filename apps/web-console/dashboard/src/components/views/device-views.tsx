@@ -305,10 +305,10 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       },
     ]} />
     {device.RevokedAt && <Warning>Revoked at <time>{device.RevokedAt}</time>. This device can no longer submit evidence; values below are historical.</Warning>}
-    {device.Freshness === "stale" && <Warning>Stale: no newer observation has been accepted. These values are historical; current device condition is unknown.</Warning>}
-    {device.Freshness === "offline" && <Warning>Offline: the endpoint has not reported recently. These values are historical; current device condition is unknown.</Warning>}
+    {device.Freshness === "stale" && <Warning>Stale: no newer observation has been accepted. These values are historical; current device condition is unknown. Check the agent connection.</Warning>}
+    {device.Freshness === "offline" && <Warning>Offline: the endpoint has not reported recently. These values are historical; current device condition is unknown. Check the agent connection.</Warning>}
     {device.Freshness === "no-sample" && <Warning>
-      {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Device condition is unknown.
+      {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Check that the endpoint agent is running.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} condition={device.Condition} />
     <div><Link href="/console/part-prices" className="text-sm underline underline-offset-4">Look up a replacement part price</Link></div>
@@ -455,8 +455,8 @@ function FixtureDetail({ device, listURL }: { device: FixtureDevice; listURL: st
         summary: inventory?.network_segment_id || undefined,
       },
     ]} />
-    {device.State === "offline" && <Warning>Offline fixture. These are historical measurements; current device condition is unknown.</Warning>}
-    {device.State === "unknown" && <Warning>No telemetry has been received in this fixture. Connection state, device condition and inventory are unknown.</Warning>}
+    {device.State === "offline" && <Warning>Offline fixture. These are historical measurements; current device condition is unknown. Open the live fixture to see sample readings.</Warning>}
+    {device.State === "unknown" && <Warning>No telemetry has been received in this fixture. Open the live fixture to see sample readings.</Warning>}
     <Measurements sensors={device.Sensors} />
     <div className="flex flex-col gap-2.5">
       <h2 className="text-sm font-semibold">Component inventory</h2>

@@ -184,7 +184,7 @@ with a link to that sample in telemetry history. Failure states stay distinct:
 | Null risk (unknown health) | `Unknown` with the reason; never `0%`. A genuine zero probability is shown as a measurement. |
 | Expired or `stale_evidence` | Marked stale/expired; the current-health panel shows unknown with no risk value. |
 | Evidence or model reference failed verification | HTTP 502 "Evidence denied"; no risk value from the window is shown. |
-| No assessment, empty window | "Unknown health" / "No assessments"; not evidence of health. |
+| No assessment, empty window | "No assessment" with collection guidance, or "No assessments" with a wider window suggestion. |
 | Read failure, unknown device, bad window | 503, 404, 400 with no values. |
 
 Real telemetry v2 omits SMART counters and the baseline model failed its gates, so current deployments are expected

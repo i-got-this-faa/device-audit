@@ -12,8 +12,8 @@ import { formatAge, formatCount } from "@/lib/format";
 const column = columnsFor<DeviceRow>();
 
 const conditionLabel: Record<DeviceRow["condition"], [string, Tone]> = {
-  critical: ["Critical", "bad"], degraded: ["Degraded", "warn"], healthy: ["Healthy", "good"],
-  unknown: ["Unknown", "idle"], "not-reported": ["Not reported", "idle"],
+  critical: ["Critical", "bad"], degraded: ["Degraded", "warn"], healthy: ["Reported wear within limits", "good"],
+  unknown: ["No graded wear", "idle"], "not-reported": ["Not reported", "idle"],
 };
 const freshnessTone: Record<Freshness, Tone> = {
   current: "good", stale: "warn", offline: "bad", "no-sample": "idle", revoked: "revoked",
@@ -62,6 +62,7 @@ const baseColumns = [
     header: "Condition",
     enableSorting: false,
     cell: ({ row }) => {
+      if (row.original.freshness !== "current") return <span className="text-muted-foreground">{row.original.freshness === "no-sample" ? "Check agent" : "No current reading"}</span>;
       const [label, tone] = conditionLabel[row.original.condition];
       return tone === "idle" ? <span className="text-muted-foreground">{label}</span> : <StatusText tone={tone}>{label}</StatusText>;
     },
@@ -244,7 +245,7 @@ export function DeviceTable({
     : unjudged > 0 ? `No offline or flagged devices${partial ? ` in the first ${formatCount(fleetTotal)} enrolled devices` : ""}, but ${formatCount(unjudged)} of ${formatCount(active)} active devices${partial ? " checked" : ""} have not reported hardware condition yet.`
       : partial ? `Nothing needs action in the first ${formatCount(fleetTotal)} enrolled devices. Devices beyond them were not checked.`
         : active === 0 ? "No active devices: every enrolled device is revoked."
-          : `Nothing needs action — all ${formatCount(active)} ${revoked > 0 ? "active" : "enrolled"} devices are reporting and healthy.`;
+          : `All ${formatCount(active)} active devices are reporting. No flags in reported readings.`;
   const clear = (hasActiveFilter || Boolean(trimmedSearch)) && onClearFilter;
   return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id} pageSize={20}
     search={{ column: "id", placeholder: "Search devices", value: search, onChange: setSearch, serverSide: true }}

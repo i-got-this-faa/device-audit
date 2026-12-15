@@ -138,7 +138,7 @@ type SignalCoverageView struct {
 // baseline assessment alongside structured signal coverage. When fresh
 // telemetry has graded healthy hardware wear and no recurrent faults while the
 // 7d/21d fault baseline is building, Status stays "unknown" (never "healthy")
-// while StatusLabel renders "No hardware problems found (fault history building)".
+// while StatusLabel renders "Reported wear within limits (fault history building)".
 type DeterministicHealthView struct {
 	Status      string
 	StatusLabel string
@@ -278,17 +278,26 @@ var signalMissingReasonLabels = map[string]string{
 
 func deterministicStatusLabel(status, reason string) string {
 	if status == health.HealthStatusUnknown && reason == health.DeterministicReasonNoHardwareProblemsBaselineBuilding {
-		return "No hardware problems found (fault history building)"
+		return "Reported wear within limits (fault history building)"
 	}
 	switch status {
 	case health.HealthStatusHealthy:
-		return "Healthy"
+		return "Reported wear within limits · no recurrent faults"
 	case health.HealthStatusDegraded:
 		return "Degraded"
 	case health.HealthStatusCritical:
 		return "Critical"
 	default:
-		return "Unknown"
+		switch reason {
+		case "no_telemetry_evidence":
+			return "No retained telemetry"
+		case "stale_telemetry_evidence":
+			return "Telemetry out of date"
+		case "fault_history_unavailable":
+			return "Fault history unavailable"
+		default:
+			return "No graded wear readings"
+		}
 	}
 }
 
@@ -388,11 +397,11 @@ func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health
 	modelExpired := false
 	switch {
 	case current == nil:
-		modelUnavailable = true
+		// No record does not establish whether a model is installed.
+	case current.Expired || current.UnknownReason == health.UnknownReasonStaleEvidence:
+		modelExpired = true
 	case current.UnknownReason == health.UnknownReasonModelUnavailable || current.Record.ModelStatus == "unavailable":
 		modelUnavailable = true
-	case current.Expired:
-		modelExpired = true
 	case latestRecord != nil && latestRecord.SignalCoverage != nil:
 		for _, g := range latestRecord.SignalCoverage.EvaluatedGroups {
 			if g == contracts.SignalGroupModelForecast {
@@ -440,6 +449,23 @@ func buildDeterministicHealthView(latest *contracts.LatestSampleV1, cond *health
 		ModelUnavailable: modelUnavailable,
 		ModelExpired:     modelExpired,
 	})
+	for i, missing := range cov.MissingGroups {
+		switch missing.Group {
+		case contracts.SignalGroupModelForecast:
+			if current == nil && latest != nil && !stale {
+				cov.MissingGroups[i].Reason = contracts.SignalMissingNotReported
+				cov.MissingGroups[i].Detail = "no assessment recorded"
+			}
+		case contracts.SignalGroupFaultHistory:
+			if faultHistory != nil && faultHistory.Current.SampledDays+faultHistory.Baseline.SampledDays == 0 && !stale && latest != nil {
+				cov.MissingGroups[i].Reason = contracts.SignalMissingNotReported
+				cov.MissingGroups[i].Detail = "no sampled fault days"
+				if reason == health.DeterministicReasonNoHardwareProblemsBaselineBuilding {
+					reason = "fault_history_unavailable"
+				}
+			}
+		}
+	}
 	return &DeterministicHealthView{
 		Status:      status,
 		StatusLabel: deterministicStatusLabel(status, reason),
@@ -514,9 +540,9 @@ func predictionsURL(deviceURL string, from, to time.Time, after string) string {
 var statusLabels = map[string]string{"healthy": "Healthy", "degraded": "Degraded", "critical": "Critical", "unknown": "Unknown health"}
 
 var unknownReasons = map[string]string{
-	"insufficient_evidence": "Not enough evidence for an assessment. This is not a healthy result.",
-	"model_unavailable":     "No approved prediction model was available. This is not a healthy result.",
-	"stale_evidence":        "The evidence was too old to assess current health. This is not a healthy result.",
+	"insufficient_evidence": "Not enough evidence for an assessment. Check telemetry collection and wait for more samples.",
+	"model_unavailable":     "No approved prediction model was available. Check the approved model deployment.",
+	"stale_evidence":        "The evidence was too old to assess current health. Check the agent for fresh telemetry.",
 }
 
 func riskText(h contracts.HealthV2) (bool, string, string) {
@@ -534,24 +560,65 @@ func formatProbability(p float64) string {
 	return strconv.FormatFloat(p*100, 'f', -1, 64) + "% failure probability"
 }
 
-func unknownExplanation(reason string) string {
+func unknownLabel(reason string) string {
+	switch reason {
+	case health.UnknownReasonStaleEvidence:
+		return "Stale evidence"
+	case health.UnknownReasonModelUnavailable:
+		return "Model unavailable"
+	default:
+		return "Insufficient evidence"
+	}
+}
+
+func unknownExplanation(reason, rule string) string {
+	if reason == health.UnknownReasonInsufficientEvidence {
+		switch rule {
+		case "insufficient_current_fault_window", "insufficient_fault_baseline_for_healthy", "insufficient_fault_history_for_healthy":
+			return "Too few sampled fault days. Check error collection and allow more days to accumulate."
+		case "incomplete_feature_vector":
+			return "Model inputs incomplete. Check storage telemetry and allow more samples."
+		}
+	}
+	if reason == health.UnknownReasonModelUnavailable && rule == "model_inference_failed" {
+		return "Model scoring failed. Check the controller logs."
+	}
 	if text, ok := unknownReasons[reason]; ok {
 		return text
 	}
 	if reason == "" {
 		return ""
 	}
-	return "Health is unknown (" + reason + "). This is not a healthy result."
+	return "Assessment unavailable (" + reason + "). Review the recorded evidence."
+}
+
+// Keep incomplete records out of both the current card and historical charts.
+func predictionReason(h contracts.HealthV2, r contracts.PredictionHistoryRecordV1) string {
+	if h.UnknownReason != "" {
+		return h.UnknownReason
+	}
+	if h.Status == health.HealthStatusUnknown || statusLabels[h.Status] == "" ||
+		h.Probability == nil || h.HorizonHours == nil || *h.HorizonHours == 0 ||
+		r.Evidence == nil || r.Prediction == nil || r.ExpiresAt == nil || r.Features.Status != contracts.FeatureStatusComplete {
+		return health.UnknownReasonInsufficientEvidence
+	}
+	if r.ModelStatus == "unavailable" || r.ModelStatus == "unknown" || r.ModelStatus == "" || r.ModelProvenance == nil {
+		return health.UnknownReasonModelUnavailable
+	}
+	return ""
 }
 
 func predictionRecord(r contracts.PredictionHistoryRecordV1, now time.Time, deviceURL string) PredictionRecord {
+	if reason := predictionReason(r.Health, r); reason != "" {
+		r.Health = contracts.HealthV2{Status: health.HealthStatusUnknown, UnknownReason: reason}
+	}
 	row := PredictionRecord{ID: r.ID, AsOf: utc(r.AsOf), RecordedAt: utc(r.RecordedAt), Status: r.Health.Status,
 		StatusLabel: statusLabels[r.Health.Status], UnknownReason: r.Health.UnknownReason,
-		UnknownExplanation: unknownExplanation(r.Health.UnknownReason), RuleReason: r.RuleReason, RulesVersion: r.RulesVersion,
+		UnknownExplanation: unknownExplanation(r.Health.UnknownReason, r.RuleReason), RuleReason: r.RuleReason, RulesVersion: r.RulesVersion,
 		ModelStatus: r.ModelStatus, ModelError: r.ModelError, Model: r.ModelProvenance, Features: r.Features, Fault: r.FaultBaseline,
 		StaleEvidence: r.Health.UnknownReason == "stale_evidence"}
-	if row.StatusLabel == "" {
-		row.StatusLabel = "Unknown health"
+	if row.Status == health.HealthStatusUnknown {
+		row.StatusLabel = unknownLabel(row.UnknownReason)
 	}
 	row.RiskKnown, row.Risk, row.Horizon = riskText(r.Health)
 	if r.ExpiresAt != nil {
@@ -567,6 +634,12 @@ func predictionRecord(r contracts.PredictionHistoryRecordV1, now time.Time, devi
 	}
 	row.FeatureExplanation = fmt.Sprintf("Feature set %s, window %s to %s: %s, %d features from %d samples.",
 		r.Features.FeatureVersion, r.Features.WindowStart, r.Features.WindowEnd, r.Features.Status, r.Features.FeatureCount, r.Features.SamplesRead)
+	if r.Features.WindowStart == "" || r.Features.WindowEnd == "" {
+		row.FeatureExplanation = "No feature window recorded."
+		if r.Features.SamplesRead > 0 {
+			row.FeatureExplanation = fmt.Sprintf("%d features from %d samples. Window timestamps unavailable.", r.Features.FeatureCount, r.Features.SamplesRead)
+		}
+	}
 	f := r.FaultBaseline
 	sufficiency := "sufficient"
 	if !f.Current.Sufficient {
@@ -575,6 +648,9 @@ func predictionRecord(r contracts.PredictionHistoryRecordV1, now time.Time, devi
 	row.FaultExplanation = fmt.Sprintf("Current %d-day fault window had %d of %d days sampled (%s): %d recurrent, %d isolated, %d baseline-only and %d insufficient-history fault types across %d reports (%d duplicates) against a %d-day baseline.",
 		f.Current.Days, f.Current.SampledDays, f.Current.Days, sufficiency, f.RecurrentTypes, f.IsolatedTypes, f.BaselineOnlyTypes,
 		f.InsufficientHistoryTypes, f.CurrentReports, f.DuplicateReports, f.Baseline.Days)
+	if f.Current.Days == 0 {
+		row.FaultExplanation = "No fault window recorded."
+	}
 	if f.ObservationNote != "" {
 		row.FaultExplanation += " " + f.ObservationNote
 	}
@@ -582,7 +658,7 @@ func predictionRecord(r contracts.PredictionHistoryRecordV1, now time.Time, devi
 		cov := formatSignalCoverageView(*r.SignalCoverage)
 		row.Coverage = &cov
 	}
-	if r.Prediction != nil {
+	if row.RiskKnown && r.Prediction != nil {
 		for _, forecast := range r.Prediction.Forecasts {
 			row.Forecasts = append(row.Forecasts, PredictionForecast{Category: forecast.Category,
 				Risk: formatProbability(forecast.Probability), Horizon: strconv.FormatUint(uint64(forecast.HorizonHours), 10) + " hours"})
@@ -595,22 +671,19 @@ func currentPrediction(latest contracts.LatestPredictionV1, deviceURL string) *P
 	now := latest.EvaluatedAt.UTC()
 	current := &PredictionCurrent{EvaluatedAt: utc(now), Status: latest.CurrentHealth.Status,
 		StatusLabel: statusLabels[latest.CurrentHealth.Status], UnknownReason: latest.CurrentHealth.UnknownReason,
-		UnknownExplanation: unknownExplanation(latest.CurrentHealth.UnknownReason), Expired: latest.Stale,
 		Record: predictionRecord(latest.Record, now, deviceURL)}
-	if current.StatusLabel == "" {
-		current.StatusLabel = "Unknown health"
-	}
 	current.RiskKnown, current.Risk, current.Horizon = riskText(latest.CurrentHealth)
-	// An expired record never supplies a current risk, even if the payload
-	// still carries one.
-	if latest.Stale {
+	current.Expired = latest.Stale || current.Record.Expired
+	reason := predictionReason(latest.CurrentHealth, latest.Record)
+	if current.Expired || current.UnknownReason == health.UnknownReasonStaleEvidence {
+		reason = health.UnknownReasonStaleEvidence
+	} else if current.Record.UnknownReason != "" {
+		reason = current.Record.UnknownReason
+	}
+	if reason != "" {
 		current.RiskKnown, current.Risk, current.Horizon = false, "Unknown", "Unknown"
-		if current.Status != "unknown" {
-			current.Status, current.StatusLabel = "unknown", statusLabels["unknown"]
-		}
-		if current.UnknownExplanation == "" {
-			current.UnknownReason, current.UnknownExplanation = "stale_evidence", unknownReasons["stale_evidence"]
-		}
+		current.Status, current.StatusLabel = health.HealthStatusUnknown, unknownLabel(reason)
+		current.UnknownReason, current.UnknownExplanation = reason, unknownExplanation(reason, latest.Record.RuleReason)
 	}
 	return current
 }

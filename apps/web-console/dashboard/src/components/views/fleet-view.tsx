@@ -822,32 +822,34 @@ function FleetNextSteps({ fleet, onSelectTab }: { fleet: FleetData; onSelectTab:
     // 3. Which brand/model is most reliable
     const best = cohorts.find((c) => c.lowest_issue_rank === 1);
     const worst = cohorts.find((c) => c.highest_issue_rank === 1);
-    if (best && (!worst || best !== worst)) {
-      const bestName = niceName(best.key.manufacturer, best.key.model);
-      const bestRate = best.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
-      const worstRate = worst?.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
-      const healthyPct = Math.round((1 - (best.summary.any_issue.affected_device_share ?? 0)) * 100);
+    if (best && best.summary.any_issue.rate_per_1000_observed_device_days != null && best.summary.any_issue.affected_device_share != null && best !== worst) {
+      const bestName = niceName(segmentMaker ? "" : best.key.manufacturer, best.key.model);
+      const bestRate = best.summary.any_issue.rate_per_1000_observed_device_days;
+      const worstRate = worst?.summary.any_issue.rate_per_1000_observed_device_days;
+      const healthyPct = Math.round((1 - (best.summary.any_issue.affected_device_share)) * 100);
       const compareText =
-        worst && bestRate > 0 && worstRate / bestRate >= 1.2
-          ? ` ${(worstRate / bestRate).toFixed(1)}× fewer issues than ${niceName(worst.key.manufacturer, worst.key.model)}.`
+        worst && worstRate != null && bestRate > 0 && worstRate / bestRate >= 1.2
+          ? ` ${(worstRate / bestRate).toFixed(1)}× fewer issues than ${niceName(segmentMaker ? "" : worst.key.manufacturer, worst.key.model)}.`
           : "";
       items.push({
         id: "most-reliable",
-        headline: `${bestName} is the most reliable ${noun}`,
-        body: `${healthyPct}% of ${formatCount(best.summary.any_issue.observed_devices)} devices had zero issues (${bestRate.toFixed(1)} / 1k rate).${compareText}`,
-        href: brandHref(best.key.manufacturer),
+        headline: `${bestName} has the lowest observed issue rate by ${noun}`,
+        body: `${healthyPct}% of ${formatCount(best.summary.any_issue.observed_devices)} devices had no recorded issues (${bestRate.toFixed(1)} per 1,000 observed device-days).${compareText}`,
+        href: segmentMaker
+          ? `/console/insights?manufacturer=${encodeURIComponent(segmentMaker)}&model=${encodeURIComponent(best.key.model)}&group_by=model`
+          : `/console/insights?manufacturer=${encodeURIComponent(best.key.manufacturer)}&group_by=model`,
         actionLabel: `View ${bestName}`,
       });
     }
 
     // 4. Highest issue rate brand/model (if different from most-failing-count brand)
-    if (worst && (!byFailingParts[0] || worst !== byFailingParts[0].cohort)) {
-      const worstName = niceName(worst.key.manufacturer, worst.key.model);
-      const worstRate = worst.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
-      const sharePct = Math.round((worst.summary.any_issue.affected_device_share ?? 0) * 100);
+    if (worst && worst.summary.any_issue.rate_per_1000_observed_device_days != null && worst.summary.any_issue.affected_device_share != null && (!byFailingParts[0] || worst !== byFailingParts[0].cohort)) {
+      const worstName = niceName(segmentMaker ? "" : worst.key.manufacturer, worst.key.model);
+      const worstRate = worst.summary.any_issue.rate_per_1000_observed_device_days;
+      const sharePct = Math.round((worst.summary.any_issue.affected_device_share) * 100);
       items.push({
         id: "highest-rate",
-        headline: `${worstName} has the highest failure rate (${worstRate.toFixed(1)} / 1k)`,
+        headline: `${worstName} has the highest observed issue rate (${worstRate.toFixed(1)} per 1,000 observed device-days)`,
         body: `${sharePct}% of ${worstName} devices (${formatCount(worst.summary.any_issue.affected_devices)} of ${formatCount(worst.summary.any_issue.observed_devices)}) logged hardware or thermal issues vs. other ${pluralNoun}.`,
         href: brandHref(worst.key.manufacturer),
         actionLabel: `Inspect ${worstName}`,

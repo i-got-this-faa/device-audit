@@ -54,7 +54,7 @@ type ConditionView struct {
 	Status, StatusLabel                       string
 	OperationalStatus, OperationalStatusLabel string
 	SampleAt                                  string
-	FixtureSource                             bool
+	FixtureSource, Stale                      bool
 	Groups                                    []ConditionGroup
 	CPUShort, CPULong                         CPUWindow
 }
@@ -392,6 +392,7 @@ func deviceConditionDetailed(ctx context.Context, reader DeviceReader, deviceID 
 		return view, nil, nil, nil
 	}
 	view.SampleAt, view.FixtureSource = utc(state.Latest.CollectedAt), state.Latest.Source != "endpoint"
+	view.Stale = state.Latest.CollectedAt.After(now) || now.Sub(state.Latest.CollectedAt) >= health.MaxEvidenceAge
 	short, _, _, _, err := operationalWindow(ctx, reader, deviceID, now, ConditionShortWindow)
 	if err != nil {
 		view.State = "error"

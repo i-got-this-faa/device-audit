@@ -57,7 +57,7 @@ try {
   assert.equal(await fixtureDevice().count(), 0);
   await page.getByRole("link", { name: "All 3 devices", exact: true }).waitFor();
   assert.match(await rows().nth(1).innerText(), /0%/);
-  assert.match(await rows().nth(1).innerText(), /Unknown/);
+  assert.match(await rows().nth(1).innerText(), /No current reading/);
   // The landing page shows only counts an admin can act on: no fleet CPU
   // average, no snapshot clock card and no charts that repeat the counts.
   assert.doesNotMatch(await summaryCards().innerText(), /Fleet CPU average|Audit snapshot/);

@@ -358,8 +358,9 @@ try {
   assert.equal(await unknownRow.locator(".prediction-risk").first().getAttribute("data-known"), "false");
   assert.doesNotMatch(await unknownRow.innerText(), /0% failure|failure probability/);
   const unknownSheet = await openSheet(unknownRow);
-  assert.doesNotMatch(await unknownSheet.innerText(), /0% failure|failure probability/);
-  assert.match(await unknownSheet.innerText(), /not a healthy result/);
+  assert.doesNotMatch(await unknownSheet.innerText(), /0% failure|failure probability|0-day fault window/);
+  assert.match(await unknownRow.innerText(), /Insufficient evidence/);
+  assert.match(await unknownSheet.innerText(), /Check telemetry collection/);
   await closeSheet();
   assert.match(await knownRow.locator(".prediction-risk").first().innerText(), /^12\.5% failure probability$/);
   assert.match(await knownRow.innerText(), /72 hours[\s\S]*model:browser/);
@@ -369,13 +370,14 @@ try {
   assert.equal(await page.locator(".prediction-current").getByText("Stale prediction").count(), 0);
   // This fixture's storage keeps no fault history: the card says so instead
   // of claiming the device sent no error records.
-  assert.match(await page.locator(".prediction-current").innerText(), /Fault recurrence\nNot tracked\nThis controller’s storage does not keep fault history\./);
+  assert.match(await page.locator(".prediction-current").innerText(), /Fault recurrence\nNot tracked\nFault history reader unavailable\. Check controller storage settings\./);
   await knownSheet.getByRole("link", { name: /Open the evidence sample/ }).click();
   await deviceView("History");
   await openView(origin + "/console/devices/endpoint:browser-b/predictions");
   const current = page.locator(".prediction-current");
-  assert.match(await current.innerText(), /Unknown health[\s\S]*Stale prediction/);
-  assert.equal(await current.locator(".prediction-risk").first().innerText(), "Unknown");
+  assert.match(await current.innerText(), /Stale evidence/);
+  assert.equal(await current.locator(".prediction-risk").count(), 0);
+  assert.match(await current.innerText(), /Check the agent for fresh telemetry/);
   let expiredReference = false;
   for (let index = 0, total = await page.locator(".prediction-list tbody tr").count(); index < total; index++) {
     const details = await openSheet(page.locator(".prediction-list tbody tr").nth(index));
@@ -385,6 +387,8 @@ try {
   assert.ok(expiredReference, "an expired assessment must say its reference expired");
   await openView(origin + "/console/devices/endpoint:browser-fixture/predictions");
   assert.match(await page.locator(".prediction-current").innerText(), /No assessment has been recorded/);
+  assert.match(await current.innerText(), /Fixture data included/);
+  assert.match(await current.innerText(), /Check SMART access/);
   assert.match(await page.locator(".condition").innerText(), /Component condition[\s\S]*carries no battery or storage condition/);
   assert.equal(await page.locator(".condition-card[data-kind=\"cpu\"]").count(), 1);
   await control("predictions-denied");
