@@ -119,6 +119,9 @@ type browserDevices struct {
 	observed           map[string]time.Duration
 	fail               bool
 	denied             bool
+	predictionsFail    bool
+	predictionsEmpty   bool
+	predictionsHealthy bool
 	precisePercentages bool
 	// healthyCondition attaches a healthy storage verdict to every sample.
 	healthyCondition bool
@@ -301,12 +304,26 @@ func (d *browserDevices) PredictionHistory(_ context.Context, id string, from, t
 func (d *browserDevices) LatestPrediction(_ context.Context, id string) (contracts.LatestPredictionV1, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.fail || d.predictionsFail {
+		return contracts.LatestPredictionV1{}, errors.New("synthetic prediction outage")
+	}
+	if d.denied {
+		return contracts.LatestPredictionV1{}, webconsole.ErrPredictionEvidenceDenied
+	}
+	if d.predictionsEmpty {
+		return contracts.LatestPredictionV1{}, webconsole.ErrDeviceNotFound
+	}
 	now := time.Now().UTC()
 	records := d.predictionRecords(id, now)
 	if len(records) == 0 {
 		return contracts.LatestPredictionV1{}, webconsole.ErrDeviceNotFound
 	}
 	rec := records[len(records)-1]
+	if d.predictionsHealthy {
+		prob, horizon, expires := 0.02, uint32(72), now.Add(time.Hour)
+		rec.ExpiresAt = &expires
+		rec.Health = contracts.HealthV2{Status: "healthy", Probability: &prob, ProbabilityUnit: "probability", HorizonHours: &horizon}
+	}
 	latest := contracts.LatestPredictionV1{EvaluatedAt: now, Record: rec, CurrentHealth: rec.Health}
 	if rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt) {
 		latest.Stale = true
@@ -361,9 +378,23 @@ func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, mark
 		Leads: leads, Estimate: pricing.Summarize(leads, "INR")}, nil
 }
 
-type browserBudgetLifecycle struct{ *browserLifecycleFixture }
+type browserBudgetLifecycle struct {
+	*browserLifecycleFixture
+	mu    sync.Mutex
+	empty bool
+	fail  bool
+}
 
-func (browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {
+func (b *browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {
+	b.mu.Lock()
+	empty, fail := b.empty, b.fail
+	b.mu.Unlock()
+	if fail {
+		return webconsole.SavedLifecycleInputs{}, "", nil, errors.New("synthetic budget outage")
+	}
+	if empty {
+		return webconsole.SavedLifecycleInputs{DeviceID: id}, "insufficient_evidence", []string{contracts.RationaleCostAgeMissing}, nil
+	}
 	return (testBudgetLifecycle{}).ReplacementBudgetDevice(ctx, id)
 }
 
@@ -401,7 +432,8 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.devices = devices
 	diagnostics := &browserDiagnostics{now: time.Now}
 	s.UseDiagnostics(diagnostics)
-	s.UseLifecycle(browserBudgetLifecycle{newBrowserLifecycleFixture(t, s.now)})
+	budgetLifecycle := &browserBudgetLifecycle{browserLifecycleFixture: newBrowserLifecycleFixture(t, s.now)}
+	s.UseLifecycle(budgetLifecycle)
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
 	s.UseInsights(browserInsights{})
@@ -442,10 +474,38 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			devices.set(func() { devices.fail = false })
 		case "predictions-denied":
 			devices.set(func() { devices.denied = true })
+		case "predictions-empty":
+			devices.set(func() { devices.predictionsEmpty = true; devices.predictionsFail = false; devices.denied = false })
+		case "predictions-outage":
+			devices.set(func() { devices.predictionsFail = true; devices.predictionsEmpty = false })
+		case "predictions-healthy":
+			devices.set(func() {
+				devices.predictionsHealthy = true
+				devices.predictionsEmpty = false
+				devices.predictionsFail = false
+				devices.denied = false
+			})
 		case "diagnostic-lease", "diagnostic-fail", "diagnostic-late":
 			diagnostics.device(strings.TrimPrefix(r.PathValue("action"), "diagnostic-"))
 		case "predictions-restore":
-			devices.set(func() { devices.denied = false })
+			devices.set(func() {
+				devices.denied = false
+				devices.predictionsEmpty = false
+				devices.predictionsFail = false
+				devices.predictionsHealthy = false
+			})
+		case "budget-empty":
+			budgetLifecycle.mu.Lock()
+			budgetLifecycle.empty, budgetLifecycle.fail = true, false
+			budgetLifecycle.mu.Unlock()
+		case "budget-outage":
+			budgetLifecycle.mu.Lock()
+			budgetLifecycle.empty, budgetLifecycle.fail = false, true
+			budgetLifecycle.mu.Unlock()
+		case "budget-restore":
+			budgetLifecycle.mu.Lock()
+			budgetLifecycle.empty, budgetLifecycle.fail = false, false
+			budgetLifecycle.mu.Unlock()
 		default:
 			http.NotFound(w, r)
 			return
