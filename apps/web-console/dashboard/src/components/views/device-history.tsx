@@ -755,11 +755,15 @@ function faultCard(faults?: FaultRecurrence | null) {
       summary: "The controller couldn’t read fault history. Refresh; if it keeps failing, rerun infra/deploy/setup.sh to check its database." };
   }
   if (faults?.State !== "ready") {
-    return { label, value: <DeviceStatus state="unknown">Not reported</DeviceStatus>, summary: "This device has sent no error records yet." };
+    return { label, value: <DeviceStatus state="unknown">Not tracked</DeviceStatus>, summary: "This controller’s storage does not keep fault history." };
   }
   if (faults.RecurrentCount > 0) {
     return { label, value: <DeviceStatus state="degraded">{formatCount(faults.RecurrentCount)} recurrent</DeviceStatus>,
       summary: `${formatCount((faults.Rows ?? []).length)} classified types in 28d` };
+  }
+  if (faults.CurrentSampled + faults.BaselineSampled === 0) {
+    return { label, value: <DeviceStatus state="unknown">Not reported</DeviceStatus>,
+      summary: `This device sent no error records in the last ${faults.CurrentDays + faults.BaselineDays} days.` };
   }
   if (!faults.CurrentSufficient || !faults.BaselineSufficient) {
     return { label, value: <StatusText tone="idle">Building baseline</StatusText>,
