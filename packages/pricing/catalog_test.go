@@ -33,7 +33,7 @@ func TestCatalogueCacheAndStaleFallback(t *testing.T) {
 		t.Fatalf("not cached: %+v %v", cached, err)
 	}
 	stale, err := c.Lookup(context.Background(), part, "IN", true)
-	if err != nil || calls != 2 || !stale.Stale || !stale.CheckedAt.Equal(now) {
+	if err != nil || calls != 2 || !stale.Stale || !stale.CheckedAt.Equal(now) || stale.Estimate.Status != EstimateSourced || !stale.ExpiresAt.Equal(now.Add(6*time.Hour)) {
 		t.Fatalf("refresh fallback: %+v %v", stale, err)
 	}
 	now = now.Add(7 * time.Hour)

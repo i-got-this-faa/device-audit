@@ -13,7 +13,7 @@ import { download } from "@/lib/installer-files";
 
 type Range = { Low: number; High: number };
 type Scenario = { KnownSubtotal: Range; Total: Range | null; UnpricedDeviceIDs: string[] | null };
-type Decision = { DeviceID: string; Action: string; ComponentCategory: string; PlannedOutlay: Range | null };
+type Decision = { DeviceID: string; Action: string; ComponentIDs: string[] | null; ComponentCategory: string; PlannedOutlay: Range | null; Reasons: string[] | null };
 type ListingDraft = {
   version: 1; manufacturer: string; part_number: string; source_url: string;
   currency: string; listed_minor: number; checked_at: string;
@@ -43,7 +43,9 @@ type Quote = {
 };
 type Result = {
   reviewed_quotes: Quote[];
+  quotes_expiring_before_cycle: { device_id: string; component_id: string; valid_through: string }[];
   generated_at: string;
+  cycle_date: string;
   system_cost_override: Range | null;
   disposal_minor_per_replaced_system: number | null;
   resale_minor_per_replaced_system: number | null;
@@ -52,10 +54,30 @@ type Result = {
   plan: {
     Currency: string; FleetSize: number; ReplacePercent: number | null;
     Replace: number; Repair: number; Upgrade: number; Keep: number; Unknown: number;
+    RepairPercent: number | null; UpgradePercent: number | null; KeepPercent: number | null; UnknownPercent: number | null;
     ReplaceAll: Scenario; EvidenceLed: Scenario; CostAvoided: Range | null; Devices: Decision[];
   };
 };
 const actions: Record<string, string> = { replace: "Replace device", repair: "Repair", upgrade: "Upgrade", retain: "Keep", insufficient_evidence: "Needs more evidence" };
+// Plain-language text for lifecycle rationale and refusal codes. Unlisted
+// codes fall back to the code with spaces so a new code is never hidden.
+const reasonText: Record<string, string> = {
+  telemetry_evidence_missing: "No current telemetry", prediction_evidence_missing: "No current health forecast",
+  telemetry_schema_incompatible: "Telemetry format not supported", prediction_stale: "Health forecast is out of date",
+  prediction_not_bound_to_telemetry: "Forecast doesn’t match the telemetry", prediction_health_unknown: "Forecast health unknown",
+  cost_age_inputs_missing: "Costs or age not entered in Lifecycle", diagnostic_corroboration_missing: "No diagnostic confirms the forecast",
+  diagnostic_inconclusive: "Diagnostic was inconclusive", diagnostic_completed: "Diagnostic confirms the forecast",
+  low_failure_risk: "Low failure risk", elevated_failure_risk: "Elevated failure risk", service_age_exceeded: "Past its planned service life",
+  repair_uneconomic: "Repair costs too much compared with replacement", repair_economic: "Repair costs less than replacement",
+  upgrade_addresses_forecast_component: "An upgrade fixes the forecast component",
+  sustainability_not_assessed: "Sustainability not assessed", longevity_not_assessed: "Longevity not assessed",
+  evidence_expired: "Saved evidence has expired", evidence_not_found: "Saved evidence was not found",
+  evidence_source_not_found: "Evidence source was not found", evidence_wrong_scope: "Evidence belongs to another device",
+  evidence_invalid: "Saved evidence is unreadable", evidence_kind_mismatch: "Saved evidence is the wrong type",
+  invalid_cost_age_inputs: "Saved costs or age are invalid", invalid_request: "Lifecycle inputs are incomplete",
+};
+const reasonLabel = (code: string) => reasonText[code] ?? code.replaceAll("_", " ");
+const percent = (value: number | null) => value === null ? "" : " (" + new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value) + "%)";
 
 function minor(value: FormDataEntryValue | null) {
   const text = typeof value === "string" ? value.trim() : "";
@@ -72,22 +94,29 @@ function csvCell(value: unknown) {
 
 function exportPlan(result: Result) {
   const p = result.plan;
-  const rows: unknown[][] = [["Currency", p.Currency], ["Calculated at", result.generated_at],
-    ["Replacement cost override per system (minor units)", result.system_cost_override?.Low],
+  const lo = (r: Range | null | undefined) => r?.Low;
+  const hi = (r: Range | null | undefined) => r?.High;
+  const rows: unknown[][] = [["Planning estimate, not an accounting figure. Amounts are in minor currency units; blank means unknown, not zero."],
+    ["Currency", p.Currency], ["Calculated at", result.generated_at], ["Planned cycle date", result.cycle_date],
+    ["Replacement cost override per system, low (minor units)", lo(result.system_cost_override)],
+    ["Replacement cost override per system, high (minor units)", hi(result.system_cost_override)],
     ["Disposal per replaced system (minor units)", result.disposal_minor_per_replaced_system],
     ["Resale per replaced system (minor units)", result.resale_minor_per_replaced_system],
-    ["All selected devices", p.FleetSize], ["Replace devices", p.Replace],
-    ["Replacement percent", p.ReplacePercent], ["Unknown recommendations", p.Unknown],
-    ["Scenario", "Known subtotal (minor units)", "Complete total (minor units)", "Unpriced devices"],
-    ["Replace all", p.ReplaceAll.KnownSubtotal.Low, p.ReplaceAll.Total?.Low, p.ReplaceAll.UnpricedDeviceIDs?.length ?? 0],
-    ["Evidence led", p.EvidenceLed.KnownSubtotal.Low, p.EvidenceLed.Total?.Low, p.EvidenceLed.UnpricedDeviceIDs?.length ?? 0],
-    ["Gross outlay avoided", "", p.CostAvoided?.Low], ["Replace all net", "", result.replace_all_net?.Low],
-    ["Evidence led net", "", result.evidence_led_net?.Low],
-    ["Device", "Recommendation", "Component category", "Planned outlay (minor units)"]];
-  for (const d of p.Devices) rows.push([d.DeviceID, actions[d.Action] ?? "Needs review", d.ComponentCategory, d.PlannedOutlay?.Low]);
+    ["Recommendation", "Devices", "Percent of selected devices"],
+    ["All selected devices", p.FleetSize, p.FleetSize ? 100 : ""], ["Replace devices", p.Replace, p.ReplacePercent],
+    ["Repair", p.Repair, p.RepairPercent], ["Upgrade", p.Upgrade, p.UpgradePercent], ["Keep", p.Keep, p.KeepPercent],
+    ["Unknown recommendations", p.Unknown, p.UnknownPercent],
+    ["Replacement percent", p.ReplacePercent],
+    ["Scenario", "Known subtotal low", "Known subtotal high", "Complete outlay low", "Complete outlay high", "Net after disposal and resale low", "Net after disposal and resale high", "Unpriced devices", "Unpriced device IDs"],
+    ["Replace all", lo(p.ReplaceAll.KnownSubtotal), hi(p.ReplaceAll.KnownSubtotal), lo(p.ReplaceAll.Total), hi(p.ReplaceAll.Total), lo(result.replace_all_net), hi(result.replace_all_net), p.ReplaceAll.UnpricedDeviceIDs?.length ?? 0, (p.ReplaceAll.UnpricedDeviceIDs ?? []).join(" ")],
+    ["Evidence led", lo(p.EvidenceLed.KnownSubtotal), hi(p.EvidenceLed.KnownSubtotal), lo(p.EvidenceLed.Total), hi(p.EvidenceLed.Total), lo(result.evidence_led_net), hi(result.evidence_led_net), p.EvidenceLed.UnpricedDeviceIDs?.length ?? 0, (p.EvidenceLed.UnpricedDeviceIDs ?? []).join(" ")],
+    ["Gross outlay avoided low", lo(p.CostAvoided)], ["Gross outlay avoided high", hi(p.CostAvoided)],
+    ["Device", "Recommendation", "Why", "Component category", "Components", "Planned outlay low", "Planned outlay high"]];
+  for (const d of p.Devices) rows.push([d.DeviceID, actions[d.Action] ?? "Needs review", (d.Reasons ?? []).map(reasonLabel).join("; "), d.ComponentCategory, (d.ComponentIDs ?? []).join(" "), lo(d.PlannedOutlay), hi(d.PlannedOutlay)]);
   if (result.reviewed_quotes.length) {
-    rows.push(["Reviewed quote device", "Component", "Manufacturer part number", "Source", "Quoted on", "Valid through", "Installed cost (minor units)", "Full job reviewed"]);
-    for (const q of result.reviewed_quotes) rows.push([q.device_id, q.component_id, q.part_number, q.source_url, q.quoted_on, q.valid_through, q.installed_minor, q.complete_plan ? "Yes" : ""]);
+    const lapsing = new Set(result.quotes_expiring_before_cycle.map(q => q.device_id + "/" + q.component_id));
+    rows.push(["Reviewed quote device", "Component", "Manufacturer part number", "Source", "Quoted on", "Valid through", "Installed cost (minor units)", "Full job reviewed", "Expires before cycle"]);
+    for (const q of result.reviewed_quotes) rows.push([q.device_id, q.component_id, q.part_number, q.source_url, q.quoted_on, q.valid_through, q.installed_minor, q.complete_plan ? "Yes" : "", lapsing.has(q.device_id + "/" + q.component_id) ? "Yes" : ""]);
   }
   // Numeric cells keep their numeric value, including a net credit.
   download("device-audit-replacement-budget.csv", rows.map(row => row.map(v => typeof v === "number" ? String(v) : csvCell(v)).join(",")).join("\r\n") + "\r\n", "text/csv");
@@ -130,7 +159,13 @@ export function ReplacementBudget() {
       if (Boolean(disposal) !== Boolean(resale)) throw new Error("Enter both disposal and resale amounts, or leave both blank. Enter 0 if an amount is known to be zero.");
       if (disposal) { params.set("disposal_minor", disposal); params.set("resale_minor", resale); }
       const system = minor(form.get("system_cost_minor"));
+      const systemHigh = minor(form.get("system_cost_high_minor"));
+      if (systemHigh && !system) throw new Error("Enter the low replacement cost before a high estimate.");
+      if (systemHigh && Number(systemHigh) < Number(system)) throw new Error("The high replacement estimate must be at least the low estimate.");
       if (system) params.set("system_cost_minor", system);
+      if (systemHigh) params.set("system_cost_high_minor", systemHigh);
+      const cycle = String(form.get("cycle_date") ?? "").trim();
+      if (cycle) params.set("cycle_date", cycle);
       const devices = String(form.get("devices") ?? "").split(/[\s,]+/).filter(Boolean);
       if (new Set(devices).size !== devices.length) throw new Error("Each device ID should appear only once.");
       if (devices.length > 100) throw new Error("Select up to 100 devices.");
@@ -162,7 +197,7 @@ export function ReplacementBudget() {
       if (response.status === 401) { sessionExpired(); return; }
       if (!response.ok) {
         setError(response.status === 422 ? (quotes.length ? "Each quote must target a selected active device with a current repair or upgrade recommendation." : "Select an active cohort of at most 100 devices. Revoked and fixture devices cannot be included.") :
-          response.status === 400 ? (quotes.length ? "Check for duplicate components, expired quotes, invalid links, or amounts outside the allowed range." : "Check the currency, cost assumptions, or device IDs.") : "The lifecycle planner couldn’t load the fleet. Try again.");
+          response.status === 400 ? (quotes.length ? "Check for duplicate components, expired quotes, invalid links, amounts outside the allowed range, or a cycle date in the past or more than 3 years ahead." : "Check the currency, cost assumptions, cycle date, or device IDs.") : "The lifecycle planner couldn’t load the fleet. Try again.");
         return;
       }
       const report: Result = await response.json();
@@ -209,6 +244,8 @@ export function ReplacementBudget() {
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-2"><Label htmlFor="budget-currency">Currency</Label><NativeSelect id="budget-currency" name="currency">{["INR","USD","GBP","EUR"].map(c => <option key={c}>{c}</option>)}</NativeSelect></div>
           <div className="space-y-2"><Label htmlFor="system-cost">Replacement cost per system (optional)</Label><Input id="system-cost" name="system_cost_minor" inputMode="decimal" placeholder="Use saved device costs if blank" /></div>
+          <div className="space-y-2"><Label htmlFor="system-cost-high">High estimate per system (optional)</Label><Input id="system-cost-high" name="system_cost_high_minor" inputMode="decimal" placeholder="Same as the replacement cost if blank" /></div>
+          <div className="space-y-2"><Label htmlFor="cycle-date">Planned cycle date (optional)</Label><Input type="date" id="cycle-date" name="cycle_date" /><p className="text-xs text-muted-foreground">Up to 3 years ahead. Quotes that expire first are flagged. Recommendations use today’s evidence.</p></div>
           <div className="space-y-2"><Label htmlFor="disposal">Disposal per replaced system (optional)</Label><Input id="disposal" name="disposal_minor" inputMode="decimal" placeholder="Not included if blank" /></div>
           <div className="space-y-2"><Label htmlFor="resale">Resale per replaced system (optional)</Label><Input id="resale" name="resale_minor" inputMode="decimal" placeholder="Not included if blank" /></div>
         </div>
@@ -249,22 +286,40 @@ export function ReplacementBudget() {
       </form>}
     </CardContent></Card>
     {result && p && <Card aria-live="polite"><CardHeader>
-      <CardTitle>{p.Replace} of {p.FleetSize} devices marked for replacement{p.ReplacePercent !== null ? " (" + new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(p.ReplacePercent) + "%)" : ""}</CardTitle>
-      <CardDescription>{p.Repair} repair · {p.Upgrade} upgrade · {p.Keep} keep · {p.Unknown} need more evidence</CardDescription>
+      <CardTitle>{p.Replace} of {p.FleetSize} devices marked for replacement{percent(p.ReplacePercent)}</CardTitle>
+      <CardDescription>Out of {p.FleetSize} selected active devices: {p.Repair} repair{percent(p.RepairPercent)} · {p.Upgrade} upgrade{percent(p.UpgradePercent)} · {p.Keep} keep{percent(p.KeepPercent)} · {p.Unknown} need more evidence{percent(p.UnknownPercent)}</CardDescription>
     </CardHeader><CardContent className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         {([["Replace all",p.ReplaceAll,result.replace_all_net],["Follow recommendations",p.EvidenceLed,result.evidence_led_net]] as const).map(([label,scenario,net]) =>
           <section key={label} className="rounded-lg border p-3"><h3 className="font-semibold">{label}</h3>
             <p>Gross outlay: {show(scenario.Total)}</p>
             {!scenario.Total && <p className="text-sm text-muted-foreground">Known subtotal {show(scenario.KnownSubtotal)} · {scenario.UnpricedDeviceIDs?.length ?? 0} devices unresolved</p>}
+            {!!scenario.UnpricedDeviceIDs?.length && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">No price yet for: {scenario.UnpricedDeviceIDs.join(", ")}</p>}
             {net && <p>Net after disposal and resale: {show(net)}</p>}
           </section>)}
       </div>
       <p>Gross cost avoided by following recommendations: {show(p.CostAvoided)}</p>
-      <p className="text-xs text-muted-foreground">Based on saved costs and lifecycle evidence at {new Date(result.generated_at).toLocaleString()}. Missing prices are not assumed to be zero. This is a planning estimate, not an accounting loss.</p>
-      <ul className="divide-y">{p.Devices.map(d => <li key={d.DeviceID} className="grid gap-1 py-2 text-sm sm:grid-cols-[2fr_1fr_1fr] [overflow-wrap:anywhere]">
+      {result.quotes_expiring_before_cycle.length > 0 && <p role="status" className="text-sm text-destructive [overflow-wrap:anywhere]">
+        {result.quotes_expiring_before_cycle.length} reviewed quote{result.quotes_expiring_before_cycle.length === 1 ? "" : "s"} expire before {result.cycle_date}: {result.quotes_expiring_before_cycle.map(q => q.device_id + " · " + q.component_id + " (valid through " + q.valid_through + ")").join(", ")}. Renew {result.quotes_expiring_before_cycle.length === 1 ? "it" : "them"} before purchasing.
+      </p>}
+      <section aria-labelledby="budget-assumptions" className="space-y-1 rounded-lg border p-3 text-sm">
+        <h3 id="budget-assumptions" className="font-semibold">Assumptions</h3>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>Planned cycle date {result.cycle_date}. Recommendations and quote validity were checked at {new Date(result.generated_at).toLocaleString()}.</li>
+          <li>Replacement cost per system: {result.system_cost_override ? show(result.system_cost_override) + " for every selected device" : "each device’s saved Lifecycle cost in " + p.Currency}.</li>
+          <li>Repairs and upgrades: {result.reviewed_quotes.length ? result.reviewed_quotes.length + " reviewed installed quote" + (result.reviewed_quotes.length === 1 ? "" : "s") + ", otherwise " : ""}saved Lifecycle repair or upgrade costs. Replaced devices don’t also pay for parts.</li>
+          <li>{result.disposal_minor_per_replaced_system !== null && result.resale_minor_per_replaced_system !== null ? "Each replaced system costs " + money(result.disposal_minor_per_replaced_system) + " to dispose of and returns " + money(result.resale_minor_per_replaced_system) + " in resale." : "Disposal and resale are not included, so no net figure is shown."}</li>
+          <li>Keep means no planned spending this cycle, not zero lifetime cost. Devices without a price are listed above and not counted as zero.</li>
+        </ul>
+      </section>
+      <p className="text-xs text-muted-foreground">This is a planning estimate, not an accounting loss. Ranges show the low and high estimates you entered.</p>
+      <ul className="divide-y" aria-label="Device recommendations">{p.Devices.map(d => <li key={d.DeviceID} className="grid gap-1 py-2 text-sm sm:grid-cols-[2fr_2fr_1fr] [overflow-wrap:anywhere]">
         <Link href={"/console/devices/" + encodeURIComponent(d.DeviceID) + "/lifecycle"} className="underline">{d.DeviceID}</Link>
-        <span>{actions[d.Action] ?? "Review"}{d.ComponentCategory ? " · " + d.ComponentCategory : ""}</span>
+        <span>
+          <span className="font-medium">{actions[d.Action] ?? "Review"}{d.ComponentCategory ? " · " + d.ComponentCategory : ""}</span>
+          {!!d.Reasons?.length && <span className="block text-muted-foreground">Why: {d.Reasons.map(reasonLabel).join("; ")}</span>}
+          {!!d.ComponentIDs?.length && <span className="block text-muted-foreground">Components: {d.ComponentIDs.join(", ")}</span>}
+        </span>
         <span>{show(d.PlannedOutlay)}</span>
       </li>)}</ul>
       {result.reviewed_quotes.length > 0 && <section aria-labelledby="reviewed-quote-results" className="space-y-2">
