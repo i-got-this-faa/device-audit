@@ -154,7 +154,8 @@ try {
             $message += " Rollback was incomplete. Run Uninstall-EndpointService.ps1 -Retention keep from a trusted release before retrying Setup. $($_.Exception.Message)"
         }
         # Even a failed stop must not strand a provisioned credential.
-        $message += Remove-EnrollmentCredentials $root ([bool]$retained)
+        # A failed rollback says nothing about admission, so check it directly.
+        $message += Remove-EnrollmentCredentials $root ([bool]$retained -or (Test-EndpointAdmission $root))
     }
     if ($stateOwned -and -not (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $stateParent -Force }
     Write-SetupMessage $ErrorLog $message

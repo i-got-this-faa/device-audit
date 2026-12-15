@@ -332,7 +332,8 @@ begin
       Report := '';
       if LoadStringFromFile(ReportPath, ErrorDetail) then
         Report := Trim(String(ErrorDetail));
-      Pending := (Report = '') or (Pos('Installed and enrolled.', Report) = 1);
+      { Exit code 10 means the agent explicitly reported a queued, unconfirmed report. }
+      Pending := Pos('Installed and enrolled.', Report) = 1;
       if Report = '' then
         Report := 'Installed. Report status unavailable. Check evidence\service.log and the console.';
       Log(Report);
