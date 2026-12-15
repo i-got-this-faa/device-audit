@@ -10,6 +10,7 @@ import (
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/lifecycle"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
 type testBudgetLifecycle struct{ webconsole.LifecycleConsole }
@@ -182,4 +183,63 @@ func TestReplacementBudgetReviewedQuotesAreScopedAndNeverDoubleCounted(t *testin
 	}
 	sample.DeviceID = "endpoint:browser-b"
 	call(admin, csrf, origin, "&device=endpoint:browser-b", 422, sample)
+}
+
+type budgetInventory struct {
+	browserFleetParts
+	parts []pricing.FleetPart
+}
+
+func (b *budgetInventory) PartsForDevice(context.Context, string, string) ([]pricing.FleetPart, bool, error) {
+	return b.parts, false, nil
+}
+
+func TestBudgetStoredListings(t *testing.T) {
+	s, store, clock, _ := newMiddlewareService(t)
+	s.UseDevices(&browserDevices{})
+	s.UseLifecycle(testBudgetLifecycle{})
+	inventory := &budgetInventory{}
+	s.fleetParts = inventory
+	s.pricing = pricing.NewCatalogue(browserPartPrices{}, nil)
+	server := newTestServer(t, s)
+	admin, _ := addSession(t, store, clock, "admin:budget", RoleAdmin)
+	parts, _, _ := inventory.FleetParts(t.Context(), "IN")
+	parts[0].Result.CheckedAt = clock.Now()
+	other := *parts[0].Result
+	other.Currency = "USD"
+	stale := *parts[0].Result
+	stale.CheckedAt = clock.Now().Add(-pricing.EstimateAge)
+	for _, tc := range []struct {
+		name    string
+		parts   []pricing.FleetPart
+		partial bool
+		priced  bool
+	}{
+		{"complete", parts[:1], false, true},
+		{"missing", nil, true, false},
+		{"partial", parts, true, true},
+		{"currency", []pricing.FleetPart{parts[0], {Result: &other}}, true, true},
+		{"expired", []pricing.FleetPart{{Result: &stale}}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inventory.parts = tc.parts
+			r := request(t, noRedirectClient(), server.URL+"/console/api/replacement-budget?currency=INR", "GET", "", map[string]string{"Accept": "application/json"}, admin)
+			defer r.Body.Close()
+			var reply struct {
+				Parts *struct {
+					Low, High *int64
+					Partial   bool
+					Currency  string
+					Providers []string
+				} `json:"parts_estimate"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
+				t.Fatal(err)
+			}
+			p := reply.Parts
+			if p == nil || p.Currency != "INR" || p.Partial != tc.partial || (p.Low != nil) != tc.priced || (p.High != nil) != tc.priced || tc.priced && (*p.Low != 620000 || *p.High != 660000 || !slices.Equal(p.Providers, []string{"ebay"})) {
+				t.Fatalf("unexpected fleet estimate %+v", p)
+			}
+		})
+	}
 }

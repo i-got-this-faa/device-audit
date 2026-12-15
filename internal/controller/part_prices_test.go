@@ -42,7 +42,7 @@ func TestFleetPartsGroupsCatalogPartNumbersAndKeepsLookups(t *testing.T) {
 	}
 	// Two identical DIMMs in one machine are one device.
 	if len(parts) != 2 || parts[0].PartNumber != "KVR32S22S8/16" || parts[0].Manufacturer != "KINGSTON" ||
-		parts[0].Devices != 1 || parts[0].Type != "memory" || parts[0].Result != nil {
+		parts[0].Quantity != 2 || parts[0].InventoryCount != 4 || parts[0].Devices != 1 || parts[0].Type != "memory" || parts[0].Result != nil {
 		t.Fatalf("parts: %+v", parts)
 	}
 
