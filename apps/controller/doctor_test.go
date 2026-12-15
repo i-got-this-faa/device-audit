@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -532,6 +533,10 @@ func TestDeployScriptsFailCallsHaveFixes(t *testing.T) {
 		joined := strings.ReplaceAll(string(raw), "\\\n", " ")
 		for lineNo, line := range strings.Split(joined, "\n") {
 			tokens := tokenizeShellLine(line)
+			// Under set -e a failing bare Docker command ends setup with no fix.
+			if name == "setup.sh" && len(tokens) > 0 && (tokens[0] == "compose" || tokens[0] == "docker") && !slices.Contains(tokens, "||") {
+				t.Errorf("%s:%d: Docker command can stop setup without a fix; add || fail: %s", name, lineNo+1, strings.TrimSpace(line))
+			}
 			for i := 0; i < len(tokens); i++ {
 				if tokens[i] != "fail" {
 					continue
@@ -565,5 +570,54 @@ func TestDeployScriptsFailCallsHaveFixes(t *testing.T) {
 	}
 	if paramCounts["bootstrap.sh"] == 0 {
 		t.Fatal("expected ${VAR:?msg} checks in bootstrap.sh")
+	}
+}
+
+// A presigned download URL carries credentials; the report shows only its host.
+func TestDoctorRedactsWindowsSetupURL(t *testing.T) {
+	out, _ := doctorReport(t, doctorConfig{windowsSetupURL: "https://downloads.example/setup.exe?X-Amz-Signature=sentinel-secret"})
+	if strings.Contains(out, "sentinel-secret") || strings.Contains(out, "setup.exe") || !strings.Contains(out, "ok   Windows setup URL: https://downloads.example") {
+		t.Fatalf("report:\n%s", out)
+	}
+}
+
+// Startup and --check-config share chainEndpoints, so distinct plain-HTTP node
+// URLs that startup refuses cannot pass the configuration check.
+func TestChainEndpointsMatchStartupRules(t *testing.T) {
+	for _, urls := range [][3]string{
+		{"http://rpc.internal", "http://signer.internal", ""},
+		{"https://rpc.example", "https://signer.example", "http://independent.internal"},
+		{"https://rpc.example", "https://rpc.example", ""},
+		{"https://rpc.example", "https://signer.example", "https://signer.example"},
+	} {
+		if _, _, _, err := chainEndpoints(urls[0], urls[1], urls[2]); err == nil {
+			t.Fatalf("chainEndpoints%v accepted", urls)
+		} else if strings.Contains(err.Error(), ".internal") || strings.Contains(err.Error(), ".example") {
+			t.Fatalf("error leaks a URL: %v", err)
+		}
+	}
+	if _, _, independent, err := chainEndpoints("https://rpc.example", "http://127.0.0.1:8545", "https://independent.example"); err != nil || independent == nil {
+		t.Fatalf("valid endpoints refused: %v", err)
+	}
+}
+
+// Startup publishes relay admission by renaming a temporary file into place.
+func TestDoctorRelayAdmissionNeedsWritableFileTarget(t *testing.T) {
+	dir := t.TempDir()
+	if out, _ := doctorReport(t, doctorConfig{relayAdmission: dir}); !strings.Contains(out, "FIX  Relay admission: "+dir+" is not a regular file") {
+		t.Fatalf("directory target report:\n%s", out)
+	}
+	if out, _ := doctorReport(t, doctorConfig{relayAdmission: filepath.Join(dir, "relay-admission.json")}); !strings.Contains(out, "ok   Relay admission") {
+		t.Fatalf("writable directory report:\n%s", out)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := doctorReport(t, doctorConfig{relayAdmission: filepath.Join(locked, "relay-admission.json")}); !strings.Contains(out, "is not writable by the controller user") {
+		t.Fatalf("read-only directory report:\n%s", out)
 	}
 }

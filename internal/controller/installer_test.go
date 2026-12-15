@@ -578,3 +578,19 @@ func TestInstallerDeploymentCA(t *testing.T) {
 		t.Fatalf("single oversized CA: status=%d body=%s", status, body)
 	}
 }
+
+// The admin opens the Windows setup download as a plain link, so a missing
+// file must answer with the remedy rather than a bare 404.
+func TestWindowsSetupDownloadExplainsMissingFile(t *testing.T) {
+	s := &EnrollmentService{}
+	for _, path := range []string{t.TempDir() + "/DeviceAuditSetup.exe", t.TempDir()} {
+		if err := s.SetWindowsSetup(path, ""); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		s.downloadWindowsSetup(rec, httptest.NewRequest(http.MethodGet, "/admin/enrollment-setup/windows", nil))
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "--windows-setup-file") || !strings.Contains(rec.Body.String(), "--check-config") {
+			t.Fatalf("%s: %d %q", path, rec.Code, rec.Body.String())
+		}
+	}
+}

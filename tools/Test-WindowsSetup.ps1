@@ -188,6 +188,19 @@ Set-Content (Join-Path $Root 'policy') $Retention
             throw "Distribution.ps1 Get-EndpointDeliveryDiagnosis fell back to generic text for '$code': $msg"
         }
     }
+    # A package that fails release verification names the one remedy.
+    $badPackage = Join-Path $Root 'bad-package'
+    $null = New-Item -ItemType Directory -Path $badPackage
+    Set-Content -LiteralPath (Join-Path $badPackage 'provenance.json') '{}'
+    Set-Content -LiteralPath (Join-Path $badPackage 'provenance.p7s') 'not a signature'
+    # Read-Distribution reads $PackageDir and $stage from its caller's scope.
+    $refusal = & {
+        $PackageDir, $stage = $badPackage, (New-Item -ItemType Directory -Path (Join-Path $Root 'bad-stage')).FullName
+        try { $null = Read-Distribution; 'accepted' } catch { $_.Exception.Message }
+    }
+    if ($refusal -notlike 'The release signature is not valid CMS.*Download Setup again from Onboarding*do not install*') {
+        throw "Unexpected distribution refusal: $refusal"
+    }
     foreach ($case in $diagnosticCases) {
         $code = $case.Code
         function Start-Service {

@@ -71,6 +71,17 @@ func resolveReasonExpr(expr ast.Expr, contractConsts map[string]string) (string,
 	return "", false
 }
 
+// isRepositoryRejectionReason accepts rejection.Reason, the pass-through of a
+// RepositoryRejection whose literal reasons this test collects separately.
+func isRepositoryRejectionReason(expr ast.Expr) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Reason" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "rejection"
+}
+
 // TestAdminRouteRejectionsMappedWithoutDeadCodes derives the exact set of
 // EnrollmentErrorV1 reasons reachable from every /admin/* route registered in
 // internal/controller and asserts that admin-request.ts maps that exact set
@@ -157,6 +168,9 @@ func TestAdminRouteRejectionsMappedWithoutDeadCodes(t *testing.T) {
 					if fun.Name == "enrollmentError" && len(node.Args) >= 2 {
 						if r, ok := resolveReasonExpr(node.Args[1], contractConsts); ok {
 							emitted[r] = true
+						} else if !isRepositoryRejectionReason(node.Args[1]) {
+							// A reason held in a variable would escape this check.
+							t.Errorf("%s: enrollmentError reason must be a string literal or contracts constant", fset.Position(node.Pos()))
 						}
 					} else if _, exists := funcs[fun.Name]; exists {
 						queue = append(queue, fun.Name)
@@ -179,6 +193,8 @@ func TestAdminRouteRejectionsMappedWithoutDeadCodes(t *testing.T) {
 					if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Reason" {
 						if r, ok := resolveReasonExpr(kv.Value, contractConsts); ok {
 							emitted[r] = true
+						} else {
+							t.Errorf("%s: RepositoryRejection reason must be a string literal or contracts constant", fset.Position(kv.Pos()))
 						}
 					}
 				}

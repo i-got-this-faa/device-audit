@@ -245,7 +245,7 @@ if [ "$renew" = 1 ]; then
 	issued_here || fail "the controller certificate was not issued by this setup's private CA" "renew it with the CA that issued it and replace $secrets/controller.crt and $secrets/controller.key"
 	controller_names
 	issue controller "$controller_san" 397
-	compose restart controller
+	compose restart controller || fail "the renewed certificate is saved, but the controller did not restart" "read the reason with: docker compose -p $project logs controller, then rerun sh infra/deploy/setup.sh"
 	echo "renewed the controller certificate until $(openssl x509 -in "$secrets/controller.crt" -noout -enddate | cut -d= -f2)"
 	exit 0
 fi
@@ -473,7 +473,7 @@ fi
 
 step "Checking the configuration"
 # --wait returns once the PostgreSQL health check passes.
-compose up -d --wait postgres >/dev/null
+compose up -d --wait postgres >/dev/null || fail "PostgreSQL did not start or become healthy" "read the reason with: docker compose -p $project logs postgres (often a full disk), fix it, then rerun sh infra/deploy/setup.sh"
 if ! compose run --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller; then
 	fail "the configuration check found problems (listed above)" "apply each fix, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
 fi
@@ -486,7 +486,7 @@ if [ -f "$home/relay-reissue.pending" ]; then
 	compose rm -sf relay >/dev/null ||
 		fail "could not remove the relay container to load its new certificate" "check docker compose -p $project ps relay, then rerun setup"
 fi
-compose up -d --build
+compose up -d --build || fail "the containers could not be built or started (error above)" "check disk space and network access for the image build, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
 # Endpoints dial the relay by this host's address. Joining Docker's default
 # bridge lets the controller do the same through firewalls that trust docker0
 # but not Compose networks.

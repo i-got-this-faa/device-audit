@@ -41,7 +41,15 @@ function Invoke-Sc([string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "SCM command $($Arguments[0]) failed ($LASTEXITCODE): $result" }
 }
 
+# Read-Distribution verifies the signed package. Every refusal has one remedy:
+# fetch Setup again, and never install a package that keeps failing.
 function Read-Distribution {
+    try { Read-VerifiedDistribution } catch {
+        throw "$($_.Exception.Message) Download Setup again from Onboarding in the console and rerun it. If this repeats, do not install this package: it did not pass release verification."
+    }
+}
+
+function Read-VerifiedDistribution {
     $zip = Join-Path $stage 'device-audit-windows-amd64.zip'
     $manifestPath = Join-Path $stage 'provenance.json'
     $signaturePath = Join-Path $stage 'provenance.p7s'

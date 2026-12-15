@@ -49,12 +49,22 @@ const evidenceFixes: Record<string, string> = {
   missing: "Locate this reference ID in a trusted backup within retention.",
   expired: "Choose a report in Reports with a more recent sample.",
   wrong_version: "Compare the schema, model and methodology versions with the signed manifest in Reports.",
-  unknown_signer: "Check the signing key ID against the device’s enrollment history in Devices.",
+  unknown_signer: "Compare the signing key ID with the device’s current Signing key in Devices; an older key needs a trusted enrollment record from backup.",
   malformed: "Validate the original record against the schema version listed in Signed evidence basis.",
 };
 
 function guidance(fixes: Record<string, string>, code?: string) {
   return code && Object.hasOwn(fixes, code) ? " " + fixes[code] : "";
+}
+
+// One fix per distinct failure status, so a manifest with many failed
+// references shows each remedy once instead of once per row.
+function FailureFixes({ statuses, skip }: { statuses: string[]; skip?: string }) {
+  const codes = [...new Set(statuses)].filter((code) => code !== skip && Object.hasOwn(evidenceFixes, code));
+  if (codes.length === 0) return null;
+  return <ul className="grid gap-1 text-xs" data-failure-fixes>
+    {codes.map((code) => <li key={code}><span className={monoClass}>{code}</span>: {evidenceFixes[code]}</li>)}
+  </ul>;
 }
 
 const verdicts: Record<string, [label: string, state: string, explanation: string]> = {
@@ -71,8 +81,9 @@ const verdicts: Record<string, [label: string, state: string, explanation: strin
 const httpStates: Record<number, [label: string, explanation: string]> = {
   401: ["Session ended", "Sign in again to run verification."],
   403: ["Not permitted", "Administrator access is required to run chain verification."],
-  404: ["Manifest or verifier not found", "The manifest does not exist, or this controller does not serve chain verification. No result is shown."],
-  503: ["Verification not configured", "This controller has no chain receipt verifier configured, so no chain result is available."],
+  404: ["Manifest or verifier not found", "The manifest does not exist, or this controller runs without audit anchoring. Open a manifest listed in Reports, or run controller --check-config and fix its Audit anchoring check."],
+  500: ["Verification failed", "The controller could not read the stored evidence. Run controller --check-config, restore database access, then use Verify now again."],
+  503: ["Verification not configured", "This controller has no chain receipt verifier. Set --chain-descriptor-file, --audit-signing-key-file and the DEVICE_AUDIT_CHAIN_* URLs, then run controller --check-config."],
 };
 
 export type ChainVerification = {
@@ -123,7 +134,7 @@ function ChainVerificationPanel({ manifestID }: { manifestID: string }) {
     badge = ["Verification unreachable", "denied", "network-error"];
     explanation = "The verification request failed. No result is shown; try again.";
   } else if (result.kind === "http") {
-    const [label, text] = httpStates[result.status] ?? [`Verification failed (HTTP ${result.status})`, "The verification service returned an error. No result is shown."];
+    const [label, text] = httpStates[result.status] ?? [`Verification failed (HTTP ${result.status})`, "The verification service returned an error. No result is shown. Use Verify now again; if it repeats, read the controller log."];
     badge = [label, result.status === 503 ? "blocked" : "denied", `http-${result.status}`];
     explanation = text;
   } else {
@@ -146,8 +157,9 @@ function ChainVerificationPanel({ manifestID }: { manifestID: string }) {
         ["Scope", `${data.scope || "integrity_only"} · endpoint truthfulness ${data.endpoint_truthfulness || "not_established"}`, true],
       ]} />
       {references.length > 0 && <ul className="grid gap-1 text-xs">
-        {references.map((reference) => <li key={reference.reference_id}><span className={monoClass}>{reference.reference_id}</span>: {reference.status}{reference.reason ? ` (${reference.reason})` : ""}{guidance(evidenceFixes, reference.status)}</li>)}
+        {references.map((reference) => <li key={reference.reference_id}><span className={monoClass}>{reference.reference_id}</span>: {reference.status}{reference.reason ? ` (${reference.reason})` : ""}</li>)}
       </ul>}
+      <FailureFixes statuses={references.map((reference) => reference.status)} skip={data.evidence_status} />
     </>;
   }
 
@@ -186,7 +198,7 @@ const refColumns = [
   refColumn.accessor("ModelVersion", { id: "model", header: "Model", enableSorting: false }),
   refColumn.accessor("CheckStatus", {
     id: "verification", header: "Verification", enableSorting: false,
-    cell: ({ row }) => <><StatusText state={row.original.CheckClass}>{row.original.CheckStatus}</StatusText>{guidance(evidenceFixes, row.original.CheckStatus)}</>,
+    cell: ({ row }) => <StatusText state={row.original.CheckClass}>{row.original.CheckStatus}</StatusText>,
   }),
   refColumn.accessor("CheckReason", {
     id: "reason", header: "Reason", enableSorting: false,
@@ -206,7 +218,8 @@ function ManifestDetail({ detail }: { detail: AuditManifestDetailViewData }) {
         <StatusText state={row.StatusClass} className="text-sm">{row.EvidenceStatus}</StatusText>
       </div>
       {row.VerifyError ? <Notice error><strong>Audit manifest verification refused:</strong> {row.VerifyError}</Notice>
-        : row.EvidenceStatus !== "verified" && <Notice error><strong>Verification failed ({row.EvidenceStatus}):</strong> One or more signed evidence checks failed verification and cannot be relied upon.{guidance(evidenceFixes, row.EvidenceStatus)}</Notice>}
+        : row.EvidenceStatus !== "verified" && <Notice error><strong>Verification failed ({row.EvidenceStatus}):</strong> One or more signed evidence checks failed verification and cannot be relied upon.{guidance(evidenceFixes, row.EvidenceStatus)}
+          <FailureFixes statuses={references.map((reference) => reference.CheckStatus)} skip={row.EvidenceStatus} /></Notice>}
     </Padded>
 
     <SectionCards items={[

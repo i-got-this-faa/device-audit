@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
@@ -221,7 +223,7 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 	if cfg.metricsTokenFile != "" {
 		if _, err := loadMetricsToken(cfg.metricsTokenFile); err != nil {
 			add(doctorCheck{name: "Metrics token", problem: err.Error(),
-				fix: "write at least 24 random bytes to " + cfg.metricsTokenFile + " readable by the controller user, or drop --metrics-token-file"})
+				fix: "run openssl rand -hex 24 > " + cfg.metricsTokenFile + " and make it readable only by the controller user, or drop --metrics-token-file"})
 		} else {
 			add(doctorCheck{name: "Metrics token", detail: "GET /metrics enabled"})
 		}
@@ -240,7 +242,8 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 			add(doctorCheck{name: "Windows setup URL", problem: "must be an HTTPS URL",
 				fix: "set --windows-setup-url (DEVICE_AUDIT_WINDOWS_SETUP_URL) to an https:// URL without credentials, or unset it"})
 		} else {
-			add(doctorCheck{name: "Windows setup URL", detail: cfg.windowsSetupURL})
+			// A presigned download URL carries credentials in its path or query.
+			add(doctorCheck{name: "Windows setup URL", detail: "https://" + u.Host})
 		}
 	}
 	return checks
@@ -253,10 +256,22 @@ func relayAdmissionCheck(path string) doctorCheck {
 		c.fix = "pass an absolute path to --relay-admission-file, such as /config/relay-admission.json"
 		return c
 	}
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		c.problem = path + " is not a regular file"
+		c.fix = "remove " + path + " (the controller creates the file) or pass a file path to --relay-admission-file"
+		return c
+	}
+	// Startup publishes the file by creating a temporary file beside it and
+	// renaming it, so the directory itself must be writable.
 	dir := filepath.Dir(path)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		c.problem = "directory " + dir + " does not exist"
 		c.fix = "create " + dir + " writable by the controller user (infra/deploy/bootstrap.sh creates it)"
+		return c
+	}
+	if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
+		c.problem = "directory " + dir + " is not writable by the controller user"
+		c.fix = "make " + dir + " writable by the controller user and mount it read-write (rerun sh infra/deploy/setup.sh for the Compose deployment)"
 		return c
 	}
 	c.detail = path
@@ -268,7 +283,7 @@ func chainCheck(descriptorFile, auditKeyFile, rpcURL, signerURL, independentURL 
 	deployment, err := loadChainDescriptor(descriptorFile)
 	if err != nil {
 		c.problem = err.Error()
-		c.fix = "provide an enabled CHAIN01 descriptor JSON at --chain-descriptor-file, or unset it to run without anchoring"
+		c.fix = "provide an enabled CHAIN01 descriptor JSON at --chain-descriptor-file; to run without anchoring, unset it and every DEVICE_AUDIT_CHAIN_* URL"
 		return c
 	}
 	if auditKeyFile == "" {
@@ -276,14 +291,9 @@ func chainCheck(descriptorFile, auditKeyFile, rpcURL, signerURL, independentURL 
 		c.fix = "pass --audit-signing-key-file alongside --chain-descriptor-file"
 		return c
 	}
-	if rpcURL == "" || signerURL == "" || rpcURL == signerURL {
-		c.problem = "requires distinct DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL"
-		c.fix = "set distinct DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL environment variables"
-		return c
-	}
-	if independentURL != "" && (independentURL == rpcURL || independentURL == signerURL) {
-		c.problem = "DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL matches RPC or signer URL"
-		c.fix = "set DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL to a separate RPC node URL, or unset it"
+	if _, _, _, err := chainEndpoints(rpcURL, signerURL, independentURL); err != nil {
+		c.problem = err.Error()
+		c.fix = "set DEVICE_AUDIT_CHAIN_RPC_URL, DEVICE_AUDIT_CHAIN_SIGNER_URL and the optional DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL to three different https:// (or loopback) node URLs"
 		return c
 	}
 	c.detail = deployment.AdapterID

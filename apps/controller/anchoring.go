@@ -47,6 +47,30 @@ func loadChainDescriptor(descriptorFile string) (audit.AnchorDeployment, error) 
 	return deployment, nil
 }
 
+// chainEndpoints builds the RPC, signer and optional independent node
+// clients. Startup and --check-config share it so both refuse the same URLs.
+// Errors name the variable, never the URL, which may hold credentials.
+func chainEndpoints(rpcURL, signerURL, independentURL string) (rpc, signer, independent *audit.JSONRPC, err error) {
+	if rpcURL == "" || signerURL == "" || rpcURL == signerURL {
+		return nil, nil, nil, errors.New("audit anchoring requires distinct DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
+	}
+	if independentURL != "" && (independentURL == rpcURL || independentURL == signerURL) {
+		return nil, nil, nil, errors.New("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL must name a different node from the RPC and signer URLs")
+	}
+	if rpc, err = audit.NewJSONRPC(rpcURL, nil); err != nil {
+		return nil, nil, nil, fmt.Errorf("DEVICE_AUDIT_CHAIN_RPC_URL: %w", err)
+	}
+	if signer, err = audit.NewJSONRPC(signerURL, nil); err != nil {
+		return nil, nil, nil, fmt.Errorf("DEVICE_AUDIT_CHAIN_SIGNER_URL: %w", err)
+	}
+	if independentURL != "" {
+		if independent, err = audit.NewJSONRPC(independentURL, nil); err != nil {
+			return nil, nil, nil, fmt.Errorf("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL: %w", err)
+		}
+	}
+	return rpc, signer, independent, nil
+}
+
 // configureAnchoring wires CHAIN03 #52. The descriptor must be enabled and
 // valid; the RPC, signer and independent node URLs come from the environment, never from the
 // descriptor, manifests or requests, and are not logged.
@@ -55,19 +79,9 @@ func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *
 	if err != nil {
 		return nil, err
 	}
-	if rpcURL == "" || signerURL == "" || rpcURL == signerURL {
-		return nil, errors.New("audit anchoring requires distinct DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
-	}
-	rpc, err := audit.NewJSONRPC(rpcURL, nil)
+	rpc, signerRPC, independentRPC, err := chainEndpoints(rpcURL, signerURL, independentURL)
 	if err != nil {
-		return nil, fmt.Errorf("chain RPC: %w", err)
-	}
-	signerRPC, err := audit.NewJSONRPC(signerURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("chain signer: %w", err)
-	}
-	if independentURL != "" && (independentURL == rpcURL || independentURL == signerURL) {
-		return nil, errors.New("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL must name a different node from the RPC and signer URLs")
+		return nil, err
 	}
 	store, err := controller.NewAuditAnchorStore(repository, deployment.Domain)
 	if err != nil {
@@ -79,11 +93,7 @@ func configureAnchoring(repository *controller.PostgresRepository, consoleAuth *
 	}
 	trusted := audit.NewEVMChain(rpc, deployment.Domain.ChainID)
 	var independent audit.ReceiptSource
-	if independentURL != "" {
-		independentRPC, err := audit.NewJSONRPC(independentURL, nil)
-		if err != nil {
-			return nil, fmt.Errorf("independent chain RPC: %w", err)
-		}
+	if independentRPC != nil {
 		independent = audit.NewEVMChain(independentRPC, deployment.Domain.ChainID)
 	}
 	// CHAIN05 #126: without an independent node receipts stay pending.

@@ -284,19 +284,22 @@ func (s *EnrollmentService) revokeInstaller(w http.ResponseWriter, r *http.Reque
 
 func (s *EnrollmentService) downloadWindowsSetup(w http.ResponseWriter, r *http.Request) {
 	if s.windowsSetupFile != "" {
+		// The admin reaches this through a plain download link, so the body
+		// itself must say how to restore the file.
+		const fix = "DeviceAuditSetup.exe is not available on the controller. Restore a readable file at --windows-setup-file (DEVICE_AUDIT_WINDOWS_SETUP_FILE), or unset it to download from the release page, then run controller --check-config."
 		f, err := os.Open(s.windowsSetupFile)
 		if err != nil {
+			status := http.StatusInternalServerError
 			if errors.Is(err, os.ErrNotExist) {
-				http.NotFound(w, r)
-				return
+				status = http.StatusNotFound
 			}
-			http.Error(w, "windows setup file unavailable", http.StatusInternalServerError)
+			http.Error(w, fix, status)
 			return
 		}
 		defer f.Close()
 		info, err := f.Stat()
 		if err != nil || !info.Mode().IsRegular() {
-			http.NotFound(w, r)
+			http.Error(w, fix, http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
