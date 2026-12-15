@@ -1,5 +1,6 @@
 "use client";
 
+import { PartsSummary, type PartsEstimate } from "@/components/parts-estimate";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
@@ -42,6 +43,7 @@ type Quote = {
   quoted_on: string; valid_through: string; installed_minor: number; compatible: boolean; complete_plan: boolean;
 };
 type Result = {
+  parts_estimate: PartsEstimate;
   reviewed_quotes: Quote[];
   quotes_expiring_before_cycle: { device_id: string; component_id: string; valid_through: string }[];
   generated_at: string;
@@ -298,6 +300,7 @@ export function ReplacementBudget() {
             {net && <p>Net after disposal and resale: {show(net)}</p>}
           </section>)}
       </div>
+      <PartsSummary estimate={result.parts_estimate} />
       <p>Gross cost avoided by following recommendations: {show(p.CostAvoided)}</p>
       {result.quotes_expiring_before_cycle.length > 0 && <p role="status" className="text-sm text-destructive [overflow-wrap:anywhere]">
         {result.quotes_expiring_before_cycle.length} reviewed quote{result.quotes_expiring_before_cycle.length === 1 ? "" : "s"} expire before {result.cycle_date}: {result.quotes_expiring_before_cycle.map(q => q.device_id + " · " + q.component_id + " (valid through " + q.valid_through + ")").join(", ")}. Renew {result.quotes_expiring_before_cycle.length === 1 ? "it" : "them"} before purchasing.

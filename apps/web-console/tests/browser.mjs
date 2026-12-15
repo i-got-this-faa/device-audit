@@ -516,6 +516,12 @@ try {
   await openView(origin + "/console/federated/round:browser:rejected");
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
+  await page.goto(origin + "/console/devices/endpoint:browser-a");
+  const missingEstimates = [];
+  async function checkEstimate(view) {
+    await page.getByText(/Replacement parts.*3,100.*3,300.*ebay.*checked/i).first().waitFor({ timeout: 5000 }).catch(() => missingEstimates.push(view));
+  }
+  await checkEstimate("device");
   assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
   const pricingURL = origin + "/console/api/part-prices";
   const missingPricingStates = [];
@@ -575,6 +581,8 @@ try {
   const compare = page.getByRole("button", { name: "Compare scenarios", exact: true });
   await compare.click();
   await page.getByText(/devices unresolved/).waitFor();
+  await checkEstimate("budget");
+  assert.deepEqual(missingEstimates, []);
   assert.equal(await page.getByRole("link", { name: "Quote source" }).getAttribute("href"), "https://seller.example/offer");
   await page.getByRole("checkbox", { name: /cover the entire recommended job/ }).check();
   await compare.click();

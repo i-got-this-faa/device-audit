@@ -507,6 +507,10 @@ func TestConsolePreview(t *testing.T) {
 type browserFleetParts struct{}
 
 func (f browserFleetParts) PartsForDevice(ctx context.Context, market, device string) ([]pricing.FleetPart, bool, error) {
+	if device == "endpoint:browser-a" {
+		parts, _, _ := f.FleetParts(ctx, market)
+		return parts[:1], false, nil
+	}
 	if device != "" {
 		return []pricing.FleetPart{}, false, nil
 	}
@@ -516,7 +520,7 @@ func (f browserFleetParts) PartsForDevice(ctx context.Context, market, device st
 // One priced part with three new listings, and one part not priced yet that
 // browserPartPrices can look up.
 func (browserFleetParts) FleetParts(_ context.Context, market string) ([]pricing.FleetPart, bool, error) {
-	priced := pricing.SearchResult{Provider: "ebay", Market: market, Currency: "INR", CheckedAt: time.Now().UTC()}
+	priced := pricing.SearchResult{Provider: "ebay", Market: market, Currency: "INR", CheckedAt: time.Now().UTC().Add(-time.Minute)}
 	for _, minor := range []int64{300000, 320000, 340000} {
 		priced.Leads = append(priced.Leads, pricing.Lead{Title: "Kingston KVR32S22S8/16 16GB", URL: "https://seller.example/ram",
 			Currency: "INR", PriceMinor: minor, Availability: "reported_in_stock", Condition: "new"})

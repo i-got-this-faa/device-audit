@@ -10,9 +10,11 @@ import (
 // inventory, with the last stored lookup for one market, if any.
 type FleetPart struct {
 	PublicPart
-	Type    string
-	Devices int
-	Result  *SearchResult
+	Type           string
+	Devices        int
+	Quantity       int64
+	InventoryCount int64
+	Result         *SearchResult
 }
 
 // Lookuper is the catalogue lookup PriceFleetParts uses.

@@ -1,5 +1,6 @@
 "use client";
 
+import { DevicePartsEstimate } from "@/components/parts-estimate";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { columnsFor, DataTable } from "@/components/data-table";
@@ -325,6 +326,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Check that the endpoint agent is running.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} condition={device.Condition} />
+    {!device.RevokedAt && device.Source !== "fixture" && <DevicePartsEstimate device={device.ID} />}
     <div><Link href={"/console/part-prices?device_id=" + encodeURIComponent(device.ID)} className="text-sm underline underline-offset-4">View replacement part prices for this device</Link></div>
     <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">

@@ -112,11 +112,17 @@ func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 	reply := struct {
-		Market    string      `json:"market"`
-		Parts     []fleetPart `json:"parts"`
-		Unpriced  int         `json:"unpriced"`
-		Truncated bool        `json:"truncated"`
+		Estimate  *pricing.PartsEstimate `json:"parts_estimate,omitempty"`
+		Market    string                 `json:"market"`
+		Parts     []fleetPart            `json:"parts"`
+		Unpriced  int                    `json:"unpriced"`
+		Truncated bool                   `json:"truncated"`
 	}{Market: market, Parts: make([]fleetPart, 0, len(parts)), Truncated: truncated}
+	if device != "" {
+		estimate := pricing.NewPartsEstimate(market)
+		estimate.AddDevice(parts, truncated, now)
+		reply.Estimate = &estimate
+	}
 	for _, part := range parts {
 		row := fleetPart{Manufacturer: part.Manufacturer, PartNumber: part.PartNumber, Type: part.Type, Devices: part.Devices}
 		if part.Result != nil {
