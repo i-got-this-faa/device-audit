@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -192,7 +193,7 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 		add(relayAdmissionCheck(cfg.relayAdmission))
 	}
 	if mesh || cfg.regionFile != "" {
-		add(regionCheck(cfg.regionFile))
+		add(regionCheck(cfg.regionFile, origin))
 	}
 	if (mesh || cfg.relayAdmission != "" || cfg.journalDir != "") && !enrollment {
 		add(doctorCheck{name: "Mesh and journal prerequisites", problem: "no deployment ID",
@@ -315,7 +316,7 @@ func loadMetricsToken(path string) (string, error) {
 }
 
 // regionCheck decodes the self-hosted DERP region the mesh transport dials.
-func regionCheck(path string) doctorCheck {
+func regionCheck(path string, origin *url.URL) doctorCheck {
 	c := doctorCheck{name: "Relay region"}
 	if path == "" {
 		c.problem, c.fix = "no --derp-region-file", "pass the region file bootstrap.sh wrote (config/derp-region.json); mesh endpoints reach the controller through it"
@@ -330,6 +331,16 @@ func regionCheck(path string) doctorCheck {
 	if err != nil {
 		c.problem, c.fix = err.Error(), "regenerate "+path+" with: relay --print-region (infra/deploy/bootstrap.sh does this)"
 		return c
+	}
+	if origin != nil && !strings.EqualFold(origin.Hostname(), "localhost") && !net.ParseIP(origin.Hostname()).IsLoopback() {
+		for _, node := range region.Nodes {
+			ip := net.ParseIP(node.IPv4)
+			if ip.IsLoopback() || (ip.To4() != nil && ip.To4()[0] == 0) {
+				c.problem = "relay IPv4 " + node.IPv4 + " is unreachable from remote endpoints"
+				c.fix = "set DEVICE_AUDIT_RELAY_IPV4 to a reachable address and regenerate the region and matching relay certificate"
+				return c
+			}
+		}
 	}
 	c.detail = fmt.Sprintf("region %d, %d relay node(s)", region.RegionID, len(region.Nodes))
 	return c

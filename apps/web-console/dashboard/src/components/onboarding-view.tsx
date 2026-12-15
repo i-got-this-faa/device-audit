@@ -425,7 +425,7 @@ function SetupChecklist({ state, saved, issued }: { state: RequestState<NonNulla
   </div>;
 
   const steps = [
-    { done: saved, label: "Controller addresses saved", action: <a className="underline" href="#onboarding-addresses-title">Save the controller addresses</a> },
+    { done: saved, label: "Controller addresses ready", action: <a className="underline" href="#onboarding-addresses-title">Save the controller addresses</a> },
     { done: state.value.mesh, label: "Mesh delivery configured", action: <>Start the controller with <code>--transport=mesh</code> (setup.sh does this). If it already runs with mesh, its log says why delivery is not configured: look for <code>mesh delivery for enrollment is not configured</code>.</> },
     // A revoked or expired installer cannot enroll anything, unless a device already reported.
     { done: issued || state.value.reported, label: "Installer issued", action: <a className="underline" href="#onboarding-create-title">Create an installer</a> },

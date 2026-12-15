@@ -432,6 +432,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if err != nil {
 			return err
 		}
+		enrollment.SetDefaultOrigin(*publicOrigin)
 		if deploymentCA != "" {
 			if err := enrollment.SetDeploymentCA(deploymentCA); err != nil {
 				return err

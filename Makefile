@@ -24,6 +24,7 @@ lint:
 fmt:
 	$(GO) fmt ./...
 check: lint test model-check survey-helper-check fake-check
+	sh infra/deploy/setup_test.sh
 	test -z "$$($(GO) fmt ./...)"
 cross-build:
 	mkdir -p bin

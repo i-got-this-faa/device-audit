@@ -260,6 +260,17 @@ try {
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await queueDevice().waitFor();
 
+  const showEmptyDashboard = async () => {
+    await page.route(overview, route => route.fulfill({ json: {
+      state: "empty", condition: null, evaluatedAt: new Date().toISOString(), counts: [], rows: [],
+    } }));
+    await page.goto(dashboard);
+    await heading("No devices enrolled").waitFor();
+    await page.unroute(overview);
+  };
+  const openOnboarding = page.getByRole("link", { name: "Open Onboarding", exact: true });
+  await showEmptyDashboard();
+  assert.equal(await openOnboarding.count(), 0);
   await control("expire");
   await refresh();
   await heading("Session expired").waitFor();
@@ -270,9 +281,7 @@ try {
 
   // The auth fixture has no enrollment repository. Serve only the admin read models.
   let complete = false;
-  await page.route("**/admin/enrollment-settings", route => complete
-    ? route.fulfill({ json: { origins: [origin], ca_pem: null } })
-    : route.fulfill({ status: 404, json: { reason: "enrollment_settings_required" } }));
+  await page.route("**/admin/enrollment-settings", route => route.fulfill({ json: { origins: [origin], ca_pem: null } }));
   await page.route("**/admin/enrollment-installers", route => route.fulfill({ json: {
     installers: complete ? [{ id: "one", label: "Pilot", device_prefix: "pilot", uses: 1, max_uses: 2,
       expires_at: "2099-01-01T00:00:00Z", revoked_at: null }] : [],
@@ -280,13 +289,23 @@ try {
   await page.route("**/admin/enrollment-progress", route => route.fulfill({ json: {
     mesh_configured: complete, endpoint_reported: complete, deployment_ca_included: !complete,
   } }));
-  await page.goto(`${origin}/console/onboarding`);
+  await showEmptyDashboard();
+  await page.getByRole("link", { name: "Open devices" }).waitFor();
+  assert.equal(await openOnboarding.getAttribute("href"), "/console/onboarding");
+  await openOnboarding.click();
   const checklist = page.getByRole("region", { name: "First device setup" });
   await checklist.waitFor();
   await page.getByText("This controller’s certificate authority is included automatically.", { exact: true }).waitFor();
   await page.getByLabel("Additional CA certificate").waitFor();
+  assert.equal(await checklist.getByRole("listitem").count(), 3);
+  assert.equal(await page.getByRole("button", { name: "Create installer", exact: true }).isEnabled(), true);
+  assert.match(await checklist.innerText(), /1 of 4 complete[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
+  await page.route("**/admin/enrollment-settings", route =>
+    route.fulfill({ status: 404, json: { reason: "enrollment_settings_required" } }), { times: 1 });
+  await refresh();
+  await checklist.getByText("Save the controller addresses").waitFor();
   assert.equal(await checklist.getByRole("listitem").count(), 4);
-  assert.match(await checklist.innerText(), /Save.*addresses[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
+  assert.equal(await page.getByRole("button", { name: "Create installer", exact: true }).isDisabled(), true);
   // Done steps fold away; a finished checklist disappears.
   complete = true;
   await refresh();

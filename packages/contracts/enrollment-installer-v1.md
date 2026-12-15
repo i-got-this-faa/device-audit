@@ -21,16 +21,20 @@ checks and a sign-in from the last five minutes.
    including an unterminated block, is refused. The controller stores and
    returns the certificates re-encoded without surrounding whitespace, so every
    installer config stays within the endpoint's 32 KiB limit. The endpoint tries
-   the configured CA first and retries with system roots on unknown authority. `GET` returns the saved settings, or 404
-   `enrollment_settings_required` before the first save.
+   the configured CA first and retries with system roots on unknown authority.
+   `GET` returns the saved settings or defaults to a valid `--public-origin` as the
+   sole origin with `ca_pem: null`. A PUT replaces this default.
+   Without either source, GET returns 404
+   `enrollment_settings_required`.
 2. `POST /admin/enrollment-installers` takes
    `enrollment-installer-request.v1`: a label (1 to 64 characters, no control
    characters), a device prefix (`^[a-z0-9][a-z0-9-]{0,31}$`), `max_uses` (1 to
    10000) and `lifetime_hours` (1 to 720). The 201
    `enrollment-installer-issued.v1` response returns the installer and its
    `enrollment-config.v1` exactly once. The controller stores the SHA-256 of
-   the 256-bit `installer_key`, never the key. Without saved settings the
-   answer is 409 `enrollment_settings_required`.
+   the 256-bit `installer_key`, never the key. Issuance uses the same default
+   and merges the deployment CA. Without saved settings or a valid default,
+   the answer is 409 `enrollment_settings_required`.
 3. `GET /admin/enrollment-installers` returns `enrollment-installer-list.v1`,
    newest first, without keys. Each new signing-key reservation spends one
    use. Each successful legacy v1 exchange also spends one use.

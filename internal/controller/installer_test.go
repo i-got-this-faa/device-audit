@@ -130,7 +130,8 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 		t.Fatalf("discovery status=%d body=%s", status, data)
 	}
 
-	// An installer needs saved settings first.
+	// An invalid public origin leaves settings required.
+	b.service.SetDefaultOrigin("http://audit.example.org")
 	if status, _ := b.do(t, http.MethodGet, "/admin/enrollment-settings", nil, b.adminHeaders()); status != http.StatusNotFound {
 		t.Fatalf("unsaved settings status=%d", status)
 	}
@@ -519,7 +520,16 @@ func TestInstallerBootstrapTokenScope(t *testing.T) {
 
 func TestInstallerDeploymentCA(t *testing.T) {
 	b := newEnrollmentTestBed(t)
-	b.saveSettings(t, "https://audit.example.org")
+	b.service.SetDefaultOrigin("https://audit.example.org")
+	checkOrigin := func(want string) {
+		t.Helper()
+		status, data := b.do(t, http.MethodGet, "/admin/enrollment-settings", nil, b.adminHeaders())
+		var settings c.EnrollmentSettingsV1
+		if status != http.StatusOK || json.Unmarshal(data, &settings) != nil || settings.Validate() != nil || strings.Join(settings.Origins, " ") != want || settings.CAPEM != nil {
+			t.Errorf("unexpected settings for %s: status %d", want, status)
+		}
+	}
+	checkOrigin("https://audit.example.org")
 	if b.createInstaller(t, "public", 1, 1).Config.CAPEM != nil {
 		t.Fatal("unexpected deployment CA")
 	}
@@ -536,23 +546,28 @@ func TestInstallerDeploymentCA(t *testing.T) {
 	if err := b.service.SetDeploymentCA(root); err != nil {
 		t.Fatal(err)
 	}
-	check := func(prefix, want string) {
+	check := func(prefix, origin, want string) {
 		t.Helper()
-		got := b.createInstaller(t, prefix, 1, 1).Config.CAPEM
+		cfg := b.createInstaller(t, prefix, 1, 1).Config
+		if strings.Join(cfg.Origins, " ") != origin {
+			t.Errorf("%s installer has wrong origin", prefix)
+		}
+		got := cfg.CAPEM
 		if got == nil || *got != want {
 			t.Errorf("%s installer has wrong CA bundle", prefix)
 		}
 	}
-	check("private", root)
+	check("private", "https://audit.example.org", root)
 	extra := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b.server.Certificate().Raw}))
 	bundle := extra + root + extra
 	status, _ := b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: []string{"https://audit.example.org"}, CAPEM: &bundle}, b.adminHeaders())
 	if status != http.StatusOK {
 		t.Fatalf("save status %d", status)
 	}
-	check("combined", root+extra)
+	check("combined", "https://audit.example.org", root+extra)
 	b.saveSettings(t, "https://other.example.org")
-	check("edited", root)
+	checkOrigin("https://other.example.org")
+	check("edited", "https://other.example.org", root)
 	// Each certificate fits on its own, but the two together exceed the wire limit.
 	template.DNSNames = []string{strings.Repeat("a", c.MaxEnrollmentCAPEMBytesV1*3/4-550)}
 	der, err = x509.CreateCertificate(rand.Reader, template, template, pub, key)

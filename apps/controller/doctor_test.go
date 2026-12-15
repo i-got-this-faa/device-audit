@@ -621,3 +621,25 @@ func TestDoctorRelayAdmissionNeedsWritableFileTarget(t *testing.T) {
 		t.Fatalf("read-only directory report:\n%s", out)
 	}
 }
+
+func TestDoctorRelayAddress(t *testing.T) {
+	for _, tc := range []struct {
+		host, ip string
+		fix      bool
+	}{
+		{"audit.example.org", "127.0.1.1", true},
+		{"audit.example.org", "0.0.0.0", true},
+		{"audit.example.org", "10.0.0.5", false},
+		{"localhost", "127.0.0.1", false},
+	} {
+		path := filepath.Join(t.TempDir(), "region.json")
+		data := `{"RegionID":1,"Nodes":[{"HostName":"relay.internal","RegionID":1,"DERPPort":443,"STUNPort":-1,"IPv4":"` + tc.ip + `"}]}`
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := doctorReport(t, doctorConfig{regionFile: path, auth: authFlags{publicOrigin: "https://" + tc.host}})
+		if strings.Contains(out, "FIX  Relay region:") != tc.fix {
+			t.Errorf("%s relay %s: expected fix=%t", tc.host, tc.ip, tc.fix)
+		}
+	}
+}

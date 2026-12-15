@@ -18,7 +18,7 @@ function readSnapshot(value: unknown) {
 }
 
 export function ConsoleDashboard() {
-  const { requestRefresh } = useConsoleWorkspace();
+  const { requestRefresh, session } = useConsoleWorkspace();
   const [view, setView] = useState("all");
   const [activeSignal, setActiveSignal] = useState("");
   const [activeSubsystem, setActiveSubsystem] = useState("");
@@ -87,7 +87,9 @@ export function ConsoleDashboard() {
             <CardTitle><h2>{state.kind === "error" ? "Fleet status could not be loaded" : snapshot?.state === "empty" ? "No devices enrolled" : "No deployment configured"}</h2></CardTitle>
             {snapshot?.state === "not-configured" && <CardDescription>Configure a deployment to see its enrolled devices.</CardDescription>}
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-wrap gap-2">
+            {snapshot?.state === "empty" && session.role === "admin" &&
+              <Button asChild><Link href="/console/onboarding">Open Onboarding</Link></Button>}
             {state.kind === "error" ? <Button onClick={requestRefresh}>Try again</Button> :
               <Button asChild variant="outline"><Link href={snapshot?.state === "empty" ? "/console/devices" : "/console/devices?fixture=live"}>
                 {snapshot?.state === "empty" ? "Open devices" : "Fixture examples"}

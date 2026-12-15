@@ -75,8 +75,19 @@ ask_secret() { # variable, question
 	printf '\n'
 	eval "$1=\$answer"
 }
-is_ipv4() { case $1 in *'
-'*) return 1 ;; esac; printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+is_ipv4() {
+	printf '%s\n' "$1" | awk -F '[.]' '
+		NR != 1 || NF != 4 { exit 1 }
+		{ for (i = 1; i <= 4; i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i > 255) exit 1 }'
+}
+local_ipv4() { case $1 in 127.*|0.*) return 0 ;; *) return 1 ;; esac; }
+loopback_host() {
+	case $DEVICE_AUDIT_HOST in
+		localhost) return 0 ;;
+		127.*) is_ipv4 "$DEVICE_AUDIT_HOST" ;;
+		*) return 1 ;;
+	esac
+}
 single_quoted_safe() { case $1 in *"'"* | *'
 '*) return 1 ;; esac; }
 
@@ -258,10 +269,17 @@ if [ -z "${DEVICE_AUDIT_RELAY_IPV4:-}" ]; then
 		DEVICE_AUDIT_RELAY_IPV4=$DEVICE_AUDIT_HOST
 	else
 		resolved=$(getent ahostsv4 "$DEVICE_AUDIT_HOST" 2>/dev/null | awk 'NR==1 {print $1}')
+		if local_ipv4 "$resolved" && ! loopback_host; then
+			resolved=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<NF; i++) if ($i=="src") {print $(i+1); exit}}')
+			if ! is_ipv4 "$resolved" || local_ipv4 "$resolved"; then resolved=; fi
+		fi
 		ask DEVICE_AUDIT_RELAY_IPV4 "IPv4 address endpoints reach this host on" "${resolved:-}"
 	fi
 fi
 is_ipv4 "$DEVICE_AUDIT_RELAY_IPV4" || fail "relay address '$DEVICE_AUDIT_RELAY_IPV4' is not IPv4" "set DEVICE_AUDIT_RELAY_IPV4 to this host's address, such as 10.0.0.5"
+if local_ipv4 "$DEVICE_AUDIT_RELAY_IPV4" && ! loopback_host; then
+	fail "remote endpoints cannot reach relay $DEVICE_AUDIT_RELAY_IPV4" "set DEVICE_AUDIT_RELAY_IPV4 to this host's reachable IPv4 address, such as 10.0.0.5"
+fi
 controller_port=${DEVICE_AUDIT_CONTROLLER_PORT:-443}
 relay_port=${DEVICE_AUDIT_RELAY_PORT:-8444}
 for port in "$controller_port" "$relay_port"; do
@@ -439,18 +457,21 @@ fi
 # --part-prices also replaces a saved key, for example after the provider
 # rejected it. An empty answer keeps the saved key.
 if [ "$pricing" = 1 ]; then
+	DEVICE_AUDIT_PART_PRICES_PROVIDER=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-serpapi}
+	valid DEVICE_AUDIT_PART_PRICES_PROVIDER "$DEVICE_AUDIT_PART_PRICES_PROVIDER" ||
+		fail "invalid part-price provider" "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay"
 	saved_key=$(grep '^DEVICE_AUDIT_PART_PRICES_API_KEY=' "$auth_file" || true)
 	DEVICE_AUDIT_PART_PRICES_API_KEY=$pricing_key
 	if [ -n "$saved_key" ]; then
-		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "New SerpApi key for public part prices (empty keeps the saved key)"
+		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "New $DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices (empty keeps the saved key)"
 	else
-		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "SerpApi key for public part prices"
+		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices"
 	fi
 	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ -n "$saved_key" ]; then
 		echo "keeping the saved part-price key in $auth_file"
 	else
 		valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
-			fail "missing or invalid SerpApi key" "rerun setup with --part-prices and enter the key at the hidden prompt"
+			fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun setup with --part-prices and enter the key at the hidden prompt"
 		# Fallback provider lines stay; the primary settings are replaced. grep
 		# exits 1 when it keeps no line; any other failure would drop sign-in
 		# settings, so it stops setup before the file is replaced.
@@ -462,7 +483,7 @@ if [ "$pricing" = 1 ]; then
 		fi
 		cat >>"$auth_file.new" <<EOF
 DEVICE_AUDIT_PART_PRICES_ENABLED=true
-DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
+DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER
 DEVICE_AUDIT_PART_PRICES_API_KEY=$DEVICE_AUDIT_PART_PRICES_API_KEY
 EOF
 		mv "$auth_file.new" "$auth_file"

@@ -20,6 +20,7 @@ type EnrollmentService struct {
 	refuseLegacyInstallerTokens bool
 	windowsSetupFile            string
 	deploymentCA                string
+	defaultOrigin               string
 	windowsSetupURL             string
 	meshDelivery                *contracts.MeshDeliveryConfigV1
 }
@@ -204,4 +205,11 @@ func enrollmentRepositoryError(w http.ResponseWriter, err error) {
 		status = http.StatusServiceUnavailable
 	}
 	enrollmentError(w, rejection.Reason, status)
+}
+
+func (s *EnrollmentService) SetDefaultOrigin(origin string) {
+	s.defaultOrigin = ""
+	if contracts.CanonicalEnrollmentOriginV1(origin) {
+		s.defaultOrigin = origin
+	}
 }

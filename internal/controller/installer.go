@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -174,8 +175,16 @@ func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusCreated, result.Token)
 }
 
+func (s *EnrollmentService) effectiveSettings(ctx context.Context) (contracts.EnrollmentSettingsV1, error) {
+	settings, err := s.repository.EnrollmentSettings(ctx)
+	if errors.Is(err, ErrRepositoryNotFound) && s.defaultOrigin != "" {
+		return contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{s.defaultOrigin}}, nil
+	}
+	return settings, err
+}
+
 func (s *EnrollmentService) readSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.repository.EnrollmentSettings(r.Context())
+	settings, err := s.effectiveSettings(r.Context())
 	if errors.Is(err, ErrRepositoryNotFound) {
 		enrollmentError(w, contracts.EnrollmentRejectionSettingsRequired, http.StatusNotFound)
 		return
@@ -233,7 +242,7 @@ func (s *EnrollmentService) createInstaller(w http.ResponseWriter, r *http.Reque
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
 		return
 	}
-	settings, err := s.repository.EnrollmentSettings(r.Context())
+	settings, err := s.effectiveSettings(r.Context())
 	if errors.Is(err, ErrRepositoryNotFound) {
 		enrollmentError(w, contracts.EnrollmentRejectionSettingsRequired, http.StatusConflict)
 		return
