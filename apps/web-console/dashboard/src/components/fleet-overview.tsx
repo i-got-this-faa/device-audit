@@ -313,10 +313,10 @@ export function FleetOverview({
   const allClear = queueClear && !(snapshot.predictions?.state === "ready" && snapshot.predictions.open > 0);
 
   const enrolledDetails = [
-    "reporting",
+    "reporting of enrolled",
     attentionCount > 0 ? (snapshot.latestSampleAgeSeconds != null ? `last report ${latestSampleText.toLowerCase()}` : "no reports yet") : null,
     revoked > 0 ? `${formatCount(revoked)} revoked` : null,
-    snapshot.fixtureCount > 0 ? `${formatCount(snapshot.fixtureCount)} reporting fixture telemetry` : null,
+    snapshot.fixtureCount > 0 ? `${formatCount(snapshot.fixtureCount)} ${snapshot.fixtureCount === 1 ? "sends" : "send"} fixture telemetry` : null,
   ].filter(Boolean).join(" · ");
 
   const enrolledMetric: Metric = {
