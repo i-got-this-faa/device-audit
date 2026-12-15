@@ -63,8 +63,12 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 	var inventory contracts.InventoryV2
 	var recorded, previousObserved time.Time
 	var issuer string
-	err = tx.QueryRowContext(ctx, `SELECT revision,inventory,recorded_at,observed_at,actor_issuer FROM inventory_revisions
-		WHERE deployment_id=$1 AND device_id=$2 ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID).Scan(&revision, &raw, &recorded, &previousObserved, &issuer)
+	// An administrator may backdate observed_at, so the clamp below uses the
+	// latest observation of any revision, not the newest revision's.
+	err = tx.QueryRowContext(ctx, `SELECT revision,inventory,recorded_at,actor_issuer,
+		(SELECT max(observed_at) FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2)
+		FROM inventory_revisions
+		WHERE deployment_id=$1 AND device_id=$2 ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID).Scan(&revision, &raw, &recorded, &issuer, &previousObserved)
 	if err == nil {
 		if err := json.Unmarshal(raw, &inventory); err != nil {
 			return repositoryUnavailable(err)
@@ -73,11 +77,19 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 		return repositoryUnavailable(err)
 	}
 	// Do not let delayed backfill undo an administrator's newer correction.
-	// Before WP16 only administrators wrote components after enrollment, so a
-	// current administrator revision with components is a deliberate
-	// correction even if unchanged telemetry arrived after it.
 	admin := issuer != "" && issuer != contracts.EndpointInventoryActorIssuer
-	if admin && (recorded.After(received) || backfill && len(inventory.Components) > 0) {
+	keep := admin && recorded.After(received)
+	if admin && !keep && backfill && len(inventory.Components) > 0 {
+		// Before WP16 only administrators wrote components after enrollment.
+		// Keep the correction unless the hardware changed after it: the device
+		// then reported something other than what it reported before the edit.
+		before, found, err := s.endpointComponentsBefore(ctx, tx, t.DeviceID, recorded)
+		if err != nil {
+			return err
+		}
+		keep = found && slices.Equal(before, components)
+	}
+	if keep {
 		raw, err := json.Marshal(components)
 		if err != nil {
 			return ErrInventoryInvalid
@@ -109,6 +121,36 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 		Revision: revision + 1, ObservedAt: observed, RecordedAt: received,
 		SourceReference: "evidence:" + digest, ActorIssuer: contracts.EndpointInventoryActorIssuer, ActorSubject: t.DeviceID, Inventory: inventory,
 	}, enrollment)
+}
+
+// endpointComponentsBefore returns the components of the newest usable
+// endpoint report collected at or before cutoff. It reads at most 64 rows so
+// a long fixture or empty-collection stretch cannot stall the upgrade.
+func (s *PostgresRepository) endpointComponentsBefore(ctx context.Context, tx *sql.Tx, device string, cutoff time.Time) ([]contracts.ComponentV2, bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT payload_bytes FROM device_evidence
+		WHERE deployment_id=$1 AND device_id=$2 AND collected_at <= $3
+		ORDER BY collected_at DESC, sequence DESC LIMIT 64`, s.deploymentID, device, cutoff)
+	if err != nil {
+		return nil, false, repositoryUnavailable(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, false, repositoryUnavailable(err)
+		}
+		var t contracts.TelemetryV2
+		if err := json.Unmarshal(raw, &t); err != nil {
+			return nil, false, repositoryUnavailable(err)
+		}
+		if components, ok := endpointComponents(t); ok {
+			return components, true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, repositoryUnavailable(err)
+	}
+	return nil, false, nil
 }
 
 // BackfillEndpointInventory drains the finite upgrade queue one enrollment at

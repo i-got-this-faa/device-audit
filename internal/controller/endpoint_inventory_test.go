@@ -307,3 +307,68 @@ func TestEndpointInventoryBackfillKeepsCorrectionBeforeUnchangedReport(t *testin
 		t.Fatalf("real hardware change not recorded: %+v %v", r, err)
 	}
 }
+
+// A disk replaced after a pre-upgrade correction is a real hardware change:
+// the backfill records it instead of keeping the correction forever.
+func TestEndpointInventoryBackfillRecordsChangeAfterCorrection(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	const device = "device:legacy-replaced"
+	keys := enrollTestDevice(t, b, device)
+	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "disk-a"}
+	send := func(seq uint64) {
+		b.clock.Advance(time.Minute)
+		acceptTelemetrySampleWithCondition(t, b, device, keys, seq, b.clock.Now(), nil, nil, part)
+	}
+	send(2)
+	if _, err := b.repo.db.Exec("DELETE FROM inventory_revisions"); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := b.repo.UpdateInventory(ctx, inventoryUpdate(device, b.clock.Now()), "issuer", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	part.Model = "disk-b"
+	send(3)
+	// Pre-upgrade, the replacement report wrote no inventory.
+	if _, err := b.repo.db.Exec("DELETE FROM inventory_revisions WHERE actor_issuer=$1", contracts.EndpointInventoryActorIssuer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.repo.db.Exec("UPDATE device_enrollments SET inventory_backfill_through=last_sequence, corrected_endpoint_components=NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.repo.BackfillEndpointInventory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := b.repo.Inventory(ctx, device, 0); err != nil || r.Inventory.Components[0] != part || r.Inventory.GroupID != "group:it" {
+		t.Fatalf("replacement after the correction was hidden: %+v %v", r, err)
+	}
+}
+
+// A backdated administrator observation must not let an older endpoint
+// revision win in history readers.
+func TestEndpointInventoryBackdatedCorrectionKeepsHistoryCurrent(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	const device = "device:backdated"
+	keys := enrollTestDevice(t, b, device)
+	disk := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "disk-a"}
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, disk)
+	first := b.clock.Now()
+	b.clock.Advance(10 * time.Minute)
+	u := inventoryUpdate(device, first.Add(-2*time.Hour))
+	u.ExpectedRevision = 1
+	if _, err := b.repo.UpdateInventory(ctx, u, "issuer", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(5 * time.Minute)
+	disk.Model = "disk-b"
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 3, first.Add(-time.Hour), nil, nil, disk)
+	if r, err := b.repo.Inventory(ctx, device, 0); err != nil || r.Revision != 3 {
+		t.Fatal(r, err)
+	}
+	rows, err := b.repo.loadCohortWindowDevices(ctx, b.clock.Now().Add(time.Hour), nil)
+	if err != nil || len(rows) != 1 || !rows[0].HasInventory || rows[0].Inventory.Components[0] != disk {
+		t.Fatalf("history reader chose an older revision: %+v %v", rows, err)
+	}
+}
