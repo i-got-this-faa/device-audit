@@ -503,3 +503,26 @@ func TestConsolePreview(t *testing.T) {
 	case <-timer.C:
 	}
 }
+
+type browserFleetParts struct{}
+
+func (f browserFleetParts) PartsForDevice(ctx context.Context, market, device string) ([]pricing.FleetPart, bool, error) {
+	if device != "" {
+		return []pricing.FleetPart{}, false, nil
+	}
+	return f.FleetParts(ctx, market)
+}
+
+// One priced part with three new listings, and one part not priced yet that
+// browserPartPrices can look up.
+func (browserFleetParts) FleetParts(_ context.Context, market string) ([]pricing.FleetPart, bool, error) {
+	priced := pricing.SearchResult{Provider: "ebay", Market: market, Currency: "INR", CheckedAt: time.Now().UTC()}
+	for _, minor := range []int64{300000, 320000, 340000} {
+		priced.Leads = append(priced.Leads, pricing.Lead{Title: "Kingston KVR32S22S8/16 16GB", URL: "https://seller.example/ram",
+			Currency: "INR", PriceMinor: minor, Availability: "reported_in_stock", Condition: "new"})
+	}
+	return []pricing.FleetPart{
+		{PublicPart: pricing.PublicPart{Manufacturer: "KINGSTON", PartNumber: "KVR32S22S8/16"}, Type: "memory", Devices: 14, Result: &priced},
+		{PublicPart: pricing.PublicPart{Manufacturer: "Dell", PartNumber: "ABC-123"}, Type: "storage", Devices: 3},
+	}, false, nil
+}

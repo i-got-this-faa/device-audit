@@ -112,8 +112,8 @@ var SubsystemOrder = []string{"battery", "storage", "disk", "ram", "cpu", "therm
 // SubsystemState is one dashboard subsystem of one device's latest sample.
 // Reported means the sample carries any reading for the subsystem. Checked
 // means it carries the reading the subsystem's signals are graded from: the
-// thermal throttle metric for cpu and a memory error counter for ram; for the
-// other subsystems Checked equals Reported. Status is critical or degraded
+// thermal throttle metric for cpu, a memory error counter for ram or a graded
+// storage reading. Otherwise Checked equals Reported. Status is critical or degraded
 // when one of the subsystem's signals is active, healthy when it was checked
 // and no signal is active, and unknown otherwise.
 type SubsystemState struct {
@@ -331,6 +331,7 @@ func subsystemStates(latest *contracts.LatestSampleV1, s *ConditionSummary) []Su
 				state.Reported = s.BatteryHealthVal != nil
 			case "storage":
 				state.Reported = c != nil && len(c.Storage) > 0
+				state.Checked = s.StorageGraded
 			case "disk":
 				state.Reported = has(m.DiskUsedPercent)
 			case "ram":
@@ -344,7 +345,7 @@ func subsystemStates(latest *contracts.LatestSampleV1, s *ConditionSummary) []Su
 			case "gpu":
 				state.Reported = has(m.GPUUtilization) || has(m.GPUTemperatureC)
 			}
-			if key != "ram" && key != "cpu" {
+			if key != "ram" && key != "cpu" && key != "storage" {
 				state.Checked = state.Reported
 			}
 		}

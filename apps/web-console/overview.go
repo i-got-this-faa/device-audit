@@ -365,8 +365,14 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 				agg.Degraded++
 			}
 		}
+		devSubFlag := map[string]string{}
+		devSubReport := map[string]bool{}
 		for _, sub := range row.Condition.Subsystems {
 			acc := subs[sub.Key]
+			devSubReport[sub.Key] = sub.Reported
+			if sub.Status == "critical" || sub.Status == "degraded" {
+				devSubFlag[sub.Key] = sub.Status
+			}
 			if sub.Reported {
 				acc.reporting++
 			}
@@ -439,9 +445,6 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 			})
 		}
 	}
-	if gpu := subs["gpu"]; gpu.avgCount == 0 && gpuTemperature.count > 0 {
-		gpu.unit, gpu.sum, gpu.avgCount = "°C", gpuTemperature.sum, gpuTemperature.count
-	}
 	for _, key := range SubsystemOrder {
 		acc := subs[key]
 		if acc.reporting == 0 {
@@ -450,11 +453,11 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 		avgText := ""
 		if key == "gpu" {
 			var parts []string
-			if gpuUtilCount > 0 {
-				parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(gpuUtilSum/float64(gpuUtilCount)))))
+			if acc.avgCount > 0 {
+				parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(acc.sum/float64(acc.avgCount)))))
 			}
-			if gpuTempCount > 0 {
-				parts = append(parts, fmt.Sprintf("%d°C", int(math.Round(gpuTempSum/float64(gpuTempCount)))))
+			if gpuTemperature.count > 0 {
+				parts = append(parts, fmt.Sprintf("%d°C", int(math.Round(gpuTemperature.sum/float64(gpuTemperature.count)))))
 			}
 			avgText = strings.Join(parts, " · ")
 		} else if acc.avgCount > 0 {
@@ -550,7 +553,7 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 	if filter.active() {
 		subOnlyFlagged := false
 		if filter.Subsystem != "" {
-			if acc, ok := subs[filter.Subsystem]; ok && acc.flagged > 0 {
+			if acc, ok := subs[filter.Subsystem]; ok && acc.critical+acc.degraded > 0 {
 				subOnlyFlagged = true
 			}
 		}

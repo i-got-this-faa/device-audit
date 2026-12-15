@@ -18,123 +18,6 @@ function utcClock(value: string) {
   return match ? `${match[1]} UTC` : value.replace("T", " ").replace(/Z$/, "");
 }
 
-function FreshnessCard({ snapshot, activeView, onSelectView }: {
-  snapshot: Snapshot;
-  activeView: string;
-  onSelectView: (view: string) => void;
-}) {
-  const data = snapshot.counts.filter(({ count }) => count > 0)
-    .map(({ state, count }) => ({ state, count, fill: `var(--color-${state})` }));
-  const current = snapshot.counts.find(({ state }) => state === "current")?.count ?? 0;
-  const rows = snapshot.counts.filter(({ count, state }) => count > 0 || state === "current" || state === "stale" || state === "offline");
-
-  return (
-    <Card className="@container/card flex flex-col gap-2 py-3.5">
-      <CardHeader className="items-center">
-        <CardTitle className="text-sm font-semibold">Fleet freshness</CardTitle>
-        {activeView !== "all" && (
-          <CardAction>
-            <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => onSelectView("all")}>
-              Show all
-            </Button>
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-1 flex-col items-center gap-4 @md/card:flex-row">
-        <ChartContainer
-          config={freshnessConfig}
-          className="aspect-square h-[164px] w-[164px] shrink-0"
-          aria-label="Fleet freshness distribution"
-        >
-          <PieChart accessibilityLayer>
-            <ChartTooltip cursor={false} content={<ChartTooltipContent nameKey="state" hideLabel />} />
-            <Pie data={data} dataKey="count" nameKey="state" innerRadius="60%" outerRadius="88%" strokeWidth={3} isAnimationActive={false}>
-              <Label position="center" content={({ viewBox }) => {
-                if (!viewBox || !("x" in viewBox) || !("y" in viewBox)) return null;
-                const { x = 0, y = 0, width = 0, height = 0 } = viewBox;
-                const cx = x + width / 2;
-                const cy = y + height / 2;
-                return (
-                  <text textAnchor="middle" dominantBaseline="central">
-                    <tspan x={cx} y={cy - 8} className="fill-foreground text-2xl font-semibold tabular-nums">{percent(current, snapshot.total)}%</tspan>
-                    <tspan x={cx} y={cy + 14} className="fill-muted-foreground text-xs">current</tspan>
-                  </text>
-                );
-              }} />
-            </Pie>
-          </PieChart>
-        </ChartContainer>
-        <div className="grid w-full min-w-0 flex-1 gap-1.5">
-          {rows.map(({ state, label, count }) => {
-            const share = percent(count, snapshot.total);
-            const selected = activeView === state;
-            return (
-              <button
-                key={state}
-                type="button"
-                onClick={() => onSelectView(selected ? "all" : state)}
-                aria-pressed={selected}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
-                  selected && "bg-muted ring-1 ring-border"
-                )}
-              >
-                <span className={cn("size-2 shrink-0 rounded-full", freshnessSwatch[state])} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{label}</span>
-                <span className="hidden h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted sm:block" aria-hidden="true">
-                  <span className={cn("block h-full rounded-full", freshnessSwatch[state])} style={{ width: `${share}%` }} />
-                </span>
-                <span className="w-8 shrink-0 text-right font-mono font-medium tabular-nums">{formatCount(count)}</span>
-                <span className="w-10 shrink-0 text-right text-muted-foreground tabular-nums">{share}%</span>
-              </button>
-            );
-          })}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-function ConditionCard({ snapshot }: { snapshot: Snapshot }) {
-  const { condition, total } = snapshot;
-  const reported = total - condition.notReported;
-  const data = ([
-    ["critical", condition.critical],
-    ["degraded", condition.degraded],
-    ["healthy", condition.healthy],
-    ["unknown", condition.unknown],
-    ["not-reported", condition.notReported],
-  ] as const).map(([state, count]) => ({ state, label: conditionConfig[state].label, count, fill: `var(--color-${state})` }));
-
-  return (
-    <Card className="@container/card flex flex-col gap-2 py-3.5">
-      <CardHeader className="items-center">
-        <CardTitle className="text-sm font-semibold">Component condition</CardTitle>
-        <CardAction className="text-xs text-muted-foreground tabular-nums">
-          {formatCount(reported)} / {formatCount(total)} reported
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex-1">
-        <ChartContainer config={conditionConfig} className="aspect-auto h-[168px] w-full" aria-label="Devices by component condition">
-          <BarChart accessibilityLayer data={data} layout="vertical" margin={{ left: 0, right: 32, top: 2, bottom: 2 }}>
-            <CartesianGrid horizontal={false} strokeDasharray="3 3" />
-            <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={88} tickMargin={8} tick={{ fontSize: 12 }} />
-            <XAxis type="number" dataKey="count" allowDecimals={false} hide />
-            <ChartTooltip cursor={false} content={<ChartTooltipContent nameKey="state" hideLabel />} />
-            <Bar dataKey="count" radius={4} barSize={16} isAnimationActive={false}>
-              {data.map((row) => <Cell key={row.state} fill={row.fill} />)}
-              <LabelList dataKey="count" position="right" offset={8} className="fill-foreground" fontSize={12} />
-            </Bar>
-          </BarChart>
-        </ChartContainer>
-      </CardContent>
-    </Card>
-  );
-}
-
-// subsystemStatus words a tile from the server's fleet-wide counts. CPU is
-// graded only by thermal throttling and RAM only by OS-reported memory errors,
-// so a fleet that reports neither reading says so instead of "healthy".
 function subsystemStatus(sub: SubsystemSummary): [string, Tone] {
   if (sub.checked === 0 && sub.flagged === 0) return ["Not reported", "idle"];
   const tone: Tone = sub.critical > 0 ? "bad" : sub.flagged > 0 ? "warn" : "good";
@@ -405,7 +288,7 @@ export function FleetOverview({
 
   // The attention card opens the most urgent freshness view that has devices.
   const attentionView = offline > 0 ? "offline" : stale > 0 ? "stale" : noSample > 0 ? "no-sample" : undefined;
-  const subsystems = useMemo(() => deriveSubsystems(snapshot), [snapshot]);
+  const subsystems = snapshot.subsystems ?? [];
 
   return (
     <div className="flex min-w-0 flex-col gap-4 py-4 md:gap-5 md:py-5">

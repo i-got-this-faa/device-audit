@@ -205,12 +205,16 @@ func TestOverviewSubsystemsFromServerSignalsBeforeTruncation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if view.MoreRows != 4 {
-			t.Fatalf("more rows = %d, want 4", view.MoreRows)
+		wantMore := 2 // Only throttling and memory errors require attention while current.
+		if age == 20*time.Minute {
+			wantMore = 4
+		}
+		if view.MoreRows != wantMore {
+			t.Fatalf("more rows = %d, want %d", view.MoreRows, wantMore)
 		}
 		return view
 	}
-	// Current rows sort after the 12 no-sample rows and are truncated, yet
+	// Current rows with no actionable issue stay outside the queue, yet
 	// still count; offline rows sort first and stay on the roster.
 	for _, age := range []time.Duration{10 * time.Second, 20 * time.Minute} {
 		view := build(age)
@@ -488,8 +492,8 @@ func TestOverviewSeparatesGPUUnitsAndTracksGradedStorageEvidence(t *testing.T) {
 		t.Fatalf("GPU subsystem mixed units or miscounted reporting: %+v", gpu)
 	}
 	stor := byKey["storage"]
-	if stor.Reporting != 1 || stor.Graded != 0 || stor.Flagged != 0 {
-		t.Fatalf("info-only storage must have Reporting=1 Graded=0 Flagged=0, got %+v", stor)
+	if stor.Reporting != 1 || stor.Checked != 0 || stor.Flagged != 0 {
+		t.Fatalf("info-only storage must have Reporting=1 Checked=0 Flagged=0, got %+v", stor)
 	}
 }
 

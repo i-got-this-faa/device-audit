@@ -150,6 +150,7 @@ function ComponentsTable({ components, missingModel, canPrice = false }: { compo
       cell: ({ row: { original: part } }) => <div className="space-y-1">
         {part.model && !part.missing_model ? <span className="whitespace-nowrap">{part.model}</span> :
           <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>}
+        {canPrice && !part.part_number && <PriceLink component={part} />}
         {canPrice && part.manufacturer && part.part_number && <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
           maker: part.manufacturer, model: part.part_number,
         })}>Look up {part.part_number}</Link>}
@@ -254,7 +255,13 @@ function DeviceSubsystems({ sensors, components, condition }: {
     },
   ];
 
-  const shown = items.filter((item) => item.comp.length > 0 || !isIrrelevantSensor(item.sensor));
+  const readings: Record<string, string[]> = {
+    cpu: ["CPU utilization", "CPU thermal throttle"], memory: ["Memory utilization"],
+    disk: ["Disk space used"], battery: ["Battery charge"], thermal: ["Temperature"],
+    gpu: ["GPU utilization", "GPU temperature"], network: ["Network received", "Network sent"],
+  };
+  const shown = items.filter((item) => item.value || item.status[1] !== "idle" ||
+    components.some((c) => c.type === item.key) || readings[item.key]?.some((name) => !isIrrelevantSensor(find(name))));
   if (shown.length === 0) return null;
   return (
     <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-2xs @xl/main:grid-cols-4 @5xl/main:grid-cols-8" data-device-subsystems="true">

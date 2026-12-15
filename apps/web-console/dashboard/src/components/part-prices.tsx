@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
-import { bracketSummary, isBracket, money, type Bracket } from "@/lib/part-prices";
+import { bracketSummary, isBracket, money, readPartPriceStatus, type Bracket } from "@/lib/part-prices";
 import { FleetPartPrices } from "@/components/fleet-part-prices";
 
 const api = "/console/api/part-prices";
@@ -59,9 +59,6 @@ function isResult(value: unknown): value is Result {
     (value.bracket === undefined || isBracket(value.bracket));
 }
 
-function money(minor: number, currency: string) {
-  return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
-}
 
 function EstimateSummary({ estimate, expiresAt }: { estimate: Estimate; expiresAt: string }) {
   const excluded = estimate.excludes.length ? `Excludes ${estimate.excludes.join(", ")}.` : "";

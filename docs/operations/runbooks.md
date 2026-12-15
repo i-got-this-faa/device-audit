@@ -61,6 +61,15 @@ Enroll an endpoint by issuing one bootstrap token per device
 key to `relay-admission.json` itself; no manual edit. The relay rereads that file
 on each admission. Check `relay_admission` in `/readyz` stays `ok`.
 
+Before an enrolled device sends its first accepted telemetry sample, it has no
+recorded prediction and the console does not claim it is healthy. Once telemetry
+is accepted, the controller records the first prediction asynchronously and
+refreshes active devices at most once per `--prediction-min-interval` (default
+`15m`) with a bounded `--prediction-sweep-interval` (default `5m`) catch-up
+sweep. Without an approved active model, records still persist deterministic
+condition and fault results with `model_unavailable` and explicit missing-signal
+coverage; predictions expire after `1h` if telemetry stops.
+
 ### Optional part prices
 
 After [opting in](deployment.md#optional-online-part-prices), open **Costs**
@@ -82,14 +91,6 @@ when the latest sample has no component report or the inventory is newer.
 The device link shows stored estimates by part. Fleet counts represent distinct
 devices with each part, so multiplying by the count can miss repeated modules.
 Use reviewed supplier quotes for installed costs.
-Before an enrolled device sends its first accepted telemetry sample, it has no
-recorded prediction and the console does not claim it is healthy. Once telemetry
-is accepted, the controller records the first prediction asynchronously and
-refreshes active devices at most once per `--prediction-min-interval` (default
-`15m`) with a bounded `--prediction-sweep-interval` (default `5m`) catch-up
-sweep. Without an approved active model, records still persist deterministic
-condition and fault results with `model_unavailable` and explicit missing-signal
-coverage; predictions expire after `1h` if telemetry stops.
 
 ## 2. Back up, restore and drill
 
