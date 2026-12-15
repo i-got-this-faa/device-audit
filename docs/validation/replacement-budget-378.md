@@ -36,3 +36,35 @@ documents the estimate in minor currency units.
 
 This does not automatically use unverified shopping listings or convert
 currencies. Use vetted supplier quotes in the Lifecycle cost fields.
+
+## Cycle date, ranges, reasons and reconciliation
+
+The report also supports these planning inputs and outputs:
+
+- `cycle_date` (optional, `YYYY-MM-DD`, today up to 3 years ahead) names
+  the planned purchase date. Recommendations and quote validity are still
+  evaluated at calculation time. Reviewed quotes valid today but expiring
+  before the cycle are listed in `quotes_expiring_before_cycle`.
+- `system_cost_high_minor` (optional, needs `system_cost_minor` and must
+  not be lower) turns the per-system override into a low/high range. The
+  shared replacement quote still cancels in cost avoided, so the range
+  reflects only the repair versus replacement difference.
+- Every bucket (replace, repair, upgrade, keep, unknown) has a count and a
+  percentage of the same selected-fleet denominator, so they sum to 100.
+- Each device row carries the stable lifecycle rationale or refusal codes
+  behind its action (`Reasons`), such as `repair_uneconomic` or
+  `evidence_expired`. The console shows them in plain language with the
+  component IDs for repairs and upgrades, and lists unpriced device IDs
+  per scenario.
+- The CSV exports low and high values for every amount, percentages,
+  reasons, components, the cycle date and quotes that lapse before it.
+
+`TestReplacementBudgetFixtureFleetReconcilesDeterministically` covers a
+fixture fleet with priced and unpriced whole-system replacements, part
+repairs, a saved repair cost, an upgrade with an unpriced part, a keep and
+an unknown. It checks that counts and percentages reconcile, that a part
+line on a replaced system is not double counted, that unknown prices stay
+out of totals, and that 20 shuffled input orders give identical output.
+
+Historical reliability cohorts (#358) are not yet an input; the plan uses
+per-device lifecycle recommendations only.

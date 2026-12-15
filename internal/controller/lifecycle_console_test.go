@@ -385,9 +385,9 @@ func TestConsoleLifecycleAndAuditManifestsPostgresIntegration(t *testing.T) {
 	if _, _, err := expiredRepo.AuditEvidenceContent(ctx, "ev:life:tel", "device:life-full"); !errors.Is(err, contracts.AuditEvidenceRejectionExpired) {
 		t.Fatalf("expected expired evidence, got %v", err)
 	}
-	saved, action, err := (&LifecycleConsoleAdapter{repo: expiredRepo}).ReplacementBudgetDevice(ctx, "device:life-full")
-	if err != nil || !saved.Saved || action != "insufficient_evidence" {
-		t.Fatalf("expired budget device: saved=%t action=%q err=%v", saved.Saved, action, err)
+	saved, action, reasons, err := (&LifecycleConsoleAdapter{repo: expiredRepo}).ReplacementBudgetDevice(ctx, "device:life-full")
+	if err != nil || !saved.Saved || action != "insufficient_evidence" || len(reasons) != 1 || reasons[0] != string(contracts.AuditEvidenceRejectionExpired) {
+		t.Fatalf("expired budget device: saved=%t action=%q reasons=%v err=%v", saved.Saved, action, reasons, err)
 	}
 
 	// 5. Inspect audit manifest detail page, then tamper evidence digest -> live verification surfaces digest_mismatch.
@@ -444,12 +444,17 @@ func TestSaveLifecycleClearInputsReturnsNullSafely(t *testing.T) {
 func TestBudgetEvidenceRejectionsKeepCohortUsable(t *testing.T) {
 	for _, err := range []error{contracts.AuditEvidenceRejectionExpired, contracts.AuditEvidenceRejectionNotFound,
 		contracts.AuditEvidenceRejectionSourceNotFound, contracts.AuditEvidenceRejectionWrongScope} {
-		if !unresolvedBudgetEvidence(fmt.Errorf("lifecycle: %w", err)) {
-			t.Errorf("%v should leave the device unresolved", err)
+		if code, ok := unresolvedBudgetEvidence(fmt.Errorf("lifecycle: %w", err)); !ok || code != err.Error() {
+			t.Errorf("%v should leave the device unresolved with its code, got %q", err, code)
 		}
 	}
-	if unresolvedBudgetEvidence(contracts.AuditEvidenceRejectionUnavailable) ||
-		unresolvedBudgetEvidence(fmt.Errorf("database failure")) {
+	if _, ok := unresolvedBudgetEvidence(contracts.AuditEvidenceRejectionUnavailable); ok {
+		t.Fatal("infrastructure failures must remain visible")
+	}
+	if code, ok := unresolvedBudgetEvidence(contracts.LifecycleRejectionEvidenceInvalid); !ok || code != "evidence_invalid" {
+		t.Fatalf("lifecycle refusal code = %q", code)
+	}
+	if _, ok := unresolvedBudgetEvidence(fmt.Errorf("database failure")); ok {
 		t.Fatal("infrastructure failures must remain visible")
 	}
 }

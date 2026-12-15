@@ -536,6 +536,12 @@ try {
   const csv = await readFile(await (await csvReady).path(), "utf8");
   assert.match(csv, /"Disposal per replaced system \(minor units\)",1200/);
   assert.match(csv, /"Resale per replaced system \(minor units\)",500/);
+  assert.match(csv, /"Planned cycle date","\d{4}-\d{2}-\d{2}"/);
+  assert.match(csv, /"Repair",1,100/);
+  assert.match(csv, /"endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","storage:disk-0",3500,3500/);
+  await page.getByRole("heading", { name: "Assumptions", exact: true }).waitFor();
+  await page.getByText("Why: Elevated failure risk; Repair costs less than replacement", { exact: true }).waitFor();
+  await page.getByText("Components: storage:disk-0", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: "Export CSV", exact: true }).waitFor({ state: "hidden" });
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "35");

@@ -708,19 +708,20 @@ func validateLifecycleUpdate(update webconsole.LifecycleInputUpdate) error {
 	return nil
 }
 
-// ReplacementBudgetDevice obtains only the saved lifecycle inputs and the
-// deterministic recommendation. It avoids unrelated manifest, chain, and
-// longevity work when an administrator is pricing a cohort.
-func (a *LifecycleConsoleAdapter) ReplacementBudgetDevice(ctx context.Context, deviceID string) (webconsole.SavedLifecycleInputs, string, error) {
+// ReplacementBudgetDevice obtains only the saved lifecycle inputs, the
+// deterministic recommendation and its stable rationale or refusal codes.
+// It avoids unrelated manifest, chain, and longevity work when an
+// administrator is pricing a cohort.
+func (a *LifecycleConsoleAdapter) ReplacementBudgetDevice(ctx context.Context, deviceID string) (webconsole.SavedLifecycleInputs, string, []string, error) {
 	if a == nil || a.repo == nil || a.repo.db == nil {
-		return webconsole.SavedLifecycleInputs{}, "", webconsole.ErrLifecycleStoreUnavailable
+		return webconsole.SavedLifecycleInputs{}, "", nil, webconsole.ErrLifecycleStoreUnavailable
 	}
 	saved, err := a.loadSavedInputs(ctx, deviceID)
 	if err != nil {
-		return saved, "", err
+		return saved, "", nil, err
 	}
 	if !saved.Saved || saved.Inputs.Currency == "" {
-		return saved, "insufficient_evidence", nil
+		return saved, "insufficient_evidence", []string{contracts.RationaleCostAgeMissing}, nil
 	}
 	rec, err := a.repo.RecommendLifecycle(ctx, contracts.LifecycleRecommendationRequestV1{
 		SchemaVersion: contracts.LifecycleRecommendationRequestV1Version,
@@ -730,19 +731,32 @@ func (a *LifecycleConsoleAdapter) ReplacementBudgetDevice(ctx context.Context, d
 		DiagnosticEvidenceIDs: nonNilStrings(saved.DiagnosticEvidenceIDs),
 	})
 	if err != nil {
-		if unresolvedBudgetEvidence(err) {
-			return saved, "insufficient_evidence", nil
+		if code, ok := unresolvedBudgetEvidence(err); ok {
+			return saved, "insufficient_evidence", []string{code}, nil
 		}
-		return saved, "", err
+		return saved, "", nil, err
 	}
-	return saved, rec.Recommendation.Action, nil
+	reasons := make([]string, 0, len(rec.Rationale))
+	for _, reason := range rec.Rationale {
+		reasons = append(reasons, reason.Code)
+	}
+	return saved, rec.Recommendation.Action, reasons, nil
 }
 
-func unresolvedBudgetEvidence(err error) bool {
+// unresolvedBudgetEvidence returns the stable refusal code when a device's
+// saved evidence cannot support a recommendation today.
+func unresolvedBudgetEvidence(err error) (string, bool) {
 	var rejection contracts.LifecycleRecommendationRejection
-	return errors.As(err, &rejection) ||
-		errors.Is(err, contracts.AuditEvidenceRejectionExpired) ||
-		errors.Is(err, contracts.AuditEvidenceRejectionNotFound) ||
-		errors.Is(err, contracts.AuditEvidenceRejectionSourceNotFound) ||
-		errors.Is(err, contracts.AuditEvidenceRejectionWrongScope)
+	if errors.As(err, &rejection) {
+		return string(rejection), true
+	}
+	for _, code := range []contracts.AuditEvidenceRejection{
+		contracts.AuditEvidenceRejectionExpired, contracts.AuditEvidenceRejectionNotFound,
+		contracts.AuditEvidenceRejectionSourceNotFound, contracts.AuditEvidenceRejectionWrongScope,
+	} {
+		if errors.Is(err, code) {
+			return string(code), true
+		}
+	}
+	return "", false
 }
