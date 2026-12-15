@@ -116,7 +116,7 @@ try {
   // verdict, and a partial scan says which devices it checked.
   await control("all-healthy");
   await refresh();
-  await page.getByText("Nothing needs action — all 3 enrolled devices are reporting and healthy.", { exact: true }).waitFor();
+  await page.getByText("All 3 active devices are reporting. No flags in reported readings.", { exact: true }).waitFor();
   assert.doesNotMatch(await summaryCards().innerText(), /Not yet judged/);
   await control("unjudged");
   await refresh();
