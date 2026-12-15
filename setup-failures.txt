@@ -1,0 +1,11 @@
+setup stopped: $DEVICE_AUDIT_HOME/.env has an unexpected line for DEVICE_AUDIT_PROJECT
+  fix: correct that line, or move $DEVICE_AUDIT_HOME aside and rerun setup
+--
+setup stopped: the controller certificate was not issued by this setup's private CA
+  fix: renew it with the CA that issued it and replace $DEVICE_AUDIT_HOME/secrets/controller.crt and $DEVICE_AUDIT_HOME/secrets/controller.key
+--
+setup stopped: $DEVICE_AUDIT_HOME/secrets/relay.crt and $DEVICE_AUDIT_HOME/secrets/relay.key are missing or do not match
+  fix: restore both files from your backup of $DEVICE_AUDIT_HOME; a new relay certificate breaks every installed endpoint. If they are lost, delete both files and rerun setup, then reinstall every endpoint with a new installer
+--
+setup stopped: $DEVICE_AUDIT_HOME/secrets/relay.crt and $DEVICE_AUDIT_HOME/secrets/relay.key are missing or do not match
+  fix: restore both files from your backup of $DEVICE_AUDIT_HOME; a new relay certificate breaks every installed endpoint. If they are lost, delete both files and rerun setup, then reinstall every endpoint with a new installer

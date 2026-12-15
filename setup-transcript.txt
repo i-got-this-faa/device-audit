@@ -1,0 +1,35 @@
+
+== Checking this host
+docker, compose, openssl and curl are available
+
+== Choosing the address
+controller https://172.17.0.1:18443, relay port 18444 on 172.17.0.1
+
+== Certificates
+issued a private-CA controller certificate for 172.17.0.1 (renew yearly with --renew-certificate)
+
+== Keys and mesh identity
+created keys in $DEVICE_AUDIT_HOME/secrets and generated config in $DEVICE_AUDIT_HOME/config
+run the containers as the owner of these files: DEVICE_AUDIT_UID=1000 DEVICE_AUDIT_GID=100
+
+== Console sign-in
+saved sign-in settings to $DEVICE_AUDIT_HOME/auth.env (readable by you only)
+
+== Checking the configuration
+ok   Public origin: https://172.17.0.1:18443
+ok   TLS certificate: valid until 2028-01-16
+ok   Enrollment CA: included in new installers
+ok   Database: connected; empty schema, migrations run at first start
+ok   Console sign-in: GitHub team example-org/admins
+ok   Sign-in callback: https://172.17.0.1:18443/auth/callback
+ok   Deployment ID: da-049a4ac6d703
+ok   Acknowledgement key: key ed25519:d12f1805…
+ok   Audit signing key: key ed25519:3da5369b…
+ok   Diagnostic signing key: key ed25519:b284c65a…
+ok   Model publisher key: loaded
+ok   Mesh identity: public key 588b1e94…
+ok   Relay admission: /config/relay-admission.json
+ok   Relay region: region 900, 1 relay node(s)
+ok   Revocation journal: /journal
+configuration ready
+
