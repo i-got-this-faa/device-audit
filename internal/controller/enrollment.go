@@ -207,6 +207,9 @@ func enrollmentRepositoryError(w http.ResponseWriter, err error) {
 	enrollmentError(w, rejection.Reason, status)
 }
 
+// SetDefaultOrigin lets a fresh deployment issue installers for the
+// controller's own --public-origin before an admin saves any settings. An
+// origin that is not a canonical enrollment origin leaves no default.
 func (s *EnrollmentService) SetDefaultOrigin(origin string) {
 	s.defaultOrigin = ""
 	if contracts.CanonicalEnrollmentOriginV1(origin) {
