@@ -1,7 +1,10 @@
--- Only pre-upgrade enrollments need a pass. The cursor is the highest
--- sequence still to inspect. NULL means the device is up to date.
-ALTER TABLE device_enrollments ADD COLUMN inventory_backfill_through bigint DEFAULT 9007199254740991;
-ALTER TABLE device_enrollments ALTER COLUMN inventory_backfill_through DROP DEFAULT;
+-- Only pre-upgrade enrollments that sent a real endpoint report need a pass;
+-- fixture-only histories would otherwise hold controller startup for minutes.
+-- The cursor is the highest sequence still to inspect. NULL means the device
+-- is up to date.
+ALTER TABLE device_enrollments ADD COLUMN inventory_backfill_through bigint;
+UPDATE device_enrollments SET inventory_backfill_through = last_sequence
+    WHERE first_endpoint_report_at IS NOT NULL;
 CREATE INDEX pending_endpoint_inventory ON device_enrollments (deployment_id, device_id)
     WHERE inventory_backfill_through IS NOT NULL;
 

@@ -204,3 +204,106 @@ func acceptInventoryFixture(t *testing.T, b *enrollmentTestBed, keys enrollmentK
 		t.Fatal(err)
 	}
 }
+
+// A report collected just before the current revision (a lagging device clock
+// or a buffered sample) must still be what history readers see afterwards.
+func TestEndpointInventoryLaggingClockStaysVisible(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	const device = "device:lagging-clock"
+	keys := enrollTestDevice(t, b, device)
+	if _, err := b.repo.UpdateInventory(ctx, inventoryUpdate(device, b.clock.Now()), "issuer", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(2 * time.Second)
+	reported := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "reported"}
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now().Add(-5*time.Second), nil, nil, reported)
+	if r, err := b.repo.Inventory(ctx, device, 0); err != nil || r.Revision != 2 {
+		t.Fatal(r, err)
+	}
+	rows, err := b.repo.loadCohortWindowDevices(ctx, b.clock.Now().Add(time.Hour), nil)
+	if err != nil || len(rows) != 1 || !rows[0].HasInventory || rows[0].Inventory.Components[0] != reported {
+		t.Fatalf("history reader hid the newer report: %+v %v", rows, err)
+	}
+}
+
+// Repeated component IDs are ambiguous: the sample is accepted, inventory is not.
+func TestEndpointInventoryIgnoresDuplicateIDs(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	const device = "device:duplicate-ids"
+	keys := enrollTestDevice(t, b, device)
+	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "one"}
+	other := part
+	other.Model = "two"
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, part, other)
+	if r, err := b.repo.Inventory(context.Background(), device, 0); err == nil {
+		t.Fatalf("ambiguous report became inventory: %+v", r)
+	}
+}
+
+// The backfill decides on the newest report that names components; a later
+// empty endpoint collection must not end the search.
+func TestEndpointInventoryBackfillSkipsEmptyReports(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	const device = "device:backfill-empty"
+	keys := enrollTestDevice(t, b, device)
+	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "reported"}
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, part)
+	b.clock.Advance(time.Minute)
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 3, b.clock.Now(), nil, nil)
+	if _, err := b.repo.db.Exec("DELETE FROM inventory_revisions"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.repo.db.Exec("UPDATE device_enrollments SET inventory_backfill_through=last_sequence"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.repo.BackfillEndpointInventory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := b.repo.Inventory(ctx, device, 0); err != nil || r.Inventory.Components[0] != part {
+		t.Fatalf("backfill stopped at an empty report: %+v %v", r, err)
+	}
+}
+
+// Unchanged telemetry that arrived after a pre-upgrade correction must not
+// undo it during the backfill.
+func TestEndpointInventoryBackfillKeepsCorrectionBeforeUnchangedReport(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	const device = "device:legacy-unchanged"
+	keys := enrollTestDevice(t, b, device)
+	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "old"}
+	send := func(seq uint64) {
+		b.clock.Advance(time.Minute)
+		acceptTelemetrySampleWithCondition(t, b, device, keys, seq, b.clock.Now(), nil, nil, part)
+	}
+	send(2)
+	if _, err := b.repo.db.Exec("DELETE FROM inventory_revisions"); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := b.repo.UpdateInventory(ctx, inventoryUpdate(device, b.clock.Now()), "issuer", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-upgrade, the unchanged report wrote no inventory.
+	send(3)
+	if _, err := b.repo.db.Exec("DELETE FROM inventory_revisions WHERE actor_issuer=$1", contracts.EndpointInventoryActorIssuer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.repo.db.Exec("UPDATE device_enrollments SET inventory_backfill_through=last_sequence, corrected_endpoint_components=NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.repo.BackfillEndpointInventory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	send(4)
+	if r, err := b.repo.Inventory(ctx, device, 0); err != nil || r.Revision != 1 || r.ActorSubject != "admin" {
+		t.Fatalf("pre-upgrade correction lost: %+v %v", r, err)
+	}
+	part.Model = "new"
+	send(5)
+	if r, err := b.repo.Inventory(ctx, device, 0); err != nil || r.Inventory.Components[0] != part {
+		t.Fatalf("real hardware change not recorded: %+v %v", r, err)
+	}
+}

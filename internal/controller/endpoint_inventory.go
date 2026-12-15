@@ -14,19 +14,31 @@ import (
 
 func compareComponentID(a, b contracts.ComponentV2) int { return strings.Compare(a.ID, b.ID) }
 
-// The enrollment row serializes these reads with both admin edits and ingest.
-// Compare with the device's last assertion, but inherit the latest metadata.
-func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sql.Tx, t contracts.TelemetryV2, received time.Time, enrollment []byte, digest string) error {
+// endpointComponents returns the components a signed endpoint report
+// asserts, sorted by ID. Fixtures, empty collections and repeated IDs assert
+// nothing: telemetry permits repeated IDs, but inventory needs unambiguous ones.
+func endpointComponents(t contracts.TelemetryV2) ([]contracts.ComponentV2, bool) {
 	components := t.Inventory.Components
 	if t.Source != "endpoint" || len(components) == 0 || !slices.Contains(contracts.ControllerCapabilities(), contracts.CapabilityComponentPartNumber) {
-		return nil
+		return nil, false
 	}
 	slices.SortFunc(components, compareComponentID)
-	// Telemetry permits repeated IDs, but inventory requires unambiguous identities.
 	for i := 1; i < len(components); i++ {
 		if components[i].ID == components[i-1].ID {
-			return nil
+			return nil, false
 		}
+	}
+	return components, true
+}
+
+// The enrollment row serializes these reads with both admin edits and ingest.
+// Compare with the device's last assertion, but inherit the latest metadata.
+// backfill marks a pre-upgrade report, which has no earlier endpoint
+// observation to compare an administrator's components against.
+func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sql.Tx, t contracts.TelemetryV2, received time.Time, enrollment []byte, digest string, backfill bool) error {
+	components, ok := endpointComponents(t)
+	if !ok {
+		return nil
 	}
 	var prior []byte
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(corrected_endpoint_components,
@@ -49,10 +61,10 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 	var revision uint64
 	var raw []byte
 	var inventory contracts.InventoryV2
-	var recorded time.Time
+	var recorded, previousObserved time.Time
 	var issuer string
-	err = tx.QueryRowContext(ctx, `SELECT revision,inventory,recorded_at,actor_issuer FROM inventory_revisions
-		WHERE deployment_id=$1 AND device_id=$2 ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID).Scan(&revision, &raw, &recorded, &issuer)
+	err = tx.QueryRowContext(ctx, `SELECT revision,inventory,recorded_at,observed_at,actor_issuer FROM inventory_revisions
+		WHERE deployment_id=$1 AND device_id=$2 ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID).Scan(&revision, &raw, &recorded, &previousObserved, &issuer)
 	if err == nil {
 		if err := json.Unmarshal(raw, &inventory); err != nil {
 			return repositoryUnavailable(err)
@@ -61,7 +73,11 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 		return repositoryUnavailable(err)
 	}
 	// Do not let delayed backfill undo an administrator's newer correction.
-	if issuer != contracts.EndpointInventoryActorIssuer && recorded.After(received) {
+	// Before WP16 only administrators wrote components after enrollment, so a
+	// current administrator revision with components is a deliberate
+	// correction even if unchanged telemetry arrived after it.
+	admin := issuer != "" && issuer != contracts.EndpointInventoryActorIssuer
+	if admin && (recorded.After(received) || backfill && len(inventory.Components) > 0) {
 		raw, err := json.Marshal(components)
 		if err != nil {
 			return ErrInventoryInvalid
@@ -78,7 +94,13 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 		return repositoryUnavailable(err)
 	}
 	inventory.Components = components
+	// History readers pick a revision by observed_at, so a report collected
+	// before the current revision (a lagging clock or a buffered sample) must
+	// not sort behind it and stay hidden.
 	observed := t.CollectedAt.UTC().Truncate(time.Microsecond)
+	if observed.Before(previousObserved) {
+		observed = previousObserved
+	}
 	if observed.After(received) {
 		observed = received
 	}
@@ -141,16 +163,18 @@ func (s *PostgresRepository) backfillInventoryDevice(ctx context.Context) (bool,
 		if t.DeviceID != device {
 			return false, ErrInventoryInvalid
 		}
-		if t.Source == "endpoint" {
+		// The newest report that asserts components decides; an empty or
+		// ambiguous endpoint report must not end the search.
+		if _, ok := endpointComponents(t); ok {
 			if err := rows.Close(); err != nil {
 				return false, repositoryUnavailable(err)
 			}
-			if err := s.recordEndpointInventory(ctx, tx, t, received, enrollment, digest); err != nil {
+			if err := s.recordEndpointInventory(ctx, tx, t, received, enrollment, digest, true); err != nil {
 				return false, err
 			}
 			break
 		}
-		if n == pageSize {
+		if n == pageSize && seq > int64(contracts.FirstEvidenceSequenceV1) {
 			before := seq - 1
 			next = &before
 		}
