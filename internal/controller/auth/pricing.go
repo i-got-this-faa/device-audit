@@ -13,6 +13,7 @@ import (
 )
 
 type PartPricing interface {
+	Readiness() (string, time.Time)
 	Lookup(context.Context, pricing.PublicPart, string, bool) (pricing.SearchResult, error)
 }
 
@@ -22,9 +23,20 @@ func (s *Service) partPricesStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(struct {
-		Enabled bool `json:"enabled"`
-	}{s.pricing != nil})
+	status := struct {
+		Enabled     bool   `json:"enabled"`
+		Reason      string `json:"reason,omitempty"`
+		LastSuccess string `json:"last_success,omitempty"`
+	}{Enabled: s.pricing != nil}
+	current, _ := sessionFrom(r.Context())
+	if s.pricing != nil && current.Role == RoleAdmin {
+		reason, last := s.pricing.Readiness()
+		status.Reason = reason
+		if !last.IsZero() {
+			status.LastSuccess = last.Format(time.RFC3339)
+		}
+	}
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 func (s *Service) partPrices(w http.ResponseWriter, r *http.Request) {
@@ -84,11 +96,16 @@ func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "part pricing disabled", http.StatusServiceUnavailable)
 		return
 	}
-	if len(r.URL.Query()) != 1 || !pricing.ValidMarket(market) {
+	query := r.URL.Query()
+	device := query.Get("device_id")
+	if device != "" && len(query["device_id"]) == 1 {
+		query.Del("device_id")
+	}
+	if len(query) != 1 || len(query["market"]) != 1 || !pricing.ValidMarket(market) {
 		http.Error(w, "choose a market", http.StatusBadRequest)
 		return
 	}
-	parts, truncated, err := s.fleetParts.FleetParts(r.Context(), market)
+	parts, truncated, err := s.fleetParts.PartsForDevice(r.Context(), market, device)
 	if err != nil {
 		http.Error(w, "fleet parts unavailable", http.StatusServiceUnavailable)
 		return

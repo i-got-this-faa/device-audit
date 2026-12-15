@@ -22,7 +22,19 @@ type Result = { provider: string; bracket?: Bracket; checked_at: string; expires
 type Values = { manufacturer: string; part_number: string; market: string };
 
 function readStatus(value: unknown) {
-  return isRecord(value) && typeof value.enabled === "boolean" ? value.enabled : undefined;
+  if (!isRecord(value) || typeof value.enabled !== "boolean") return undefined;
+  const fixes: Record<string, string> = {
+    bad_key: "Provider rejected the key. Replace the credential in auth.env and recreate the controller.",
+    quota: "Provider quota exceeded. Retry after the quota resets.",
+    network: "Provider unreachable. Check outbound HTTPS connectivity from the controller.",
+    response_shape: "Unexpected provider response. Check the provider API for format changes.",
+    no_results: "No matching prices. Verify the public part number and market.",
+    market: "Provider does not cover this market. Choose a supported market.",
+  };
+  const message = typeof value.reason === "string" && Object.hasOwn(fixes, value.reason) ? fixes[value.reason] :
+    typeof value.last_success === "string" && Number.isFinite(Date.parse(value.last_success)) ?
+      "Last successful price lookup " + new Date(value.last_success).toLocaleString() : "Price provider configured. No lookup since controller startup.";
+  return { enabled: value.enabled, message };
 }
 
 // A fallback lookup reports every provider it used, joined by "+".
@@ -88,7 +100,7 @@ function EstimateSummary({ estimate, expiresAt }: { estimate: Estimate; expiresA
 
 export function PartPrices({ maker = "", model = "" }: { maker?: string; model?: string }) {
   const { session, sessionExpired } = useConsoleWorkspace();
-  const { state } = useConsoleData(api, readStatus);
+  const { state, refresh: refreshStatus } = useConsoleData(api, readStatus);
   const [values, setValues] = useState<Values>({ manufacturer: maker, part_number: model, market: markets[0][0] });
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<{ values: Values; reply: Result }>();
@@ -98,7 +110,7 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
   useEffect(() => () => request.current?.abort(), []);
 
   async function lookup(search: Values, refresh: boolean) {
-    if (!confirmed || request.current || state.kind !== "data" || !state.value) return;
+    if (!confirmed || request.current || state.kind !== "data" || !state.value.enabled) return;
     const controller = new AbortController();
     request.current = controller;
     setWorking(true);
@@ -113,7 +125,7 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
       if (response.status === 401) { sessionExpired(); return; }
       if (!response.ok) {
         setError(response.status === 400 ? "Check the manufacturer and public part number." :
-          response.status === 429 ? "Too many lookups just now. Try again shortly." : "The price provider is unavailable. Try again later.");
+          response.status === 429 ? "Too many lookups just now. Try again shortly." : "The lookup failed.");
         return;
       }
       const raw: unknown = await response.json();
@@ -124,6 +136,7 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
     } finally {
       if (request.current === controller) {
         request.current = null;
+        if (!controller.signal.aborted) refreshStatus();
         if (!controller.signal.aborted) setWorking(false);
       }
     }
@@ -156,9 +169,10 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
       <CardContent className="space-y-4">
         {state.kind === "loading" ? <p role="status">Checking availability…</p> :
           state.kind === "error" ? <p role="alert">Part price settings couldn’t be loaded.</p> :
-          !state.value ? <p role="status">Online price lookup is turned off. Ask your Device Audit administrator to enable it.</p> :
+          !state.value.enabled ? <p role="status">Online price lookup is turned off. Ask your Device Audit administrator to enable it.</p> :
           <form onSubmit={submit} className="grid gap-3">
-            {model && <p className="text-sm text-muted-foreground">The inventory model is prefilled as a starting point. Confirm or replace it with the public manufacturer part number before searching.</p>}
+            {session.role === "admin" && <p role="status" className="text-sm">{state.value.message}</p>}
+            {model && <p className="text-sm text-muted-foreground">Confirm the prefilled manufacturer part number before searching.</p>}
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="space-y-2"><Label htmlFor="part-maker">Manufacturer</Label><Input id="part-maker" required maxLength={64} value={values.manufacturer} onChange={e => setValues(v => ({ ...v, manufacturer: e.target.value }))} /></div>
               <div className="space-y-2"><Label htmlFor="part-number">Public part number</Label><Input id="part-number" required maxLength={64} value={values.part_number} onChange={e => setValues(v => ({ ...v, part_number: e.target.value }))} /></div>
@@ -195,6 +209,6 @@ export function PartPrices({ maker = "", model = "" }: { maker?: string; model?:
         <Button type="button" variant="outline" disabled={working || !confirmed} onClick={() => void lookup(result.values, true)}>Refresh these prices</Button>
       </CardContent>
     </Card>}
-    {state.kind === "data" && state.value && <FleetPartPrices />}
+    {state.kind === "data" && state.value.enabled && <FleetPartPrices device={device} onLookup={refreshStatus} />}
   </div>;
 }

@@ -279,12 +279,20 @@ permitted by your deployment's policy.
 
 ### Optional online part prices
 
-The console's part-price lookup is off unless the controller has
-`DEVICE_AUDIT_PART_PRICES_ENABLED=true` and a server-side
-`DEVICE_AUDIT_PART_PRICES_API_KEY`. Set `DEVICE_AUDIT_PART_PRICES_PROVIDER`
-to `serpapi` (default, Google Shopping) or `firecrawl` (public retailer pages).
-Use the selected provider's key in the deployment's secret storage; search
-requests are sent only to that provider. The provider receives only the selected
+Pricing is off by default. Run `sh infra/deploy/setup.sh --part-prices`
+to enter a SerpApi key at a hidden prompt. With `--yes`, supply
+`DEVICE_AUDIT_PART_PRICES_API_KEY` through the secret environment.
+Setup saves the settings alongside OAuth credentials in the owner-only
+`auth.env` and keeps them on rerun. Never paste keys into command arguments.
+
+For manual configuration set `DEVICE_AUDIT_PART_PRICES_ENABLED=true`,
+`DEVICE_AUDIT_PART_PRICES_PROVIDER` and `DEVICE_AUDIT_PART_PRICES_API_KEY`.
+Choose `serpapi` (default, Google Shopping), `firecrawl` (retailer pages)
+or `ebay` (application credentials in `client_id:client_secret` form).
+An optional `DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER` with
+`DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY` can receive the same search
+if the primary fails or returns fewer than three listings.
+The provider receives only the selected
 market and the operator-confirmed public manufacturer/part number, not
 device identifiers or measured telemetry. The confirmation does not verify
 the operator entered a public part number; do not enter a serial number.
@@ -296,7 +304,10 @@ manufacturer and part-number matches with a numeric price in the market currency
 Pages without matching structured data do not produce an offer. Seller-reported
 stock does not verify current checkout availability. SerpApi reports a
 title match only. Neither provider verifies compatibility or installed cost.
-Results are cached in memory for six hours and refresh is explicit.
+The controller caches searches for six hours and saves results in PostgreSQL.
+Reading estimates never contacts a provider. An administrator can confirm a
+batch of up to six missing or 30-day-old searches on the part-price page.
+[Check provider readiness](runbooks.md#optional-part-prices) there.
 
 ### Replacement planning with reviewed part quotes
 

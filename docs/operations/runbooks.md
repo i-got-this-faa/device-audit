@@ -61,6 +61,30 @@ Enroll an endpoint by issuing one bootstrap token per device
 key to `relay-admission.json` itself; no manual edit. The relay rereads that file
 on each admission. Check `relay_admission` in `/readyz` stays `ok`.
 
+### Optional part prices
+
+After [opting in](deployment.md#optional-online-part-prices), open **Costs**
+as an administrator. The page shows the last provider outcome since controller
+startup. A cache hit leaves that status unchanged. To verify a fix, refresh a
+confirmed public part. Check the new success time. A failed refresh can still
+show an older estimate.
+
+| Last outcome | Action |
+| --- | --- |
+| Key rejected | Replace the credential in `auth.env` and recreate the controller. |
+| Quota exceeded | Retry after the quota resets. |
+| No matching prices | Verify the manufacturer part number and market. |
+| Provider unreachable | Check outbound HTTPS from the controller. |
+| Unexpected response | Check the provider API for format changes. |
+| Market unsupported | Choose a supported market. |
+
+For a missing part, check that the latest signed endpoint sample contains a
+manufacturer and public part number. The controller uses the recorded inventory
+when the latest sample has no component report or the inventory is newer.
+The device link shows stored estimates by part. Fleet counts represent distinct
+devices with each part, so multiplying by the count can miss repeated modules.
+Use reviewed supplier quotes for installed costs.
+
 ## 2. Back up, restore and drill
 
 Follow [backup and restore](backup-restore.md) and the

@@ -26,6 +26,7 @@ type InventoryComponentRow struct {
 	Type         string `json:"type"`
 	Model        string `json:"model,omitempty"`
 	Manufacturer string `json:"manufacturer,omitempty"`
+	PartNumber   string `json:"part_number,omitempty"`
 	MissingModel bool   `json:"missing_model"`
 	// PriceReason is empty when Manufacturer and Model can prefill a public
 	// part-price lookup, or a pricing.PartReason* code explaining why not.
@@ -208,6 +209,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 							Type:         comp.Type,
 							Model:        comp.Model,
 							Manufacturer: comp.Manufacturer,
+							PartNumber:   comp.PartNumber,
 							MissingModel: missing,
 							PriceReason:  priceReason(comp.Manufacturer, comp.Model),
 						})

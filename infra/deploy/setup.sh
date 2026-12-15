@@ -30,12 +30,13 @@
 set -eu
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-assume_yes=0 renew=0
+assume_yes=0 renew=0 pricing=0
 for arg in "$@"; do
 	case $arg in
 	--yes) assume_yes=1 ;;
+	--part-prices) pricing=1 ;;
 	--renew-certificate) renew=1 ;;
-	*) echo "unknown option $arg; use --yes or --renew-certificate" >&2; exit 2 ;;
+	*) echo "unknown option $arg; use --yes, --part-prices or --renew-certificate" >&2; exit 2 ;;
 	esac
 done
 
@@ -117,6 +118,9 @@ valid() {
 	DEVICE_AUDIT_POSTGRES_PASSWORD) printf '%s' "$2" | grep -Eq '^[0-9a-f]{48}$' ;;
 	DEVICE_AUDIT_PROJECT) printf '%s' "$2" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' ;;
 	DEVICE_AUDIT_IMAGE_TAG) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$' ;;
+	DEVICE_AUDIT_PART_PRICES_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
+	DEVICE_AUDIT_PART_PRICES_PROVIDER | DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER) case $2 in serpapi|firecrawl|ebay) return 0 ;; *) return 1 ;; esac ;;
+	DEVICE_AUDIT_PART_PRICES_API_KEY | DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.:-]{1,512}$' ;;
 	DEVICE_AUDIT_GITHUB_CLIENT_ID | DEVICE_AUDIT_GITHUB_CLIENT_SECRET) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.]{1,100}$' ;;
 	DEVICE_AUDIT_GITHUB_ORG | DEVICE_AUDIT_GITHUB_ADMIN_TEAM) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$' ;;
 	*) return 1 ;;
@@ -395,6 +399,19 @@ EOF
 	echo "saved sign-in settings to $auth_file (readable by you only)"
 else
 	echo "keeping the sign-in settings in $auth_file"
+fi
+
+if [ "$pricing" = 1 ] && ! grep -q '^DEVICE_AUDIT_PART_PRICES_ENABLED=' "$auth_file"; then
+	ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "SerpApi key for public part prices"
+	valid DEVICE_AUDIT_PART_PRICES_API_KEY "${DEVICE_AUDIT_PART_PRICES_API_KEY:-}" ||
+		fail "missing or invalid SerpApi key" "rerun setup with --part-prices and enter the key at the hidden prompt"
+	cat >>"$auth_file" <<EOF
+
+DEVICE_AUDIT_PART_PRICES_ENABLED=true
+DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
+DEVICE_AUDIT_PART_PRICES_API_KEY=$DEVICE_AUDIT_PART_PRICES_API_KEY
+EOF
+	load "$auth_file"
 fi
 
 step "Checking the configuration"

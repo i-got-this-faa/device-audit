@@ -514,11 +514,27 @@ try {
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
   assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
+  const pricingURL = origin + "/console/api/part-prices";
+  const missingPricingStates = [];
+  for (const [status, message] of [
+    [{ enabled: false }, "Online price lookup is turned off"],
+    [{ enabled: true, reason: "quota" }, "Provider quota exceeded"],
+    [{ enabled: true, last_success: "2026-12-01T10:00:00Z" }, "Last successful price lookup"],
+    [{ enabled: true }, "Price provider configured"],
+  ]) {
+    await page.route(pricingURL, route => route.fulfill({ json: status }));
+    await page.reload();
+    await page.getByText(message, { exact: false }).waitFor({ timeout: 5000 }).catch(() => missingPricingStates.push(message));
+    if (!status.enabled) assert.equal(await page.getByText(/Price provider configured|Last successful price lookup/).count(), 0);
+    await page.unroute(pricingURL);
+  }
   const priceFleet = page.getByRole("button", { name: "Price 1 part", exact: true });
   assert.equal(await priceFleet.isDisabled(), true);
   await page.getByRole("checkbox", { name: /Send these parts’ manufacturer and part number/ }).check();
   await priceFleet.click();
   await page.getByText("Priced 1 part.", { exact: true }).waitFor();
+  await page.getByText(/Last successful price lookup/).waitFor({ timeout: 5000 }).catch(() => missingPricingStates.push("status after batch"));
+  assert.deepEqual(missingPricingStates, []);
   await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
   await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
   await page.getByRole("checkbox", { name: /This is a public part number/ }).check();

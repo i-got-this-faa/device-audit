@@ -64,3 +64,15 @@ func TestFallbackTriesSecondaryForAnUncoveredMarket(t *testing.T) {
 		t.Fatalf("both uncovered: %v", err)
 	}
 }
+
+func TestEmptyListingsUseBatchCapacityWithoutCountingAsPrices(t *testing.T) {
+	provider := &stubProvider{result: SearchResult{Provider: "serpapi", Currency: "USD", Leads: []Lead{}}}
+	parts := make([]FleetPart, PriceBatch+1)
+	for i := range parts {
+		parts[i].PublicPart = PublicPart{"Kingston", "KVR32S22S8/" + string(rune('1'+i))}
+	}
+	priced, remaining, err := PriceFleetParts(context.Background(), NewCatalogue(provider, nil), parts, "US", time.Now())
+	if err != nil || priced != 0 || remaining != 1 || provider.calls != PriceBatch {
+		t.Fatalf("priced=%d remaining=%d calls=%d err=%v", priced, remaining, provider.calls, err)
+	}
+}

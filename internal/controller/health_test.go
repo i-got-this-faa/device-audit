@@ -219,7 +219,7 @@ func acceptTelemetrySample(t *testing.T, b *enrollmentTestBed, device string, ke
 	return acceptTelemetrySampleWithCondition(t, b, device, keys, seq, collected, logRefs, nil)
 }
 
-func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, device string, keys enrollmentKeys, seq uint64, collected time.Time, logRefs []contracts.LogReferenceV2, condition *contracts.ConditionV1) string {
+func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, device string, keys enrollmentKeys, seq uint64, collected time.Time, logRefs []contracts.LogReferenceV2, condition *contracts.ConditionV1, components ...contracts.ComponentV2) string {
 	t.Helper()
 	if delta := collected.Sub(b.clock.Now()); delta > 0 {
 		b.clock.Advance(delta)
@@ -237,7 +237,7 @@ func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, devi
 			CPUUtilization: &contracts.MetricV2{Value: &cpuVal, Unit: "percent"},
 			MemoryPercent:  &contracts.MetricV2{Value: &memVal, Unit: "percent"},
 		},
-		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},
+		Inventory:     contracts.InventoryV2{Components: append([]contracts.ComponentV2{}, components...)},
 		LogReferences: logRefs,
 		Condition:     condition,
 	})

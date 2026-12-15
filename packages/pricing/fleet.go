@@ -33,6 +33,8 @@ const MaxFleetParts = 500
 // most common first, and reports whether more exist. It never calls a price
 // provider.
 type FleetParts interface {
+	// An empty device selects the entire fleet.
+	PartsForDevice(ctx context.Context, market, device string) ([]FleetPart, bool, error)
 	FleetParts(ctx context.Context, market string) (parts []FleetPart, truncated bool, err error)
 }
 
@@ -58,23 +60,28 @@ const PriceBatch = 6
 
 // PriceFleetParts looks up parts that have no estimate or an outdated one,
 // at most PriceBatch per call. It reports how many it priced and how many
-// still need a price, also when it stops early: a busy catalogue or a
+// are left to check, also when it stops early: a busy catalogue or a
 // provider error ends the batch and leaves the rest counted as remaining.
+// Empty results use batch capacity but do not count as prices.
 // A refresh that fell back to the old result does not count as priced.
 func PriceFleetParts(ctx context.Context, c Lookuper, parts []FleetPart, market string, now time.Time) (priced, remaining int, err error) {
 	stopped := false
+	checked := 0
 	for _, part := range parts {
 		if !NeedsPrice(part, now) {
 			continue
 		}
-		if stopped || priced >= PriceBatch {
+		if stopped || checked >= PriceBatch {
 			remaining++
 			continue
 		}
 		result, lookupErr := c.Lookup(ctx, part.PublicPart, market, part.Result != nil)
 		switch {
 		case lookupErr == nil && !result.Stale:
-			priced++
+			checked++
+			if MakeBracket(result).TypicalMinor != nil {
+				priced++
+			}
 		case lookupErr == nil, errors.Is(lookupErr, ErrBusy):
 			remaining++
 			stopped = true

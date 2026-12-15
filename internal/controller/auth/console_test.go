@@ -338,7 +338,7 @@ func (p *fixtureProvider) Exchange(_ context.Context, _, _, nonce string) (Ident
 
 type browserPartPrices struct{}
 
-func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, market string, _ bool) (pricing.SearchResult, error) {
+func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, market string) (pricing.SearchResult, error) {
 	if part.Manufacturer != "Dell" || part.PartNumber != "ABC-123" || market != "IN" {
 		return pricing.SearchResult{}, pricing.ErrInvalidPart
 	}
@@ -371,7 +371,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
 	provider.use("viewer:browser", RoleViewer)
 	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa",
-		Pricing: browserPartPrices{}, FleetParts: browserFleetParts{},
+		Pricing: pricing.NewCatalogue(browserPartPrices{}, nil), FleetParts: browserFleetParts{},
 		Surveys: &assistantSurveyRepo{campaigns: []peripherals.Campaign{
 			{Assignment: peripherals.Assignment{OpensAt: time.Now().AddDate(0, 0, -8), ClosesAt: time.Now().AddDate(0, 0, -1)},
 				Trend: peripherals.CycleTrend{EligibleDevices: 8, RespondedDevices: 5, Monitor: peripherals.Breakdown{NotWorking: 2}}},

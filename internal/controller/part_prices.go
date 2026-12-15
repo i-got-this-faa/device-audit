@@ -61,16 +61,31 @@ DO UPDATE SET checked_at = EXCLUDED.checked_at, result = EXCLUDED.result`,
 // with the stored lookup for market. Parts the providers cannot search are
 // left out. truncated reports that the fleet has more than MaxFleetParts.
 func (s *PostgresRepository) FleetParts(ctx context.Context, market string) (parts []pricing.FleetPart, truncated bool, err error) {
+	return s.PartsForDevice(ctx, market, "")
+}
+
+// PartsForDevice uses the most recent endpoint component snapshot unless a
+// newer inventory revision exists. Empty samples carry no component report.
+func (s *PostgresRepository) PartsForDevice(ctx context.Context, market, device string) (parts []pricing.FleetPart, truncated bool, err error) {
 	rows, err := s.db.QueryContext(ctx, `
 WITH latest AS (
-	SELECT d.device_id, ir.inventory
+	SELECT d.device_id, CASE WHEN ev.payload->>'source' = 'endpoint'
+		AND jsonb_array_length(ev.payload->'inventory'->'components') > 0
+		AND (ir.observed_at IS NULL OR ev.collected_at > ir.observed_at)
+		THEN ev.payload->'inventory' ELSE ir.inventory END AS inventory
 	FROM device_enrollments d
-	JOIN LATERAL (
-		SELECT inventory FROM inventory_revisions
+	LEFT JOIN LATERAL (
+		SELECT collected_at, convert_from(payload_bytes,'UTF8')::jsonb AS payload
+		FROM device_evidence
+		WHERE deployment_id = d.deployment_id AND device_id = d.device_id
+		ORDER BY collected_at DESC, sequence DESC LIMIT 1
+	) ev ON true
+	LEFT JOIN LATERAL (
+		SELECT inventory, observed_at FROM inventory_revisions
 		WHERE deployment_id = d.deployment_id AND device_id = d.device_id
 		ORDER BY revision DESC LIMIT 1
 	) ir ON true
-	WHERE d.deployment_id = $1 AND d.revoked_at IS NULL
+	WHERE d.deployment_id = $1 AND d.revoked_at IS NULL AND ($3 = '' OR d.device_id = $3)
 ), parts AS (
 	SELECT upper(btrim(c->>'manufacturer')) AS manufacturer, upper(btrim(c->>'part_number')) AS part_number,
 	       min(coalesce(c->>'type', '')) AS type, count(DISTINCT device_id) AS devices
@@ -83,7 +98,7 @@ SELECT p.manufacturer, p.part_number, p.type, p.devices, r.result
 FROM parts p
 LEFT JOIN part_price_results r ON r.deployment_id = $1 AND r.manufacturer = p.manufacturer
 	AND r.part_number = p.part_number AND r.market = $2
-ORDER BY p.devices DESC, p.manufacturer, p.part_number`, s.deploymentID, market)
+ORDER BY p.devices DESC, p.manufacturer, p.part_number`, s.deploymentID, market, device)
 	if err != nil {
 		return nil, false, repositoryUnavailable(err)
 	}

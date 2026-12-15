@@ -3,6 +3,8 @@ package pricing
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -47,14 +49,16 @@ type Store interface {
 // explicit, and a failed refresh does not erase a previously checked result.
 // With a Store, results also survive restarts.
 type Catalogue struct {
-	provider Provider
-	store    Store
-	mu       sync.Mutex
-	entries  map[lookupKey]SearchResult
-	flight   map[lookupKey]bool
-	window   time.Time
-	starts   int
-	now      func() time.Time
+	provider    Provider
+	store       Store
+	mu          sync.Mutex
+	entries     map[lookupKey]SearchResult
+	flight      map[lookupKey]bool
+	window      time.Time
+	starts      int
+	reason      string
+	lastSuccess time.Time
+	now         func() time.Time
 }
 
 type lookupKey struct{ maker, part, market string }
@@ -117,6 +121,23 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 	result, err := c.provider.Lookup(ctx, part, market)
 	c.mu.Lock()
 	delete(c.flight, key)
+	c.reason = ""
+	switch {
+	case errors.Is(err, errKey):
+		c.reason = "bad_key"
+	case errors.Is(err, errQuota):
+		c.reason = "quota"
+	case errors.Is(err, errShape):
+		c.reason = "response_shape"
+	case errors.Is(err, ErrMarket):
+		c.reason = "market"
+	case err != nil:
+		c.reason = "network"
+	case MakeBracket(result).TypicalMinor == nil:
+		c.reason = "no_results"
+	default:
+		c.lastSuccess = c.now().UTC()
+	}
 	if err != nil {
 		c.mu.Unlock()
 		if found && ctx.Err() == nil && errors.Is(err, ErrUnavailable) {
@@ -156,4 +177,29 @@ func cloneResult(result SearchResult) SearchResult {
 		result.Estimate.LowMinor, result.Estimate.HighMinor = &low, &high
 	}
 	return result
+}
+
+// Readiness describes completed provider calls in this process. Cache reads
+// and stale fallback must not turn a failed refresh into a success.
+func (c *Catalogue) Readiness() (string, time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reason, c.lastSuccess
+}
+
+var (
+	errKey   = fmt.Errorf("%w: credentials rejected", ErrUnavailable)
+	errQuota = fmt.Errorf("%w: quota exceeded", ErrUnavailable)
+	errShape = fmt.Errorf("%w: unexpected response", ErrUnavailable)
+)
+
+func providerError(code int) error {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return errKey
+	case http.StatusPaymentRequired, http.StatusTooManyRequests:
+		return errQuota
+	default:
+		return ErrUnavailable
+	}
 }

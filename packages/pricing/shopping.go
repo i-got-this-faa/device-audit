@@ -131,7 +131,7 @@ func (s *Shopping) Lookup(ctx context.Context, part PublicPart, market string) (
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return SearchResult{}, ErrUnavailable
+		return SearchResult{}, providerError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil || len(body) > maxResponseBytes {
@@ -149,8 +149,23 @@ func (s *Shopping) Lookup(ctx context.Context, part PublicPart, market string) (
 			SecondHand     string   `json:"second_hand_condition"`
 		} `json:"shopping_results"`
 	}
-	if json.Unmarshal(body, &payload) != nil || payload.Error != "" {
-		return SearchResult{}, ErrUnavailable
+	if json.Unmarshal(body, &payload) != nil {
+		return SearchResult{}, errShape
+	}
+	if payload.Error != "" {
+		message := strings.ToLower(payload.Error)
+		switch {
+		case strings.Contains(message, "api key"):
+			return SearchResult{}, errKey
+		case strings.Contains(message, "quota"), strings.Contains(message, "search limit"):
+			return SearchResult{}, errQuota
+		case strings.Contains(message, "hasn't returned any results"), strings.Contains(message, "no results"):
+			payload.Results = nil
+		default:
+			return SearchResult{}, ErrUnavailable
+		}
+	} else if payload.Results == nil {
+		return SearchResult{}, errShape
 	}
 	result := SearchResult{Provider: "serpapi", Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
 	seen := map[string]bool{}

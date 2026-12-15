@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,70 @@ func TestMarketCurrencyRejectsAmbiguousDollars(t *testing.T) {
 	for _, price := range []string{"CA$34", "34 CA$", "A$420", "$", "34 CAD"} {
 		if showsMarketCurrency(price, markets["US"].prefixes) {
 			t.Fatalf("wrong currency accepted: %q", price)
+		}
+	}
+}
+
+func TestProviderReadiness(t *testing.T) {
+	for _, source := range []struct{ name, success, empty string }{
+		{"serpapi", `{"shopping_results":[{"title":"Dell ABC-123","source":"Seller","link":"https://example.com/item","price":"$25","extracted_price":25}]}`, `{"shopping_results":[]}`},
+		{"ebay", `{"itemSummaries":[{"title":"Dell ABC-123","itemWebUrl":"https://www.ebay.com/itm/1","price":{"currency":"USD","value":"25"},"seller":{"username":"seller"}}]}`, `{"total":0}`},
+		{"firecrawl", `{"success":true,"data":{"web":[{"url":"https://seller.example/offer","metadata":{"statusCode":200},"rawHtml":"<script type='application/ld+json'>{\"@type\":\"Product\",\"mpn\":\"ABC-123\",\"name\":\"Dell fan\",\"brand\":\"Dell\",\"offers\":{\"@type\":\"Offer\",\"price\":25,\"priceCurrency\":\"USD\"}}</script>"}]}}`, `{"success":true,"data":{"web":[]}}`},
+	} {
+		for _, tc := range []struct {
+			name         string
+			code         int
+			body, reason string
+		}{
+			{"success", 200, source.success, ""},
+			{"key", 401, `{"error":"Invalid API key"}`, "bad_key"},
+			{"quota", 429, `{"error":"Search limit exceeded"}`, "quota"},
+			{"empty", 200, source.empty, "no_results"},
+			{"shape", 200, `{"products":[]}`, "response_shape"},
+			{"network", 0, "", "network"},
+		} {
+			t.Run(source.name+"/"+tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/token" {
+						io.WriteString(w, `{"access_token":"fixture","expires_in":7200}`)
+						return
+					}
+					if tc.code == 0 {
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(tc.code)
+					io.WriteString(w, tc.body)
+				}))
+				defer srv.Close()
+				local := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					req := r.Clone(r.Context())
+					req.URL.Scheme = "http"
+					req.URL.Host = srv.Listener.Addr().String()
+					return http.DefaultTransport.RoundTrip(req)
+				})
+				var provider Provider
+				switch source.name {
+				case "serpapi":
+					p := NewShopping("fixture")
+					p.client.Transport = local
+					provider = p
+				case "firecrawl":
+					p := NewFirecrawl("fixture")
+					p.client.Transport = local
+					provider = p
+				case "ebay":
+					p := NewEBay("fixture:fixture")
+					p.tokenURL = srv.URL + "/token"
+					p.searchURL = srv.URL + "/search"
+					provider = p
+				}
+				c := NewCatalogue(provider, nil)
+				_, err := c.Lookup(context.Background(), PublicPart{"Dell", "ABC-123"}, "US", false)
+				reason, success := c.Readiness()
+				if reason != tc.reason || success.IsZero() != (tc.reason != "") || (err != nil) != (tc.reason != "" && tc.reason != "no_results") {
+					t.Fatalf("unexpected outcome %q", reason)
+				}
+			})
 		}
 	}
 }

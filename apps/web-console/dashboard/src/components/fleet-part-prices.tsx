@@ -31,7 +31,7 @@ function isFleet(value: unknown): value is Fleet {
 }
 
 /** Market estimates for the part numbers enrolled devices report. Listing never calls a provider; pricing is an explicit admin action. */
-export function FleetPartPrices() {
+export function FleetPartPrices({ device, onLookup }: { device: string; onLookup: () => void }) {
   const { session, sessionExpired } = useConsoleWorkspace();
   const [market, setMarket] = useState(markets[0][0]);
   const [fleet, setFleet] = useState<Fleet>();
@@ -46,7 +46,7 @@ export function FleetPartPrices() {
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch(`${api}?market=${market}`, { cache: "no-store", credentials: "same-origin", signal: controller.signal, headers: { Accept: "application/json" } });
+        const response = await fetch(`${api}?market=${market}${device ? "&device_id=" + encodeURIComponent(device) : ""}`, { cache: "no-store", credentials: "same-origin", signal: controller.signal, headers: { Accept: "application/json" } });
         if (response.status === 401) { sessionExpired(); return; }
         const raw: unknown = response.ok ? await response.json() : undefined;
         if (controller.signal.aborted) return;
@@ -56,7 +56,7 @@ export function FleetPartPrices() {
       }
     })();
     return () => controller.abort();
-  }, [market, loads, sessionExpired]);
+  }, [market, device, loads, sessionExpired]);
 
   async function price() {
     if (!confirmed || working) return;
@@ -71,15 +71,16 @@ export function FleetPartPrices() {
       if (response.status === 401) { sessionExpired(); return; }
       const raw: unknown = response.ok ? await response.json() : undefined;
       if (isRecord(raw) && Number.isSafeInteger(raw.priced) && Number.isSafeInteger(raw.remaining)) {
-        setNote(raw.remaining === 0 ? `Priced ${raw.priced} part${raw.priced === 1 ? "" : "s"}.` :
-          `Priced ${raw.priced}. ${raw.remaining} still need a price; run this again in a minute.`);
+        setNote(raw.remaining === 0 && raw.priced === 0 ? "No prices found in this batch." : raw.remaining === 0 ? `Priced ${raw.priced} part${raw.priced === 1 ? "" : "s"}.` :
+          `Priced ${raw.priced}. ${raw.remaining} still need a lookup.`);
       } else {
-        setNote("The price provider is unavailable. Try again later.");
+        setNote("The batch couldn’t be completed.");
       }
     } catch {
       setNote("The price provider couldn’t be reached.");
     } finally {
       setWorking(false);
+      onLookup();
       setLoads(n => n + 1);
     }
   }
@@ -87,7 +88,7 @@ export function FleetPartPrices() {
   const next = Math.min(fleet?.unpriced ?? 0, batch);
   return <Card>
     <CardHeader>
-      <CardTitle>Parts in your fleet</CardTitle>
+      <CardTitle>{device ? "Parts in " + device : "Parts in your fleet"}</CardTitle>
       <CardDescription>Market estimates for the memory and storage part numbers your devices report. They come from public listings: confirm with a supplier quote before you buy.</CardDescription>
     </CardHeader>
     <CardContent className="space-y-3">
@@ -95,14 +96,15 @@ export function FleetPartPrices() {
         <NativeSelect id="fleet-market" value={market} onChange={e => { setMarket(e.target.value); setNote(""); }}>
           {markets.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </NativeSelect></div>
-      {session.role === "admin" && fleet && next > 0 && <div className="space-y-2">
+      {!device && session.role === "admin" && fleet && next > 0 && <div className="space-y-2">
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
           Send these parts’ manufacturer and part number to the configured price provider. No device or user information is sent.</label>
         <Button type="button" disabled={!confirmed || working} onClick={() => void price()}>{working ? "Checking prices…" : fleet.unpriced > next ? `Price ${next} of ${fleet.unpriced} unpriced parts` : `Price ${next} part${next === 1 ? "" : "s"}`}</Button>
       </div>}
+      {device && <a className="text-sm underline" href="/console/part-prices">View and price fleet parts</a>}
       {note && <p role="status" className="text-sm">{note}</p>}
       {error ? <p role="alert">{error}</p> : !fleet ? <p role="status">Loading fleet parts…</p> :
-        fleet.parts.length === 0 ? <p>No enrolled device reports a catalog part number yet. Devices report them after their next inventory update.</p> :
+        fleet.parts.length === 0 ? <p>No searchable catalog part numbers reported yet.</p> :
         <Table>
           <TableHeader><TableRow><TableHead>Part</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Devices</TableHead><TableHead>Market estimate</TableHead></TableRow></TableHeader>
           <TableBody>{(showAll ? fleet.parts : fleet.parts.slice(0, shown)).map(part => <TableRow key={`${part.manufacturer}|${part.part_number}`}>

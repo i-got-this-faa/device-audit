@@ -71,8 +71,14 @@ func (e *EBay) accessToken(ctx context.Context) (string, error) {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) != nil || body.AccessToken == "" {
-		return "", ErrUnavailable
+	if resp.StatusCode == http.StatusBadRequest {
+		return "", errKey
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", providerError(resp.StatusCode)
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) != nil || body.AccessToken == "" {
+		return "", errShape
 	}
 	e.token, e.expires = body.AccessToken, time.Now().Add(time.Duration(body.ExpiresIn)*time.Second)
 	return e.token, nil
@@ -125,13 +131,14 @@ func (e *EBay) Lookup(ctx context.Context, part PublicPart, market string) (Sear
 		e.mu.Unlock()
 	}
 	if resp.StatusCode != http.StatusOK {
-		return SearchResult{}, ErrUnavailable
+		return SearchResult{}, providerError(resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil || len(data) > maxResponseBytes {
 		return SearchResult{}, ErrUnavailable
 	}
 	var payload struct {
+		Total *int `json:"total"`
 		Items []struct {
 			Title       string `json:"title"`
 			ConditionID string `json:"conditionId"`
@@ -145,8 +152,8 @@ func (e *EBay) Lookup(ctx context.Context, part PublicPart, market string) (Sear
 			} `json:"seller"`
 		} `json:"itemSummaries"`
 	}
-	if json.Unmarshal(data, &payload) != nil {
-		return SearchResult{}, ErrUnavailable
+	if json.Unmarshal(data, &payload) != nil || (payload.Items == nil && (payload.Total == nil || *payload.Total != 0)) {
+		return SearchResult{}, errShape
 	}
 	result := SearchResult{Provider: "ebay", Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
 	seen := map[string]bool{}

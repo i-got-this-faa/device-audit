@@ -15,6 +15,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function useConsoleData<T>(url: string, read: (value: unknown) => T | undefined, keepQueryResults = false) {
   const { revision, session, sessionExpired } = useConsoleWorkspace();
   const [result, setResult] = useState<{ url: string; state: RequestState<T> }>();
+  const [reload, setReload] = useState(0);
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
@@ -46,10 +47,10 @@ export function useConsoleData<T>(url: string, read: (value: unknown) => T | und
       }
     })();
     return () => controller.abort();
-  }, [url, revision, read, session.subject, session.role, sessionExpired]);
+  }, [url, revision, reload, read, session.subject, session.role, sessionExpired]);
 
   const current = result?.url === url;
   const sameEndpoint = keepQueryResults && result?.state.kind === "data" && result.url.split("?")[0] === url.split("?")[0];
   const state: RequestState<T> = current || sameEndpoint ? result.state : { kind: "loading" };
-  return { state, pending: pending || !current };
+  return { state, refresh: () => setReload(n => n + 1), pending: pending || !current };
 }

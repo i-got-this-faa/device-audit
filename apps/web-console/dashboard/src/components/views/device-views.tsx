@@ -18,7 +18,7 @@ export { HistoryView, PredictionsView, type DeviceHistory, type DevicePrediction
 export { DiagnosticsView, type DeviceDiagnostics } from "./device-diagnostics";
 
 type InventoryState = "ready" | "empty" | "not-configured" | "not-found" | "invalid" | "error";
-type ComponentRecord = { id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean; price_reason?: string };
+type ComponentRecord = { part_number?: string; id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean; price_reason?: string };
 
 // The server's condition-rules.v1 summary of the latest sample (Go ConditionSummary).
 type ConditionSummary = {
@@ -147,10 +147,13 @@ function ComponentsTable({ components, missingModel, canPrice = false }: { compo
     }),
     componentColumn.display({
       id: "model", header: "Model",
-      cell: ({ row }) => row.original.model && !row.original.missing_model
-        ? <div className="space-y-1"><span className="whitespace-nowrap">{row.original.model}</span>
-          {canPrice && <PriceLink component={row.original} />}</div>
-        : <span className="whitespace-nowrap text-muted-foreground">{missingModel}{canPrice && <span className="block text-xs">{priceReasons.no_model}</span>}</span>,
+      cell: ({ row: { original: part } }) => <div className="space-y-1">
+        {part.model && !part.missing_model ? <span className="whitespace-nowrap">{part.model}</span> :
+          <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>}
+        {canPrice && part.manufacturer && part.part_number && <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
+          maker: part.manufacturer, model: part.part_number,
+        })}>Look up {part.part_number}</Link>}
+      </div>,
     }),
   ], [canPrice, missingModel]);
   return <DataTable label="Components" className="component-list" data={components} columns={columns} getRowId={(row) => row.id}
@@ -311,7 +314,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Check that the endpoint agent is running.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} condition={device.Condition} />
-    <div><Link href="/console/part-prices" className="text-sm underline underline-offset-4">Look up a replacement part price</Link></div>
+    <div><Link href={"/console/part-prices?device_id=" + encodeURIComponent(device.ID)} className="text-sm underline underline-offset-4">View replacement part prices for this device</Link></div>
     <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">

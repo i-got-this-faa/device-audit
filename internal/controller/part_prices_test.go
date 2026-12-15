@@ -92,3 +92,43 @@ func TestFleetPartsLimitCountsOnlySearchableParts(t *testing.T) {
 		t.Fatalf("parts=%d truncated=%t err=%v", len(parts), truncated, err)
 	}
 }
+
+type fixturePriceProvider struct{ t *testing.T }
+
+func (p fixturePriceProvider) Lookup(_ context.Context, part pricing.PublicPart, market string) (pricing.SearchResult, error) {
+	if part.Manufacturer != "KINGSTON" || part.PartNumber != "KVR32S22S8/16" || market != "US" {
+		p.t.Fatal("unexpected public query")
+	}
+	r := pricing.SearchResult{Provider: "fixture", Market: market, Currency: "USD"}
+	for _, price := range []int64{3500, 4000, 4500} {
+		r.Leads = append(r.Leads, pricing.Lead{Currency: "USD", PriceMinor: price})
+	}
+	return r, nil
+}
+
+func TestSignedTelemetryFleetBracket(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	device := "device:pricing"
+	keys := enrollTestDevice(t, b, device)
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "component:ram-0", Type: "memory", Manufacturer: "kingston", PartNumber: "KVR32S22S8/16"})
+	ctx := context.Background()
+	parts, _, err := b.repo.FleetParts(ctx, "US")
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("signed component missing: %d %v", len(parts), err)
+	}
+	c := pricing.NewCatalogue(fixturePriceProvider{t}, b.repo.PartPriceStore())
+	if n, _, err := pricing.PriceFleetParts(ctx, c, parts, "US", time.Now()); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if other, _, err := b.repo.PartsForDevice(ctx, "US", "device:other"); err != nil || len(other) != 0 {
+		t.Fatal("device filter failed", err)
+	}
+	parts, _, err = b.repo.PartsForDevice(ctx, "US", device)
+	if err != nil || len(parts) != 1 || parts[0].Result == nil {
+		t.Fatal("missing stored result", err)
+	}
+	bracket := pricing.MakeBracket(*parts[0].Result)
+	if bracket.TypicalMinor == nil || *bracket.TypicalMinor != 4000 || *bracket.LowMinor >= 4000 || *bracket.HighMinor <= 4000 {
+		t.Fatal("incorrect bracket")
+	}
+}
