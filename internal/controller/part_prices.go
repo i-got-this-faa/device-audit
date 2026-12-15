@@ -64,27 +64,14 @@ func (s *PostgresRepository) FleetParts(ctx context.Context, market string) (par
 	return s.PartsForDevice(ctx, market, "")
 }
 
-// PartsForDevice uses the most recent endpoint component snapshot unless a
-// newer inventory revision exists. Empty samples carry no component report.
+// PartsForDevice reads the current inventory revision, including administrator corrections.
 func (s *PostgresRepository) PartsForDevice(ctx context.Context, market, device string) (parts []pricing.FleetPart, truncated bool, err error) {
 	rows, err := s.db.QueryContext(ctx, `
 WITH latest AS (
-	SELECT d.device_id, CASE WHEN ev.payload->>'source' = 'endpoint'
-		AND jsonb_array_length(ev.payload->'inventory'->'components') > 0
-		AND (ir.observed_at IS NULL OR ev.collected_at > ir.observed_at)
-		THEN ev.payload->'inventory' ELSE ir.inventory END AS inventory
+	SELECT d.device_id, ir.inventory
 	FROM device_enrollments d
-	-- The highest evidence sequence is the newest accepted sample, in the order
-	-- the controller enforces rather than the device-reported clock. Probe
-	-- results and key rotations also advance last_sequence, so it is not used.
-	LEFT JOIN LATERAL (
-		SELECT collected_at, convert_from(payload_bytes,'UTF8')::jsonb AS payload
-		FROM device_evidence
-		WHERE deployment_id = d.deployment_id AND device_id = d.device_id
-		ORDER BY sequence DESC LIMIT 1
-	) ev ON true
-	LEFT JOIN LATERAL (
-		SELECT inventory, observed_at FROM inventory_revisions
+	JOIN LATERAL (
+		SELECT inventory FROM inventory_revisions
 		WHERE deployment_id = d.deployment_id AND device_id = d.device_id
 		ORDER BY revision DESC LIMIT 1
 	) ir ON true

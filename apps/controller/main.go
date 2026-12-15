@@ -466,6 +466,13 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return fmt.Errorf("prediction recorder startup failed: %w", err)
 		}
 	}
+	// Establish the pre-upgrade endpoint baseline before a live report can
+	// supersede a correction or pricing can read an incomplete inventory.
+	if repository != nil {
+		if err := repository.BackfillEndpointInventory(ctx); err != nil {
+			return fmt.Errorf("endpoint inventory backfill failed: %w", err)
+		}
+	}
 	listener, err := listenController(*address, *transport, tlsConfig != nil, repository != nil)
 	if err != nil {
 		return fmt.Errorf("listen failed: %w", err)

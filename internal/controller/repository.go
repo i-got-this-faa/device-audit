@@ -343,6 +343,9 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if err != nil {
 		return time.Time{}, repositoryUnavailable(err)
 	}
+	if err := s.recordEndpointInventory(ctx, tx, telemetry, receivedAt, enrollmentDigest, requestDigest); err != nil {
+		return time.Time{}, err
+	}
 	// first_endpoint_report_at answers the Onboarding checklist without
 	// reading payloads; fixture reports never set it.
 	if _, err := tx.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence=$3,
@@ -352,10 +355,6 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 		return time.Time{}, repositoryUnavailable(err)
 	}
 	// Most samples carry an empty inventory and never read inventory_revisions.
-	if endpointInventoryReported(telemetry) {
-		if err := s.recordEndpointInventory(ctx, tx, envelope.Sequence, enrollmentDigest, telemetry, receivedAt); err != nil {
-			return time.Time{}, err
-		}
 	}
 	if err := repositoryCommit(tx); err != nil {
 		return time.Time{}, err

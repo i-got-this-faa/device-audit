@@ -341,3 +341,12 @@ The comparison does not store quotes or change device records. Export the CSV to
 retain the result, entered system-cost override, disposal and resale assumptions,
 and reviewed quote details. Saved per-device lifecycle records are maintained
 separately.
+
+## Inventory corrections
+
+An administrator’s correction stays in effect until the endpoint reports a different nonempty component list from its previous report, ignoring component order.
+
+On the first startup after migration 034, the controller restores component
+inventory before opening its listener. Allow extra startup time for large
+fleets and long fixture histories. Each transaction checks up to 16 reports
+for one device. Restarting resumes from the last committed page.
