@@ -204,7 +204,9 @@ question and the console's aggregate fleet counts are transmitted only when
 the user submits a question. An optional previous question helps interpret
 a follow-up. For a selected device, the provider can receive summaries of recent
 readings, hardware category counts, recorded diagnostic states, sampled-day
-fault counts and, for admins, a lifecycle recommendation label. Operators can
+fault counts and, for admins, a lifecycle recommendation label with the
+administrator-entered age and repair, upgrade and replacement cost estimates
+behind it. Operators can
 also opt into aggregate reliability for the default Insights window. Administrators
 can explicitly attach aggregate trends from up to eight recent peripheral surveys
 with at least five responses. These trends contain no survey IDs or individual
