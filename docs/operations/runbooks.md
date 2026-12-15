@@ -96,8 +96,10 @@ Recovery limits you must accept:
 
 ## 3. Revoke, retire, rotate and remove a device
 
-Use the administrator console API. Each call is idempotent: a repeat returns the
-original record with no second event.
+In the console, open the device and use Manage device. It offers only the
+actions the device's state allows and needs an administrator sign-in from the
+last five minutes. Scripts use the administrator console API below. Each call
+is idempotent: a repeat returns the original record with no second event.
 
 | Situation | Action | Route |
 | --- | --- | --- |

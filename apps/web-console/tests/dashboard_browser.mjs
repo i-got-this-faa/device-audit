@@ -133,6 +133,7 @@ try {
   await page.getByRole("link", { name: "endpoint:browser-b", exact: true }).click();
   await page.getByRole("button", { name: "Signature and digest" }).click();
   await page.getByText("Request SHA-256", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Manage device" }).count(), 0, "a viewer has no device actions");
   const deviceViews = () => page.getByRole("navigation", { name: "Device views" });
   await deviceViews().getByRole("link", { name: "History", exact: true }).click();
   await deviceViews().getByRole("link", { name: "History", exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
@@ -245,6 +246,35 @@ try {
   await control("admin");
   await signIn();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).waitFor();
+
+  // An admin revokes a device from its page. This fixture has no durable
+  // repository, so the test answers the controller's revocation routes.
+  let lifecycleState = "active";
+  const revocations = [];
+  await page.route((url) => url.pathname.startsWith("/console/api/devices/endpoint%3Abrowser-b/"), async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ state: lifecycleState }) });
+    revocations.push({ path: new URL(request.url()).pathname, csrf: request.headers()["x-csrf-token"], body: request.postDataJSON() });
+    if (revocations.length === 1) return route.fulfill({ status: 503, body: "revocation unavailable; repeat the request to confirm the outcome" });
+    lifecycleState = "revoked";
+    return route.fulfill({ status: 201, contentType: "application/json", body: "{}" });
+  });
+  await page.goto(`${origin}/console/devices/endpoint:browser-b`);
+  await page.getByRole("button", { name: "Manage device" }).click();
+  await page.getByText("Active. The controller accepts its reports.").waitFor();
+  await page.getByRole("button", { name: "Revoke", exact: true }).click();
+  await page.getByLabel("Ticket or incident reference").fill("INC-42");
+  await page.getByRole("button", { name: "Revoke endpoint:browser-b" }).click();
+  await page.getByRole("alert").filter({ hasText: "Submit it again" }).waitFor();
+  await page.getByRole("button", { name: "Revoke endpoint:browser-b" }).click();
+  await page.getByText("Revoked. The controller refuses its reports.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Retire", exact: true }).count(), 0);
+  await page.getByRole("button", { name: "Remove records", exact: true }).waitFor();
+  assert.equal(revocations.length, 2);
+  assert.equal(revocations[1].path, "/console/api/devices/endpoint%3Abrowser-b/revocation");
+  assert.ok(revocations[1].csrf);
+  assert.deepEqual(revocations[1].body, { schema_version: "device-audit.device-revocation-request.v1", device_id: "endpoint:browser-b", reason_reference: "INC-42" });
+  await page.unrouteAll();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("dialog", { name: "Sidebar" }).waitFor();

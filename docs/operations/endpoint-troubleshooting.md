@@ -191,7 +191,7 @@ new evidence until it ends; remove the request only after the journal is gone.
    device prefix. On Linux, run the installer script again with the new
    config. On Windows, Setup's repair does not accept a new config: run
    `Uninstall-EndpointService.ps1 -PurgeState`, revoke the old device record
-   (see [Device lifecycle and revocation](api-reference.md#device-lifecycle-and-revocation)),
+   (open the device in the console, then Manage device > Revoke),
    then install with the new installer. Purging deletes reports
    that were never delivered.
 4. `no mesh server configured` is not this failure. That controller has no

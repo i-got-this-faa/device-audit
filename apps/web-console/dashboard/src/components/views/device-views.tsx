@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { columnsFor, DataTable } from "@/components/data-table";
+import { DeviceLifecycle } from "@/components/device-lifecycle";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -339,6 +340,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         {device.RequestSHA256 && <Fact label="Request SHA-256" valueClass="font-mono text-[13px] break-all">{device.RequestSHA256}</Fact>}
       </FactGrid>
     </DeviceDisclosure>
+    {!device.FixtureSource && <DeviceLifecycle deviceId={device.ID} />}
   </Page>;
 }
 
