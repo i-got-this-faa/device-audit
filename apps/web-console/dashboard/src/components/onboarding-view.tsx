@@ -425,12 +425,14 @@ function SetupChecklist({ saved, issued }: { saved: boolean; issued: boolean }) 
 
   const steps = [
     { done: saved, label: "Controller addresses saved", action: <a className="underline" href="#onboarding-addresses-title">Save the controller addresses</a> },
-    { done: state.value.mesh, label: "Mesh delivery configured", action: <>Enable mesh delivery with <code>--transport=mesh</code> on the controller.</> },
+    { done: state.value.mesh, label: "Mesh delivery configured", action: <>Start the controller with <code>--transport=mesh</code> (setup.sh does this). If it already runs with mesh, its log says why delivery is not configured: look for <code>mesh delivery for enrollment is not configured</code>.</> },
     { done: issued, label: "Installer issued", action: <a className="underline" href="#onboarding-create-title">Create an installer</a> },
     { done: state.value.reported, label: "Endpoint telemetry received", action: "Run the installer on one Windows or Linux device to send its first report." },
   ];
   const remaining = steps.filter(step => !step.done);
   const done = steps.filter(step => step.done);
+  // A finished checklist has nothing left to say.
+  if (remaining.length === 0) return null;
 
   return <section aria-label="First device setup" className="mx-4 rounded-xl border bg-card p-4 text-sm lg:mx-6">
     <div className="flex flex-wrap justify-between gap-2">
@@ -440,9 +442,9 @@ function SetupChecklist({ saved, issued }: { saved: boolean; issued: boolean }) 
         <ul className="mt-2 list-disc pl-5">{done.map(step => <li key={step.label}>{step.label}</li>)}</ul>
       </details>}
     </div>
-    {remaining.length > 0 && <ol className="mt-2 list-decimal space-y-1 pl-5">
+    <ol className="mt-2 list-decimal space-y-1 pl-5">
       {remaining.map(step => <li key={step.label}>{step.action}</li>)}
-    </ol>}
+    </ol>
   </section>;
 }
 

@@ -285,12 +285,10 @@ try {
   await checklist.waitFor();
   assert.equal(await checklist.getByRole("listitem").count(), 4);
   assert.match(await checklist.innerText(), /Save.*addresses[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
+  // Done steps fold away; a finished checklist disappears.
   complete = true;
   await refresh();
-  await checklist.getByText("4 of 4 complete").waitFor();
-  assert.equal(await checklist.getByRole("listitem").count(), 0);
-  await checklist.getByText("4 of 4 complete").click();
-  assert.equal(await checklist.getByRole("listitem").count(), 4);
+  await checklist.waitFor({ state: "detached" });
 
   // A device whose latest sample came from a fixture is still enrolled, so
   // an admin can still revoke it.

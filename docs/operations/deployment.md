@@ -47,9 +47,11 @@ To use your own controller certificate, set `DEVICE_AUDIT_TLS_CERT_FILE` and
 ports (443 and 8444).
 
 After setup, sign in as an administrator and open **Onboarding**. The first
-device checklist folds completed steps away. Save the HTTPS addresses, confirm
-mesh delivery is configured, issue an installer and run it on one Windows or
-Linux device. Refresh to check for an endpoint-sourced latest report. Fixture
+device checklist folds completed steps away and disappears when every step is
+done. Save the HTTPS addresses, confirm mesh delivery is configured, issue an
+installer and run it on one Windows or Linux device. If mesh delivery stays
+unconfigured while the controller runs with `--transport=mesh`, the controller
+log line `mesh delivery for enrollment is not configured` gives the reason. Refresh to check for an endpoint-sourced latest report. Fixture
 samples do not count. Issuance includes expired and revoked installers.
 Saved addresses and mesh configuration cannot establish reachability from a
 device. Test the pilot before distributing installers more widely.
