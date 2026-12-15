@@ -58,6 +58,7 @@ var reviewedRoutes = map[string]string{
 	"POST /console/api/assistant":                                      classViewer,
 	"GET /console/api/part-prices":                                     classViewer,
 	"POST /console/api/part-prices":                                    classViewer,
+	"POST /console/api/fleet/reliability":                              classViewer,
 	"POST /console/api/replacement-budget":                             classAdmin, // read-only calculation with same-origin CSRF
 	"GET /console/api/replacement-budget":                              classAdmin,
 	"GET /console/api/peripheral-surveys":                              classAdmin,
@@ -273,7 +274,9 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 		case classViewer:
 			// These endpoints only read data and may request bounded external work.
 			// Role, same-origin CSRF and operator opt-in still apply.
-			if route != "POST /console/api/assistant" && route != "POST /console/api/part-prices" {
+			// The fleet reliability POST carries a structured query body and writes nothing.
+			if route != "POST /console/api/assistant" && route != "POST /console/api/part-prices" &&
+				route != "POST /console/api/fleet/reliability" {
 				problems = append(problems, "state-changing route has class "+class+": "+route)
 			}
 		case classSession:

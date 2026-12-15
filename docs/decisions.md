@@ -2716,6 +2716,31 @@ least-squares slope over the window, so "if the workload stays the same" means
 clears the rollups so they rebuild with causes; reports stay pending until the
 rebuild reaches the window, rather than mixing days with and without causes.
 
+## Fleet reliability console API and filters (#358)
+
+`POST /console/api/fleet/reliability` exposes the same
+`fleet-reliability.v1` report as the insights page to viewers, for scripts and
+procurement exports. It takes the strict request contract as a JSON body
+rather than inventing query parameters, so the API and the contract cannot
+drift. Drill-down and trends do not get separate endpoints: a drill-down is
+the same request with filters narrowed to one group, and every group already
+carries its monthly trends, top failure modes and breakdown. The handler
+limits the body to 4 KiB and the encoded report to 8 MiB, on top of the
+repository's one-million device-day limit, and maps pending rollups to 409.
+
+The insights page now exposes every contract filter: device type, a
+manufacture year range, component type, maker and model, group and network
+segment, an explicit range of closed UTC days, component grouping, and the
+previous equally long period as the baseline. Typed filters commit on blur or
+Enter so a keystroke does not request a report. The group table adds the
+class-and-year peer ratio and the observed sample, and a monthly trend chart
+shows gated months as gaps rather than zero.
+
+Kept as recorded above: peer comparison uses the joint hardware-class and
+manufacture-year stratum, hardware discovery reads SMBIOS rather than WMI,
+endpoint provenance is the revision actor, and devices without the grouping
+fields are counted in `missing_metadata_devices`.
+
 ## Installer onboarding without copied credentials
 
 On 8 December 2026 the owner asked for onboarding without copying keys. The

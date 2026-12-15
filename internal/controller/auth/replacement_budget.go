@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
@@ -21,20 +22,28 @@ const maximumBudgetDevices = 100
 var budgetDeviceID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 type lifecycleBudgetReader interface {
-	ReplacementBudgetDevice(context.Context, string) (webconsole.SavedLifecycleInputs, string, error)
+	ReplacementBudgetDevice(context.Context, string) (webconsole.SavedLifecycleInputs, string, []string, error)
 }
 
 type replacementBudgetScope struct {
 	Currency                   string
 	Devices                    []string
 	SystemCost                 *lifecycle.BudgetRange
+	CycleDate                  time.Time
 	DisposalMinor, ResaleMinor *int64
 }
 
-func parseBudgetScope(q url.Values) (replacementBudgetScope, bool) {
+var budgetQueryKeys = []string{"currency", "system_cost_minor", "system_cost_high_minor", "device", "disposal_minor", "resale_minor", "cycle_date"}
+
+// A planned cycle may be at most this far ahead. Recommendations and quotes
+// are still evaluated at the calculation time; the cycle date only flags
+// quotes that lapse before the planned purchase.
+const maximumBudgetCycleYears = 3
+
+func parseBudgetScope(q url.Values, now time.Time) (replacementBudgetScope, bool) {
 	var scope replacementBudgetScope
 	for k, v := range q {
-		if (k != "currency" && k != "system_cost_minor" && k != "device" && k != "disposal_minor" && k != "resale_minor") || (k != "device" && len(v) != 1) {
+		if !slices.Contains(budgetQueryKeys, k) || (k != "device" && len(v) != 1) {
 			return scope, false
 		}
 	}
@@ -42,12 +51,28 @@ func parseBudgetScope(q url.Values) (replacementBudgetScope, bool) {
 	if !slices.Contains([]string{"INR", "USD", "GBP", "EUR"}, scope.Currency) {
 		return scope, false
 	}
+	today := now.UTC().Truncate(24 * time.Hour)
+	scope.CycleDate = today
+	if raw := q.Get("cycle_date"); raw != "" {
+		d, err := time.Parse(time.DateOnly, raw)
+		if err != nil || d.Before(today) || d.After(today.AddDate(maximumBudgetCycleYears, 0, 0)) {
+			return scope, false
+		}
+		scope.CycleDate = d
+	}
 	if input := q.Get("system_cost_minor"); input != "" {
 		n, err := strconv.ParseInt(input, 10, 64)
 		if err != nil || n < 0 || n > 1_000_000_000_00 {
 			return scope, false
 		}
 		scope.SystemCost = &lifecycle.BudgetRange{Low: n, High: n}
+	}
+	if input := q.Get("system_cost_high_minor"); input != "" {
+		n, err := strconv.ParseInt(input, 10, 64)
+		if err != nil || scope.SystemCost == nil || n < scope.SystemCost.Low || n > 1_000_000_000_00 {
+			return scope, false
+		}
+		scope.SystemCost.High = n
 	}
 	for key, dest := range map[string]**int64{"disposal_minor": &scope.DisposalMinor, "resale_minor": &scope.ResaleMinor} {
 		if raw := q.Get(key); raw != "" {
@@ -81,12 +106,12 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid currency, budget or cohort", http.StatusBadRequest)
 		return
 	}
-	scope, ok := parseBudgetScope(query)
+	now := s.now().UTC()
+	scope, ok := parseBudgetScope(query, now)
 	if !ok {
-		http.Error(w, "invalid currency, budget or cohort", 400)
+		http.Error(w, "invalid currency, budget, cycle date or cohort", 400)
 		return
 	}
-	now := s.now().UTC()
 	quotes, quoteErr := readBudgetQuotes(w, r, scope.Currency, now)
 	if quoteErr != nil {
 		http.Error(w, quoteErr.Error(), http.StatusBadRequest)
@@ -140,12 +165,13 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]lifecycle.BudgetDevice, 0, len(active))
 	for _, id := range active {
-		saved, action, err := reader.ReplacementBudgetDevice(ctx, id)
+		saved, action, reasons, err := reader.ReplacementBudgetDevice(ctx, id)
 		if err != nil {
 			http.Error(w, "lifecycle data unavailable", 503)
 			return
 		}
 		item := budgetInput(id, scope, saved, action)
+		item.Reasons = reasons
 		if !addBudgetQuotes(&item, byDevice[id]) {
 			http.Error(w, "quotes require a current repair or upgrade recommendation", http.StatusUnprocessableEntity)
 			return
@@ -157,17 +183,46 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "lifecycle budget unavailable", 503)
 		return
 	}
+	var lapsing []budgetQuoteRef
+	for _, q := range quotes {
+		if expires, _ := time.Parse(time.DateOnly, q.ValidThrough); expires.Before(scope.CycleDate) {
+			lapsing = append(lapsing, budgetQuoteRef{q.DeviceID, q.ComponentID, q.ValidThrough})
+		}
+	}
+	slices.SortFunc(lapsing, func(a, b budgetQuoteRef) int {
+		if a.DeviceID != b.DeviceID {
+			return strings.Compare(a.DeviceID, b.DeviceID)
+		}
+		return strings.Compare(a.ComponentID, b.ComponentID)
+	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		GeneratedAt    time.Time                   `json:"generated_at"`
+		CycleDate      string                      `json:"cycle_date"`
 		Plan           lifecycle.ReplacementBudget `json:"plan"`
 		ReplaceAllNet  *lifecycle.BudgetRange      `json:"replace_all_net"`
 		EvidenceLedNet *lifecycle.BudgetRange      `json:"evidence_led_net"`
 		ReviewedQuotes []budgetPartQuote           `json:"reviewed_quotes"`
+		Lapsing        []budgetQuoteRef            `json:"quotes_expiring_before_cycle"`
 		SystemCost     *lifecycle.BudgetRange      `json:"system_cost_override"`
 		DisposalMinor  *int64                      `json:"disposal_minor_per_replaced_system"`
 		ResaleMinor    *int64                      `json:"resale_minor_per_replaced_system"`
-	}{now, budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes, scope.SystemCost, scope.DisposalMinor, scope.ResaleMinor})
+	}{now, scope.CycleDate.Format(time.DateOnly), budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes, nonNilQuoteRefs(lapsing), scope.SystemCost, scope.DisposalMinor, scope.ResaleMinor})
+}
+
+// budgetQuoteRef names a reviewed quote that is valid today but lapses
+// before the planned cycle date, so it must be renewed before purchase.
+type budgetQuoteRef struct {
+	DeviceID     string `json:"device_id"`
+	ComponentID  string `json:"component_id"`
+	ValidThrough string `json:"valid_through"`
+}
+
+func nonNilQuoteRefs(refs []budgetQuoteRef) []budgetQuoteRef {
+	if refs == nil {
+		return []budgetQuoteRef{}
+	}
+	return refs
 }
 
 func budgetInput(id string, scope replacementBudgetScope, saved webconsole.SavedLifecycleInputs, action string) lifecycle.BudgetDevice {

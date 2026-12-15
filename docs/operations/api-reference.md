@@ -208,6 +208,7 @@ controller without a configured UI origin answers `503` for the shell.
 | GET | `/console/api/views/federated/{round}` | console | viewer | 200 JSON round detail | 401, 404, 503 | executed: 401 503 |
 | GET | `/console/api/views/fleet` | console | viewer | 200 JSON fleet read model | 401 | executed: 200 401 |
 | GET | `/console/api/views/insights` | console | viewer | 200 JSON hardware insights read model | 400 bad filter; 401; 503 | executed: 200 400 401 |
+| POST | `/console/api/fleet/reliability` | console | viewer + same-origin CSRF | 200 `device-audit.fleet-reliability.v1` report for a strict `device-audit.fleet-reliability-request.v1` body (4 KiB limit) | 400 invalid request; 401; 403; 409 rollups pending for the window; 422 more than one million device-days or a report over 8 MiB; 503 disabled or unavailable | executed: 401 503 |
 | GET | `/console/api/views/workflows` | console | viewer | 200 JSON workflow read model | 401 | executed: 200 401 |
 | GET | `/console/api/views/access` | console | admin | 200 JSON role bindings | 401, 403 | executed: 200 401 403 |
 | GET | `/console/api/views/audit-manifests` | console | admin | 200 JSON manifest list | 401, 403, 503 | executed: 200 401 403 |
@@ -233,7 +234,7 @@ The other device reads require `deployment_id`.
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
 | GET | `/console/api/part-prices` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
-| POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled | executed: 401 503 |
+| POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with `estimate` (sourced, ambiguous or no_offers) and `expires_at` | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled | executed: 401 503 |
 | GET | `/console/api/replacement-budget` | console | admin | 200 lifecycle budget estimate | 400 inputs; 401; 403; 422 select cohort; 503 unavailable | executed: 401 403 503 |
 | POST | `/console/api/replacement-budget` | console | admin + same-origin CSRF | 200 estimate with admin-reviewed quotes | 400 invalid quote; 401; 403; 422 out of scope; 503 unavailable | executed: 400 401 403 |
 | GET | `/console/api/peripheral-surveys` | console | admin | 200 survey response counts and condition trends | 400 query; 401; 403; 503 unavailable | executed: 401 403 503 |
@@ -830,6 +831,12 @@ The read-only assistant accepts a `question`, optional `device_id` and optional
 device it can summarize its latest readings, up to 50 samples from the last
 30 minutes, hardware category counts, and up to 50 recorded diagnostic statuses.
 Partial pages are marked. The response links back to the permitted console
-views. The provider never receives source URLs, device IDs from the selector,
+views. Each source carries `kind` (`observed` for recorded data, `estimate`
+for the lifecycle recommendation and its administrator-entered costs) and,
+when known, `as_of`, the newest time the linked evidence describes. The
+controller also returns `missing`, a plain-English list of gaps such as
+devices without condition data or an unread inventory; the model cannot
+change the links, kinds or gaps. For administrators, a selected device's
+lifecycle cost inputs are included as estimates in major currency units. The provider never receives source URLs, device IDs from the selector,
 raw logs, inventory model strings or diagnostic arguments. Free-text questions
 are sent to the provider, so do not enter sensitive data.

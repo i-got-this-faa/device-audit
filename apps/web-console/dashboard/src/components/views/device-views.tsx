@@ -17,7 +17,7 @@ export { HistoryView, PredictionsView, type DeviceHistory, type DevicePrediction
 export { DiagnosticsView, type DeviceDiagnostics } from "./device-diagnostics";
 
 type InventoryState = "ready" | "empty" | "not-configured" | "not-found" | "invalid" | "error";
-type ComponentRecord = { id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean };
+type ComponentRecord = { id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean; price_reason?: string };
 
 type EnrolledDevice = {
   ID: string;
@@ -98,6 +98,28 @@ const labelOf = (device: EnrolledDevice) => device.RevokedAt ? "Revoked" : devic
 
 const componentColumn = columnsFor<ComponentRecord>();
 
+const priceReasons: Record<string, string> = {
+  no_model: "No model recorded, so no price can be looked up. Use a supplier quote.",
+  no_manufacturer: "No manufacturer recorded, so no price can be looked up. Use a supplier quote.",
+  model_not_part_number: "The recorded model is a description, not a part number.",
+};
+
+// Only the public manufacturer and model leave this page, never the
+// component ID or device ID.
+function PriceLink({ component }: { component: ComponentRecord }) {
+  const reason = component.price_reason ?? "";
+  if (reason === "model_not_part_number" && component.manufacturer) {
+    return <span className="block text-xs text-muted-foreground">{priceReasons[reason]}{" "}
+      <Link className="underline" href={"/console/part-prices?" + new URLSearchParams({ maker: component.manufacturer })}>Enter the part number from the label</Link></span>;
+  }
+  if (reason || !component.manufacturer || !component.model) {
+    return <span className="block text-xs text-muted-foreground">{priceReasons[reason] ?? priceReasons.no_manufacturer}</span>;
+  }
+  return <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
+    maker: component.manufacturer, model: component.model,
+  })}>Look up a replacement price</Link>;
+}
+
 function ComponentsTable({ components, missingModel, canPrice = false }: { components: ComponentRecord[]; missingModel: string; canPrice?: boolean }) {
   const columns = useMemo(() => [
     componentColumn.accessor("id", {
@@ -112,10 +134,8 @@ function ComponentsTable({ components, missingModel, canPrice = false }: { compo
       id: "model", header: "Model",
       cell: ({ row }) => row.original.model && !row.original.missing_model
         ? <div className="space-y-1"><span className="whitespace-nowrap">{row.original.model}</span>
-          {canPrice && row.original.manufacturer && <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
-            maker: row.original.manufacturer, model: row.original.model,
-          })}>Look up this model</Link>}</div>
-        : <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>,
+          {canPrice && <PriceLink component={row.original} />}</div>
+        : <span className="whitespace-nowrap text-muted-foreground">{missingModel}{canPrice && <span className="block text-xs">{priceReasons.no_model}</span>}</span>,
     }),
   ], [canPrice, missingModel]);
   return <DataTable label="Components" className="component-list" data={components} columns={columns} getRowId={(row) => row.id}

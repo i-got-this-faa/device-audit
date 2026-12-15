@@ -115,6 +115,13 @@ try {
   assert.equal((await assistantPayload("What’s the observed fleet reliability?")).include_reliability, true);
   await page.getByRole("link", { name: "Fleet reliability report", exact: true }).waitFor();
   console.log("PASS fleet assistant attaches an authorized reliability aggregate");
+  await page.goto(origin + "/console/devices/endpoint:browser-a");
+  await page.getByRole("link", { name: "Ask the assistant", exact: true }).click();
+  await page.getByRole("button", { name: "Why should this device be repaired?", exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Device ID (optional)", { exact: true }).inputValue(), "endpoint:browser-a");
+  assert.equal((await assistantPayload("Explain this device for me.")).device_id, "endpoint:browser-a");
+  await page.getByText("(observed", { exact: false }).first().waitFor();
+  console.log("PASS fleet assistant opens from a device page with device questions and labelled sources");
 
 
   await page.getByRole("link", { name: "Part prices", exact: true }).click();
@@ -495,6 +502,8 @@ try {
   await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
   await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
   await page.getByRole("button", { name: "Find prices", exact: true }).click();
+  await page.getByText("From one offer, not a market estimate", { exact: false }).waitFor();
+  await page.getByText(/Excludes labor, shipping, tax/).waitFor();
   const transfer = page.getByRole("button", { name: "Send to budget review", exact: true });
   const arrived = page.waitForURL(origin + "/console/replacement-budget");
   await transfer.click();
@@ -534,6 +543,12 @@ try {
   const csv = await readFile(await (await csvReady).path(), "utf8");
   assert.match(csv, /"Disposal per replaced system \(minor units\)",1200/);
   assert.match(csv, /"Resale per replaced system \(minor units\)",500/);
+  assert.match(csv, /"Planned cycle date","\d{4}-\d{2}-\d{2}"/);
+  assert.match(csv, /"Repair",1,100/);
+  assert.match(csv, /"endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","storage:disk-0",3500,3500/);
+  await page.getByRole("heading", { name: "Assumptions", exact: true }).waitFor();
+  await page.getByText("Why: Elevated failure risk; Repair costs less than replacement", { exact: true }).waitFor();
+  await page.getByText("Components: storage:disk-0", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: "Export CSV", exact: true }).waitFor({ state: "hidden" });
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "35");

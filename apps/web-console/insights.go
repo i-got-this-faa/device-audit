@@ -17,8 +17,11 @@ const (
 	InsightsGroupMaker     = "maker"
 	InsightsGroupModel     = "model"
 	InsightsGroupModelYear = "model_year"
+	InsightsGroupComponent = "component"
 
 	DefaultInsightsWindowDays = 90
+	// An explicit date range may span up to ten years of closed UTC days.
+	maxInsightsRangeDays = 3660
 	// Ranking gates: a cohort needs this many observed devices and device-days.
 	InsightsMinCohortDevices      = 3
 	InsightsMinObservedDeviceDays = 30
@@ -55,12 +58,55 @@ type InsightsConsole interface {
 	FleetReliability(ctx context.Context, request contracts.FleetReliabilityRequestV1) (contracts.FleetReliabilityV1, error)
 }
 
+// InsightsFilters is the page query. WindowStart and WindowEnd are an
+// inclusive range of closed UTC days (YYYY-MM-DD) that replaces WindowDays
+// when set. BaselinePrevious compares against the equally long period just
+// before the window instead of the rest of the filtered fleet.
 type InsightsFilters struct {
-	Manufacturer    string `json:"manufacturer"`
-	Model           string `json:"model"`
-	ManufactureYear int    `json:"manufacture_year"`
-	GroupBy         string `json:"group_by"`
-	WindowDays      int    `json:"window_days"`
+	Manufacturer          string `json:"manufacturer"`
+	Model                 string `json:"model"`
+	ManufactureYear       int    `json:"manufacture_year"`
+	MinManufactureYear    int    `json:"min_manufacture_year"`
+	MaxManufactureYear    int    `json:"max_manufacture_year"`
+	HardwareClass         string `json:"hardware_class"`
+	ComponentType         string `json:"component_type"`
+	ComponentManufacturer string `json:"component_manufacturer"`
+	ComponentModel        string `json:"component_model"`
+	GroupID               string `json:"group_id"`
+	NetworkSegmentID      string `json:"network_segment_id"`
+	GroupBy               string `json:"group_by"`
+	WindowDays            int    `json:"window_days"`
+	WindowStart           string `json:"window_start"`
+	WindowEnd             string `json:"window_end"`
+	BaselinePrevious      bool   `json:"baseline_previous"`
+}
+
+func (f InsightsFilters) reliability() contracts.ReliabilityFiltersV1 {
+	return contracts.ReliabilityFiltersV1{
+		Manufacturer: f.Manufacturer, Model: f.Model, ManufactureYear: f.ManufactureYear,
+		MinManufactureYear: f.MinManufactureYear, MaxManufactureYear: f.MaxManufactureYear,
+		HardwareClass: f.HardwareClass, ComponentType: f.ComponentType,
+		ComponentManufacturer: f.ComponentManufacturer, ComponentModel: f.ComponentModel,
+		GroupID: f.GroupID, NetworkSegmentID: f.NetworkSegmentID,
+	}
+}
+
+// window returns the half-open request window. Rollups cover only completed
+// days, so a range must end before today.
+func (f InsightsFilters) window(now time.Time) (contracts.ReliabilityWindowV1, bool) {
+	today := now.UTC().Truncate(24 * time.Hour)
+	if f.WindowStart == "" && f.WindowEnd == "" {
+		return contracts.ReliabilityWindowV1{Start: today.AddDate(0, 0, -f.WindowDays), End: today}, true
+	}
+	start, err := time.Parse(time.DateOnly, f.WindowStart)
+	if err != nil {
+		return contracts.ReliabilityWindowV1{}, false
+	}
+	last, err := time.Parse(time.DateOnly, f.WindowEnd)
+	if err != nil || last.Before(start) || !last.Before(today) || last.Sub(start) >= maxInsightsRangeDays*24*time.Hour {
+		return contracts.ReliabilityWindowV1{}, false
+	}
+	return contracts.ReliabilityWindowV1{Start: start, End: last.AddDate(0, 0, 1)}, true
 }
 
 // InsightsView is the console read model. State is one of ready, invalid,
@@ -79,6 +125,7 @@ var insightsGroupings = map[string]string{
 	InsightsGroupMaker:     contracts.ReliabilityByManufacturer,
 	InsightsGroupModel:     contracts.ReliabilityByManufacturerModel,
 	InsightsGroupModelYear: contracts.ReliabilityByManufacturerModelYear,
+	InsightsGroupComponent: contracts.ReliabilityByComponentMakerModel,
 }
 
 // Insights builds the hardware insights page. The window ends at the start of
@@ -95,9 +142,19 @@ func Insights(ctx context.Context, console InsightsConsole, rawQuery string, now
 		view.State = "invalid"
 		return view, http.StatusBadRequest, nil
 	}
-	filters := contracts.ReliabilityFiltersV1{Manufacturer: view.Filters.Manufacturer, Model: view.Filters.Model,
-		ManufactureYear: view.Filters.ManufactureYear}
-	if filters.Validate() != nil {
+	filters := view.Filters.reliability()
+	window, ok := view.Filters.window(now)
+	request := contracts.FleetReliabilityRequestV1{
+		SchemaVersion:       contracts.FleetReliabilityRequestV1Version,
+		ReliabilityWindowV1: window,
+		GroupBy:             insightsGroupings[view.Filters.GroupBy], Filters: filters,
+		MinCohortDevices: InsightsMinCohortDevices, MinObservedDeviceDays: InsightsMinObservedDeviceDays,
+	}
+	if ok && view.Filters.BaselinePrevious {
+		length := window.End.Sub(window.Start)
+		request.BaselineWindow = &contracts.ReliabilityWindowV1{Start: window.Start.Add(-length), End: window.Start}
+	}
+	if !ok || request.Validate() != nil {
 		view.State = "invalid"
 		return view, http.StatusBadRequest, nil
 	}
@@ -111,13 +168,6 @@ func Insights(ctx context.Context, console InsightsConsole, rawQuery string, now
 		return view, http.StatusServiceUnavailable, err
 	}
 	view.Catalog = catalog
-	end := now.UTC().Truncate(24 * time.Hour)
-	request := contracts.FleetReliabilityRequestV1{
-		SchemaVersion:       contracts.FleetReliabilityRequestV1Version,
-		ReliabilityWindowV1: contracts.ReliabilityWindowV1{Start: end.AddDate(0, 0, -view.Filters.WindowDays), End: end},
-		GroupBy:             insightsGroupings[view.Filters.GroupBy], Filters: filters,
-		MinCohortDevices: InsightsMinCohortDevices, MinObservedDeviceDays: InsightsMinObservedDeviceDays,
-	}
 	report, err := console.FleetReliability(ctx, request)
 	switch {
 	case errors.Is(err, ErrInsightsPending):
@@ -135,22 +185,46 @@ func Insights(ctx context.Context, console InsightsConsole, rawQuery string, now
 }
 
 func parseInsightsQuery(query url.Values, filters *InsightsFilters) bool {
+	explicitDays := false
 	for key, values := range query {
 		if len(values) != 1 {
 			return false
 		}
 		value := values[0]
+		var year *int
+		var label *string
 		switch key {
 		case "manufacturer":
-			filters.Manufacturer = value
+			label = &filters.Manufacturer
 		case "model":
-			filters.Model = value
+			label = &filters.Model
+		case "class":
+			label = &filters.HardwareClass
+		case "component_type":
+			label = &filters.ComponentType
+		case "component_maker":
+			label = &filters.ComponentManufacturer
+		case "component_model":
+			label = &filters.ComponentModel
+		case "group":
+			label = &filters.GroupID
+		case "segment":
+			label = &filters.NetworkSegmentID
 		case "year":
-			year, err := strconv.Atoi(value)
-			if err != nil || year == 0 {
+			year = &filters.ManufactureYear
+		case "min_year":
+			year = &filters.MinManufactureYear
+		case "max_year":
+			year = &filters.MaxManufactureYear
+		case "from":
+			label = &filters.WindowStart
+		case "to":
+			label = &filters.WindowEnd
+		case "baseline":
+			if value != "previous" {
 				return false
 			}
-			filters.ManufactureYear = year
+			filters.BaselinePrevious = true
 		case "group_by":
 			if _, ok := insightsGroupings[value]; !ok {
 				return false
@@ -162,12 +236,30 @@ func parseInsightsQuery(query url.Values, filters *InsightsFilters) bool {
 				return false
 			}
 			filters.WindowDays = days
+			explicitDays = true
 		default:
 			return false
 		}
+		switch {
+		case label != nil:
+			// An empty value would read as "no filter" and hide a typo.
+			if value == "" {
+				return false
+			}
+			*label = value
+		case year != nil:
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed == 0 {
+				return false
+			}
+			*year = parsed
+		}
 	}
-	// A model name is only meaningful under its maker.
-	return filters.Model == "" || filters.Manufacturer != ""
+	// A model name is only meaningful under its maker. A date range needs both
+	// ends and replaces the preset period.
+	return (filters.Model == "" || filters.Manufacturer != "") &&
+		(filters.WindowStart == "") == (filters.WindowEnd == "") &&
+		!(explicitDays && filters.WindowStart != "")
 }
 
 func validInsightsWindow(days int) bool {
