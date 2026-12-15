@@ -287,6 +287,9 @@ func (r *PredictionRecorder) Sweep(ctx context.Context) (PredictionSweepResult, 
 			if ctx.Err() != nil {
 				return res, ctx.Err()
 			}
+			// Keep the progress already made, or a query that fails after the
+			// first pages would restart the same devices every sweep.
+			r.setSweepCursor(after)
 			reason, action := classifyPredictionFailure(err)
 			r.logger.LogAttrs(ctx, slog.LevelWarn, "device prediction sweep query failed",
 				slog.String("event", "prediction_sweep_failed"),

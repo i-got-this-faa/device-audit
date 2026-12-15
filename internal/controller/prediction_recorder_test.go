@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -630,5 +632,52 @@ func TestPredictionRecorderConfigValidation(t *testing.T) {
 				t.Fatalf("expected validation error for %s", name)
 			}
 		})
+	}
+}
+
+// A page query that fails after earlier pages must not discard their progress:
+// the next sweep resumes after the last processed device.
+func TestPredictionRecorderSweepResumesAfterPageQueryFailure(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	t0 := b.clock.Now().UTC()
+	devices := []string{"device:resume-a", "device:resume-b", "device:resume-c"}
+	for _, id := range devices {
+		keys := enrollTestDevice(t, b, id)
+		if _, err := b.repo.AcceptEvidence(ctx, buildSignedTelemetryEnvelope(t, b, id, keys, 2, t0, "endpoint", degradedBatteryCondition())); err != nil {
+			t.Fatalf("AcceptEvidence %s: %v", id, err)
+		}
+	}
+	recorder, err := NewPredictionRecorder(b.repo, PredictionRecorderConfig{
+		Health: HealthConfig{EvaluationReports: b.repo}, MinInterval: 15 * time.Minute, SweepInterval: 5 * time.Minute,
+		PageSize: 1, MaxPerSweep: 10, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	broken := false
+	recorder.recordDevice = func(ctx context.Context, deviceID string) (bool, time.Time, error) {
+		seen = append(seen, deviceID)
+		if !broken {
+			// The next page query reads this table and fails.
+			if _, err := b.db.ExecContext(ctx, `ALTER TABLE device_lifecycle_events RENAME TO lifecycle_events_hidden`); err != nil {
+				t.Fatal(err)
+			}
+			broken = true
+		}
+		return false, time.Time{}, nil
+	}
+	if _, err := recorder.Sweep(ctx); err == nil {
+		t.Fatal("sweep with an unreadable table reported success")
+	}
+	if _, err := b.db.ExecContext(ctx, `ALTER TABLE lifecycle_events_hidden RENAME TO device_lifecycle_events`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recorder.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(seen, devices) {
+		t.Fatalf("sweeps processed %v, want each device once in order %v", seen, devices)
 	}
 }
