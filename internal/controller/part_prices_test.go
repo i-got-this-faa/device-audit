@@ -68,3 +68,27 @@ func TestFleetPartsGroupsCatalogPartNumbersAndKeepsLookups(t *testing.T) {
 		t.Fatalf("unpriced part loaded: %v %v", found, err)
 	}
 }
+
+// Parts the providers cannot search must not use up the listing limit, or
+// searchable parts would vanish without the console saying the list is cut.
+func TestFleetPartsLimitCountsOnlySearchableParts(t *testing.T) {
+	db, _ := openRepositoryTestDB(t)
+	repo := fixtureRepository(t, db)
+	enrolled := enrollRepositoryFixture(t, repo)
+	ctx := context.Background()
+	if _, err := repo.UpdateInventory(ctx, inventoryUpdate(enrolled.DeviceID, repo.now()), "https://id.example.test", "admin:one"); err != nil {
+		t.Fatal(err)
+	}
+	// AAA sorts first; its two-character part numbers are too short to search.
+	if _, err := db.ExecContext(ctx, `UPDATE inventory_revisions SET inventory = jsonb_set(inventory, '{components}',
+		(SELECT jsonb_agg(jsonb_build_object('type', 'memory', 'manufacturer', m, 'part_number', p)) FROM (
+			SELECT 'AAA' AS m, 'X' || i AS p FROM generate_series(0, 9) i
+			UNION ALL SELECT 'BBB', 'P' || lpad(i::text, 4, '0') FROM generate_series(0, $2::int) i) c))
+		WHERE device_id = $1`, enrolled.DeviceID, MaxFleetParts); err != nil {
+		t.Fatal(err)
+	}
+	parts, truncated, err := repo.FleetParts(ctx, "US")
+	if err != nil || len(parts) != MaxFleetParts || !truncated {
+		t.Fatalf("parts=%d truncated=%t err=%v", len(parts), truncated, err)
+	}
+}

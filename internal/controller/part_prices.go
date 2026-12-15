@@ -83,18 +83,15 @@ SELECT p.manufacturer, p.part_number, p.type, p.devices, r.result
 FROM parts p
 LEFT JOIN part_price_results r ON r.deployment_id = $1 AND r.manufacturer = p.manufacturer
 	AND r.part_number = p.part_number AND r.market = $2
-ORDER BY p.devices DESC, p.manufacturer, p.part_number
-LIMIT $3`, s.deploymentID, market, MaxFleetParts+1)
+ORDER BY p.devices DESC, p.manufacturer, p.part_number`, s.deploymentID, market)
 	if err != nil {
 		return nil, false, repositoryUnavailable(err)
 	}
 	defer rows.Close()
 	parts = []pricing.FleetPart{}
+	// Searchability is checked in Go, so the limit is applied while reading:
+	// unsearchable groups must not use it up.
 	for rows.Next() {
-		if len(parts) == MaxFleetParts {
-			truncated = true
-			break
-		}
 		var part pricing.FleetPart
 		var raw []byte
 		if err := rows.Scan(&part.Manufacturer, &part.PartNumber, &part.Type, &part.Devices, &raw); err != nil {
@@ -107,9 +104,14 @@ LIMIT $3`, s.deploymentID, market, MaxFleetParts+1)
 			}
 			part.Result = &result
 		}
-		if pricing.Searchable(part.PublicPart) {
-			parts = append(parts, part)
+		if !pricing.Searchable(part.PublicPart) {
+			continue
 		}
+		if len(parts) == MaxFleetParts {
+			truncated = true
+			break
+		}
+		parts = append(parts, part)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, repositoryUnavailable(err)
