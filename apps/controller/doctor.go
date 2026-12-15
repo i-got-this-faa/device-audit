@@ -16,8 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
@@ -270,7 +268,7 @@ func relayAdmissionCheck(path string) doctorCheck {
 		c.fix = "create " + dir + " writable by the controller user (infra/deploy/bootstrap.sh creates it)"
 		return c
 	}
-	if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
+	if err := dirWritable(dir); err != nil {
 		c.problem = "directory " + dir + " is not writable by the controller user"
 		c.fix = "make " + dir + " writable by the controller user and mount it read-write (rerun sh infra/deploy/setup.sh for the Compose deployment)"
 		return c
