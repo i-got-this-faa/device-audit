@@ -171,10 +171,12 @@ func TestTelemetryV2RejectsReversedErrorSummaryWindowAndOverflow(t *testing.T) {
 }
 
 func TestSensorStatesIncludesGPUTemperature(t *testing.T) {
-	gpuTemp := 58.0
+	gpuTemp, throttle := 58.0, 12.0
 	states := SensorStates(MetricsV2{
-		GPUTemperatureC: &MetricV2{Value: &gpuTemp, Unit: "celsius"},
-		TemperatureC:    &MetricV2{Unit: "celsius", MissingReason: "sensor_unavailable"},
+		GPUTemperatureC:        &MetricV2{Value: &gpuTemp, Unit: "celsius"},
+		TemperatureC:           &MetricV2{Unit: "celsius", MissingReason: "sensor_unavailable"},
+		ThermalThrottlePercent: &MetricV2{Value: &throttle, Unit: "percent"},
+		NetworkSentBPS:         &MetricV2{Unit: "bytes_per_second", MissingReason: "sensor_unavailable"},
 	})
 	want := []SensorStateV1{
 		{Metric: "cpu_utilization", Availability: SensorNotReported},
@@ -185,6 +187,9 @@ func TestSensorStatesIncludesGPUTemperature(t *testing.T) {
 		{Metric: "temperature_c", Availability: SensorMissing, MissingReason: "sensor_unavailable"},
 		{Metric: "gpu_temperature_c", Availability: SensorAvailable},
 		{Metric: "network_latency_ms", Availability: SensorNotReported},
+		{Metric: "thermal_throttle_percent", Availability: SensorAvailable},
+		{Metric: "network_received_bytes_per_second", Availability: SensorNotReported},
+		{Metric: "network_sent_bytes_per_second", Availability: SensorMissing, MissingReason: "sensor_unavailable"},
 	}
 	if len(states) != len(want) {
 		t.Fatalf("len(SensorStates) = %d, want %d", len(states), len(want))

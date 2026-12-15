@@ -52,7 +52,29 @@ NVMe-only counters (`critical_warning_flags`, `percentage_used`,
 `media_type` is `ssd`, `hdd` or `unknown`. `bus_type` is `nvme`, `sata`,
 `sas`, `usb`, `other` or `unknown`. IDs are source-local opaque indexes such as
 `disk-0`. Serial numbers, model strings and firmware revisions are not part of
-the block; there is no field for them.
+the block; there is no field for them. Component models travel in the
+telemetry v2 `inventory`, whose `disk-N` and `battery-N` components use the
+same IDs as this block.
+
+## Memory errors
+
+The optional `memory` object counts the memory errors the operating system
+recorded in the `window_hours` before collection:
+
+```json
+"memory": {"window_hours": 720, "corrected_errors": {"value": 3, "unit": "count"}, "uncorrected_errors": {"value": 0, "unit": "count"}}
+```
+
+| Field | Unit | Source | Range |
+| --- | --- | --- | --- |
+| `window_hours` | hours (plain integer) | trailing count window | 1 to 2160 |
+| `corrected_errors` | `count` | Windows System log, `Microsoft-Windows-WHEA-Logger` event 47 (corrected memory error) | integer 0 to 10^9 |
+| `uncorrected_errors` | `count` | Windows System log, `Microsoft-Windows-WHEA-Logger` event 46 (fatal memory error) | integer 0 to 10^9 |
+
+At least one counter is present. A log that rolled over inside the window makes
+a count a lower bound. Absent `memory` means not reported, never error-free.
+condition-rules.v1 grades `corrected_memory_errors` degraded and
+`uncorrected_memory_errors` critical when the count is above zero.
 
 Battery health is not sent. Readers derive it as full-charge capacity divided
 by design capacity, so it cannot disagree with the capacities it comes from.

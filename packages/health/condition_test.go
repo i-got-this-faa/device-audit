@@ -227,3 +227,69 @@ func TestAssessConditionGradesNVMeCriticalWarningReadOnlyBit(t *testing.T) {
 		t.Fatalf("NVMe Critical Warning bit 3 (read-only) = %s, want critical (%+v)", got.Status, got.Findings)
 	}
 }
+
+func TestAssessConditionGradesOSMemoryErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		corrected, fatal     *contracts.MetricV2
+		wantCorrected, wantF string
+		wantStatus           string
+	}{
+		{"none recorded", cm(0, "count"), cm(0, "count"), ConditionHealthy, ConditionHealthy, ConditionHealthy},
+		{"corrected only", cm(3, "count"), cm(0, "count"), ConditionDegraded, ConditionHealthy, ConditionDegraded},
+		{"fatal error", cm(0, "count"), cm(1, "count"), ConditionHealthy, ConditionCritical, ConditionCritical},
+		{"log unreadable", &contracts.MetricV2{Unit: "count", MissingReason: "permission_denied"}, nil, ConditionUnknown, "", ConditionUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := AssessCondition(ConditionInput{Latest: &contracts.ConditionV1{
+				SchemaVersion: contracts.ConditionV1Version, Batteries: []contracts.BatteryConditionV1{}, Storage: []contracts.StorageConditionV1{},
+				Memory: &contracts.MemoryConditionV1{WindowHours: 720, CorrectedErrors: tc.corrected, UncorrectedErrors: tc.fatal},
+			}})
+			got := findingsBySignal(a)
+			if f := got["memory/corrected_memory_errors"]; f.Status != tc.wantCorrected || f.Kind != "memory" || f.Domain != DomainHardwareWear {
+				t.Fatalf("corrected finding = %+v, want status %s", f, tc.wantCorrected)
+			}
+			if f, ok := got["memory/uncorrected_memory_errors"]; tc.wantF != "" && (!ok || f.Status != tc.wantF) {
+				t.Fatalf("uncorrected finding = %+v, want status %s", f, tc.wantF)
+			}
+			if a.HardwareStatus != tc.wantStatus {
+				t.Fatalf("hardware status = %s, want %s", a.HardwareStatus, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestOperationalThermalThrottle(t *testing.T) {
+	sample := func(v float64) contracts.MetricsV2 {
+		return contracts.MetricsV2{ThermalThrottlePercent: cm(v, "percent")}
+	}
+	var unthrottled, burst, sustained []contracts.MetricsV2
+	for i := 0; i < SustainedWindowMinSamples; i++ {
+		unthrottled = append(unthrottled, sample(0))
+		sustained = append(sustained, sample(40))
+		burst = append(burst, sample(0))
+	}
+	burst[3] = sample(15)
+	for _, tc := range []struct {
+		name    string
+		samples []contracts.MetricsV2
+		want    string
+	}{
+		{"unthrottled", unthrottled, ConditionHealthy},
+		{"one throttled sample", burst, ConditionDegraded},
+		{"sustained heavy throttle", sustained, ConditionCritical},
+		{"single heavy sample is not sustained", []contracts.MetricsV2{sample(60)}, ConditionDegraded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := OperationalSummaryFrom(time.Hour, tc.samples)
+			a := AssessCondition(ConditionInput{Operational: &op})
+			f, ok := findingsBySignal(a)["cpu/thermal_throttle"]
+			if !ok || f.Status != tc.want || f.Kind != "cpu" || f.Domain != DomainOperationalPressure {
+				t.Fatalf("thermal throttle finding = %+v (present %v), want %s", f, ok, tc.want)
+			}
+			if a.HardwareStatus != ConditionUnknown {
+				t.Fatalf("throttling must not grade hardware wear, got %s", a.HardwareStatus)
+			}
+		})
+	}
+}

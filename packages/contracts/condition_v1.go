@@ -31,6 +31,26 @@ type ConditionV1 struct {
 	SchemaVersion string               `json:"schema_version"`
 	Batteries     []BatteryConditionV1 `json:"batteries"`
 	Storage       []StorageConditionV1 `json:"storage"`
+	// Memory is the optional OS-reported memory error block. Absent means
+	// not reported, never error-free.
+	Memory *MemoryConditionV1 `json:"memory,omitempty"`
+}
+
+// Memory error window bounds, in hours.
+const (
+	MinMemoryErrorWindowHoursV1 = 1
+	MaxMemoryErrorWindowHoursV1 = 90 * 24
+)
+
+// MemoryConditionV1 counts the memory errors the operating system recorded in
+// the window_hours before collection. On Windows the source is the System
+// log: WHEA-Logger event 47 (corrected memory error) and event 46 (fatal
+// memory error). An event log that rolled over makes both counts lower
+// bounds, never proof of fewer errors.
+type MemoryConditionV1 struct {
+	WindowHours       int       `json:"window_hours"`
+	CorrectedErrors   *MetricV2 `json:"corrected_errors,omitempty"`
+	UncorrectedErrors *MetricV2 `json:"uncorrected_errors,omitempty"`
 }
 
 // BatteryConditionV1 is one system battery. Health is derived by readers as
@@ -117,6 +137,13 @@ func (s StorageConditionV1) metrics() []conditionMetric {
 	}
 }
 
+func (m MemoryConditionV1) metrics() []conditionMetric {
+	return []conditionMetric{
+		{"corrected_errors", "count", m.CorrectedErrors, 0, 1e9, true},
+		{"uncorrected_errors", "count", m.UncorrectedErrors, 0, 1e9, true},
+	}
+}
+
 // Validate checks bounds, IDs, units and nullable counters.
 func (c ConditionV1) Validate() error {
 	if c.SchemaVersion != ConditionV1Version {
@@ -150,6 +177,17 @@ func (c ConditionV1) Validate() error {
 			return err
 		}
 		if err := validateConditionMetrics("storage", s.metrics()); err != nil {
+			return err
+		}
+	}
+	if m := c.Memory; m != nil {
+		if m.WindowHours < MinMemoryErrorWindowHoursV1 || m.WindowHours > MaxMemoryErrorWindowHoursV1 {
+			return fmt.Errorf("memory window_hours must be from %d to %d", MinMemoryErrorWindowHoursV1, MaxMemoryErrorWindowHoursV1)
+		}
+		if m.CorrectedErrors == nil && m.UncorrectedErrors == nil {
+			return fmt.Errorf("memory condition needs at least one error counter")
+		}
+		if err := validateConditionMetrics("memory", m.metrics()); err != nil {
 			return err
 		}
 	}
@@ -198,11 +236,25 @@ func validateConditionMetrics(kind string, metrics []conditionMetric) error {
 }
 
 func (c *ConditionV1) UnmarshalJSON(data []byte) error {
-	if err := requireJSONFieldNames(data, "schema_version", "batteries", "storage"); err != nil {
+	if err := requireJSONFieldNames(data, "schema_version", "batteries", "storage", "memory"); err != nil {
+		return err
+	}
+	if err := rejectNullFields(data, "memory"); err != nil {
 		return err
 	}
 	type alias ConditionV1
 	return decodeStrict(data, (*alias)(c))
+}
+
+func (m *MemoryConditionV1) UnmarshalJSON(data []byte) error {
+	if err := requireJSONFieldNames(data, "window_hours", "corrected_errors", "uncorrected_errors"); err != nil {
+		return err
+	}
+	if err := rejectNullFields(data, "window_hours", "corrected_errors", "uncorrected_errors"); err != nil {
+		return err
+	}
+	type alias MemoryConditionV1
+	return decodeStrict(data, (*alias)(m))
 }
 
 func (b *BatteryConditionV1) UnmarshalJSON(data []byte) error {

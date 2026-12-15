@@ -74,14 +74,14 @@ func (m *MetricV2) UnmarshalJSON(data []byte) error {
 }
 
 func (m *MetricsV2) UnmarshalJSON(data []byte) error {
-	if err := requireJSONFieldNames(data, "cpu_utilization", "gpu_utilization", "memory_percent", "disk_used_percent", "battery_percent", "temperature_c", "gpu_temperature_c", "network_latency_ms"); err != nil {
+	if err := requireJSONFieldNames(data, metricsV2Fields...); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	for _, name := range []string{"cpu_utilization", "gpu_utilization", "memory_percent", "disk_used_percent", "battery_percent", "temperature_c", "gpu_temperature_c", "network_latency_ms"} {
+	for _, name := range metricsV2Fields {
 		if value, ok := fields[name]; ok && string(value) == "null" {
 			return fmt.Errorf("%s must be a metric object", name)
 		}
@@ -106,6 +106,39 @@ type MetricsV2 struct {
 	TemperatureC     *MetricV2 `json:"temperature_c,omitempty"`
 	GPUTemperatureC  *MetricV2 `json:"gpu_temperature_c,omitempty"`
 	NetworkLatencyMS *MetricV2 `json:"network_latency_ms,omitempty"`
+	// ThermalThrottlePercent is 100 minus the lowest ACPI thermal-zone
+	// passive cooling limit: the share of processor performance the firmware
+	// withholds to cool down. 0 means no zone is limiting the processor.
+	ThermalThrottlePercent *MetricV2 `json:"thermal_throttle_percent,omitempty"`
+	// NetworkReceivedBPS and NetworkSentBPS are byte rates summed over the
+	// up, hardware, non-filter interfaces.
+	NetworkReceivedBPS *MetricV2 `json:"network_received_bytes_per_second,omitempty"`
+	NetworkSentBPS     *MetricV2 `json:"network_sent_bytes_per_second,omitempty"`
+}
+
+// metricsV2Fields lists every MetricsV2 wire name in the fixed SensorStates
+// and validation order.
+var metricsV2Fields = []string{"cpu_utilization", "gpu_utilization", "memory_percent", "disk_used_percent", "battery_percent",
+	"temperature_c", "gpu_temperature_c", "network_latency_ms", "thermal_throttle_percent",
+	"network_received_bytes_per_second", "network_sent_bytes_per_second"}
+
+type metricV2Field struct {
+	name, unit string
+	metric     *MetricV2
+}
+
+// fields returns every metric with its wire name and fixed unit, in
+// metricsV2Fields order.
+func (m MetricsV2) fields() []metricV2Field {
+	return []metricV2Field{
+		{"cpu_utilization", "percent", m.CPUUtilization}, {"gpu_utilization", "percent", m.GPUUtilization},
+		{"memory_percent", "percent", m.MemoryPercent}, {"disk_used_percent", "percent", m.DiskUsedPercent},
+		{"battery_percent", "percent", m.BatteryPercent}, {"temperature_c", "celsius", m.TemperatureC},
+		{"gpu_temperature_c", "celsius", m.GPUTemperatureC}, {"network_latency_ms", "milliseconds", m.NetworkLatencyMS},
+		{"thermal_throttle_percent", "percent", m.ThermalThrottlePercent},
+		{"network_received_bytes_per_second", "bytes_per_second", m.NetworkReceivedBPS},
+		{"network_sent_bytes_per_second", "bytes_per_second", m.NetworkSentBPS},
+	}
 }
 
 type ComponentV2 struct {
@@ -448,16 +481,7 @@ func (t TelemetryV2) Validate() error {
 		}
 	}
 	known := 0
-	for _, item := range []struct {
-		name, unit string
-		metric     *MetricV2
-		percent    bool
-	}{
-		{"cpu_utilization", "percent", t.Metrics.CPUUtilization, true}, {"gpu_utilization", "percent", t.Metrics.GPUUtilization, true},
-		{"memory_percent", "percent", t.Metrics.MemoryPercent, true}, {"disk_used_percent", "percent", t.Metrics.DiskUsedPercent, true},
-		{"battery_percent", "percent", t.Metrics.BatteryPercent, true}, {"temperature_c", "celsius", t.Metrics.TemperatureC, false},
-		{"gpu_temperature_c", "celsius", t.Metrics.GPUTemperatureC, false}, {"network_latency_ms", "milliseconds", t.Metrics.NetworkLatencyMS, false},
-	} {
+	for _, item := range t.Metrics.fields() {
 		if item.metric == nil {
 			continue
 		}
@@ -476,7 +500,7 @@ func (t TelemetryV2) Validate() error {
 			return fmt.Errorf("%s known value cannot have missing_reason", item.name)
 		}
 		v := *m.Value
-		if math.IsNaN(v) || math.IsInf(v, 0) || ((item.percent || item.name == "network_latency_ms") && v < 0) || (item.percent && v > 100) {
+		if math.IsNaN(v) || math.IsInf(v, 0) || (item.unit != "celsius" && v < 0) || (item.unit == "percent" && v > 100) {
 			return fmt.Errorf("%s is outside its allowed range", item.name)
 		}
 	}

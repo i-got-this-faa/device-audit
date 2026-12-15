@@ -30,10 +30,11 @@ const (
 // reliabilityConditionCauses are the condition-rules.v1 signals that can
 // raise a hardware wear or operational load issue.
 var reliabilityConditionCauses = []string{
-	"acpi_temperature_c", "available_spare", "battery_health", "cpu_load", "critical_temperature_minutes",
+	"acpi_temperature_c", "available_spare", "battery_health", "corrected_memory_errors", "cpu_load", "critical_temperature_minutes",
 	"critical_warning_flags", "cycle_count", "disk_used_percent", "error_log_entries", "failure_predicted",
 	"gpu_temperature_c", "media_errors", "memory_pressure", "pending_sectors", "percentage_used",
-	"reallocated_sectors", "temperature_c", "uncorrectable_sectors", "warning_temperature_minutes",
+	"reallocated_sectors", "temperature_c", "thermal_throttle", "uncorrectable_sectors", "uncorrected_memory_errors",
+	"warning_temperature_minutes",
 }
 
 // ValidReliabilityCause reports whether cause is a condition signal or a

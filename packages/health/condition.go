@@ -60,6 +60,11 @@ const (
 	SustainedGPUTempCriticalC  = 92.0
 	DriveTempDegradedC         = 70.0
 	DriveTempCriticalC         = 80.0
+	// ThermalThrottleDegradedPercent flags any sample whose thermal zones
+	// withheld processor performance; ThermalThrottleCriticalPercent flags a
+	// sustained heavy throttle.
+	ThermalThrottleDegradedPercent = 1.0
+	ThermalThrottleCriticalPercent = 25.0
 
 	// SustainedWindowMinSamples keeps a short burst from reading as sustained load.
 	SustainedWindowMinSamples = 12
@@ -88,11 +93,13 @@ type OperationalSummary struct {
 	DiskUsed         MetricWindow
 	ACPITemperatureC MetricWindow
 	GPUTemperatureC  MetricWindow
+	ThermalThrottle  MetricWindow
 }
 
 // OperationalSummaryFrom summarizes CPU, memory, fixed-volume space, ACPI
-// thermal zone, and GPU temperature readings over a window of retained samples.
-// Samples must be ordered oldest to newest so Latest reflects the newest value.
+// thermal zone, GPU temperature and thermal throttle readings over a window
+// of retained samples. Samples must be ordered oldest to newest so Latest
+// reflects the newest value.
 func OperationalSummaryFrom(window time.Duration, metrics []contracts.MetricsV2) OperationalSummary {
 	return OperationalSummary{
 		Window:           window,
@@ -101,6 +108,7 @@ func OperationalSummaryFrom(window time.Duration, metrics []contracts.MetricsV2)
 		DiskUsed:         metricWindowFrom(window, metrics, func(m contracts.MetricsV2) *contracts.MetricV2 { return m.DiskUsedPercent }),
 		ACPITemperatureC: metricWindowFrom(window, metrics, func(m contracts.MetricsV2) *contracts.MetricV2 { return m.TemperatureC }),
 		GPUTemperatureC:  metricWindowFrom(window, metrics, func(m contracts.MetricsV2) *contracts.MetricV2 { return m.GPUTemperatureC }),
+		ThermalThrottle:  metricWindowFrom(window, metrics, func(m contracts.MetricsV2) *contracts.MetricV2 { return m.ThermalThrottlePercent }),
 	}
 }
 
@@ -254,6 +262,9 @@ func AssessCondition(input ConditionInput) ConditionAssessment {
 				delta = input.StorageDelta[s.ID]
 			}
 			out.Findings = append(out.Findings, storageFindings(s, delta)...)
+		}
+		if input.Latest.Memory != nil {
+			out.Findings = append(out.Findings, memoryFindings(*input.Latest.Memory)...)
 		}
 	}
 	if input.Operational != nil {
@@ -454,8 +465,39 @@ func storageFindings(s contracts.StorageConditionV1, delta StorageCounterDelta) 
 	return out
 }
 
+func memoryFindings(m contracts.MemoryConditionV1) []ConditionFinding {
+	days := fmt.Sprintf("%g days", math.Round(float64(m.WindowHours)/24*10)/10)
+	var out []ConditionFinding
+	if m.UncorrectedErrors != nil {
+		f := finding("memory", "memory", DomainHardwareWear, "uncorrected_memory_errors", "Uncorrected memory errors", m.UncorrectedErrors, "count")
+		f.Rule = fmt.Sprintf("Fatal memory errors the OS recorded in the last %s (Windows WHEA-Logger event 46): critical when any is recorded.", days)
+		if f.Value != nil {
+			f.Status = ConditionHealthy
+			if *f.Value > 0 {
+				f.Status = ConditionCritical
+			}
+		}
+		out = append(out, f)
+	}
+	if m.CorrectedErrors != nil {
+		f := finding("memory", "memory", DomainHardwareWear, "corrected_memory_errors", "Corrected memory errors", m.CorrectedErrors, "count")
+		f.Rule = fmt.Sprintf("Memory errors the hardware corrected in the last %s (Windows WHEA-Logger event 47): degraded when any is recorded.", days)
+		if f.Value != nil {
+			f.Status = ConditionHealthy
+			if *f.Value > 0 {
+				f.Status = ConditionDegraded
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 func operationalFindings(op OperationalSummary) []ConditionFinding {
 	var out []ConditionFinding
+	if f, ok := thermalThrottleFinding(op.ThermalThrottle); ok {
+		out = append(out, f)
+	}
 	if f, ok := sustainedAverageFinding("cpu", "cpu", "cpu_load", "Average CPU utilization", "percent", op.CPU, SustainedCPUPercent, 0,
 		fmt.Sprintf("Workload, not hardware wear: degraded when the %s average is at least %g%% over %d or more samples.", humanWindow(op.CPU.Window), SustainedCPUPercent, SustainedWindowMinSamples)); ok {
 		out = append(out, f)
@@ -477,6 +519,37 @@ func operationalFindings(op OperationalSummary) []ConditionFinding {
 		out = append(out, f)
 	}
 	return out
+}
+
+// thermalThrottleFinding grades the share of processor performance the
+// thermal zones withheld. Any throttled sample is degraded; a heavy average
+// over a sustained window is critical.
+func thermalThrottleFinding(w MetricWindow) (ConditionFinding, bool) {
+	if w.Observed == 0 {
+		return ConditionFinding{}, false
+	}
+	f := ConditionFinding{Component: "cpu", Kind: "cpu", Domain: DomainOperationalPressure, Signal: "thermal_throttle",
+		Label: "CPU thermal throttling", Unit: "percent", Status: ConditionUnknown,
+		Rule: fmt.Sprintf("Performance withheld by ACPI passive cooling: degraded when any sample is throttled by %g%% or more, critical when the %s average is at least %g%% over %d or more samples.",
+			ThermalThrottleDegradedPercent, humanWindow(w.Window), ThermalThrottleCriticalPercent, SustainedWindowMinSamples)}
+	if w.Peak == nil {
+		f.MissingReason = w.MissingReason
+		if f.MissingReason == "" {
+			f.MissingReason = "sensor_unavailable"
+		}
+		return f, true
+	}
+	shown := math.Round(*w.Peak*10) / 10
+	f.Value = &shown
+	switch {
+	case w.Samples >= SustainedWindowMinSamples && *w.Average >= ThermalThrottleCriticalPercent:
+		f.Status = ConditionCritical
+	case *w.Peak >= ThermalThrottleDegradedPercent:
+		f.Status = ConditionDegraded
+	default:
+		f.Status = ConditionHealthy
+	}
+	return f, true
 }
 
 func sustainedAverageFinding(component, kind, signal, label, unit string, w MetricWindow, degradedAt, criticalAt float64, rule string) (ConditionFinding, bool) {

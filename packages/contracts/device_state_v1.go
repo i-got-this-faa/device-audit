@@ -65,15 +65,7 @@ type DeviceStatePageV1 struct {
 
 // SensorStates reports every v2 metric in a fixed order.
 func SensorStates(m MetricsV2) []SensorStateV1 {
-	named := []struct {
-		name   string
-		metric *MetricV2
-	}{
-		{"cpu_utilization", m.CPUUtilization}, {"gpu_utilization", m.GPUUtilization},
-		{"memory_percent", m.MemoryPercent}, {"disk_used_percent", m.DiskUsedPercent},
-		{"battery_percent", m.BatteryPercent}, {"temperature_c", m.TemperatureC},
-		{"gpu_temperature_c", m.GPUTemperatureC}, {"network_latency_ms", m.NetworkLatencyMS},
-	}
+	named := m.fields()
 	states := make([]SensorStateV1, 0, len(named))
 	for _, n := range named {
 		switch {
