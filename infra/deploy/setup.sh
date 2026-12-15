@@ -200,6 +200,22 @@ issue() {
 	mv "$secrets/$1.crt.new" "$secrets/$1.crt"
 }
 
+# key_matches CRT KEY: whether the certificate carries the key's public key.
+key_matches() {
+	cert_pub=$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null) && [ -n "$cert_pub" ] &&
+		key_pub=$(openssl pkey -in "$2" -pubout 2>/dev/null) && [ "$cert_pub" = "$key_pub" ]
+}
+
+# installed_pair NAME: whether NAME.crt and NAME.key match, finishing an
+# issue() that stopped after installing the key but before the certificate.
+# The relay certificate is pinned by hash, so only the staged one may finish it.
+installed_pair() {
+	key_matches "$secrets/$1.crt" "$secrets/$1.key" && return 0
+	[ -f "$secrets/$1.crt.new" ] && key_matches "$secrets/$1.crt.new" "$secrets/$1.key" || return 1
+	mv "$secrets/$1.crt.new" "$secrets/$1.crt"
+	echo "finished installing the interrupted $1 certificate"
+}
+
 # issued_here: whether the controller certificate came from this setup's CA,
 # which is the only certificate setup may replace.
 issued_here() {
@@ -211,6 +227,8 @@ issued_here() {
 
 if [ "$renew" = 1 ]; then
 	[ -n "${DEVICE_AUDIT_HOST:-}" ] || fail "no setup has run in $home" "run sh infra/deploy/setup.sh first, or set DEVICE_AUDIT_HOME to the deployment's state directory"
+	# Renewal replaces a mismatched pair, so only finish a staged one here.
+	installed_pair controller || true
 	issued_here || fail "the controller certificate was not issued by this setup's private CA" "renew it with the CA that issued it and replace $secrets/controller.crt and $secrets/controller.key"
 	controller_names
 	issue controller "$controller_san" 397
@@ -275,9 +293,15 @@ if [ ! -f "$secrets/controller.crt" ]; then
 	issue controller "$controller_san" 397
 	echo "issued a private-CA controller certificate for $DEVICE_AUDIT_HOST (renew yearly with --renew-certificate)"
 fi
+if ! installed_pair controller; then
+	issued_here || fail "$secrets/controller.crt does not match $secrets/controller.key" "restore both files from your backup of $home, or set DEVICE_AUDIT_TLS_CERT_FILE and DEVICE_AUDIT_TLS_KEY_FILE to a matching pair and remove the two files"
+	fail "$secrets/controller.crt does not match $secrets/controller.key" "run sh infra/deploy/setup.sh --renew-certificate to issue a matching pair"
+fi
 if issued_here; then private_ca=1; fi
 # Endpoints pin the relay certificate by hash, so it needs no public CA.
 [ -f "$secrets/relay.crt" ] || issue relay "DNS:$relay_name,IP:$DEVICE_AUDIT_RELAY_IPV4" 3650
+# A new relay certificate would break every endpoint's pin, so never reissue it.
+installed_pair relay || fail "$secrets/relay.crt does not match $secrets/relay.key" "restore both files from your backup of $home; a new relay certificate breaks every installed endpoint"
 relay_pin=$(openssl x509 -in "$secrets/relay.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)
 # The model publisher's private key stays outside the controller's secrets.
 # A missing public key is derived again, never replaced by a new key pair.
