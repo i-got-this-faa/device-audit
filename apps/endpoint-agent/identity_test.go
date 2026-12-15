@@ -70,6 +70,19 @@ func fixtureEnrollmentServer(t *testing.T) (*httptest.Server, string, *atomic.In
 	var requests atomic.Int32
 	admitted := make(chan ed25519.PublicKey, 1)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An enrolled agent re-learns capabilities at startup with an
+		// unauthenticated discovery request. It is not an enrollment request.
+		if r.URL.Path == "/v1/enrollment/discovery" {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("discovery sent the bootstrap token")
+				w.WriteHeader(400)
+				return
+			}
+			w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
+			_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version,
+				DeploymentSHA256: contracts.DeploymentDigestV1(testToken().DeploymentID)})
+			return
+		}
 		requests.Add(1)
 		if r.Header.Get("Authorization") != "Bearer "+testToken().Token {
 			t.Error("missing bootstrap authorization")
