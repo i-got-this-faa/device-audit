@@ -539,15 +539,35 @@ function Read-VerifiedDistribution {
 # The parent state directory grants Administrators access, but the service's
 # private identity DACL can deny even a metadata query. Never interpret that
 # as an absent receipt or change the DACL to inspect it.
-function Test-EndpointAdmission([string]$Root) {
-    try {
-        $null = [IO.File]::GetAttributes((Join-Path $Root 'identity/admission.json'))
-        return $true
-    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
-        return $false
-    } catch [UnauthorizedAccessException] {
-        return $true
+function Test-EndpointAdmission([string]$Root, [switch]$IncludePending) {
+    foreach ($file in 'identity/admission.json', 'identity/admission.pending') {
+        try {
+            $null = [IO.File]::GetAttributes((Join-Path $Root $file))
+            return $true
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            if (-not $IncludePending) { return $false }
+        } catch [UnauthorizedAccessException] {
+            return $true
+        }
     }
+    return $false
+}
+
+function Get-RepairCredentialPath([string]$Root, [hashtable]$Settings) {
+    $credential = Join-Path $Root 'enrollment' 'installer.json'
+    if (-not (Test-EndpointAdmission $Root) -or $Settings['delivery'] -or
+        -not $Settings['enrollment'] -or $Settings['enrollment']['config_file'] -ne $credential -or
+        (Test-Path -LiteralPath $credential)) {
+        throw 'A replacement requires an admitted installer identity with no retained credential or explicit delivery. Rerun Setup without selecting a config.'
+    }
+    $missing = $false
+    foreach ($file in 'controller-mesh.pub', 'controller-ack.pub', 'derp-region.json', 'mesh-address') {
+        try { $null = [IO.File]::GetAttributes((Join-Path $Root "identity/$file")) }
+        catch [IO.FileNotFoundException] { $missing = $true }
+        catch [UnauthorizedAccessException] { continue } # Private metadata is not proof of absence.
+    }
+    if (-not $missing) { throw 'Mesh delivery is already provisioned. Rerun Setup without selecting a config.' }
+    return $credential
 }
 
 function Get-EndpointSetupState {
@@ -562,11 +582,11 @@ function Get-EndpointSetupState {
     if (Test-Path -LiteralPath (Join-Path $install 'upgrade-pending.json')) { return 'upgrade' }
     if (Test-Path -LiteralPath (Join-Path $root 'evidence/admission-ended.json')) { return 'ended' }
     # An admitted identity may keep its installer config until mesh delivery
-    # is fetched; Repair resumes that fetch. Without admission it is incomplete.
+    # is fetched; Repair resumes that fetch. A pending POST can recover its receipt.
     if (-not (Test-Path -LiteralPath $config -PathType Leaf) -or
         -not (Test-Path -LiteralPath $install -PathType Container) -or
         (Test-Path -LiteralPath (Join-Path $root 'enrollment/bootstrap.json')) -or
-        -not (Test-EndpointAdmission $root)) {
+        -not (Test-EndpointAdmission $root -IncludePending)) {
         return 'incomplete'
     }
     if (-not $service) { return 'retained' }
@@ -734,9 +754,9 @@ function Undo-EndpointInstall([switch]$Repair) {
         } finally { $service.Dispose() }
     }
     $uninstall = Join-Path $stage 'Uninstall-EndpointService.ps1'
-    if ($Repair -or (Test-EndpointAdmission $root)) {
+    if ($Repair -or (Test-EndpointAdmission $root -IncludePending)) {
         & $uninstall -Root $root -InstallDir $installDir -Retention keep | Out-Null
-        return 'This device is enrolled and its identity was kept. Resolve the error in evidence/service.log, then run DeviceAuditSetup.exe again to repair it without using another installer slot.'
+        return 'Setup kept the identity because admission may have completed. Resolve the error in evidence/service.log, then run DeviceAuditSetup.exe again to repair it without using another installer slot.'
     }
     & $uninstall -Root $root -InstallDir $installDir -PurgeState | Out-Null
     Remove-Item -LiteralPath $installDir -Recurse -Force

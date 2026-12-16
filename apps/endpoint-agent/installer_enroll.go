@@ -16,6 +16,8 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
+var errInstallerDeployment = errors.New("installer belongs to another deployment. Download a replacement from Onboarding for the same deployment as this device and rerun Setup")
+
 // discoveryTimeout bounds each origin probe, so an unreachable first origin
 // does not hold up the next one for the full request timeout.
 const discoveryTimeout = 5 * time.Second
@@ -72,15 +74,18 @@ func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg 
 	if err != nil {
 		return accepted, nil, err
 	}
-	deviceID, err := installerDeviceID(i, cfg.DevicePrefix)
-	if err != nil {
-		return accepted, nil, errors.New("invalid device prefix. Use Create installer in Onboarding with a valid prefix")
-	}
 	var caPEM []byte
 	if cfg.CAPEM != nil {
 		caPEM = []byte(*cfg.CAPEM)
 	}
-	if receipt, err := s.receipt(i, cfg.DeploymentID, deviceID); err == nil {
+	if _, err := s.root.Lstat(receiptFile); err == nil {
+		receipt, err := s.status()
+		if err != nil {
+			return accepted, nil, errors.New("invalid stored receipt. Restore the matching admission state from backup")
+		}
+		if receipt.DeploymentID != cfg.DeploymentID {
+			return accepted, nil, errInstallerDeployment
+		}
 		var caps []string
 		// An identity admitted before the controller provisioned mesh delivery
 		// has a receipt but no delivery files. Admission cannot run twice, so
@@ -100,6 +105,10 @@ func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg 
 		return receipt, caps, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return accepted, nil, errors.New("invalid stored receipt. Restore the matching admission state from backup")
+	}
+	deviceID, err := installerDeviceID(i, cfg.DevicePrefix)
+	if err != nil {
+		return accepted, nil, errors.New("invalid device prefix. Use Create installer in Onboarding with a valid prefix")
 	}
 	// Pin the scope before any network use, so a retry after an outage
 	// resumes with the same keys and device ID.
@@ -125,7 +134,7 @@ func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg 
 	if receipt != nil {
 		accepted, err = s.saveAcceptance(start, *receipt)
 	} else {
-		accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, token)
+		accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, token, true)
 		// A retried admission can find the token already consumed. Only a
 		// matching committed receipt, never a 403, establishes success.
 		var rejected *enrollmentRejection
@@ -138,7 +147,7 @@ func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg 
 				accepted, err = s.saveAcceptance(start, *receipt)
 			} else {
 				// The token expired before admission. Try its replacement once.
-				accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, refreshed)
+				accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, refreshed, true)
 			}
 		}
 	}

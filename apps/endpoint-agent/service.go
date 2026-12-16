@@ -603,6 +603,10 @@ func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceCo
 	}
 	logf("enrolling with the provisioned installer config")
 	receipt, caps, err := installerEnrollWithCapabilities(ctx, store, installer, logf)
+	if errors.Is(err, errInstallerDeployment) {
+		removeBootstrap(path, cfg.StateDir, logf, "installer belongs to another deployment")
+		return receipt, nil, err
+	}
 	var pending *meshDeliveryPending
 	if errors.As(err, &pending) && cfg.Delivery != nil {
 		// Delivery is configured explicitly, so enrollment's files are not needed.
@@ -617,7 +621,7 @@ func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceCo
 			(rejection.reason == contracts.EnrollmentRejectionInstallerExpired || rejection.reason == contracts.EnrollmentRejectionInstallerRevoked) {
 			removeBootstrap(path, cfg.StateDir, logf, "controller confirmed unusable installer")
 			if pending != nil {
-				err = fmt.Errorf("identity admitted, but mesh delivery cannot be fetched: %w. This device keeps reports in a local queue. To restore delivery, issue a new installer with the same device prefix in Onboarding and reinstall this device", rejection)
+				err = fmt.Errorf("identity admitted, but mesh delivery cannot be fetched: %w. This device keeps reports in a local queue. To restore delivery, issue a new installer in Onboarding for the same deployment and rerun DeviceAuditSetup.exe /CONFIG=\"path-to-config.json\"", rejection)
 			}
 		} else if pending != nil {
 			logf("installer config kept until mesh delivery is provisioned")

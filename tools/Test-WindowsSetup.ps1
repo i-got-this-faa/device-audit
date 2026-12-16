@@ -108,6 +108,13 @@ Set-Content (Join-Path $Root 'policy') $Retention
     }
     Remove-Item -LiteralPath $receipt
     $worker = $null
+    $marker = Join-Path $root 'identity/admission.pending'
+    Set-Content $marker 'pending'
+    $retry = Undo-EndpointInstall
+    if ((Get-Content (Join-Path $root 'policy')) -ne 'keep' -or $retry -notlike '*DeviceAuditSetup.exe*') {
+        throw 'Keep uncertain admissions and explain how to resume Setup.'
+    }
+    Remove-Item $marker
     $null = Undo-EndpointInstall
     if ((Get-Content (Join-Path $root 'policy')) -ne 'purge' -or (Test-Path $installDir)) {
         throw 'Remove the unadmitted installation after a failed clean install.'
@@ -151,6 +158,21 @@ Set-Content (Join-Path $Root 'policy') $Retention
             (Test-Path (Join-Path $enrollment 'installer.json')) -ne $admitted) {
             throw 'Keep only an admitted identity''s installer config after rollback.'
         }
+    }
+
+    $settings = @{ enrollment = @{ config_file = Join-Path $enrollment 'installer.json' } }
+    Set-Content $receipt '{}'
+    if ((Get-RepairCredentialPath $root $settings) -ne $settings.enrollment.config_file) {
+        throw 'Allow a replacement for an admitted identity missing mesh delivery.'
+    }
+    foreach ($file in 'controller-mesh.pub', 'controller-ack.pub', 'derp-region.json', 'mesh-address') {
+        Set-Content (Join-Path $root "identity/$file") 'fixture'
+    }
+    try {
+        $null = Get-RepairCredentialPath $root $settings
+        throw 'Refuse replacement when mesh delivery is present.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Mesh delivery is already provisioned*') { throw }
     }
 
     # Post-enrollment delivery diagnostics must map each machine-readable failure
@@ -515,6 +537,11 @@ Set-Content (Join-Path $Root 'policy') $Retention
     # LastWriteTime across all matches without short-circuiting on exact name,
     # and interactive installs must expose/prefill the chosen config path.
     $iss = Get-Content -LiteralPath (Join-Path $package 'DeviceAuditSetup.iss') -Raw
+    $repairScript = Get-Content (Join-Path $package 'Reinstall-DeviceAudit.ps1') -Raw
+    if ($iss -notmatch 'ConfirmReport[\s\S]{1,150}-EnrollmentConfig' -or
+        $repairScript -notmatch 'Copy-EnrollmentConfig \$EnrollmentConfig') {
+        throw 'Pass an optional replacement through the verified enrollment config copy on repair.'
+    }
     $findMatch = [regex]::Match($iss, '(?s)function\s+FindDefaultConfig\(\):\s*String;.*?\r?\nend;')
     if (-not $findMatch.Success) { throw 'Could not locate FindDefaultConfig in DeviceAuditSetup.iss.' }
     $findBody = [regex]::Replace($findMatch.Value, '(?s)\{.*?\}', '')

@@ -204,10 +204,6 @@ begin
       SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
     Exit;
   end;
-  if Repair then begin
-    Result := True;
-    Exit;
-  end;
   ConfigPath := ExpandConstant('{param:CONFIG|}');
   if ConfigPath <> '' then begin
     // PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here.
@@ -216,7 +212,7 @@ begin
       SuppressibleMsgBox('No installer config was found at ' + ConfigPath + '. Pass /CONFIG="path" with an existing file.', mbCriticalError, MB_OK, IDOK);
       Exit;
     end;
-  end else begin
+  end else if not Repair then begin
     ConfigPath := FindDefaultConfig();
     if (ConfigPath = '') and WizardSilent then begin
       SuppressibleMsgBox('No installer config was found next to this setup program. Pass /CONFIG="path" for silent installs.', mbCriticalError, MB_OK, IDOK);
@@ -231,8 +227,10 @@ procedure InitializeWizard();
 var
   SubCaption: String;
 begin
-  if not Repair and not WizardSilent then begin
-    if ConfigPath <> '' then
+  if not WizardSilent then begin
+    if Repair then
+      SubCaption := 'Leave blank to resume with the retained identity. If the installer expired during mesh delivery, select a new config from the same deployment.'
+    else if ConfigPath <> '' then
       SubCaption := 'Confirm the preselected enrollment config file or browse to another one, then click Next.'
     else
       SubCaption := 'Select the JSON file, then click Next to install and enroll this machine.';
@@ -253,9 +251,11 @@ end;
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
   Result := '';
-  if Repair then
-    Result := 'Action:' + NewLine + Space + 'Repair existing Device Audit service with retained identity'
-  else if ConfigPath <> '' then
+  if Repair then begin
+    Result := 'Action:' + NewLine + Space + 'Repair existing Device Audit service with retained identity';
+    if ConfigPath <> '' then
+      Result := Result + NewLine + 'Replacement config:' + NewLine + Space + ConfigPath;
+  end else if ConfigPath <> '' then
     Result := 'Enrollment config:' + NewLine + Space + ConfigPath;
 end;
 
@@ -264,6 +264,7 @@ begin
   Result := True;
   if (ConfigPage <> nil) and (CurPageID = ConfigPage.ID) then begin
     ConfigPath := Trim(ConfigPage.Values[0]);
+    if Repair and (ConfigPath = '') then Exit;
     if (ConfigPath = '') or not FileExists(ConfigPath) then begin
       MsgBox('Select an existing device-audit-enrollment.json file to continue.', mbError, MB_OK);
       Result := False;
@@ -324,9 +325,11 @@ begin
     ' -ModelPublisherSHA256 {#ModelPublisherSHA256}' +
 #endif
     ' -ErrorLog "' + ErrorLogPath + '" -ReportFile "' + ReportPath + '"';
-  if Repair then
-    Params := Params + ' -ConfirmReport'
-  else begin
+  if Repair then begin
+    Params := Params + ' -ConfirmReport';
+    if ConfigPath <> '' then
+      Params := Params + ' -EnrollmentConfig "' + ConfigPath + '"';
+  end else begin
     Params := Params +
 #ifdef MeshServerKey
     ' -MeshServerKey {#MeshServerKey}' +
