@@ -404,6 +404,123 @@ function Format-EnrollmentCompletionReport([string]$Report, [bool]$RemovableMedi
     return "$Report$([Environment]::NewLine)$note"
 }
 
+# Inspect device-audit-enrollment*.json files next to Setup without leaking
+# installer_key. Identical copies of the same config collapse to the newest
+# file by LastWriteTimeUtc; different deployments, installers, altered fields
+# or unreadable/symlinked files stay distinct so Setup requires a choice
+# (interactive) or /CONFIG= (silent).
+function Find-EnrollmentConfigCandidates([string]$Directory) {
+    if ([string]::IsNullOrWhiteSpace($Directory) -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        return @{ Status = 'none'; Candidates = @() }
+    }
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Force |
+        Where-Object { $_.Name -like 'device-audit-enrollment*.json' } |
+        Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $false })
+    if ($files.Count -eq 0) {
+        return @{ Status = 'none'; Candidates = @() }
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $distinct = [Collections.Generic.List[hashtable]]::new()
+    foreach ($item in $files) {
+        $safeName = ($item.Name -replace '[\r\n\t]', ' ')
+        $identityKey = "invalid:$($item.FullName)"
+        $candidate = @{
+            Path         = $item.FullName
+            Name         = $item.Name
+            Valid        = $false
+            DeploymentId = $null
+            InstallerId  = $null
+            DevicePrefix = $null
+            ExpiresAt    = $null
+            Label        = "invalid or unreadable enrollment config ($safeName)"
+        }
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+            try {
+                $stream = [IO.File]::Open($item.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                try {
+                    if ($stream.Length -lt 1 -or $stream.Length -gt $script:EnrollmentConfigMaxBytes) {
+                        throw 'size out of range'
+                    }
+                    $ms = [IO.MemoryStream]::new()
+                    try {
+                        $buffer = [byte[]]::new(4096)
+                        $total = 0L
+                        while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                            $total += $read
+                            if ($total -gt $script:EnrollmentConfigMaxBytes) { throw 'size out of range' }
+                            $ms.Write($buffer, 0, $read)
+                        }
+                        $bytes = $ms.ToArray()
+                    } finally { $ms.Dispose() }
+                } finally { $stream.Dispose() }
+                Assert-EnrollmentConfigBytes $bytes
+                $parseStream = [IO.MemoryStream]::new($bytes)
+                try { $doc = [Text.Json.JsonDocument]::Parse($parseStream) } finally { $parseStream.Dispose() }
+                try {
+                    $rootEl = $doc.RootElement
+                    $schemaVersion = $rootEl.GetProperty('schema_version').GetString()
+                    $deploymentId = $rootEl.GetProperty('deployment_id').GetString()
+                    $installerId = $rootEl.GetProperty('installer_id').GetString()
+                    $devicePrefix = $rootEl.GetProperty('device_prefix').GetString()
+                    $expiresAt = $rootEl.GetProperty('expires_at').GetString()
+                    $installerKey = $rootEl.GetProperty('installer_key').GetString()
+                    [string[]]$originsList = @($rootEl.GetProperty('origins').EnumerateArray() | ForEach-Object { $_.GetString() })
+                    $caValue = if ($rootEl.GetProperty('ca_pem').ValueKind -eq [Text.Json.JsonValueKind]::String) {
+                        $rootEl.GetProperty('ca_pem').GetString()
+                    } else {
+                        $null
+                    }
+                } finally { $doc.Dispose() }
+                $canonicalJson = ([ordered]@{
+                    schema_version = $schemaVersion
+                    deployment_id  = $deploymentId
+                    installer_id   = $installerId
+                    origins        = $originsList
+                    ca_pem         = $caValue
+                    device_prefix  = $devicePrefix
+                    installer_key  = $installerKey
+                    expires_at     = $expiresAt
+                } | ConvertTo-Json -Depth 4 -Compress)
+                $configHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonicalJson))).ToLowerInvariant()
+                $identityKey = "valid:$configHash"
+                $candidate = @{
+                    Path         = $item.FullName
+                    Name         = $item.Name
+                    Valid        = $true
+                    DeploymentId = $deploymentId
+                    InstallerId  = $installerId
+                    DevicePrefix = $devicePrefix
+                    ExpiresAt    = $expiresAt
+                    Label        = "deployment: $deploymentId, prefix: $devicePrefix, expires: $expiresAt ($safeName)"
+                }
+            } catch {
+                # Keep the safe invalid-config entry without exposing file contents.
+            }
+        }
+        if ($seen.Add($identityKey)) {
+            $distinct.Add($candidate)
+        }
+    }
+    $status = if ($distinct.Count -eq 0) { 'none' } elseif ($distinct.Count -eq 1) { 'single' } else { 'multiple' }
+    return @{
+        Status     = $status
+        Candidates = @($distinct.ToArray())
+    }
+}
+
+function Write-EnrollmentConfigCandidatesFile([string]$DirectoryFile, [string]$OutputFile) {
+    $directory = [IO.File]::ReadAllText($DirectoryFile, [Text.Encoding]::UTF8).Trim("`r", "`n")
+    $selection = Find-EnrollmentConfigCandidates $directory
+    $lines = [Collections.Generic.List[string]]::new()
+    $lines.Add($selection.Status)
+    foreach ($candidate in @($selection.Candidates)) {
+        $safePath = ($candidate.Path -replace '[\r\n\t]', '')
+        $safeLabel = ($candidate.Label -replace '[\r\n\t]', ' ')
+        $lines.Add("$safePath`t$safeLabel")
+    }
+    [IO.File]::WriteAllLines($OutputFile, $lines, [Text.UTF8Encoding]::new($true))
+}
+
 function New-PrivateDirectory([string]$Path) {
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm($privateDacl, 'Access')
