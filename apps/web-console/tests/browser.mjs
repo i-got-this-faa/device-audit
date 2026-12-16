@@ -401,7 +401,7 @@ try {
   await openView(origin + "/console/devices/endpoint:browser-fixture/predictions");
   assert.match(await page.locator(".prediction-current").innerText(), /No assessment has been recorded/);
   assert.match(await current.innerText(), /Fixture data included/);
-  assert.match(await current.innerText(), /Check SMART access/);
+  assert.match(await current.innerText(), /No graded storage readings\. Check SMART access/);
   assert.match(await page.locator(".condition").innerText(), /Component condition[\s\S]*carries no battery or storage condition/);
   const cpuChart = page.getByLabel("Processor load, average and peak");
   assert.equal(await cpuChart.count(), 0);

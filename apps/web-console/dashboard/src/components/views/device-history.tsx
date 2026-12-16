@@ -301,7 +301,7 @@ export type DevicePredictions = TimeWindow & {
 const riskPattern = /^(\d+(?:\.\d+)?)% failure probability$/;
 
 function predictionSeries(records: PredictionRecord[]): TimeSeries[] {
-  const series = new Map<string, { label: string; values: Map<number, number> }>();
+  const series = new Map<string, { label: string; version: string; values: Map<number, number> }>();
   for (const record of records) {
     if (!record.RiskKnown || record.StaleEvidence || !record.Model?.sha256 || !record.Evidence) continue;
     const risk = riskPattern.exec(record.Risk);
@@ -312,13 +312,16 @@ function predictionSeries(records: PredictionRecord[]): TimeSeries[] {
     const fixture = record.Evidence.FixtureSource;
     const id = JSON.stringify([record.Horizon, record.Model.sha256, fixture]);
     const item = series.get(id) ?? {
-      label: `${record.Horizon} · Series ${series.size + 1}${fixture ? " · Fixture" : ""}`, values: new Map<number, number>(),
+      label: `${record.Horizon}${fixture ? " · Fixture" : ""}`, version: record.Model.version, values: new Map<number, number>(),
     };
     if (!item.values.has(at)) item.values.set(at, value);
     series.set(id, item);
   }
-  return Array.from(series).filter(([, item]) => item.values.size > 1).map(([id, item]) => ({
-    id, label: item.label, unit: "%", points: Array.from(item.values, ([at, value]) => ({ at, value })).sort((a, b) => a.at - b.at),
+  const kept = Array.from(series).filter(([, item]) => item.values.size > 1);
+  // Name the model only when two models share a horizon; otherwise it is noise.
+  const shared = (label: string) => kept.filter(([, other]) => other.label === label).length > 1;
+  return kept.map(([id, item]) => ({
+    id, label: shared(item.label) ? `${item.label} · ${item.version}` : item.label, unit: "%", points: Array.from(item.values, ([at, value]) => ({ at, value })).sort((a, b) => a.at - b.at),
   }));
 }
 
@@ -791,7 +794,7 @@ function CurrentHealth({ current, assessment, condition, faults }: { current: Pr
     group.Domain === "hardware_wear" && group.Kind === kind && group.Status !== "unknown");
   const storage = graded("storage");
   const battery = graded("battery");
-  const wearHint = !storage ? "Check SMART access and battery reporting where applicable."
+  const wearHint = !storage ? "No graded storage readings. Check SMART access, and battery reporting if fitted."
     : !battery ? "Storage only. Check battery reporting if fitted." : "Battery and storage readings";
   const fixture = condition?.FixtureSource || current?.Record.Evidence?.FixtureSource;
   return <div className="prediction-current flex flex-col gap-4 px-0! lg:px-0!">
