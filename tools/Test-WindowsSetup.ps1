@@ -511,25 +511,193 @@ Set-Content (Join-Path $Root 'policy') $Retention
         throw 'Install-DeviceAudit.ps1 must use Copy-EnrollmentConfig for -EnrollmentConfig and keep Copy-Input -Secret for -BootstrapFile.'
     }
 
-    # 5. Static check on DeviceAuditSetup.iss: FindDefaultConfig must compare
-    # LastWriteTime across all matches without short-circuiting on exact name,
-    # and interactive installs must expose/prefill the chosen config path.
+    # 5. WP23-B: multi-config candidate discovery, deduplication of identical
+    # copies, and refusal of ambiguous silent installs.
+    $candRoot = Join-Path $root 'candidates'
+    $emptyCandDir = Join-Path $candRoot 'empty'
+    $null = New-Item -ItemType Directory -Path $emptyCandDir -Force
+    $emptySel = Find-EnrollmentConfigCandidates $emptyCandDir
+    if ($emptySel.Status -cne 'none' -or @($emptySel.Candidates).Count -ne 0) {
+        throw "Empty directory must report Status=none, got: $($emptySel | ConvertTo-Json -Compress)"
+    }
+
+    # Single candidate (including browser-numbered filename) stays one click and
+    # ignores unrelated JSON files.
+    $singleDir = Join-Path $candRoot 'single'
+    $null = New-Item -ItemType Directory -Path $singleDir -Force
+    $singleFile = Join-Path $singleDir 'device-audit-enrollment (1).json'
+    [IO.File]::WriteAllText($singleFile, $validConfigJson, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $singleDir 'other.json'), '{}', [Text.UTF8Encoding]::new($false))
+    $singleSel = Find-EnrollmentConfigCandidates $singleDir
+    if ($singleSel.Status -cne 'single' -or @($singleSel.Candidates).Count -ne 1 -or
+        $singleSel.Candidates[0].Path -cne $singleFile -or
+        $singleSel.Candidates[0].Label -notlike '*deployment:test-1*' -or
+        $singleSel.Candidates[0].Label -notlike '*win-lab*' -or
+        $singleSel.Candidates[0].Label -notlike '*2027-06-01T12:00:00Z*' -or
+        $singleSel.Candidates[0].Label -like "*$fixtureKey*") {
+        throw "Single candidate must stay one-click with metadata and no secret: $($singleSel | ConvertTo-Json -Compress)"
+    }
+
+    # Several copies of the same config collapse to the newest copy by
+    # LastWriteTimeUtc without short-circuiting on the exact filename.
+    $dupDir = Join-Path $candRoot 'duplicates'
+    $null = New-Item -ItemType Directory -Path $dupDir -Force
+    $dupOlder = Join-Path $dupDir 'device-audit-enrollment.json'
+    $dupNewer = Join-Path $dupDir 'device-audit-enrollment (1).json'
+    [IO.File]::WriteAllText($dupOlder, $validConfigJson, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($dupNewer, ($validConfigObj | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    [IO.File]::SetLastWriteTimeUtc($dupOlder, [DateTime]::SpecifyKind([DateTime]'2026-06-01T10:00:00', [DateTimeKind]::Utc))
+    [IO.File]::SetLastWriteTimeUtc($dupNewer, [DateTime]::SpecifyKind([DateTime]'2026-06-01T10:05:00', [DateTimeKind]::Utc))
+    $dupSel = Find-EnrollmentConfigCandidates $dupDir
+    if ($dupSel.Status -cne 'single' -or @($dupSel.Candidates).Count -ne 1 -or $dupSel.Candidates[0].Path -cne $dupNewer) {
+        throw "Several copies of the same config must collapse to the newest copy: $($dupSel | ConvertTo-Json -Compress)"
+    }
+
+    # Multiple configs for different deployments require an explicit choice and
+    # surface deployment_id, device_prefix and expires_at without leaking keys.
+    $diffDeployDir = Join-Path $candRoot 'diff-deploy'
+    $null = New-Item -ItemType Directory -Path $diffDeployDir -Force
+    $deployAKey = 'c' * 64
+    $deployBKey = 'd' * 64
+    $deployAPath = Join-Path $diffDeployDir 'device-audit-enrollment.json'
+    $deployBPath = Join-Path $diffDeployDir 'device-audit-enrollment (1).json'
+    [IO.File]::WriteAllText($deployAPath, (New-ConfigJson @{
+        deployment_id = 'deployment:prod-a'
+        installer_id  = ('1' * 32)
+        device_prefix = 'win-prod'
+        installer_key = $deployAKey
+        expires_at    = '2027-06-01T12:00:00Z'
+    }), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($deployBPath, (New-ConfigJson @{
+        deployment_id = 'deployment:stage-b'
+        installer_id  = ('2' * 32)
+        device_prefix = 'win-stage'
+        installer_key = $deployBKey
+        expires_at    = '2027-07-15T09:30:00Z'
+    }), [Text.UTF8Encoding]::new($false))
+    [IO.File]::SetLastWriteTimeUtc($deployAPath, [DateTime]::SpecifyKind([DateTime]'2026-06-01T10:00:00', [DateTimeKind]::Utc))
+    [IO.File]::SetLastWriteTimeUtc($deployBPath, [DateTime]::SpecifyKind([DateTime]'2026-06-01T10:10:00', [DateTimeKind]::Utc))
+    $diffDeploySel = Find-EnrollmentConfigCandidates $diffDeployDir
+    if ($diffDeploySel.Status -cne 'multiple' -or @($diffDeploySel.Candidates).Count -ne 2 -or
+        $diffDeploySel.Candidates[0].Path -cne $deployBPath -or $diffDeploySel.Candidates[1].Path -cne $deployAPath) {
+        throw "Different deployments must return multiple candidates newest first: $($diffDeploySel | ConvertTo-Json -Compress)"
+    }
+    if ($diffDeploySel.Candidates[0].Label -notlike '*deployment:stage-b*' -or
+        $diffDeploySel.Candidates[0].Label -notlike '*win-stage*' -or
+        $diffDeploySel.Candidates[0].Label -notlike '*2027-07-15T09:30:00Z*' -or
+        $diffDeploySel.Candidates[1].Label -notlike '*deployment:prod-a*' -or
+        $diffDeploySel.Candidates[1].Label -notlike '*win-prod*' -or
+        $diffDeploySel.Candidates[1].Label -notlike '*2027-06-01T12:00:00Z*' -or
+        ($diffDeploySel | ConvertTo-Json -Depth 5) -match "$deployAKey|$deployBKey") {
+        throw "Different-deployment choices must show deployment, prefix, expiry and no installer_key: $($diffDeploySel | ConvertTo-Json -Compress)"
+    }
+
+    # Same deployment with different installers (plus a duplicate of one) must
+    # collapse the duplicate and still require choosing between the installers.
+    $diffInstDir = Join-Path $candRoot 'diff-installer'
+    $null = New-Item -ItemType Directory -Path $diffInstDir -Force
+    $inst1Json = New-ConfigJson @{ installer_id = ('3' * 32); device_prefix = 'win-laptop'; installer_key = ('e' * 64); expires_at = '2027-08-01T00:00:00Z' }
+    $inst2Json = New-ConfigJson @{ installer_id = ('4' * 32); device_prefix = 'win-server'; installer_key = ('f' * 64); expires_at = '2027-09-01T00:00:00Z' }
+    $inst1Old = Join-Path $diffInstDir 'device-audit-enrollment.json'
+    $inst1New = Join-Path $diffInstDir 'device-audit-enrollment (1).json'
+    $inst2File = Join-Path $diffInstDir 'device-audit-enrollment (2).json'
+    [IO.File]::WriteAllText($inst1Old, $inst1Json, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($inst1New, $inst1Json, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($inst2File, $inst2Json, [Text.UTF8Encoding]::new($false))
+    [IO.File]::SetLastWriteTimeUtc($inst1Old, [DateTime]::SpecifyKind([DateTime]'2026-06-01T09:00:00', [DateTimeKind]::Utc))
+    [IO.File]::SetLastWriteTimeUtc($inst1New, [DateTime]::SpecifyKind([DateTime]'2026-06-01T10:00:00', [DateTimeKind]::Utc))
+    [IO.File]::SetLastWriteTimeUtc($inst2File, [DateTime]::SpecifyKind([DateTime]'2026-06-01T09:30:00', [DateTimeKind]::Utc))
+    $diffInstSel = Find-EnrollmentConfigCandidates $diffInstDir
+    if ($diffInstSel.Status -cne 'multiple' -or @($diffInstSel.Candidates).Count -ne 2 -or
+        $diffInstSel.Candidates[0].Path -cne $inst1New -or $diffInstSel.Candidates[1].Path -cne $inst2File) {
+        throw "Different installers in the same deployment must return 2 deduplicated choices: $($diffInstSel | ConvertTo-Json -Compress)"
+    }
+
+    # Same deployment_id and installer_id with altered origins must not collapse.
+    $alteredDir = Join-Path $candRoot 'altered'
+    $null = New-Item -ItemType Directory -Path $alteredDir -Force
+    [IO.File]::WriteAllText((Join-Path $alteredDir 'device-audit-enrollment.json'), $validConfigJson, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $alteredDir 'device-audit-enrollment (1).json'), (New-ConfigJson @{ origins = @('https://other.example') }), [Text.UTF8Encoding]::new($false))
+    $alteredSel = Find-EnrollmentConfigCandidates $alteredDir
+    if ($alteredSel.Status -cne 'multiple' -or @($alteredSel.Candidates).Count -ne 2) {
+        throw "Altered config with the same deployment/installer IDs must not silently collapse: $($alteredSel | ConvertTo-Json -Compress)"
+    }
+
+    # A valid config alongside a corrupt or symlinked match must stay ambiguous
+    # and never silently ignore the broken match or leak secrets.
+    $mixedDir = Join-Path $candRoot 'mixed'
+    $null = New-Item -ItemType Directory -Path $mixedDir -Force
+    $mixedValid = Join-Path $mixedDir 'device-audit-enrollment.json'
+    $mixedBad = Join-Path $mixedDir 'device-audit-enrollment (1).json'
+    $mixedLink = Join-Path $mixedDir 'device-audit-enrollment (2).json'
+    [IO.File]::WriteAllText($mixedValid, $validConfigJson, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($mixedBad, "{broken $fixtureKey", [Text.UTF8Encoding]::new($false))
+    $null = New-Item -ItemType SymbolicLink -Path $mixedLink -Target $mixedValid
+    $mixedSel = Find-EnrollmentConfigCandidates $mixedDir
+    if ($mixedSel.Status -cne 'multiple' -or @($mixedSel.Candidates).Count -ne 3 -or
+        ($mixedSel | ConvertTo-Json -Depth 5) -like "*$fixtureKey*") {
+        throw "Invalid or symlinked candidates must stay ambiguous without leaking content: $($mixedSel | ConvertTo-Json -Compress)"
+    }
+
+    # Handoff file round-trip: UTF-8 BOM directory file -> UTF-8 BOM tab-separated candidates file.
+    $handoffDirFile = Join-Path $root 'config-dir.txt'
+    $handoffOutFile = Join-Path $root 'config-candidates.txt'
+    [IO.File]::WriteAllLines($handoffDirFile, @($diffDeployDir), [Text.UTF8Encoding]::new($true))
+    Write-EnrollmentConfigCandidatesFile -DirectoryFile $handoffDirFile -OutputFile $handoffOutFile
+    $handoffBytes = [IO.File]::ReadAllBytes($handoffOutFile)
+    if ($handoffBytes.Length -lt 3 -or $handoffBytes[0] -ne 0xEF -or $handoffBytes[1] -ne 0xBB -or $handoffBytes[2] -ne 0xBF) {
+        throw 'Write-EnrollmentConfigCandidatesFile must emit UTF-8 with BOM for Inno Setup LoadStringsFromFile.'
+    }
+    $handoffLines = [IO.File]::ReadAllLines($handoffOutFile, [Text.Encoding]::UTF8)
+    if ($handoffLines.Count -ne 3 -or $handoffLines[0] -cne 'multiple' -or
+        $handoffLines[1] -notlike "$deployBPath`t*deployment:stage-b*win-stage*2027-07-15T09:30:00Z*" -or
+        $handoffLines[2] -notlike "$deployAPath`t*deployment:prod-a*win-prod*2027-06-01T12:00:00Z*" -or
+        ($handoffLines -join "`n") -match "$deployAKey|$deployBKey") {
+        throw "Unexpected Write-EnrollmentConfigCandidatesFile output: $($handoffLines -join ' | ')"
+    }
+
+    # 6. Static checks on DeviceAuditSetup.iss for WP23-B findings 4 and 5:
+    # - Finding 5: delegate discovery to Distribution.ps1, refuse ambiguous
+    #   silent installs with /CONFIG=, require an interactive choice when
+    #   multiple configs exist, and keep single-config prefill + Ready memo.
+    # - Finding 4: explain ended admission, state local evidence is purged, and
+    #   name the supported Uninstall-EndpointService.ps1 -PurgeState recovery.
     $iss = Get-Content -LiteralPath (Join-Path $package 'DeviceAuditSetup.iss') -Raw
-    $findMatch = [regex]::Match($iss, '(?s)function\s+FindDefaultConfig\(\):\s*String;.*?\r?\nend;')
+    $findMatch = [regex]::Match($iss, '(?s)function\s+FindDefaultConfig\([^)]*\):\s*Boolean;.*?\r?\nend;')
     if (-not $findMatch.Success) { throw 'Could not locate FindDefaultConfig in DeviceAuditSetup.iss.' }
     $findBody = [regex]::Replace($findMatch.Value, '(?s)\{.*?\}', '')
     $findBody = [regex]::Replace($findBody, '//[^\r\n]*', '')
     if ($findBody -match 'FileExists\s*\(' -or $findBody -match 'device-audit-enrollment\.json') {
         throw 'FindDefaultConfig must not short-circuit on the exact device-audit-enrollment.json filename.'
     }
-    if ($findBody -notmatch 'FindFirst\s*\(' -or $findBody -notmatch 'FindNext\s*\(' -or $findBody -notmatch 'LastWriteTime') {
-        throw 'FindDefaultConfig must iterate all device-audit-enrollment*.json matches and compare LastWriteTime.'
+    if ($findBody -notmatch 'SaveStringsToUTF8File' -or $findBody -notmatch 'Write-EnrollmentConfigCandidatesFile' -or $findBody -notmatch 'LoadStringsFromFile') {
+        throw 'FindDefaultConfig must pass {src} via UTF-8 file to Distribution.ps1 Write-EnrollmentConfigCandidatesFile and read the results.'
     }
-    if ($iss -notmatch 'dwHighDateTime' -or $iss -notmatch 'dwLowDateTime') {
-        throw 'DeviceAuditSetup.iss must compare both dwHighDateTime and dwLowDateTime for LastWriteTime.'
+    if ($iss -notmatch "CandidateStatus\s*=\s*'multiple'" -or
+        $iss -notmatch 'Multiple enrollment configs.*(/CONFIG=)' -or
+        $iss -notmatch 'CreateInputOptionPage\s*\(' -or
+        $iss -notmatch 'ChoicePage\.SelectedValueIndex\s*:=\s*-1' -or
+        $iss -notmatch 'ChoicePage\.SelectedValueIndex\s*<\s*0' -or
+        $iss -notmatch 'function\s+ShouldSkipPage\s*\(') {
+        throw 'DeviceAuditSetup.iss must require an interactive pick via ChoicePage and refuse ambiguous silent installs with /CONFIG=.'
     }
     if ($iss -notmatch 'ConfigPage\.Values\[0\]\s*:=\s*ConfigPath' -or $iss -notmatch 'function\s+UpdateReadyMemo\s*\(') {
         throw 'DeviceAuditSetup.iss must prefill ConfigPage and show the selected enrollment config on the Ready page.'
+    }
+    $endedMatch = [regex]::Match($iss, '(?s)\b16:\s*Result\s*:=\s*(.*?);')
+    if (-not $endedMatch.Success) { throw 'Could not locate ended-admission handler (case 16) in DeviceAuditSetup.iss.' }
+    $endedText = $endedMatch.Groups[1].Value
+    if ($endedText -match 'Ask the controller administrator to arrange a new enrollment') {
+        throw 'Case 16 in DeviceAuditSetup.iss must not dead-end without recovery steps.'
+    }
+    if ($endedText -notmatch 'admission-ended\.json' -or
+        $endedText -notmatch 'revoked or retired' -or
+        $endedText -notmatch 'local evidence' -or
+        $endedText -notmatch 'Uninstall-EndpointService\.ps1.*-PurgeState' -or
+        $endedText -notmatch 'ProgramData\\DeviceAudit' -or
+        $endedText -notmatch 'Program Files\\DeviceAudit' -or
+        $endedText -notmatch 'new enrollment config') {
+        throw "Case 16 in DeviceAuditSetup.iss must explain the marker, local evidence purge, and concrete Uninstall-EndpointService.ps1 -PurgeState steps: $endedText"
     }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force

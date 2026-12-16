@@ -2,9 +2,11 @@
 ;
 ; The EXE is generic and holds no secret. It wraps the signed release package
 ; and the reviewed Install-DeviceAudit.ps1, and enrolls with an installer
-; config (device-audit-enrollment*.json, newest by LastWriteTime) downloaded
-; from the console's Onboarding page. Put the config next to the EXE, pass
-; /CONFIG="path", or browse to it in the setup wizard.
+; config (device-audit-enrollment*.json) downloaded from the console's
+; Onboarding page. Put the config next to the EXE, pass /CONFIG="path", or
+; browse to it in the setup wizard. When multiple configs for different
+; deployments or installers sit next to the EXE, interactive Setup asks the
+; administrator to pick one and silent Setup requires /CONFIG="path".
 ; Building a per-download EXE would embed the installer key and void the
 ; Authenticode signature, so the key always travels in the separate file.
 ;
@@ -83,7 +85,12 @@ var
   Repair, Pending: Boolean;
   Report: String;
   ConfigPath: String;
+  ConfigSummary: String;
+  CandidateStatus: String;
+  CandidatePaths: TArrayOfString;
+  CandidateLabels: TArrayOfString;
   PwshPath: String;
+  ChoicePage: TInputOptionWizardPage;
   ConfigPage: TInputFileWizardPage;
   Progress: TOutputProgressWizardPage;
 
@@ -116,41 +123,66 @@ begin
     Result := '';
 end;
 
-function IsNewerFileTime(A, B: TFileTime): Boolean;
-begin
-  Result := (A.dwHighDateTime > B.dwHighDateTime) or
-    ((A.dwHighDateTime = B.dwHighDateTime) and (A.dwLowDateTime > B.dwLowDateTime));
-end;
-
-function FindDefaultConfig(): String;
+function FindDefaultConfig(var ErrorMessage: String): Boolean;
 var
-  FindRec: TFindRec;
-  BestName: String;
-  BestTime: TFileTime;
-  Found: Boolean;
+  DirFile, OutFile: String;
+  DirLines, Lines: TArrayOfString;
+  ResultCode, I, TabPos, Count: Integer;
+  Line: String;
 begin
-  { Browsers append " (1)" on repeat downloads. Always pick the newest
-    matching file by LastWriteTime instead of short-circuiting on the
-    exact filename. }
-  Result := '';
-  Found := False;
-  if FindFirst(ExpandConstant('{src}\device-audit-enrollment*.json'), FindRec) then begin
-    try
-      repeat
-        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then begin
-          if (not Found) or IsNewerFileTime(FindRec.LastWriteTime, BestTime) then begin
-            BestName := FindRec.Name;
-            BestTime := FindRec.LastWriteTime;
-            Found := True;
-          end;
-        end;
-      until not FindNext(FindRec);
-    finally
-      FindClose(FindRec);
+  { Inspect all device-audit-enrollment*.json files next to Setup through
+    Distribution.ps1 so copies of the same config collapse to the newest one,
+    while different deployments or installers surface their metadata. }
+  Result := False;
+  ErrorMessage := '';
+  CandidateStatus := 'none';
+  SetArrayLength(CandidatePaths, 0);
+  SetArrayLength(CandidateLabels, 0);
+  DirFile := ExpandConstant('{tmp}\config-dir.txt');
+  OutFile := ExpandConstant('{tmp}\config-candidates.txt');
+  DeleteFile(DirFile);
+  DeleteFile(OutFile);
+  SetArrayLength(DirLines, 1);
+  DirLines[0] := ExpandConstant('{src}');
+  if not SaveStringsToUTF8File(DirFile, DirLines, False) then begin
+    ErrorMessage := 'Setup could not prepare enrollment config discovery. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  if not Exec(PwshPath, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
+     '$ErrorActionPreference = ''Stop''; . .\Distribution.ps1; ' +
+     'Write-EnrollmentConfigCandidatesFile -DirectoryFile .\config-dir.txt -OutputFile .\config-candidates.txt"',
+     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
+    ErrorMessage := 'Setup could not inspect enrollment configs next to this setup program. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  if not LoadStringsFromFile(OutFile, Lines) or (GetArrayLength(Lines) = 0) then begin
+    ErrorMessage := 'Setup could not read enrollment config choices. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  CandidateStatus := Trim(Lines[0]);
+  Count := GetArrayLength(Lines) - 1;
+  if Count > 0 then begin
+    SetArrayLength(CandidatePaths, Count);
+    SetArrayLength(CandidateLabels, Count);
+    for I := 0 to Count - 1 do begin
+      Line := Lines[I + 1];
+      TabPos := Pos(#9, Line);
+      if TabPos > 1 then begin
+        CandidatePaths[I] := Copy(Line, 1, TabPos - 1);
+        CandidateLabels[I] := Copy(Line, TabPos + 1, Length(Line) - TabPos);
+      end else begin
+        CandidatePaths[I] := Line;
+        CandidateLabels[I] := ExtractFileName(Line);
+      end;
     end;
   end;
-  if Found then
-    Result := ExpandConstant('{src}\') + BestName;
+  if ((CandidateStatus <> 'none') and (CandidateStatus <> 'single') and (CandidateStatus <> 'multiple')) or
+     ((CandidateStatus = 'single') and (GetArrayLength(CandidatePaths) <> 1)) or
+     ((CandidateStatus = 'multiple') and (GetArrayLength(CandidatePaths) < 2)) then begin
+    ErrorMessage := 'Setup received invalid enrollment config choices. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  Result := True;
 end;
 
 function DetectInstallation(): String;
@@ -172,7 +204,11 @@ begin
     13: Result := 'The Device Audit service needs repair. Check ProgramData\DeviceAudit\Endpoint\evidence\service.log. Run the trusted Uninstall-EndpointService.ps1 -Retention keep as administrator, then rerun Setup.';
     14: Result := 'Device Audit files are incomplete. Check C:\ProgramData\DeviceAudit and C:\Program Files\DeviceAudit. If the service remains, run .\Uninstall-EndpointService.ps1 -Retention keep in elevated PowerShell from a trusted release. Restore missing files from backup or remove only empty installation directories, then retry Setup.';
     15: Result := 'An upgrade was interrupted. Run Update-DeviceAudit.ps1 -Recover as administrator before retrying Setup.';
-    16: Result := 'This admission has ended. Ask the controller administrator to arrange a new enrollment.';
+    16: Result := 'This device''s previous admission was revoked or retired by the controller (evidence\admission-ended.json), so Setup will not reuse its identity.' + #13#10 + #13#10 +
+      'To enroll this machine as a new device (this purges the previous identity, local model, and any undelivered local evidence):' + #13#10 +
+      '1. In elevated PowerShell 7, run: & "C:\Program Files\DeviceAudit\Uninstall-EndpointService.ps1" -PurgeState' + #13#10 +
+      '2. After it succeeds, confirm no other files remain and remove the leftover C:\ProgramData\DeviceAudit and C:\Program Files\DeviceAudit folders.' + #13#10 +
+      '3. Rerun DeviceAuditSetup.exe with a new enrollment config from Onboarding.';
   end;
 end;
 
@@ -209,6 +245,10 @@ begin
     Exit;
   end;
   ConfigPath := ExpandConstant('{param:CONFIG|}');
+  ConfigSummary := '';
+  CandidateStatus := 'none';
+  SetArrayLength(CandidatePaths, 0);
+  SetArrayLength(CandidateLabels, 0);
   if ConfigPath <> '' then begin
     // PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here.
     ConfigPath := ExpandFileName(ConfigPath);
@@ -217,8 +257,19 @@ begin
       Exit;
     end;
   end else begin
-    ConfigPath := FindDefaultConfig();
-    if (ConfigPath = '') and WizardSilent then begin
+    if not FindDefaultConfig(Problem) then begin
+      SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
+      Exit;
+    end;
+    if CandidateStatus = 'single' then begin
+      ConfigPath := CandidatePaths[0];
+      ConfigSummary := CandidateLabels[0];
+    end else if CandidateStatus = 'multiple' then begin
+      if WizardSilent then begin
+        SuppressibleMsgBox('Multiple enrollment configs for different deployments or installers were found next to this setup program. Pass /CONFIG="path" to select one for silent installs.', mbCriticalError, MB_OK, IDOK);
+        Exit;
+      end;
+    end else if WizardSilent then begin
       SuppressibleMsgBox('No installer config was found next to this setup program. Pass /CONFIG="path" for silent installs.', mbCriticalError, MB_OK, IDOK);
       Exit;
     end;
@@ -230,13 +281,30 @@ end;
 procedure InitializeWizard();
 var
   SubCaption: String;
+  AfterID, I: Integer;
 begin
   if not Repair and not WizardSilent then begin
-    if ConfigPath <> '' then
-      SubCaption := 'Confirm the preselected enrollment config file or browse to another one, then click Next.'
-    else
+    AfterID := wpWelcome;
+    if (CandidateStatus = 'multiple') and (GetArrayLength(CandidatePaths) > 1) then begin
+      ChoicePage := CreateInputOptionPage(wpWelcome,
+        'Choose enrollment config',
+        'Multiple enrollment configs were found next to this setup program.',
+        'Select the deployment and installer for this machine, then click Next.',
+        True, True);
+      for I := 0 to GetArrayLength(CandidateLabels) - 1 do
+        ChoicePage.Add(CandidateLabels[I]);
+      ChoicePage.Add('Browse for another enrollment config file...');
+      ChoicePage.SelectedValueIndex := -1;
+      AfterID := ChoicePage.ID;
+    end;
+    if ConfigPath <> '' then begin
+      if ConfigSummary <> '' then
+        SubCaption := 'Preselected: ' + ConfigSummary + #13#10 + 'Click Next to use this file, or browse to another one.'
+      else
+        SubCaption := 'Confirm the preselected enrollment config file or browse to another one, then click Next.';
+    end else
       SubCaption := 'Select the JSON file, then click Next to install and enroll this machine.';
-    ConfigPage := CreateInputFilePage(wpWelcome,
+    ConfigPage := CreateInputFilePage(AfterID,
       'Select enrollment config',
       'Choose the device-audit-enrollment.json file downloaded from the console''s Onboarding page.',
       SubCaption);
@@ -250,26 +318,68 @@ begin
     Progress := CreateOutputProgressPage('Installing Device Audit', 'Verifying the release, enrolling this device and starting the service.');
 end;
 
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (ChoicePage <> nil) and (ConfigPage <> nil) and (PageID = ConfigPage.ID) and
+     (ChoicePage.SelectedValueIndex >= 0) and (ChoicePage.SelectedValueIndex < GetArrayLength(CandidatePaths)) then
+    Result := True;
+end;
+
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
   Result := '';
   if Repair then
     Result := 'Action:' + NewLine + Space + 'Repair existing Device Audit service with retained identity'
-  else if ConfigPath <> '' then
-    Result := 'Enrollment config:' + NewLine + Space + ConfigPath;
+  else if ConfigPath <> '' then begin
+    if ConfigSummary <> '' then
+      Result := 'Enrollment config:' + NewLine + Space + ConfigSummary + NewLine + Space + ConfigPath
+    else
+      Result := 'Enrollment config:' + NewLine + Space + ConfigPath;
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  SelectedPath: String;
 begin
   Result := True;
+  if (ChoicePage <> nil) and (CurPageID = ChoicePage.ID) then begin
+    if ChoicePage.SelectedValueIndex < 0 then begin
+      MsgBox('Select an enrollment config to continue.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if ChoicePage.SelectedValueIndex < GetArrayLength(CandidatePaths) then begin
+      SelectedPath := CandidatePaths[ChoicePage.SelectedValueIndex];
+      if not FileExists(SelectedPath) then begin
+        MsgBox('The selected enrollment config is no longer available. Choose another file or browse to it.', mbError, MB_OK);
+        Result := False;
+        Exit;
+      end;
+      ConfigPath := SelectedPath;
+      ConfigSummary := CandidateLabels[ChoicePage.SelectedValueIndex];
+      if ConfigPage <> nil then
+        ConfigPage.Values[0] := ConfigPath;
+    end else begin
+      ConfigPath := '';
+      ConfigSummary := '';
+      if ConfigPage <> nil then
+        ConfigPage.Values[0] := '';
+    end;
+    Exit;
+  end;
   if (ConfigPage <> nil) and (CurPageID = ConfigPage.ID) then begin
-    ConfigPath := Trim(ConfigPage.Values[0]);
-    if (ConfigPath = '') or not FileExists(ConfigPath) then begin
+    SelectedPath := Trim(ConfigPage.Values[0]);
+    if (SelectedPath = '') or not FileExists(SelectedPath) then begin
       MsgBox('Select an existing device-audit-enrollment.json file to continue.', mbError, MB_OK);
       Result := False;
       Exit;
     end;
-    ConfigPath := ExpandFileName(ConfigPath);
+    SelectedPath := ExpandFileName(SelectedPath);
+    if CompareText(SelectedPath, ConfigPath) <> 0 then
+      ConfigSummary := '';
+    ConfigPath := SelectedPath;
   end;
 end;
 
