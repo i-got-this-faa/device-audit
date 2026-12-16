@@ -116,16 +116,25 @@ try {
   await page.getByRole("link", { name: "Fleet reliability report", exact: true }).waitFor();
   console.log("PASS fleet assistant attaches an authorized reliability aggregate");
   await page.goto(origin + "/console/devices/endpoint:browser-a");
-  await page.getByRole("link", { name: "Ask the assistant", exact: true }).click();
+  await ready();
+  assert.equal(await page.locator('a[href^="/console/assistant"]').count(), 1, "device detail must show only one Assistant CTA");
+  assert.equal(await page.getByRole("link", { name: "Ask the assistant", exact: true }).count(), 0);
+  await page.getByRole("link", { name: "Fleet assistant", exact: true }).click();
   await page.getByRole("button", { name: "Why should this device be repaired?", exact: true }).waitFor();
   assert.equal(await page.getByLabel("Device ID (optional)", { exact: true }).inputValue(), "endpoint:browser-a");
   assert.equal((await assistantPayload("Explain this device for me.")).device_id, "endpoint:browser-a");
   await page.getByText("(observed", { exact: false }).first().waitFor();
-  console.log("PASS fleet assistant opens from a device page with device questions and labelled sources");
+  console.log("PASS fleet assistant opens from a device page with a single context-aware CTA, device questions and labelled sources");
 
 
   await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Costs", exact: true }).click();
   await page.getByText("Find a replacement part price", { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-part-prices-disclaimer="true"]').count(), 1, "Part prices page must show one compact disclaimer");
+  assert.equal(await page.getByText(/Compare listings in the market where you buy|Market estimates for the memory and storage part numbers/).count(), 0);
+  await page.getByRole("link", { name: "Pricing details", exact: true }).click();
+  await page.locator("#part-prices-details").waitFor();
+  await page.getByRole("link", { name: "Hide details", exact: true }).click();
+  await page.locator("#part-prices-details").waitFor({ state: "hidden" });
   await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
   await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
   await page.getByLabel("Market", { exact: true }).selectOption("IN");
@@ -135,6 +144,7 @@ try {
   await findPrices.click();
   await page.getByText(/Retailer pages via Firecrawl.*INR/).waitFor();
   await page.getByText(/Seller lists in stock/).waitFor();
+  assert.equal(await page.getByText(/These are listings, not checkout quotes|Listing prices only\./).count(), 0, "redundant result disclaimers must be absent");
   await page.getByText("Parts in your fleet", { exact: true }).waitFor();
   await page.getByRole("cell", { name: "KINGSTON KVR32S22S8/16", exact: true }).waitFor();
   await page.getByText(/^Typical price .*3,200\.00 \(most listings .*3,100\.00.*3,300\.00\)$/).waitFor();
@@ -162,10 +172,22 @@ try {
   const freshness = async () => Object.fromEntries(await page.locator(".device-list tbody tr").evaluateAll(rows => rows.map(row => [row.querySelector("a").textContent, row.querySelector(".device-status").dataset.state])));
   await checkView(origin + "/console/devices", 200);
   assert.equal(await page.locator(".fixture-context").count(), 0, "enrolled inventory must not carry the fixture catalogue banner");
+  assert.equal(await page.getByRole("link", { name: "Fixture examples", exact: true }).count(), 0, "production Devices list must not offer Fixture examples CTA");
+  assert.doesNotMatch(await page.locator("main > header").innerText(), /\bEvaluated \d{4}-\d{2}-\d{2}/, "static Evaluated UTC clock must be replaced");
+  const updatedLabel = page.locator('[data-inventory-updated="true"]');
+  await updatedLabel.getByText(/Last updated/i).waitFor();
+  assert.ok(Date.parse((await updatedLabel.locator("time").getAttribute("datetime")) ?? ""), "last updated time must carry a valid RFC 3339 dateTime");
   assert.deepEqual(await freshness(), { "endpoint:browser-a": "current", "endpoint:browser-b": "current", "endpoint:browser-fixture": "current" });
+  const enrolledHeaders = page.getByRole("table", { name: "Enrolled devices" });
+  for (const col of ["Condition", "Model", "Group"]) {
+    await enrolledHeaders.getByRole("columnheader", { name: col, exact: true }).waitFor();
+  }
+  const browserARow = page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-a" });
+  assert.match(await browserARow.innerText(), /HP EliteBook 840 G8/);
+  assert.match(await browserARow.innerText(), /group:west/);
   const fixtureRow = page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-fixture" });
   assert.equal(await fixtureRow.locator(".fixture-badge").innerText(), "Fixture source");
-  assert.equal(await page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-a" }).locator(".fixture-badge").count(), 0);
+  assert.equal(await browserARow.locator(".fixture-badge").count(), 0);
   await control("stale-b");
   await page.reload();
   await ready();
@@ -194,27 +216,24 @@ try {
     await heading("endpoint:browser-b");
     await fits();
     assert.match(await page.locator(".state-warning").first().innerText(), /Offline: .*historical; current device condition is unknown/);
-    const sensors = page.locator(".sensor-list");
-    assert.equal(await sensors.locator("div").filter({ hasText: "CPU utilization" }).locator(".sensor-value").innerText(), "0");
+    assert.doesNotMatch(await page.locator('[data-slot="section-cards"]').innerText(), /\bSequence\b/, "Sequence KPI must be demoted behind disclosure");
     const subsystems = page.locator("[data-device-subsystems]");
-    for (const [label, sensorName, value] of [
-      ["Memory (RAM)", "Memory utilization", "7.05"],
-      ["Disk space", "Disk space used", "24.69"],
+    assert.ok(await subsystems.locator('[data-subsystem="cpu"]').getByText("0%", { exact: true }).isVisible());
+    for (const [label, value] of [
+      ["Memory (RAM)", "7.05"],
+      ["Disk space", "24.69"],
     ]) {
-      const reading = sensors.locator("div").filter({ hasText: sensorName }).locator(".sensor-value");
-      assert.equal(await reading.innerText(), value);
-      assert.ok(await reading.evaluate(value => {
-        const valueRect = value.getBoundingClientRect();
-        const rowRect = value.closest("dd").parentElement.getBoundingClientRect();
-        return valueRect.left >= rowRect.left && valueRect.right <= rowRect.right;
-      }), `${sensorName} must fit its measurement row at ${width}px`);
       assert.ok(await subsystems.getByText(label, { exact: true }).locator("..").getByText(value + "%", { exact: true }).isVisible());
+    }
+    // No battery tile when the device has no battery reading, and no repeated sensors in Measurements.
+    assert.equal(await subsystems.locator('[data-subsystem="battery"]').count(), 0, "device without battery reading must not render a Battery tile");
+    assert.equal(await subsystems.getByText("Thermal", { exact: true }).count(), 0);
+    const sensors = page.locator(".sensor-list");
+    for (const repeated of ["CPU utilization", "Memory utilization", "Disk space used", "Temperature"]) {
+      assert.equal(await sensors.getByText(repeated, { exact: true }).count(), 0, `${repeated} must not be repeated in Measurements`);
     }
     assert.equal((await sensors.locator("div").filter({ hasText: "Network latency" }).locator(".sensor-unit").innerText()).trim(), "ms");
     assert.match(await sensors.locator("div").filter({ hasText: "Battery charge" }).innerText(), /Unknown[\s\S]*Sensor unavailable/);
-    // A metric the sample does not carry is noise: no row and no tile.
-    assert.equal(await sensors.getByText("Temperature", { exact: true }).count(), 0);
-    assert.equal(await subsystems.getByText("Thermal", { exact: true }).count(), 0);
     await page.screenshot({ path: resolve(artifacts, `enrolled-offline-detail-${width}.png`), fullPage: true });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -523,6 +542,12 @@ try {
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
   await page.goto(origin + "/console/devices/endpoint:browser-a");
+  await ready();
+  // Device overview consolidates pricing into one block: no duplicate standalone link or per-component price noise.
+  assert.equal(await page.locator('[data-device-pricing="true"]').count(), 1, "device overview must show one pricing block");
+  assert.equal(await page.getByRole("link", { name: "View replacement part prices for this device", exact: true }).count(), 0);
+  assert.equal(await page.locator(".component-list").getByText(/No model recorded, so no price|No manufacturer recorded, so no price|Look up a replacement price/i).count(), 0);
+  assert.equal(await page.locator('[data-device-pricing="true"]').getByRole("link", { name: "View part prices", exact: true }).getAttribute("href"), "/console/part-prices?device_id=endpoint%3Abrowser-a");
   const missingEstimates = [];
   async function checkEstimate(view) {
     await page.getByText(/Replacement parts.*3,100.*3,300.*ebay.*checked/i).first().waitFor({ timeout: 5000 }).catch(() => missingEstimates.push(view));
@@ -879,6 +904,12 @@ try {
   console.log("PASS auth-store outage fails closed with a recoverable public error");
 
   await page.clock.install();
+  await page.goto(origin + "/console/devices");
+  await ready();
+  await page.locator('[data-inventory-updated="true"]').getByText("Last updated just now").waitFor();
+  await page.clock.fastForward(65 * 1000);
+  await page.locator('[data-inventory-updated="true"]').getByText("Last updated 1 min ago").waitFor();
+  console.log("PASS devices list last-updated clock advances in real time");
   await page.goto(origin + "/console");
   await heading("Needs action");
   await page.clock.fastForward(16 * 60 * 1000);

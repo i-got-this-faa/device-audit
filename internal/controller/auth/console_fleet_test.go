@@ -22,6 +22,8 @@ const browserDeploymentID = "deployment:browser"
 
 var browserInventories = map[string]contracts.InventoryV2{
 	"endpoint:browser-a": {
+		Manufacturer:     "HP",
+		Model:            "EliteBook 840 G8",
 		GroupID:          "group:west",
 		NetworkSegmentID: "seg:rack-a",
 		Components: []contracts.ComponentV2{

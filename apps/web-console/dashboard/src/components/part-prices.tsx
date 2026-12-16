@@ -75,7 +75,7 @@ function EstimateSummary({ estimate, expiresAt }: { estimate: Estimate; expiresA
     <p>{estimate.basis === "single_offer" ? "From one offer, not a market estimate" : `Market range from ${estimate.offers} comparable offers`} · {estimate.compatibility === "exact_part_number"
       ? "Exact part: sellers' product data names this manufacturer and part number"
       : "Compatible alternatives: the part number appears only in listing titles, so fit is unconfirmed"}</p>
-    <p className="text-muted-foreground">Listing prices only. {excluded} Cached until {new Date(expiresAt).toLocaleString()}; refresh for a new check.</p>
+    <p className="text-muted-foreground">{excluded ? `${excluded} ` : ""}Cached until {new Date(expiresAt).toLocaleString()}.</p>
   </div>;
 }
 
@@ -87,6 +87,7 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
   const [result, setResult] = useState<{ values: Values; reply: Result }>();
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
@@ -142,10 +143,33 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
   }
 
   return <div className="mx-auto w-full max-w-4xl min-w-0 space-y-4 p-4 md:p-6">
+    <div className="text-xs text-muted-foreground" data-part-prices-disclaimer="true">
+      <p>
+        Public listing prices only — confirm fit, taxes, shipping, and installation with a supplier quote.{" "}
+        <a
+          href="#part-prices-details"
+          onClick={(event) => {
+            event.preventDefault();
+            setShowDetails((open) => !open);
+          }}
+          aria-expanded={showDetails}
+          aria-controls="part-prices-details"
+          className="font-medium text-foreground underline underline-offset-4"
+        >
+          {showDetails ? "Hide details" : "Pricing details"}
+        </a>
+      </p>
+      {showDetails && (
+        <div id="part-prices-details" className="mt-2 space-y-1 rounded-md border bg-card/90 p-3 text-xs text-muted-foreground">
+          <p>Use the manufacturer part number from the part label or a service manual, never a serial number or device ID.</p>
+          <p>Listings are not checkout quotes and exclude labor, shipping, tax, and installation. Confirm compatibility, condition, and stock before buying.</p>
+          <p>Only the manufacturer and public part number are sent to the configured price provider when you opt in.</p>
+        </div>
+      )}
+    </div>
     <Card>
       <CardHeader>
         <CardTitle>Find a replacement part price</CardTitle>
-        <CardDescription>Compare listings in the market where you buy. Use the manufacturer part number from the part label or a service manual, not the serial number.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {state.kind === "loading" ? <p role="status">Checking availability…</p> :
@@ -177,7 +201,6 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
         {result.reply.stale && <p role="status">Refresh failed. Showing previously checked prices.</p>}
         <EstimateSummary estimate={result.reply.estimate} expiresAt={result.reply.expires_at} />
         {bracketSummary(result.reply.bracket) && <p className="font-medium">{bracketSummary(result.reply.bracket)}</p>}
-        <p className="text-sm text-muted-foreground">These are listings, not checkout quotes. Confirm compatibility, condition, stock, tax, shipping, and installation cost before using a price.</p>
         {result.reply.leads.length === 0 ? <p>No matching listings were found. Use a supplier quote instead.</p> :
           <ul className="divide-y">{result.reply.leads.map(lead => <li key={lead.url} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
             <span className="min-w-0 [overflow-wrap:anywhere]"><a className="underline" href={lead.url} target="_blank" rel="noreferrer">{lead.title}</a> · {lead.seller}

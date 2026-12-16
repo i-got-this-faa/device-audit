@@ -16,7 +16,7 @@ import { consoleScreen, screenTitles, visibleNavGroups } from "@/lib/console-rou
 import { dashboardRequest, type Session } from "@/lib/dashboard";
 
 type Auth = { state: AccessState } | { state: "ready"; session: Session; expiry: number };
-type Header = { path: string; title: string; parents?: Crumb[]; summary?: ReactNode; navigation?: ReactNode; actions?: ReactNode };
+type Header = { path: string; title: string; parents?: Crumb[]; summary?: ReactNode; navigation?: ReactNode; actions?: ReactNode; assistantHref?: string };
 type Workspace = {
   session: Session;
   revision: number;
@@ -32,11 +32,11 @@ export function useConsoleWorkspace() {
   return value;
 }
 
-export function ConsoleHeader({ title, parents, summary, navigation, actions }: Omit<Header, "path">) {
+export function ConsoleHeader({ title, parents, summary, navigation, actions, assistantHref }: Omit<Header, "path">) {
   const path = usePathname();
   const { setHeader } = useConsoleWorkspace();
   const crumbs = JSON.stringify(parents ?? []);
-  useEffect(() => setHeader({ path, title, parents: JSON.parse(crumbs) as Crumb[], summary, navigation, actions }), [path, title, crumbs, summary, navigation, actions, setHeader]);
+  useEffect(() => setHeader({ path, title, parents: JSON.parse(crumbs) as Crumb[], summary, navigation, actions, assistantHref }), [path, title, crumbs, summary, navigation, actions, assistantHref, setHeader]);
   return null;
 }
 
@@ -153,7 +153,7 @@ export function ConsoleWorkspace({ children }: { children: ReactNode }) {
           actions={<>
             {activeHeader?.actions}
             {section !== "assistant" && <Button asChild variant="outline" size="sm">
-              <Link href="/console/assistant" aria-label="Fleet assistant"><MessageCircleIcon /><span className="hidden sm:inline">Fleet assistant</span></Link>
+              <Link href={activeHeader?.assistantHref ?? "/console/assistant"} aria-label="Fleet assistant"><MessageCircleIcon /><span className="hidden sm:inline">Fleet assistant</span></Link>
             </Button>}
             <Button variant="outline" size="sm" onClick={requestRefresh} aria-label="Refresh">
               <RotateCwIcon /><span className="hidden sm:inline">Refresh</span>

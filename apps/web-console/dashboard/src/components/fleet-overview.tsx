@@ -166,20 +166,12 @@ function ActiveSignalsCard({
                   type="button"
                   onClick={() => onSelectSignal(selected ? "" : sig.signal)}
                   aria-pressed={selected}
-                  title={`${sig.tier}-Tier signal · ${formatCount(sig.devices)} of ${formatCount(total)} devices (${detail})`}
+                  title={`${formatCount(sig.devices)} of ${formatCount(total)} devices (${detail})`}
                   className={cn(
                     "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
                     selected && "bg-muted ring-1 ring-border",
                   )}
                 >
-                  <span
-                    className={cn(
-                      "w-4 shrink-0 font-mono text-[11px] font-semibold",
-                      sig.tier === "S" ? "text-foreground" : "text-muted-foreground",
-                    )}
-                  >
-                    {sig.tier}
-                  </span>
                   <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                     {sig.label}
                   </span>

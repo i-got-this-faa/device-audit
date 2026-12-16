@@ -232,7 +232,61 @@ func TestEnrolledDeviceDetailCarriesConditionSummary(t *testing.T) {
 		}
 	}
 	list, _, err := EnrolledDevices(context.Background(), &fakeReader{page: contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{state}}}, nil, "", evaluatedAt)
-	if err != nil || len(list.Rows) != 1 || list.Rows[0].Condition != nil {
-		t.Fatalf("only the detail carries the condition summary: %+v %v", list.Rows, err)
+	if err != nil || len(list.Rows) != 1 || list.Rows[0].Condition == nil || !list.Rows[0].Condition.Reported {
+		t.Fatalf("list carries condition summary: %+v %v", list.Rows, err)
+	}
+}
+
+type fakeListInventoryReader struct {
+	*fakeReader
+	inv map[string]contracts.InventoryRecordV1
+	err error
+}
+
+func (f fakeListInventoryReader) LatestDeviceInventory(_ context.Context, deviceID string) (contracts.InventoryRecordV1, bool, error) {
+	if f.err != nil {
+		return contracts.InventoryRecordV1{}, false, f.err
+	}
+	rec, ok := f.inv[deviceID]
+	return rec, ok, nil
+}
+
+func TestEnrolledDevicesListCarriesConditionModelAndGroup(t *testing.T) {
+	a := conditionDevice(evaluatedAt.Add(-time.Minute))
+	a.DeviceID = "device:a"
+	b := sampledDevice("device:b", "endpoint", evaluatedAt.Add(-time.Minute), contracts.MetricsV2{})
+	reader := fakeListInventoryReader{
+		fakeReader: &fakeReader{page: contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{a, b}}},
+		inv: map[string]contracts.InventoryRecordV1{
+			"device:a": {
+				DeviceID: "device:a",
+				Inventory: contracts.InventoryV2{
+					Manufacturer:     "HP",
+					Model:            "EliteBook 840 G8",
+					GroupID:          "group:west",
+					NetworkSegmentID: "seg:rack-a",
+				},
+			},
+		},
+	}
+	view, status, err := EnrolledDevices(context.Background(), reader, nil, "", evaluatedAt)
+	if err != nil || status != http.StatusOK || len(view.Rows) != 2 {
+		t.Fatalf("list: status=%d err=%v rows=%d", status, err, len(view.Rows))
+	}
+	if view.Rows[0].Manufacturer != "HP" || view.Rows[0].HardwareModel != "EliteBook 840 G8" ||
+		view.Rows[0].GroupID != "group:west" || view.Rows[0].FleetGroupURL != "/console/fleet?scope=group&group_id=group%3Awest" ||
+		view.Rows[0].Condition == nil || !view.Rows[0].Condition.Reported {
+		t.Fatalf("row 0 missing inventory or condition: %+v", view.Rows[0])
+	}
+	if view.Rows[1].HasInventory || view.Rows[1].GroupID != "" || view.Rows[1].HardwareModel != "" ||
+		view.Rows[1].Condition == nil || view.Rows[1].Condition.Reported {
+		t.Fatalf("row 1 invented missing inventory or condition: %+v", view.Rows[1])
+	}
+
+	// An inventory read error degrades without discarding device rows.
+	errReader := fakeListInventoryReader{fakeReader: reader.fakeReader, err: errors.New("inventory read failed")}
+	errView, errStatus, readErr := EnrolledDevices(context.Background(), errReader, nil, "", evaluatedAt)
+	if errStatus != http.StatusOK || readErr == nil || len(errView.Rows) != 2 || !errView.Rows[0].InventoryError {
+		t.Fatalf("inventory outage: status=%d err=%v row0=%+v", errStatus, readErr, errView.Rows[0])
 	}
 }

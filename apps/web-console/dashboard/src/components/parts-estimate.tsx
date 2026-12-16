@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { money } from "@/lib/part-prices";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
@@ -38,13 +39,20 @@ export function PartsSummary({ estimate: e }: { estimate: PartsEstimate }) {
 export function DevicePartsEstimate({ device }: { device: string }) {
   const [market, setMarket] = useState("IN");
   const { state } = useConsoleData("/console/api/part-prices/fleet?" + new URLSearchParams({ market, device_id: device }), readEstimate);
-  return <div className="flex flex-wrap items-baseline gap-2 text-sm">
-    <select aria-label="Replacement parts market" value={market} onChange={event => setMarket(event.target.value)}>
+  return <div data-device-pricing="true" className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 rounded-lg border bg-card/90 px-3 py-2 text-sm backdrop-blur-[2px]">
+    <select aria-label="Replacement parts market" value={market} onChange={event => setMarket(event.target.value)}
+      className="rounded border border-input bg-background px-2 py-0.5 text-xs">
       <option value="IN">India</option><option value="US">United States</option>
       <option value="GB">United Kingdom</option><option value="DE">Germany</option>
     </select>
-    {state.kind === "data" ? <PartsSummary estimate={state.value} /> :
-      state.kind === "loading" ? "Checking stored prices…" :
-      state.status === 503 ? "Check part pricing and DEVICE_AUDIT_PART_PRICES_API_KEY on the controller." : "Retry loading stored part prices."}
+    <div className="min-w-0 flex-1">
+      {state.kind === "data" ? <PartsSummary estimate={state.value} /> :
+        state.kind === "loading" ? <span className="text-muted-foreground">Checking stored prices…</span> :
+        state.status === 503 ? <span className="text-muted-foreground">Check part pricing and DEVICE_AUDIT_PART_PRICES_API_KEY on the controller.</span> :
+          <span className="text-muted-foreground">Retry loading stored part prices.</span>}
+    </div>
+    <Link href={"/console/part-prices?device_id=" + encodeURIComponent(device)} className="shrink-0 text-xs font-medium underline underline-offset-4">
+      View part prices
+    </Link>
   </div>;
 }

@@ -91,9 +91,7 @@ export function ConsoleDashboard() {
             {snapshot?.state === "empty" && session.role === "admin" &&
               <Button asChild><Link href="/console/onboarding">Open Onboarding</Link></Button>}
             {state.kind === "error" ? <Button onClick={requestRefresh}>Try again</Button> :
-              <Button asChild variant="outline"><Link href={snapshot?.state === "empty" ? "/console/devices" : "/console/devices?fixture=live"}>
-                {snapshot?.state === "empty" ? "Open devices" : "Fixture examples"}
-              </Link></Button>}
+              snapshot?.state === "empty" && <Button asChild variant="outline"><Link href="/console/devices">Open devices</Link></Button>}
           </CardContent>
         </Card>
       </div>}
