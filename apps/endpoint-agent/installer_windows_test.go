@@ -364,7 +364,12 @@ func TestWindowsCopyEnrollmentConfigACL(t *testing.T) {
 	currentSid := user.User.Sid.String()
 	baseDacl := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + currentSid + ")"
 
-	tmp := t.TempDir()
+	// The runner's TEMP is an 8.3 short path (RUNNER~1); PowerShell reports the
+	// long path, so compare against that.
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := contracts.EnrollmentConfigV1{
 		SchemaVersion: contracts.EnrollmentConfigV1Version,
 		DeploymentID:  "deployment:win-acl-test",
