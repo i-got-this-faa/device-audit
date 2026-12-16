@@ -64,4 +64,28 @@ for provider in ebay serpapi; do
 	. "$tmp/prices"
 	grep -qx "DEVICE_AUDIT_PART_PRICES_PROVIDER=$provider" "$auth_file"
 done
+
+# start_stack retries once when a port is still held, then names the port.
+home=$tmp/home
+mkdir -p "$home"
+controller_port=443
+sleep() { :; }
+held='Error response from daemon: failed to bind host port 0.0.0.0:18443/tcp: address already in use'
+echo 1 >"$tmp/ups"
+compose() { n=$(cat "$tmp/ups"); echo $((n + 1)) >"$tmp/ups"; [ "$n" -ge 2 ] || { echo "$held"; return 1; }; }
+(start_stack) >"$tmp/out" 2>&1 || bad "start_stack did not retry a held port"
+grep -q 'port 18443 is still held' "$tmp/out" || bad "retry did not name the port"
+[ ! -e "$home/compose-up.log" ] || bad "start_stack kept the log after success"
+compose() { echo "$held"; return 1; }
+if (start_stack) >"$tmp/out" 2>&1; then bad "start_stack accepted a busy port"; fi
+grep -q "setup stopped: port 18443 is in use" "$tmp/out" || bad "busy port not named"
+grep -q "fix: .*ss -ltnp 'sport = :18443'" "$tmp/out" || bad "busy port fix missing"
+compose() { echo 'Bind for 0.0.0.0:443 failed: port is already allocated'; return 1; }
+(start_stack) >"$tmp/out" 2>&1 && bad "start_stack accepted an allocated port"
+grep -q "setup stopped: port 443 is in use" "$tmp/out" || bad "allocated port not named"
+echo 1 >"$tmp/ups"
+compose() { n=$(cat "$tmp/ups"); echo $((n + 1)) >"$tmp/ups"; echo 'failed to solve: no space left on device'; return 1; }
+(start_stack) >"$tmp/out" 2>&1 && bad "start_stack accepted a build failure"
+[ "$(cat "$tmp/ups")" = 2 ] || bad "start_stack retried a non-port failure"
+grep -q 'fix: check disk space' "$tmp/out" || bad "build failure fix missing"
 exit "$failed"
