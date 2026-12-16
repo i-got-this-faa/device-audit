@@ -81,7 +81,7 @@ type Report = {
   fleet_breakdown: Breakdown;
   cohorts: List<Cohort>;
 };
-type CatalogEntry = { manufacturer: string; model: string; manufacture_year: number; hardware_class?: string; devices: number };
+type CatalogEntry = { manufacturer: string; model: string; manufacture_year: number; hardware_class?: string; devices: number; example_device_id?: string };
 type GroupBy = "maker" | "model" | "model_year" | "component";
 
 type Filters = {
@@ -396,51 +396,6 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
               ))}
             </NativeSelect>
           </div>
-          <div className="grid min-w-24 flex-1 gap-1">
-            <Label htmlFor="insights-year" className="text-[11px] font-medium text-muted-foreground">
-              Year
-            </Label>
-            <NativeSelect
-              id="insights-year"
-              aria-label="Year of manufacture"
-              size="sm"
-              className="w-full"
-              value={f.manufacture_year || ""}
-              onChange={(event) => set({ manufacture_year: Number(event.target.value) || 0, min_manufacture_year: 0, max_manufacture_year: 0 })}
-            >
-              <NativeSelectOption value="">All years</NativeSelectOption>
-              {years.map((year) => (
-                <NativeSelectOption key={year} value={year}>
-                  {year}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
-          <div className="grid min-w-32 flex-1 gap-1">
-            <Label htmlFor="insights-window" className="text-[11px] font-medium text-muted-foreground">
-              Period
-            </Label>
-            <NativeSelect
-              id="insights-window"
-              size="sm"
-              className="w-full"
-              value={customRange ? "custom" : f.window_days}
-              onChange={(event) => {
-                if (event.target.value === "custom") {
-                  const end = new Date(Date.now() - 86_400_000);
-                  const start = new Date(end.getTime() - (f.window_days - 1) * 86_400_000);
-                  set({ window_start: start.toISOString().slice(0, 10), window_end: end.toISOString().slice(0, 10) });
-                } else set({ window_days: Number(event.target.value), window_start: "", window_end: "" });
-              }}
-            >
-              {list(data.window_options).map((days) => (
-                <NativeSelectOption key={days} value={days}>
-                  Last {days} days
-                </NativeSelectOption>
-              ))}
-              <NativeSelectOption value="custom">Date range</NativeSelectOption>
-            </NativeSelect>
-          </div>
           <div className="grid gap-1">
             <span className="text-[11px] font-medium text-muted-foreground" id="insights-group-label">
               Compare by
@@ -481,63 +436,111 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
           )}
         </div>
 
-        <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5 border-t px-4 py-3 lg:px-5" aria-label="More filters" role="group">
-          <div className="grid min-w-28 flex-1 gap-1">
-            <Label htmlFor="insights-class" className="text-[11px] font-medium text-muted-foreground">
-              Device type
-            </Label>
-            <NativeSelect id="insights-class" size="sm" className="w-full" value={f.hardware_class} onChange={(event) => set({ hardware_class: event.target.value })}>
-              <NativeSelectOption value="">All types</NativeSelectOption>
-              {classMeta.map((meta) => (
-                <NativeSelectOption key={meta.key} value={meta.key}>
-                  {humanize(meta.plural)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
-          {(["min_manufacture_year", "max_manufacture_year"] as const).map((field) => (
-            <div key={field} className="grid min-w-24 flex-1 gap-1">
-              <Label htmlFor={`insights-${field}`} className="text-[11px] font-medium text-muted-foreground">
-                {field === "min_manufacture_year" ? "Made from" : "Made until"}
+        <details className="border-t px-4 py-2 lg:px-5">
+          <summary className="cursor-pointer text-xs font-medium">More filters</summary>
+          <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5 py-2">
+            <div className="grid min-w-24 flex-1 gap-1">
+              <Label htmlFor="insights-year" className="text-[11px] font-medium text-muted-foreground">
+                Year
               </Label>
               <NativeSelect
-                id={`insights-${field}`}
+                id="insights-year"
+                aria-label="Year of manufacture"
                 size="sm"
                 className="w-full"
-                value={f[field] || ""}
-                disabled={Boolean(f.manufacture_year)}
-                onChange={(event) => set({ [field]: Number(event.target.value) || 0 })}
+                value={f.manufacture_year || ""}
+                onChange={(event) => set({ manufacture_year: Number(event.target.value) || 0, min_manufacture_year: 0, max_manufacture_year: 0 })}
               >
-                <NativeSelectOption value="">Any year</NativeSelectOption>
-                {yearOptions(f[field]).map((year) => (
+                <NativeSelectOption value="">All years</NativeSelectOption>
+                {years.map((year) => (
                   <NativeSelectOption key={year} value={year}>
                     {year}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
             </div>
-          ))}
-          {customRange && (
-            <>
-              <CommitInput id="insights-from" label="From" type="date" value={f.window_start} onCommit={(value) => value && set({ window_start: value })} />
-              <CommitInput id="insights-to" label="To (inclusive)" type="date" value={f.window_end} onCommit={(value) => value && set({ window_end: value })} />
-            </>
-          )}
-          <CommitInput id="insights-component-type" label="Component type" value={f.component_type} onCommit={(value) => set({ component_type: value })} />
-          <CommitInput
-            id="insights-component-maker"
-            label="Component maker"
-            value={f.component_manufacturer}
-            onCommit={(value) => set({ component_manufacturer: value })}
-          />
-          <CommitInput id="insights-component-model" label="Component model" value={f.component_model} onCommit={(value) => set({ component_model: value })} />
-          <CommitInput id="insights-group" label="Group ID" value={f.group_id} onCommit={(value) => set({ group_id: value })} />
-          <CommitInput id="insights-segment" label="Network segment ID" value={f.network_segment_id} onCommit={(value) => set({ network_segment_id: value })} />
-          <label className="flex items-center gap-2 self-end pb-1.5 text-xs text-muted-foreground" htmlFor="insights-baseline">
-            <Checkbox id="insights-baseline" checked={f.baseline_previous} onCheckedChange={(checked) => set({ baseline_previous: checked === true })} />
-            Compare with the previous period
-          </label>
-        </div>
+            <div className="grid min-w-32 flex-1 gap-1">
+              <Label htmlFor="insights-window" className="text-[11px] font-medium text-muted-foreground">
+                Period
+              </Label>
+              <NativeSelect
+                id="insights-window"
+                size="sm"
+                className="w-full"
+                value={customRange ? "custom" : f.window_days}
+                onChange={(event) => {
+                  if (event.target.value === "custom") {
+                    const end = new Date(Date.now() - 86_400_000);
+                    const start = new Date(end.getTime() - (f.window_days - 1) * 86_400_000);
+                    set({ window_start: start.toISOString().slice(0, 10), window_end: end.toISOString().slice(0, 10) });
+                  } else set({ window_days: Number(event.target.value), window_start: "", window_end: "" });
+                }}
+              >
+                {list(data.window_options).map((days) => (
+                  <NativeSelectOption key={days} value={days}>
+                    Last {days} days
+                  </NativeSelectOption>
+                ))}
+                <NativeSelectOption value="custom">Date range</NativeSelectOption>
+              </NativeSelect>
+            </div>
+            <div className="grid min-w-28 flex-1 gap-1">
+              <Label htmlFor="insights-class" className="text-[11px] font-medium text-muted-foreground">
+                Device type
+              </Label>
+              <NativeSelect id="insights-class" size="sm" className="w-full" value={f.hardware_class} onChange={(event) => set({ hardware_class: event.target.value })}>
+                <NativeSelectOption value="">All types</NativeSelectOption>
+                {classMeta.map((meta) => (
+                  <NativeSelectOption key={meta.key} value={meta.key}>
+                    {humanize(meta.plural)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </div>
+            {(["min_manufacture_year", "max_manufacture_year"] as const).map((field) => (
+              <div key={field} className="grid min-w-24 flex-1 gap-1">
+                <Label htmlFor={`insights-${field}`} className="text-[11px] font-medium text-muted-foreground">
+                  {field === "min_manufacture_year" ? "Made from" : "Made until"}
+                </Label>
+                <NativeSelect
+                  id={`insights-${field}`}
+                  size="sm"
+                  className="w-full"
+                  value={f[field] || ""}
+                  disabled={Boolean(f.manufacture_year)}
+                  onChange={(event) => set({ [field]: Number(event.target.value) || 0 })}
+                >
+                  <NativeSelectOption value="">Any year</NativeSelectOption>
+                  {yearOptions(f[field]).map((year) => (
+                    <NativeSelectOption key={year} value={year}>
+                      {year}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+            ))}
+            {customRange && (
+              <>
+                <CommitInput id="insights-from" label="From" type="date" value={f.window_start} onCommit={(value) => value && set({ window_start: value })} />
+                <CommitInput id="insights-to" label="To (inclusive)" type="date" value={f.window_end} onCommit={(value) => value && set({ window_end: value })} />
+              </>
+            )}
+            <CommitInput id="insights-component-type" label="Component type" value={f.component_type} onCommit={(value) => set({ component_type: value })} />
+            <CommitInput
+              id="insights-component-maker"
+              label="Component maker"
+              value={f.component_manufacturer}
+              onCommit={(value) => set({ component_manufacturer: value })}
+            />
+            <CommitInput id="insights-component-model" label="Component model" value={f.component_model} onCommit={(value) => set({ component_model: value })} />
+            <CommitInput id="insights-group" label="Group ID" value={f.group_id} onCommit={(value) => set({ group_id: value })} />
+            <CommitInput id="insights-segment" label="Network segment ID" value={f.network_segment_id} onCommit={(value) => set({ network_segment_id: value })} />
+            <label className="flex items-center gap-2 self-end pb-1.5 text-xs text-muted-foreground" htmlFor="insights-baseline">
+              <Checkbox id="insights-baseline" checked={f.baseline_previous} onCheckedChange={(checked) => set({ baseline_previous: checked === true })} />
+              Compare with the previous period
+            </label>
+          </div>
+        </details>
 
         {fleet && (
           <div
@@ -861,11 +864,13 @@ const cohortColumnLabels = {
 
 function HardwareBreakdownTable({
   cohorts,
+  catalog,
   filters,
   view,
   onViewChange,
 }: {
   cohorts: Cohort[];
+  catalog: CatalogEntry[];
   filters: InsightsData["filters"];
   view: string;
   onViewChange: (view: string) => void;
@@ -893,6 +898,15 @@ function HardwareBreakdownTable({
           const cohort = row.original;
           const label = cohortDisplayName(cohort);
           const component = filters.group_by === "component";
+          // Current inventory can identify a matching device, not which devices recorded issues.
+          const example = !component && !filters.group_id && !filters.network_segment_id &&
+            !filters.component_type && !filters.component_manufacturer && !filters.component_model &&
+            catalog.find((entry) => entry.manufacturer === cohort.key.manufacturer &&
+              (!(cohort.key.model || filters.model) || entry.model === (cohort.key.model || filters.model)) &&
+              (!(cohort.key.manufacture_year || filters.manufacture_year) || entry.manufacture_year === (cohort.key.manufacture_year || filters.manufacture_year)) &&
+              (!filters.min_manufacture_year || entry.manufacture_year >= filters.min_manufacture_year) &&
+              (!filters.max_manufacture_year || (entry.manufacture_year > 0 && entry.manufacture_year <= filters.max_manufacture_year)) &&
+              (!filters.hardware_class || entry.hardware_class === filters.hardware_class))?.example_device_id;
           const canDrillComponent = component && !filters.component_model && Boolean(cohort.key.manufacturer && cohort.key.model);
           const canDrillMaker = filters.group_by === "maker" && !filters.manufacturer && Boolean(cohort.key.manufacturer);
           const canDrillModel = !component && filters.group_by !== "maker" && !filters.model && Boolean(cohort.key.manufacturer && cohort.key.model);
@@ -934,6 +948,7 @@ function HardwareBreakdownTable({
               ) : (
                 <span className="font-medium">{label}</span>
               )}
+              {example && <a className="text-xs underline" href={`/console/devices/${encodeURIComponent(example)}`}>Example device</a>}
               {cohort.summary.status !== "complete" && (
                 <Badge variant="outline" className="h-4.5 px-1.5 text-[10px] font-normal text-muted-foreground">
                   Unranked
@@ -1067,8 +1082,18 @@ function HardwareBreakdownTable({
             <span className="font-mono text-muted-foreground tabular-nums">0</span>
           ),
       }),
-    ],
-    [filters],
+    ].filter(({ id }) => {
+      switch (id) {
+        case "peers": return filtered.some((c) => c.peers?.rate_ratio != null);
+        case "fleet": return filtered.some((c) => c.fleet_baseline?.rate_ratio != null);
+        case "rate": return filtered.some((c) => c.summary.any_issue.rate_per_1000_observed_device_days != null);
+        case "affected": return filtered.some((c) => c.summary.any_issue.observed_devices > 0);
+        case "battery": return filtered.some((c) => gaugeOf(c, "battery_health"));
+        case "ssd": return filtered.some((c) => gaugeOf(c, "storage_endurance_used"));
+        default: return true;
+      }
+    }),
+    [catalog, filtered, filters],
   );
 
   const views = useMemo(
@@ -1229,7 +1254,7 @@ function Ready({ data, report }: { data: InsightsData; report: Report }) {
         <ReplacementOutlookCard breakdown={report.fleet_breakdown} />
       </div>
       <IssueTrendCard cohorts={cohorts} groupBy={data.filters.group_by} omitManufacturer={omitManufacturer} />
-      <HardwareBreakdownTable cohorts={cohorts} filters={data.filters} view={tableView} onViewChange={setTableView} />
+      <HardwareBreakdownTable catalog={list(data.catalog)} cohorts={cohorts} filters={data.filters} view={tableView} onViewChange={setTableView} />
     </>
   );
 }

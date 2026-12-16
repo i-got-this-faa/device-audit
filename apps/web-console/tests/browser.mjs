@@ -351,6 +351,8 @@ try {
   await openView(origin + "/console/devices/endpoint:browser-a");
   await page.getByRole("navigation", { name: "Device views" }).getByRole("link", { name: "Predictions", exact: true }).click();
   await deviceView("Predictions");
+  assert.doesNotMatch(await page.locator("main").innerText(), /ct03\.v1|model:browser/);
+  assert.equal((await page.locator("main").innerText()).match(/Check SMART access/g)?.length, 1);
   const records = page.locator(".prediction-list tbody tr");
   assert.equal(await records.count(), 3);
   const unknownRow = records.nth(0), waitingRow = records.nth(1), knownRow = records.nth(2);
@@ -361,6 +363,7 @@ try {
   assert.equal(await unknownRow.locator(".prediction-risk").first().getAttribute("data-known"), "false");
   assert.doesNotMatch(await unknownRow.innerText(), /0% failure|failure probability/);
   const unknownSheet = await openSheet(unknownRow);
+  assert.match(await unknownSheet.innerText(), /ct03\.v1/);
   assert.doesNotMatch(await unknownSheet.innerText(), /0% failure|failure probability|0-day fault window/);
   assert.match(await unknownRow.innerText(), /Insufficient evidence/);
   assert.match(await unknownSheet.innerText(), /Check telemetry collection/);
@@ -372,8 +375,9 @@ try {
   assert.equal(await waitingSheet.locator(".state-warning").filter({ hasText: "low risk" }).count(), 0);
   await closeSheet();
   assert.match(await knownRow.locator(".prediction-risk").first().innerText(), /^12\.5% failure probability$/);
-  assert.match(await knownRow.innerText(), /72 hours[\s\S]*model:browser/);
+  assert.match(await knownRow.innerText(), /72 hours/);
   const knownSheet = await openSheet(knownRow);
+  assert.match(await knownSheet.innerText(), /ct03\.v1/);
   assert.match(await knownSheet.innerText(), /72 hours[\s\S]*model:browser[\s\S]*12 features from 60 samples[\s\S]*Sequence 9/);
   assert.match(await page.locator(".prediction-current").innerText(), /Degraded[\s\S]*12\.5% failure probability/);
   assert.equal(await page.locator(".prediction-current").getByText("Stale prediction").count(), 0);
@@ -399,7 +403,26 @@ try {
   assert.match(await current.innerText(), /Fixture data included/);
   assert.match(await current.innerText(), /Check SMART access/);
   assert.match(await page.locator(".condition").innerText(), /Component condition[\s\S]*carries no battery or storage condition/);
-  assert.equal(await page.locator(".condition-card[data-kind=\"cpu\"]").count(), 1);
+  const cpuChart = page.getByLabel("Processor load, average and peak");
+  assert.equal(await cpuChart.count(), 0);
+  assert.match(await page.locator(".condition").innerText(), /CPU load averaged and peaked at 0%/);
+  const predictionPath = "**/api/views/devices/*/predictions*";
+  for (const known of [false, true]) {
+    await page.route(predictionPath, async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const condition = json.Predictions.Condition;
+      for (const window of [condition.CPUShort, condition.CPULong]) {
+        Object.assign(window, { Known: known, Average: known ? "12%" : "Unknown", Peak: known ? "21%" : "Unknown", Samples: known ? 3 : 0 });
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await ready();
+    assert.equal(await cpuChart.count(), known ? 1 : 0);
+    if (!known) assert.match(await page.locator(".condition").innerText(), /No CPU load samples/);
+    await page.unroute(predictionPath);
+  }
   await control("predictions-denied");
   await checkView(origin + "/console/devices/endpoint:browser-a/predictions", 502);
   assert.match(await page.locator('[role="alert"]:not(#__next-route-announcer__)').innerText(), /Evidence denied/);
@@ -760,9 +783,14 @@ try {
   assert.equal(await page.getByLabel("Replacement cost (major currency units)").inputValue(), "900");
   assert.equal(await page.getByLabel("Device class").inputValue(), "laptop");
 
+  const lifecycleText = await page.locator("main").innerText();
+  assert.doesNotMatch(lifecycleText, /integrity_only|not_established|Model provenance|\.v1|[a-f0-9]{16}/);
+  assert.match(lifecycleText, /Integrity only[\s\S]*Not established/);
+  await page.screenshot({ path: resolve(artifacts, "lifecycle-closed.png"), fullPage: true });
   await page.getByText("Evaluated inputs and provenance", { exact: true }).click();
   const fullText = await page.textContent("body");
   assert(fullText.includes("lifecycle-policy.v1"));
+  assert.match(fullText, /Model provenance[\s\S]*1\.0\.0/);
   assert(fullText.includes("device-sustainability.v1"));
   assert(fullText.includes("82.3%"));
   assert(fullText.includes("conservative range"));
@@ -770,8 +798,8 @@ try {
   assert(fullText.includes("80% nominal coverage"));
   assert(fullText.includes("ev:browser:tel"));
   assert(fullText.includes("man:browser:1"));
-  assert(fullText.includes("integrity_only"));
-  assert(fullText.includes("not_established"));
+  assert(fullText.includes("Integrity only"));
+  assert(fullText.includes("Not established"));
   await page.screenshot({ path: resolve(artifacts, "lifecycle-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 320, height: 760 });
@@ -781,20 +809,29 @@ try {
 
   // Audit manifest index & detail pages, including live tampered digest_mismatch state.
   await openView(origin + "/console/audit-manifests");
+  assert.doesNotMatch(await page.locator("main").innerText(), /integrity_only|not_established|digest_mismatch|\.v1/);
+  await page.screenshot({ path: resolve(artifacts, "reports-index.png"), fullPage: true });
   const manifestsText = await page.textContent("body");
   assert(manifestsText.includes("man:browser:1"));
   assert(manifestsText.includes("man:browser:tampered"));
   await page.getByRole("link", { name: "man:browser:1" }).click();
   await page.waitForURL(origin + "/console/audit-manifests/man:browser:1");
   await page.getByRole("heading", { name: "Manifest man:browser:1" }).waitFor();
-  const man1Text = await page.textContent("body");
-  assert(man1Text.includes("verified"));
+  await page.screenshot({ path: resolve(artifacts, "reports.png"), fullPage: true });
+  const reportText = await page.locator("main").innerText();
+  assert.doesNotMatch(reportText, /integrity_only|not_established|\.v1|SHA-256/);
+  assert.match(reportText, /Integrity only · Not established/);
+  await page.getByRole("button", { name: "Policy and digests" }).click();
+  assert.match(await page.locator("main").innerText(), /Manifest SHA-256[\s\S]*[a-f0-9]{64}/);
+  for (const summary of await page.getByText("Versions and digests", { exact: true }).all()) await summary.click();
+  const man1Text = await page.locator("main").innerText();
+  assert(man1Text.includes("Verified"));
   assert(man1Text.includes("ev:browser:pred"));
   assert(man1Text.includes("device-audit.health-rules.v1") || man1Text.includes("health-rules.v1"));
 
   await openView(origin + "/console/audit-manifests/man:browser:tampered");
   const tamperText = await page.textContent("body");
-  assert(tamperText.includes("digest_mismatch"));
+  assert(tamperText.includes("Digest mismatch"));
   assert(tamperText.includes("Verification failed"));
 
   // #129: the detail page calls the real verification route and shows distinct
@@ -833,7 +870,7 @@ try {
     const text = await chainResult.innerText();
     assert.ok(text.includes(label), `${verdict} label`);
     assert.equal(await chainResult.getAttribute("data-state"), state);
-    assert.ok(text.includes("integrity_only") && text.includes("not_established"));
+    assert.ok(text.includes("Integrity only") && text.includes("Not established"));
     assert.doesNotMatch(text, /private|signing_key|-----BEGIN/i);
     seenLabels.add(label);
   }
