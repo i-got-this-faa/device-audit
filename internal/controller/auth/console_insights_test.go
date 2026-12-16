@@ -82,11 +82,16 @@ func (browserInsights) HardwareCatalog(context.Context, int) ([]webconsole.Hardw
 	}
 	catalog := make([]webconsole.HardwareCatalogEntry, 0, len(counts))
 	for key, devices := range counts {
+		example := ""
+		if key.manufacturer == "acer" {
+			example = browserDeviceIDs[0]
+		}
 		catalog = append(catalog, webconsole.HardwareCatalogEntry{
-			Manufacturer:  key.manufacturer,
-			Model:         key.model,
-			HardwareClass: key.hardwareClass,
-			Devices:       devices,
+			Manufacturer:    key.manufacturer,
+			Model:           key.model,
+			HardwareClass:   key.hardwareClass,
+			Devices:         devices,
+			ExampleDeviceID: example,
 		})
 	}
 	slices.SortFunc(catalog, func(a, b webconsole.HardwareCatalogEntry) int {

@@ -50,6 +50,7 @@ type HardwareCatalogEntry struct {
 	ManufactureYear int    `json:"manufacture_year"`
 	HardwareClass   string `json:"hardware_class,omitempty"`
 	Devices         int    `json:"devices"`
+	ExampleDeviceID string `json:"example_device_id,omitempty"`
 }
 
 // InsightsConsole reads filter options and reliability reports for one deployment.

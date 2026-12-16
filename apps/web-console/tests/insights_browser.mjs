@@ -32,6 +32,10 @@ try {
   await page.locator('[data-insights-console="true"]').waitFor();
   await page.screenshot({ path: resolve(artifacts, "insights-makers-1280.png"), fullPage: true });
 
+  assert.equal(await page.locator("#insights-class").isVisible(), false);
+  assert.equal(await page.locator("#insights-window").isVisible(), false);
+  assert.equal(await page.locator("#insights-year").isVisible(), false);
+  assert.equal(await page.getByRole("columnheader", { name: /same type/ }).count(), 0);
   // testdata/fleet-100.json over 90 days: Acer has the highest issue rate, Dell the lowest.
   assert.match(await cards(page).innerText(), /Most issues[\s\S]*Acer[\s\S]*Fewest issues[\s\S]*Dell/);
   const splitText = await page.locator('[data-device-split="true"]').innerText();
@@ -42,7 +46,10 @@ try {
   const firstTipsPage = await tipsSection.innerText();
   assert.match(firstTipsPage, /1–3 of \d+/);
   assert.match(firstTipsPage, /Acer batteries fail [\d.]+× more than other makers/);
+  const actions = await tipsSection.getByRole("button", { name: /^Inspect/ }).allTextContents();
   await tipsSection.getByRole("button", { name: "Next insights" }).click();
+  actions.push(...await tipsSection.getByRole("button", { name: /^Inspect/ }).allTextContents());
+  assert.equal(actions.length, new Set(actions).size);
   const secondTipsPage = await tipsSection.innerText();
   assert.notEqual(secondTipsPage, firstTipsPage);
   await tipsSection.getByRole("button", { name: "Previous insights" }).click();
@@ -78,6 +85,13 @@ try {
   assert.equal(await outlook.locator('[data-wear-gauge="battery_health"] [data-wear-median]').innerText(), "2.5 years");
   assert.equal(await outlook.locator('[data-wear-gauge="storage_endurance_used"] [data-wear-median]').innerText(), "3.7 years");
   assert.match(await outlook.locator('[data-wear-gauge="battery_health"]').innerText(), /3 due now[\s\S]*1\.0% \/ mo[\s\S]*35 \/ 35/);
+
+  await cohortRows(page).filter({ hasText: "Acer" }).getByRole("link", { name: "Example device" }).click();
+  await page.waitForURL(/devices\/endpoint(:|%3A)browser-a$/);
+  await ready(page);
+  await page.getByRole("navigation", { name: "Device views" }).waitFor();
+  await page.goto(origin + "/console/insights");
+  await ready(page);
 
   // Choosing a maker narrows the model list; comparing by model ranks Dell's lines.
   const models = page.getByLabel("Model", { exact: true });
@@ -115,6 +129,8 @@ try {
   // The monthly trend draws one line per shown group.
   await page.goto(origin + "/console/insights?class=laptop&baseline=previous");
   await ready(page);
+  await page.getByText("More filters", { exact: true }).click();
+  assert.equal(await page.locator("#insights-class").isVisible(), true);
   assert.equal(await page.locator("#insights-class").inputValue(), "laptop");
   assert.equal(await page.locator("#insights-baseline").getAttribute("data-state"), "checked");
   const trendLines = await page.locator('[data-insights-trends="true"] path.recharts-line-curve').count();

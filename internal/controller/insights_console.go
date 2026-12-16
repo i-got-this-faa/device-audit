@@ -22,11 +22,11 @@ type consoleInsights struct {
 // left out.
 func (c consoleInsights) HardwareCatalog(ctx context.Context, limit int) ([]webconsole.HardwareCatalogEntry, error) {
 	rows, err := c.repository.db.QueryContext(ctx, `WITH latest AS (
-		SELECT DISTINCT ON (device_id) inventory FROM inventory_revisions
+		SELECT DISTINCT ON (device_id) device_id, inventory FROM inventory_revisions
 		WHERE deployment_id=$1 ORDER BY device_id, revision DESC)
 	SELECT inventory->>'manufacturer', COALESCE(inventory->>'model', ''),
 		COALESCE((inventory->>'manufacture_year')::integer, 0),
-		COALESCE(inventory->>'hardware_class', ''), count(*)
+		COALESCE(inventory->>'hardware_class', ''), count(*), min(device_id)
 	FROM latest WHERE inventory ? 'manufacturer'
 	GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4 LIMIT $2`, c.repository.deploymentID, limit)
 	if err != nil {
@@ -36,7 +36,7 @@ func (c consoleInsights) HardwareCatalog(ctx context.Context, limit int) ([]webc
 	catalog := []webconsole.HardwareCatalogEntry{}
 	for rows.Next() {
 		var entry webconsole.HardwareCatalogEntry
-		if err := rows.Scan(&entry.Manufacturer, &entry.Model, &entry.ManufactureYear, &entry.HardwareClass, &entry.Devices); err != nil {
+		if err := rows.Scan(&entry.Manufacturer, &entry.Model, &entry.ManufactureYear, &entry.HardwareClass, &entry.Devices, &entry.ExampleDeviceID); err != nil {
 			return nil, repositoryUnavailable(err)
 		}
 		catalog = append(catalog, entry)
