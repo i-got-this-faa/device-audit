@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -300,7 +301,8 @@ func TestCollectLinuxComponentsFakeRoot(t *testing.T) {
 		byID[c.ID] = c
 	}
 
-	if _, hasRAM := byID["memory:dimm-0"]; hasRAM && os.Geteuid() != 0 {
+	// Mode 0o000 only makes a file read-only on Windows, and root reads it anyway.
+	if _, hasRAM := byID["memory:dimm-0"]; hasRAM && os.Geteuid() != 0 && runtime.GOOS != "windows" {
 		t.Fatalf("unreadable DMI should leave RAM empty, got %+v", byID["memory:dimm-0"])
 	}
 	if _, dup := byID["storage:nvme0n1"]; dup {

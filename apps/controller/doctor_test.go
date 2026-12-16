@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -612,6 +613,9 @@ func TestDoctorRelayAdmissionNeedsWritableFileTarget(t *testing.T) {
 	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permissions")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits do not restrict file creation on Windows")
 	}
 	locked := filepath.Join(dir, "locked")
 	if err := os.Mkdir(locked, 0o500); err != nil {
