@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -89,7 +89,6 @@ export function FleetPartPrices({ device, onLookup }: { device: string; onLookup
   return <Card>
     <CardHeader>
       <CardTitle>{device ? "Parts in " + device : "Parts in your fleet"}</CardTitle>
-      <CardDescription>Market estimates for the memory and storage part numbers your devices report. They come from public listings: confirm with a supplier quote before you buy.</CardDescription>
     </CardHeader>
     <CardContent className="space-y-3">
       <div className="max-w-xs space-y-2"><Label htmlFor="fleet-market">Estimate market</Label>

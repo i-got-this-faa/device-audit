@@ -18,7 +18,7 @@ const conditionLabel: Record<DeviceRow["condition"], [string, Tone]> = {
 const freshnessTone: Record<Freshness, Tone> = {
   current: "good", stale: "warn", offline: "bad", "no-sample": "idle", revoked: "revoked",
 };
-const readings = [["CPU", "CPU"], ["Mem", "Memory"], ["Disk", "Disk used"], ["Temp", "Temp"]] as const;
+const readings = [["CPU", "CPU"], ["Mem", "Memory"], ["Disk", "Disk used"]] as const;
 
 function ReadingCell({ value, unit }: { value: string | null | undefined; unit: string | undefined }) {
   if (value == null) {
@@ -103,6 +103,15 @@ const ssdWearColumn = column.accessor((row) => row.ssdWear ?? "", {
     ) : (
       <span className="text-muted-foreground">—</span>
     ),
+});
+
+const tempColumn = column.display({
+  id: "Temp",
+  header: "Temp",
+  cell: ({ row }) => {
+    const reading = row.original.readings.find((item) => item.short === "Temp");
+    return <ReadingCell value={reading?.value} unit={reading?.unit} />;
+  },
 });
 
 const gpuColumn = column.display({
@@ -194,6 +203,10 @@ export function DeviceTable({
   const hasSignal = useMemo(() => rows.some((row) => Boolean(row.topSignal)), [rows]);
   const hasBattery = useMemo(() => rows.some((row) => Boolean(row.batteryHealth)), [rows]);
   const hasSSDWear = useMemo(() => rows.some((row) => Boolean(row.ssdWear)), [rows]);
+  const hasTemp = useMemo(
+    () => rows.some((row) => row.readings.some((item) => item.short === "Temp" && item.value != null)),
+    [rows],
+  );
   const hasGPU = useMemo(
     () => rows.some((row) => row.readings.some((item) => (item.short === "GPU" || item.short === "GPUTemp") && item.value != null)),
     [rows],
@@ -205,9 +218,10 @@ export function DeviceTable({
       ...(hasBattery ? [batteryColumn] : []),
       ...(hasSSDWear ? [ssdWearColumn] : []),
       ...tailColumns,
+      ...(hasTemp ? [tempColumn] : []),
       ...(hasGPU ? [gpuColumn] : []),
     ],
-    [hasSignal, hasBattery, hasSSDWear, hasGPU],
+    [hasSignal, hasBattery, hasSSDWear, hasTemp, hasGPU],
   );
   const data = useMemo(() => {
     const searchLower = trimmedSearch.toLowerCase();
@@ -255,10 +269,6 @@ export function DeviceTable({
     toolbar={clear ? (
       <Button type="button" variant="outline" size="sm" onClick={onClearFilter}>
         Clear filter
-      </Button>
-    ) : !anyFilter && fleetTotal > 0 ? (
-      <Button asChild variant="outline" size="sm">
-        <Link href="/console/devices">{partial ? "View all in Devices" : `All ${formatCount(fleetTotal)} devices`}</Link>
       </Button>
     ) : undefined}
     align={{ battery: "right", ssdWear: "right", CPU: "right", Mem: "right", Disk: "right", Temp: "right", GPU: "right" }}

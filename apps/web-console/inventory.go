@@ -127,7 +127,7 @@ type InventoryRow struct {
 	FleetSegmentURL             string
 	// Condition is the server's condition-rules.v1 summary of the latest
 	// sample: active signals, battery health, SSD wear, memory error counts
-	// and per-subsystem grades. Only the device detail carries it.
+	// and per-subsystem grades.
 	Condition *ConditionSummary `json:",omitempty"`
 }
 
@@ -225,8 +225,34 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 		var page contracts.DeviceStatePageV1
 		after := query.Get("after")
 		if page, err = reader.DeviceStates(ctx, after, contracts.DeviceStatePageDefaultV1); err == nil {
+			invReader, hasInvReader := reader.(DeviceInventoryReader)
 			for _, state := range page.Devices {
-				view.Rows = append(view.Rows, inventoryRow(state, now))
+				row := inventoryRow(state, now)
+				summary := SummarizeCondition(state.Latest)
+				row.Condition = &summary
+				if hasInvReader {
+					rev, found, invErr := invReader.LatestDeviceInventory(ctx, state.DeviceID)
+					row.InventoryAware = true
+					if invErr != nil {
+						row.InventoryError = true
+						if inventoryErr == nil {
+							inventoryErr = invErr
+						}
+					} else if found {
+						row.HasInventory = true
+						row.GroupID = rev.Inventory.GroupID
+						row.NetworkSegmentID = rev.Inventory.NetworkSegmentID
+						row.Manufacturer, row.HardwareModel = rev.Inventory.Manufacturer, rev.Inventory.Model
+						row.ManufactureYear, row.HardwareClass = rev.Inventory.ManufactureYear, rev.Inventory.HardwareClass
+						if row.GroupID != "" {
+							row.FleetGroupURL = "/console/fleet?scope=group&group_id=" + url.QueryEscape(row.GroupID)
+						}
+						if row.NetworkSegmentID != "" {
+							row.FleetSegmentURL = "/console/fleet?scope=network_segment&network_segment_id=" + url.QueryEscape(row.NetworkSegmentID)
+						}
+					}
+				}
+				view.Rows = append(view.Rows, row)
 			}
 			view.State, view.Paged = "ready", after != ""
 			if len(view.Rows) == 0 {
@@ -235,7 +261,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 			if page.NextAfter != nil {
 				view.NextURL = "/console/devices?after=" + url.QueryEscape(*page.NextAfter)
 			}
-			return view, http.StatusOK, nil
+			return view, http.StatusOK, inventoryErr
 		}
 	}
 	switch {

@@ -55,7 +55,9 @@ try {
   assert.equal(await rows().count(), 2);
   assert.match(await rows().nth(1).innerText(), /endpoint:browser-b\s+Offline/);
   assert.equal(await fixtureDevice().count(), 0);
-  await page.getByRole("link", { name: "All 3 devices", exact: true }).waitFor();
+  // Temp column is hidden when no row has a temperature reading; duplicated "All N devices" toolbar link is absent.
+  assert.equal(await page.getByRole("table", { name: "Devices" }).getByRole("columnheader", { name: "Temp", exact: true }).count(), 0, "Temp column must be hidden when all temps are null");
+  assert.equal(await page.getByRole("link", { name: /^All \d+ devices$/ }).count(), 0, "duplicated All N devices link must be absent");
   assert.match(await rows().nth(1).innerText(), /0%/);
   assert.match(await rows().nth(1).innerText(), /No current reading/);
   // The landing page shows only counts an admin can act on: no fleet CPU
@@ -138,13 +140,50 @@ try {
   await control("unjudged");
   await refresh();
   await page.getByText("No offline or flagged devices, but 3 of 3 active devices have not reported hardware condition yet.", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "All 3 devices", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: /^All \d+ devices$/ }).count(), 0);
   await control("partial-on");
   await refresh();
   await page.getByText("No offline or flagged devices in the first 3 enrolled devices, but 3 of 3 active devices checked have not reported hardware condition yet.", { exact: true }).waitFor();
   await page.getByText("Partial scan", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("link", { name: "View all in Devices", exact: true }).getAttribute("href"), "/console/devices");
+  assert.equal(await page.getByRole("link", { name: "View all in Devices", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Open Devices", exact: true }).getAttribute("href"), "/console/devices");
   await control("partial-off");
+
+  // Active hardware failure signals omit S/A/B tier letters; Temp column appears when a row carries a temperature.
+  await page.route(overview, async (route) => {
+    const resp = await route.fetch();
+    const snap = await resp.json();
+    snap.signals = [
+      { signal: "percentage_used", label: "SSD endurance used", tier: "S", critical: 1, degraded: 0, devices: 1 },
+      { signal: "disk_used_percent", label: "Disk almost full", tier: "B", critical: 0, degraded: 1, devices: 1 },
+    ];
+    if (snap.rows.length === 0) {
+      snap.rows = [{
+        id: "endpoint:browser-b", url: "/console/devices/endpoint:browser-b", freshness: "offline", freshnessLabel: "Offline",
+        fixtureSource: false, hasSample: true, sequence: "9", ageLabel: "16m ago", ageSeconds: 960, marker: "80%",
+        condition: "degraded", activeSignals: ["percentage_used"], flaggedSubsystems: ["storage"], reportingSubsystems: ["storage", "thermal"],
+        readings: [
+          { name: "CPU utilization", short: "CPU", value: "0", unit: "%" },
+          { name: "Temperature", short: "Temp", value: "58", unit: "°C" },
+        ],
+      }];
+    }
+    await route.fulfill({ response: resp, json: snap });
+  }, { times: 1 });
+  await refresh();
+  const signalsCard = page.locator('[data-dashboard-signals="true"]');
+  await signalsCard.waitFor();
+  const signalButtons = signalsCard.locator("button[aria-pressed]");
+  assert.equal(await signalButtons.count(), 2);
+  for (let i = 0; i < 2; i++) {
+    const btnText = (await signalButtons.nth(i).innerText()).trim();
+    const btnTitle = (await signalButtons.nth(i).getAttribute("title")) ?? "";
+    assert.doesNotMatch(btnText, /^[SAB]\s/, "signal button must not render S/A/B tier letters");
+    assert.doesNotMatch(btnTitle, /\b[SAB]-Tier\b/, "signal tooltip must not render S/A/B tier jargon");
+  }
+  await page.getByRole("table", { name: "Devices" }).getByRole("columnheader", { name: "Temp", exact: true }).waitFor();
+  assert.match(await rows().nth(1).innerText(), /58°C/);
+
   await control("offline-b");
   await refresh();
   await queueDevice().waitFor();
@@ -160,8 +199,10 @@ try {
   await page.locator('[data-console-chrome="ready"]').waitFor();
   await page.getByRole("table", { name: "Enrolled devices" }).waitFor();
   const header = page.locator("main > header");
-  await header.getByRole("link", { name: "Fixture examples", exact: true }).waitFor();
-  assert.equal(await page.locator(".console-page-content").getByRole("link", { name: "Fixture examples", exact: true }).count(), 0);
+  assert.equal(await header.getByRole("link", { name: "Fixture examples", exact: true }).count(), 0, "Fixture examples CTA must not appear in production header");
+  assert.equal(await page.locator('a[href*="fixture="]').count(), 0, "production Devices list must not link to fixtures");
+  await header.locator('[data-inventory-updated="true"]').getByText(/Last updated/i).waitFor();
+  assert.doesNotMatch(await header.innerText(), /\bEvaluated \d{4}-\d{2}-\d{2}/);
   const mainNavigation = () => page.getByRole("navigation", { name: "Main navigation" });
   assert.equal(await mainNavigation().getByRole("link", { name: "Devices", exact: true }).getAttribute("aria-current"), "page");
   const inventorySearch = page.getByRole("searchbox", { name: "Filter enrolled devices" });
@@ -169,8 +210,10 @@ try {
   assert.equal(await page.getByRole("table", { name: "Enrolled devices" }).getByRole("row").count(), 2);
   await inventorySearch.clear();
   await page.getByRole("link", { name: "endpoint:browser-b", exact: true }).click();
+  assert.doesNotMatch(await summaryCards().innerText(), /\bSequence\b/, "Sequence must be demoted from top-level KPIs");
   await page.getByRole("button", { name: "Signature and digest" }).click();
   await page.getByText("Request SHA-256", { exact: true }).waitFor();
+  await page.getByText("Sequence", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Manage device" }).count(), 0, "a viewer has no device actions");
   const deviceViews = () => page.getByRole("navigation", { name: "Device views" });
   await deviceViews().getByRole("link", { name: "History", exact: true }).click();
