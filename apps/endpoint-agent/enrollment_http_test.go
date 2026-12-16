@@ -31,11 +31,15 @@ func TestEnrollmentTransportDiagnostics(t *testing.T) {
 		diagnosis, fix string
 	}{
 		{&net.DNSError{Name: marker}, "DNS", "Correct"},
-		{&net.OpError{Op: "dial", Err: errors.New(marker)}, "TCP", "Allow"},
-		{&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}, "untrusted", "Add"},
+		{&net.OpError{Op: "dial", Err: errors.New(marker)}, "TCP", "allow direct HTTPS"},
+		// A proxy-only or HTTPS-inspecting network must be named, not only the CA.
+		{&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}, "untrusted", "exempt the controller address"},
+		{&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}, "untrusted", "Additional CA certificate"},
+		{context.DeadlineExceeded, "timed out", "does not use a proxy"},
 		{&tls.CertificateVerificationError{Err: x509.HostnameError{Host: marker}}, "hostname mismatch", "Use"},
 		{&tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}}, "expired", "Renew"},
-		{tls.RecordHeaderError{Msg: marker}, "TLS handshake", "Configure"},
+		{tls.RecordHeaderError{Msg: marker}, "TLS handshake", "exempt the controller address"},
+		{tls.RecordHeaderError{Msg: marker}, "TLS handshake", "configure TLS 1.3"},
 	} {
 		err, _ := enrollmentTransportError(&url.Error{Op: "Post", URL: "https://" + marker, Err: tc.cause})
 		if !strings.Contains(err.Error(), tc.diagnosis) || !strings.Contains(err.Error(), tc.fix) || strings.Contains(err.Error(), marker) {

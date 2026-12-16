@@ -188,6 +188,22 @@ installer created before the change.
 
 Endpoints that finished enrolling deliver over the mesh and are unaffected.
 
+## Enrollment on a proxy-only or HTTPS-inspecting network
+
+The agent connects to the controller directly and trusts only the
+controller's CA. It does not use a system or WinHTTP proxy, so its pinned
+TLS connection cannot be intercepted.
+
+- `TCP connection failed` or `controller request timed out` on a network
+  that only allows outbound traffic through a proxy: allow direct HTTPS
+  from the endpoints to the controller address and port, and to the relay
+  port that setup printed.
+- `TLS certificate untrusted` or `TLS handshake failed` when the controller
+  works from another network: an inspecting proxy or firewall replaced the
+  certificate. Exempt the controller address from HTTPS inspection. Do not
+  add the inspection CA under **Additional CA certificate**: that lets the
+  inspecting device read and change enrollment traffic.
+
 ## Mesh delivery could not be fetched after admission
 
 1. Look for `identity admitted, but mesh delivery could not be fetched`.
