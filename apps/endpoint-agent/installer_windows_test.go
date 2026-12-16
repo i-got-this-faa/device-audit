@@ -397,7 +397,10 @@ func TestWindowsCopyEnrollmentConfigACL(t *testing.T) {
 		cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
 			"$ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest; "+
 				"$trustedAccounts = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value); "+
-				". $env:TEST_DIST; "+script)
+				". $env:TEST_DIST; "+
+				// Print the raw message: the default error view wraps long
+				// lines, which splits the icacls command the tests look for.
+				"try { "+script+" } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }")
 		cmd.Env = append(os.Environ(),
 			"TEST_DIST="+dist,
 			"TEST_IN="+inPath,
