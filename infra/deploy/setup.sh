@@ -91,6 +91,35 @@ loopback_host() {
 single_quoted_safe() { case $1 in *"'"* | *'
 '*) return 1 ;; esac; }
 
+# Start the stack. Retry once when a host port is still held: Compose can
+# recreate a container before Docker releases the old one's port.
+start_stack() {
+	log="$home/compose-up.log"
+	tries=0
+	while :; do
+		tries=$((tries + 1))
+		echo 0 >"$log.code"
+		{
+			compose up -d --build 2>&1 || echo $? >"$log.code"
+		} | tee "$log"
+		if [ "$(cat "$log.code")" = 0 ]; then
+			rm -f "$log" "$log.code"
+			return 0
+		fi
+		grep -Eq 'address already in use|port is already allocated' "$log" || break
+		port=$(sed -n -e 's/.*host port [^ ]*:\([0-9][0-9]*\).*/\1/p' -e 's/.*Bind for [^ ]*:\([0-9][0-9]*\) failed.*/\1/p' "$log" | head -n 1)
+		port=${port:-$controller_port}
+		if [ "$tries" -ge 2 ]; then
+			rm -f "$log.code"
+			fail "port $port is in use on this host, so a container could not start" "stop the program using it (ss -ltnp 'sport = :$port'), or set DEVICE_AUDIT_CONTROLLER_PORT / DEVICE_AUDIT_RELAY_PORT to a free port, then rerun sh infra/deploy/setup.sh"
+		fi
+		echo "port $port is still held; retrying in 3 seconds"
+		sleep 3
+	done
+	rm -f "$log.code"
+	fail "the containers could not be built or started (error above; saved in $log)" "check disk space and network access for the image build, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
+}
+
 step "Checking this host"
 for tool in docker openssl curl; do
 	command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed" "install $tool with your package manager, then rerun setup"
@@ -507,7 +536,7 @@ if [ -f "$home/relay-reissue.pending" ]; then
 	compose rm -sf relay >/dev/null ||
 		fail "could not remove the relay container to load its new certificate" "check docker compose -p $project ps relay, then rerun setup"
 fi
-compose up -d --build || fail "the containers could not be built or started (error above)" "check disk space and network access for the image build, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
+start_stack
 # Endpoints dial the relay by this host's address. Joining Docker's default
 # bridge lets the controller do the same through firewalls that trust docker0
 # but not Compose networks.
