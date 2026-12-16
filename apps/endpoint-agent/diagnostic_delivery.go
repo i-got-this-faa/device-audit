@@ -97,14 +97,15 @@ func postDiagnostic(ctx context.Context, client *http.Client, path string, data 
 }
 
 type diagnosticDelivery struct {
-	store      *identityStore
-	identity   *identity
-	receipt    contracts.EnrollmentAcceptedV1
-	authority  ed25519.PublicKey
-	bootID     string
-	runner     *workflows.ProbeRunner
-	sequenceMu *sync.Mutex
-	transport  diagnosticTransport
+	store            *identityStore
+	identity         *identity
+	receipt          contracts.EnrollmentAcceptedV1
+	authority        ed25519.PublicKey
+	bootID           string
+	runner           *workflows.ProbeRunner
+	sequenceMu       *sync.Mutex
+	transport        diagnosticTransport
+	recoverDowngrade downgradeRecoveryFunc
 
 	job      *diagnosticJob
 	offer    workflows.PollResponse
@@ -125,9 +126,11 @@ func (d *diagnosticDelivery) run(ctx context.Context, spool *evidenceSpool, ackK
 			return nil
 		case errors.Is(err, errDeliveryRetry):
 			delay = backoff/2 + rand.N(backoff/2)
+			logDeliveryFailure(logf, err)
 			logf("delivery will retry in %s: %v", delay.Round(time.Millisecond), err)
 			backoff = min(backoff*2, maxDeliveryBackoff)
 		case err != nil:
+			logDeliveryFailure(logf, err)
 			return err
 		default:
 			backoff = initialDeliveryBackoff
@@ -182,6 +185,15 @@ func (d *diagnosticDelivery) step(ctx context.Context, spool *evidenceSpool, ack
 	}
 	ack, err := send(ctx, data, envelope)
 	if err != nil {
+		if !errors.Is(err, errDeliveryRetry) && d.recoverDowngrade != nil {
+			recovered, recErr := d.recoverDowngrade(envelope, ack, err)
+			if recErr != nil {
+				return 0, recErr
+			}
+			if recovered {
+				return 0, nil
+			}
+		}
 		return 0, err
 	}
 	return 0, spool.acknowledge(ackKey, ack)

@@ -63,11 +63,13 @@ func (s *PostgresRepository) insertBootstrapToken(ctx context.Context, tx *sql.T
 }
 
 type bootstrapAuthorization struct {
-	ID        string
-	DeviceID  string
-	Issuer    string
-	CreatedAt time.Time
-	ExpiresAt time.Time
+	ID                    string
+	DeviceID              string
+	Issuer                string
+	InstallerSigningKeyID string
+	InstallerNetworkKey   []byte
+	CreatedAt             time.Time
+	ExpiresAt             time.Time
 }
 
 // lockBootstrap is always the first admission lock. Expiry is checked again by
@@ -83,8 +85,9 @@ func (s *PostgresRepository) lockBootstrap(ctx context.Context, tx *sql.Tx, toke
 	}
 	digest := sha256.Sum256([]byte(token))
 	var consumed *time.Time
-	err = tx.QueryRowContext(ctx, `SELECT id,device_id,issued_by_issuer,created_at,expires_at,consumed_at FROM bootstrap_tokens
-		WHERE deployment_id=$1 AND token_sha256=$2 FOR UPDATE`, s.deploymentID, digest[:]).Scan(&authorization.ID, &authorization.DeviceID, &authorization.Issuer, &authorization.CreatedAt, &authorization.ExpiresAt, &consumed)
+	err = tx.QueryRowContext(ctx, `SELECT id,device_id,issued_by_issuer,created_at,expires_at,consumed_at,
+		COALESCE(installer_signing_key_id,''),installer_network_key FROM bootstrap_tokens
+		WHERE deployment_id=$1 AND token_sha256=$2 AND NOT superseded FOR UPDATE`, s.deploymentID, digest[:]).Scan(&authorization.ID, &authorization.DeviceID, &authorization.Issuer, &authorization.CreatedAt, &authorization.ExpiresAt, &consumed, &authorization.InstallerSigningKeyID, &authorization.InstallerNetworkKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return authorization, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
 	}
@@ -117,15 +120,18 @@ func (s *PostgresRepository) StartEnrollment(ctx context.Context, token string, 
 	}
 	public, _ := hex.DecodeString(request.PublicKey)
 	keyID, _ := contracts.SigningKeyIDV1(public)
-	// An installer token names a device derived from the endpoint's own key,
-	// so a leaked installer key cannot enroll under a chosen device ID.
+	network, _ := contracts.NetworkPublicKeyV1(request.NetworkPublicKey)
 	if authorization.Issuer == contracts.InstallerTokenIssuerV1 {
+		// V1 and pre-migration tokens bind the device suffix at challenge
+		// time. V2 additionally pins both complete keys at redemption.
 		prefix := request.DeviceID[:max(strings.LastIndexByte(request.DeviceID, '-'), 0)]
 		if derived, err := contracts.InstallerDeviceIDV1(prefix, keyID); err != nil || derived != request.DeviceID {
 			return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
 		}
+		if authorization.InstallerSigningKeyID != "" && (authorization.InstallerSigningKeyID != keyID || !hmac.Equal(authorization.InstallerNetworkKey, network[:])) {
+			return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
+		}
 	}
-	network, _ := contracts.NetworkPublicKeyV1(request.NetworkPublicKey)
 	var storedKey string
 	var storedNetwork, sealed []byte
 	var expires time.Time

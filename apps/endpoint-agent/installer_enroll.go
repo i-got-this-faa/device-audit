@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -19,11 +19,6 @@ import (
 // discoveryTimeout bounds each origin probe, so an unreachable first origin
 // does not hold up the next one for the full request timeout.
 const discoveryTimeout = 5 * time.Second
-
-// errDiscoveryTLSVerify marks a TLS certificate trust failure during discovery,
-// so discoverController can retry a public-CA origin with system roots when a
-// private CA is also configured.
-var errDiscoveryTLSVerify = errors.New("TLS verification failed")
 
 // systemRootCAs returns nil in production so Go uses the native OS trust store.
 // Tests override it to simulate a public CA without modifying OS roots.
@@ -35,16 +30,16 @@ func readEnrollmentConfig(path string) (contracts.EnrollmentConfigV1, error) {
 	var cfg contracts.EnrollmentConfigV1
 	f, err := os.Open(path)
 	if err != nil {
-		return cfg, errors.New("open enrollment config")
+		return cfg, errors.New("cannot open enrollment config. Grant the endpoint read access to the installer file")
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, contracts.MaxEnrollmentConfigBytesV1+1))
 	if err != nil || len(data) > contracts.MaxEnrollmentConfigBytesV1 {
-		return cfg, errors.New("enrollment config is unreadable or too large")
+		return cfg, errors.New("enrollment config is unreadable or too large. Download a fresh config from Onboarding")
 	}
 	defer clear(data)
 	if json.Unmarshal(data, &cfg) != nil || cfg.Validate() != nil {
-		return cfg, errors.New("invalid enrollment config")
+		return cfg, errors.New("invalid enrollment config. Download a fresh config from Onboarding")
 	}
 	return cfg, nil
 }
@@ -64,62 +59,102 @@ func installerDeviceID(i *identity, prefix string) (string, error) {
 // deployment, exchanges the installer key for a one-use bootstrap token and
 // runs bootstrap admission. Rerunning it after admission returns the receipt.
 func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.EnrollmentConfigV1, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, error) {
+	accepted, _, err := installerEnrollWithCapabilities(ctx, s, cfg, logf)
+	return accepted, err
+}
+
+func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg contracts.EnrollmentConfigV1, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, []string, error) {
 	var accepted contracts.EnrollmentAcceptedV1
-	expires, _ := time.Parse(time.RFC3339, cfg.ExpiresAt)
+	if cfg.Validate() != nil {
+		return accepted, nil, errors.New("invalid installer config. Download a fresh config from Onboarding")
+	}
 	i, err := s.pendingIdentity()
 	if err != nil {
-		return accepted, err
+		return accepted, nil, err
 	}
 	deviceID, err := installerDeviceID(i, cfg.DevicePrefix)
 	if err != nil {
-		return accepted, err
+		return accepted, nil, errors.New("invalid device prefix. Use Create installer in Onboarding with a valid prefix")
 	}
 	var caPEM []byte
 	if cfg.CAPEM != nil {
 		caPEM = []byte(*cfg.CAPEM)
 	}
 	if receipt, err := s.receipt(i, cfg.DeploymentID, deviceID); err == nil {
+		var caps []string
 		// An identity admitted before the controller provisioned mesh delivery
 		// has a receipt but no delivery files. Admission cannot run twice, so
 		// fetch them separately with the installer key, which spends no use.
 		if !s.hasMeshDelivery() {
-			if client, origin, err := discoverController(ctx, cfg, caPEM, logf); err == nil {
-				provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf)
-				client.CloseIdleConnections()
+			client, origin, discoveredCaps, err := discoverControllerWithCapabilities(ctx, cfg, caPEM, false, logf)
+			if err != nil {
+				return receipt, nil, &meshDeliveryPending{err: err}
 			}
+			err = provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf)
+			client.CloseIdleConnections()
+			if err != nil {
+				return receipt, nil, err
+			}
+			caps = discoveredCaps
 		}
-		return receipt, nil
+		return receipt, caps, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return accepted, err
+		return accepted, nil, errors.New("invalid stored receipt. Restore the matching admission state from backup")
 	}
 	// Pin the scope before any network use, so a retry after an outage
 	// resumes with the same keys and device ID.
-	if err := s.pinScope(i.start(cfg.DeploymentID, deviceID)); err != nil {
-		return accepted, err
+	start := i.start(cfg.DeploymentID, deviceID)
+	if err := s.pinScope(start); err != nil {
+		return accepted, nil, err
 	}
-	if !expires.After(time.Now()) {
-		return accepted, errors.New("installer has expired; download a new one from the console")
-	}
-	client, origin, err := discoverController(ctx, cfg, caPEM, logf)
+	client, origin, discoveredCaps, err := discoverControllerWithCapabilities(ctx, cfg, caPEM, true, logf)
 	if err != nil {
-		return accepted, err
+		return accepted, nil, err
 	}
 	defer client.CloseIdleConnections()
 	logf("requesting a one-use enrollment token from %s for %s", origin, deviceID)
-	var token contracts.BootstrapTokenV1
-	request := contracts.InstallerTokenRequestV1{SchemaVersion: contracts.InstallerTokenRequestV1Version, DeviceID: deviceID}
-	if err := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request, &token); err != nil {
-		return accepted, err
+	request, err := contracts.NewInstallerTokenRequestV2(start, cfg.InstallerID, i.signing)
+	if err != nil {
+		return accepted, nil, err
 	}
-	tokenExpires, _ := time.Parse(time.RFC3339, token.ExpiresAt)
-	if token.DeploymentID != cfg.DeploymentID || token.DeviceID != deviceID || !tokenExpires.After(time.Now()) {
-		return accepted, errors.New("controller returned a token for another scope or an expired token")
+	token, receipt, err := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
+	if err != nil {
+		return accepted, nil, err
 	}
-	accepted, err = enrollIdentity(ctx, s, i, client, origin, token)
-	if err == nil && !s.hasMeshDelivery() {
-		provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf)
+	var enrollCaps []string
+	if receipt != nil {
+		accepted, err = s.saveAcceptance(start, *receipt)
+	} else {
+		accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, token)
+		// A retried admission can find the token already consumed. Only a
+		// matching committed receipt, never a 403, establishes success.
+		var rejected *enrollmentRejection
+		if errors.As(err, &rejected) && rejected.reason == contracts.EnvelopeRejectionBootstrapInvalid {
+			refreshed, receipt, recoveryErr := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
+			if recoveryErr != nil {
+				return accepted, nil, recoveryErr
+			}
+			if receipt != nil {
+				accepted, err = s.saveAcceptance(start, *receipt)
+			} else {
+				// The token expired before admission. Try its replacement once.
+				accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, refreshed)
+			}
+		}
 	}
-	return accepted, err
+	if err != nil {
+		return accepted, nil, err
+	}
+	if !s.hasMeshDelivery() {
+		if err := provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf); err != nil {
+			return accepted, nil, err
+		}
+	}
+	caps := enrollCaps
+	if len(caps) == 0 {
+		caps = discoveredCaps
+	}
+	return accepted, caps, nil
 }
 
 // hasMeshDelivery reports whether every file the daemon reads is in the store.
@@ -127,46 +162,51 @@ func (s *identityStore) hasMeshDelivery() bool {
 	return loadProvisionedDelivery(s.root.Name()) != nil
 }
 
+// meshDeliveryPending means the identity is admitted but the controller's
+// mesh delivery files could not be fetched. Keep the installer config: the
+// next run fetches them with the installer key and spends no use.
+type meshDeliveryPending struct{ err error }
+
+func (e *meshDeliveryPending) Error() string {
+	return "identity admitted, but mesh delivery could not be fetched (" + e.err.Error() + "). Run the installer again once the controller is reachable; it spends no installer use"
+}
+
+func (e *meshDeliveryPending) Unwrap() error { return e.err }
+
 // provisionMeshDelivery fetches and saves the controller's mesh delivery
-// files. Failure leaves the admitted identity intact and only logs: callers
-// that need delivery, such as the daemon, refuse to start without the files.
-func provisionMeshDelivery(ctx context.Context, s *identityStore, client *http.Client, origin, installerKey string, logf func(string, ...any)) {
+// files. A controller without a mesh server is not a failure: the endpoint
+// then queues signed evidence locally. Any other failure returns
+// *meshDeliveryPending, so a transient outage never leaves the device
+// silently undelivered.
+func provisionMeshDelivery(ctx context.Context, s *identityStore, client *http.Client, origin, installerKey string, logf func(string, ...any)) error {
 	cfg, err := fetchMeshDelivery(ctx, client, origin, installerKey)
+	var rejected *enrollmentRejection
+	// Only the controller's own 404 means "no mesh server"; the same reason
+	// under another status, such as from a proxy, is a failure to retry.
+	if errors.As(err, &rejected) && rejected.status == http.StatusNotFound && rejected.reason == contracts.EnrollmentRejectionMeshDeliveryUnavailable {
+		logf("mesh delivery was not provisioned: %s", err)
+		return nil
+	}
 	if err == nil {
 		err = s.saveMeshDelivery(cfg)
 	}
 	if err != nil {
 		logf("mesh delivery was not provisioned: %s", err)
-		return
+		return &meshDeliveryPending{err: err}
 	}
 	logf("mesh delivery provisioned from %s", origin)
+	return nil
 }
 
 func fetchMeshDelivery(ctx context.Context, client *http.Client, origin, installerKey string) (contracts.MeshDeliveryConfigV1, error) {
 	var cfg contracts.MeshDeliveryConfigV1
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1/enrollment/mesh-delivery", nil)
+	status, body, _, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/mesh-delivery", installerKey, nil, maxMeshEnrollmentResponseBytes)
 	if err != nil {
-		return cfg, errors.New("create mesh delivery request")
+		return cfg, err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+installerKey)
-	response, err := client.Do(req)
-	if err != nil {
-		return cfg, errors.New("mesh delivery request failed")
-	}
-	defer response.Body.Close()
-	switch response.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return cfg, errors.New("the controller has no mesh server configured")
-	case http.StatusForbidden:
-		return cfg, errors.New("installer was rejected: it is revoked, expired or not for this controller")
-	default:
-		return cfg, fmt.Errorf("mesh delivery answered HTTP %d", response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxMeshEnrollmentResponseBytes+1))
-	if err != nil || len(body) > maxMeshEnrollmentResponseBytes || json.Unmarshal(body, &cfg) != nil || cfg.Validate() != nil {
-		return cfg, errors.New("invalid mesh delivery response")
+	defer clear(body)
+	if status != http.StatusOK || json.Unmarshal(body, &cfg) != nil || cfg.Validate() != nil {
+		return cfg, errors.New("invalid mesh delivery response. Verify the controller's mesh configuration")
 	}
 	return cfg, nil
 }
@@ -176,24 +216,33 @@ func fetchMeshDelivery(ctx context.Context, client *http.Client, origin, install
 // set, each origin is verified against caPEM first and then against system
 // roots if TLS verification fails, so mixed private-CA (LAN/localhost) and
 // public-CA (domain/tunnel) priority lists work together.
-func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, caPEM []byte, logf func(string, ...any)) (*http.Client, string, error) {
+func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, caPEM []byte, requireV2 bool, logf func(string, ...any)) (*http.Client, string, error) {
+	client, origin, _, err := discoverControllerWithCapabilities(ctx, cfg, caPEM, requireV2, logf)
+	return client, origin, err
+}
+
+func discoverControllerWithCapabilities(ctx context.Context, cfg contracts.EnrollmentConfigV1, caPEM []byte, requireV2 bool, logf func(string, ...any)) (*http.Client, string, []string, error) {
+	var failures []error
 	for _, candidate := range cfg.Origins {
+		if ctx.Err() != nil {
+			return nil, "", nil, fmt.Errorf("%w. Retry enrollment with the retained identity", ctx.Err())
+		}
 		client, origin, err := enrollmentClientPEM(candidate, caPEM)
 		if err != nil {
-			return nil, "", err
+			return nil, "", nil, err
 		}
-		err = probeController(ctx, client, origin, cfg.DeploymentID)
+		caps, err := probeControllerWithCapabilities(ctx, client, origin, cfg.DeploymentID, requireV2)
 		if err == nil {
 			logf("controller %s is live", origin)
-			return client, origin, nil
+			return client, origin, caps, nil
 		}
 		client.CloseIdleConnections()
-		if len(caPEM) > 0 && errors.Is(err, errDiscoveryTLSVerify) {
+		if len(caPEM) > 0 && errors.Is(err, errUntrustedEnrollmentCA) {
 			sysClient, sysOrigin, sysErr := enrollmentClientWithPool(candidate, systemRootCAs())
 			if sysErr == nil {
-				if probeErr := probeController(ctx, sysClient, sysOrigin, cfg.DeploymentID); probeErr == nil {
+				if sysCaps, probeErr := probeControllerWithCapabilities(ctx, sysClient, sysOrigin, cfg.DeploymentID, requireV2); probeErr == nil {
 					logf("controller %s is live (verified via system roots)", sysOrigin)
-					return sysClient, sysOrigin, nil
+					return sysClient, sysOrigin, sysCaps, nil
 				} else {
 					err = probeErr
 				}
@@ -201,56 +250,60 @@ func discoverController(ctx context.Context, cfg contracts.EnrollmentConfigV1, c
 			}
 		}
 		logf("controller %s not usable: %s", origin, err)
+		failures = append(failures, fmt.Errorf("%s: %w", origin, err))
 	}
-	return nil, "", errors.New("no configured controller origin answered; check the network and the console's controller addresses")
+	if len(failures) == 0 {
+		return nil, "", nil, errors.New("no controller origins. Add an HTTPS address in Onboarding")
+	}
+	return nil, "", nil, errors.Join(failures...)
 }
 
-func probeController(ctx context.Context, client *http.Client, origin, deploymentID string) error {
+func probeController(ctx context.Context, client *http.Client, origin, deploymentID string, requireV2 bool) error {
+	_, err := probeControllerWithCapabilities(ctx, client, origin, deploymentID, requireV2)
+	return err
+}
+
+func probeControllerWithCapabilities(ctx context.Context, client *http.Client, origin, deploymentID string, requireV2 bool) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1/enrollment/discovery", nil)
+	status, body, headers, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/discovery", "", nil, 4096)
 	if err != nil {
-		return errors.New("create discovery request")
+		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
-	response, err := client.Do(req)
-	if err != nil {
-		var verifyErr *tls.CertificateVerificationError
-		var unknownAuth x509.UnknownAuthorityError
-		var certInvalid x509.CertificateInvalidError
-		if errors.As(err, &verifyErr) || errors.As(err, &unknownAuth) || errors.As(err, &certInvalid) {
-			return errDiscoveryTLSVerify
-		}
-		return errors.New("unreachable or TLS verification failed")
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("discovery answered HTTP %d", response.StatusCode)
-	}
+	defer clear(body)
 	var discovery contracts.EnrollmentDiscoveryV1
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4097))
-	if err != nil || len(body) > 4096 || json.Unmarshal(body, &discovery) != nil || discovery.Validate() != nil {
-		return errors.New("invalid discovery response")
+	if status != http.StatusOK || json.Unmarshal(body, &discovery) != nil || discovery.Validate() != nil {
+		return nil, fmt.Errorf("HTTP %d returned invalid discovery data. Route /v1/enrollment/discovery to the controller", status)
 	}
 	if discovery.DeploymentSHA256 != contracts.DeploymentDigestV1(deploymentID) {
-		return errors.New("controller serves another deployment")
+		return nil, errors.New("controller serves another deployment. Download the installer from the intended controller's Onboarding page")
 	}
-	return nil
+	caps := contracts.ParseCapabilitiesHeader(headers.Values(contracts.ControllerCapabilitiesHeader)...)
+	if requireV2 && !slices.Contains(caps, contracts.CapabilityInstallerTokenRequestV2) {
+		return nil, errors.New("signed installer redemption unavailable. Upgrade the controller to support installer-token-request.v2 and forward the X-Device-Audit-Capabilities discovery header")
+	}
+	return caps, nil
 }
 
-// postInstallerToken exchanges the installer key. Unlike admission, a lost
-// response here only spends one installer use; the next run asks again.
-func postInstallerToken(ctx context.Context, client *http.Client, origin, key string, request contracts.InstallerTokenRequestV1, token *contracts.BootstrapTokenV1) error {
-	err := postEnrollment(ctx, client, origin+"/v1/enrollment/installer-tokens", key, http.StatusCreated, request, token)
-	var rejected *enrollmentRejection
-	switch {
-	case err == nil:
-		return nil
-	case errors.As(err, &rejected) && rejected.status == http.StatusConflict:
-		return errors.New("this device is already enrolled under another identity; use the console to retire it first")
-	case errors.As(err, &rejected):
-		return errors.New("installer was rejected: it is revoked, expired, used up or not for this controller")
-	default:
-		return errors.New("installer token request failed; retry later")
+func postInstallerToken(ctx context.Context, client *http.Client, origin, key string, request contracts.InstallerTokenRequestV2) (contracts.BootstrapTokenV1, *contracts.EnrollmentAcceptedV1, error) {
+	var token contracts.BootstrapTokenV1
+	status, body, _, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/installer-tokens", key, request, maxMeshEnrollmentResponseBytes)
+	if err != nil {
+		return token, nil, err
 	}
+	defer clear(body)
+	if status == http.StatusOK {
+		var receipt contracts.EnrollmentAcceptedV1
+		if json.Unmarshal(body, &receipt) != nil || receipt.Validate() != nil {
+			return token, nil, errors.New("invalid recovery receipt. Reconcile the retained keys with the controller administrator")
+		}
+		return token, &receipt, nil
+	}
+	if status != http.StatusCreated || len(body) > 16<<10 || json.Unmarshal(body, &token) != nil || token.Validate() != nil || token.DeploymentID != request.DeploymentID || token.DeviceID != request.DeviceID {
+		return contracts.BootstrapTokenV1{}, nil, errors.New("invalid or mismatched installer token. Verify the enrollment origin with the controller administrator")
+	}
+	if expires, _ := time.Parse(time.RFC3339, token.ExpiresAt); !expires.After(time.Now()) {
+		return contracts.BootstrapTokenV1{}, nil, errors.New("bootstrap token expired. Retry with the same installer and retained identity")
+	}
+	return token, nil, nil
 }

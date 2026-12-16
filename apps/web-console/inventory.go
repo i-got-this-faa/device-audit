@@ -26,6 +26,7 @@ type InventoryComponentRow struct {
 	Type         string `json:"type"`
 	Model        string `json:"model,omitempty"`
 	Manufacturer string `json:"manufacturer,omitempty"`
+	PartNumber   string `json:"part_number,omitempty"`
 	MissingModel bool   `json:"missing_model"`
 	// PriceReason is empty when Manufacturer and Model can prefill a public
 	// part-price lookup, or a pricing.PartReason* code explaining why not.
@@ -208,6 +209,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 							Type:         comp.Type,
 							Model:        comp.Model,
 							Manufacturer: comp.Manufacturer,
+							PartNumber:   comp.PartNumber,
 							MissingModel: missing,
 							PriceReason:  priceReason(comp.Manufacturer, comp.Model),
 						})
@@ -306,10 +308,11 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 		{"CPU thermal throttle", "percent", metrics.ThermalThrottlePercent},
 		{"Network received", "bytes_per_second", metrics.NetworkReceivedBPS}, {"Network sent", "bytes_per_second", metrics.NetworkSentBPS},
 	} {
-		sensor := Sensor{Name: item.name, Value: "Unknown", Unit: item.unit, Explanation: "Not reported in this sample."}
+		sensor := Sensor{Name: item.name, Value: "Unknown", Unit: item.unit, Explanation: "Not reported in this sample.", Missing: SensorUnreported}
 		switch {
 		case item.metric == nil:
 		case item.metric.Value != nil:
+			sensor.Missing = ""
 			sensor.Value, sensor.Unit = strconv.FormatFloat(*item.metric.Value, 'f', -1, 64), item.metric.Unit
 			sensor.Explanation, sensor.Measured = measured, true
 			if sensor.Unit == "bytes_per_second" {
@@ -317,6 +320,7 @@ func sensorRows(metrics contracts.MetricsV2, measured string) []Sensor {
 			}
 		default:
 			sensor.Unit = item.metric.Unit
+			sensor.Missing = item.metric.MissingReason
 			sensor.Denied = item.metric.MissingReason == "permission_denied"
 			sensor.Explanation = missingReasons[item.metric.MissingReason]
 			if sensor.Explanation == "" {

@@ -13,6 +13,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"io"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -64,6 +65,9 @@ type PostgresRepository struct {
 	journal *revocationjournal.Journal
 	// admission republishes the relay admission file after a change (SEC13 #312).
 	admission *RelayAdmission
+	// predictions schedules asynchronous, debounced health evaluation after
+	// accepted telemetry commits without slowing ingestion (WP15).
+	predictions atomic.Pointer[PredictionRecorder]
 }
 
 type EnrollmentChallenge struct {
@@ -339,19 +343,21 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if err != nil {
 		return time.Time{}, repositoryUnavailable(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence=$3
-		WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, envelope.DeviceID, envelope.Sequence); err != nil {
-		return time.Time{}, repositoryUnavailable(err)
+	if err := s.recordEndpointInventory(ctx, tx, telemetry, receivedAt, enrollmentDigest, requestDigest, envelope.Sequence, false); err != nil {
+		return time.Time{}, err
 	}
-	// Most samples carry an empty inventory and never read inventory_revisions.
-	if endpointInventoryReported(telemetry) {
-		if err := s.recordEndpointInventory(ctx, tx, envelope.Sequence, enrollmentDigest, telemetry, receivedAt); err != nil {
-			return time.Time{}, err
-		}
+	// first_endpoint_report_at answers the Onboarding checklist without
+	// reading payloads; fixture reports never set it.
+	if _, err := tx.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence=$3,
+		first_endpoint_report_at=COALESCE(first_endpoint_report_at, CASE WHEN $4 THEN $5::timestamptz END)
+		WHERE deployment_id=$1 AND device_id=$2`, s.deploymentID, envelope.DeviceID, envelope.Sequence,
+		telemetry.Source == "endpoint", receivedAt); err != nil {
+		return time.Time{}, repositoryUnavailable(err)
 	}
 	if err := repositoryCommit(tx); err != nil {
 		return time.Time{}, err
 	}
+	s.evidenceAccepted(envelope.DeviceID)
 	return receivedAt, nil
 }
 

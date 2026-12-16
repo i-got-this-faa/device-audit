@@ -126,6 +126,9 @@ func MeshHTTPServer(cfg MeshConfig) (*http.Server, error) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if status == http.StatusOK && ack.Status == "accepted" {
+			w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
+		}
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(ack)
 	})

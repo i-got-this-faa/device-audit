@@ -147,13 +147,14 @@ type ComponentV2 struct {
 	Model           string `json:"model,omitempty"`
 	Manufacturer    string `json:"manufacturer,omitempty"`
 	ManufactureYear int    `json:"manufacture_year,omitempty"`
+	PartNumber      string `json:"part_number,omitempty"`
 }
 
 func (c *ComponentV2) UnmarshalJSON(data []byte) error {
 	if err := rejectEnvelopeDuplicateKeys(data); err != nil {
 		return err
 	}
-	if err := requireJSONFieldNames(data, "id", "type", "model", "manufacturer", "manufacture_year"); err != nil {
+	if err := requireJSONFieldNames(data, "id", "type", "model", "manufacturer", "manufacture_year", "part_number"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -163,7 +164,7 @@ func (c *ComponentV2) UnmarshalJSON(data []byte) error {
 	if model, ok := fields["model"]; ok && string(model) == "null" {
 		return fmt.Errorf("component model cannot be null")
 	}
-	if err := validatePresentHardwareFields(fields, []string{"manufacturer"}, []string{"manufacture_year"}); err != nil {
+	if err := validatePresentHardwareFields(fields, []string{"manufacturer", "part_number"}, []string{"manufacture_year"}); err != nil {
 		return err
 	}
 	type componentAlias ComponentV2
@@ -178,8 +179,13 @@ func (c *ComponentV2) UnmarshalJSON(data []byte) error {
 }
 
 func (c ComponentV2) validateHardware() error {
+	if c.PartNumber != "" {
+		if err := validatePartNumber(c.PartNumber); err != nil {
+			return err
+		}
+	}
 	// Earlier wire data may carry a free-form component model.
-	if c.Manufacturer == "" && c.ManufactureYear == 0 {
+	if c.Manufacturer == "" && c.ManufactureYear == 0 && c.PartNumber == "" {
 		return nil
 	}
 	return validateHardwareMetadata(c.Manufacturer, c.Model, "", c.ManufactureYear, 0)

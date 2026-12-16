@@ -120,6 +120,10 @@ type browserDevices struct {
 	fail               bool
 	denied             bool
 	precisePercentages bool
+	// healthyCondition attaches a healthy storage verdict to every sample.
+	healthyCondition bool
+	// partial makes the roster page forever so the overview hits its page limit.
+	partial bool
 }
 
 var browserDeviceIDs = []string{"endpoint:browser-a", "endpoint:browser-b", "endpoint:browser-fixture"}
@@ -139,9 +143,15 @@ func (d *browserDevices) state(id string, now time.Time) contracts.DeviceStateV1
 		source = "fixture"
 	}
 	observed := now.Add(-d.observed[id]).Truncate(time.Second)
-	return contracts.DeviceStateV1{DeviceID: id, SigningKeyID: "key:" + id, EnrolledAt: observed.Add(-time.Hour), LastSequence: 9,
-		Latest: &contracts.LatestSampleV1{Sequence: 9, Source: source, CollectedAt: observed, ReceivedAt: observed,
-			RequestSHA256: strings.Repeat("0f", 32), Metrics: metrics, Sensors: contracts.SensorStates(metrics)}}
+	latest := &contracts.LatestSampleV1{Sequence: 9, Source: source, CollectedAt: observed, ReceivedAt: observed,
+		RequestSHA256: strings.Repeat("0f", 32), Metrics: metrics, Sensors: contracts.SensorStates(metrics)}
+	if d.healthyCondition {
+		wear := 5.0
+		latest.Condition = &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
+			Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: "ssd", BusType: "nvme",
+				PercentageUsed: &contracts.MetricV2{Value: &wear, Unit: "percent"}}}}
+	}
+	return contracts.DeviceStateV1{DeviceID: id, SigningKeyID: "key:" + id, EnrolledAt: observed.Add(-time.Hour), LastSequence: 9, Latest: latest}
 }
 
 func (d *browserDevices) DeviceStates(_ context.Context, after string, _ int) (contracts.DeviceStatePageV1, error) {
@@ -151,10 +161,19 @@ func (d *browserDevices) DeviceStates(_ context.Context, after string, _ int) (c
 	if d.fail {
 		return page, errors.New("synthetic inventory outage")
 	}
+	if d.partial && strings.HasPrefix(after, "page:") {
+		next := after + "+"
+		page.NextAfter = &next
+		return page, nil
+	}
 	for _, id := range browserDeviceIDs {
 		if id > after {
 			page.Devices = append(page.Devices, d.state(id, time.Now()))
 		}
+	}
+	if d.partial && after == "" {
+		next := "page:1"
+		page.NextAfter = &next
 	}
 	return page, nil
 }
@@ -319,14 +338,14 @@ func (p *fixtureProvider) Exchange(_ context.Context, _, _, nonce string) (Ident
 
 type browserPartPrices struct{}
 
-func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, market string, _ bool) (pricing.SearchResult, error) {
+func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, market string) (pricing.SearchResult, error) {
 	if part.Manufacturer != "Dell" || part.PartNumber != "ABC-123" || market != "IN" {
 		return pricing.SearchResult{}, pricing.ErrInvalidPart
 	}
 	leads := []pricing.Lead{{Title: "Dell ABC-123 fan", Seller: "seller.example", URL: "https://seller.example/offer",
 		Currency: "INR", PriceMinor: 149950, Availability: "reported_in_stock", Match: pricing.MatchRetailerPartNumber, Condition: pricing.ConditionNew}}
 	now := time.Now().UTC()
-	return pricing.SearchResult{Provider: "firecrawl", Market: market, Currency: "INR", CheckedAt: now, ExpiresAt: now.Add(6 * time.Hour),
+	return pricing.SearchResult{Provider: "firecrawl+ebay", Market: market, Currency: "INR", CheckedAt: now, ExpiresAt: now.Add(6 * time.Hour),
 		Leads: leads, Estimate: pricing.Summarize(leads, "INR")}, nil
 }
 
@@ -352,7 +371,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
 	provider.use("viewer:browser", RoleViewer)
 	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa",
-		Pricing: browserPartPrices{},
+		Pricing: pricing.NewCatalogue(browserPartPrices{}, nil), FleetParts: browserFleetParts{},
 		Surveys: &assistantSurveyRepo{campaigns: []peripherals.Campaign{
 			{Assignment: peripherals.Assignment{OpensAt: time.Now().AddDate(0, 0, -8), ClosesAt: time.Now().AddDate(0, 0, -1)},
 				Trend: peripherals.CycleTrend{EligibleDevices: 8, RespondedDevices: 5, Monitor: peripherals.Breakdown{NotWorking: 2}}},
@@ -397,6 +416,14 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			devices.set(func() { devices.observed["endpoint:browser-b"] = webconsole.StaleAfter + time.Minute })
 		case "offline-b":
 			devices.set(func() { devices.observed["endpoint:browser-b"] = webconsole.OfflineAfter + time.Minute })
+		case "all-healthy":
+			devices.set(func() { clear(devices.observed); devices.healthyCondition = true })
+		case "unjudged":
+			devices.set(func() { devices.healthyCondition = false })
+		case "partial-on":
+			devices.set(func() { devices.partial = true })
+		case "partial-off":
+			devices.set(func() { devices.partial = false })
 		case "devices-outage":
 			devices.set(func() { devices.fail = true })
 		case "devices-restore":
@@ -475,4 +502,27 @@ func TestConsolePreview(t *testing.T) {
 	case <-t.Context().Done():
 	case <-timer.C:
 	}
+}
+
+type browserFleetParts struct{}
+
+func (f browserFleetParts) PartsForDevice(ctx context.Context, market, device string) ([]pricing.FleetPart, bool, error) {
+	if device != "" {
+		return []pricing.FleetPart{}, false, nil
+	}
+	return f.FleetParts(ctx, market)
+}
+
+// One priced part with three new listings, and one part not priced yet that
+// browserPartPrices can look up.
+func (browserFleetParts) FleetParts(_ context.Context, market string) ([]pricing.FleetPart, bool, error) {
+	priced := pricing.SearchResult{Provider: "ebay", Market: market, Currency: "INR", CheckedAt: time.Now().UTC()}
+	for _, minor := range []int64{300000, 320000, 340000} {
+		priced.Leads = append(priced.Leads, pricing.Lead{Title: "Kingston KVR32S22S8/16 16GB", URL: "https://seller.example/ram",
+			Currency: "INR", PriceMinor: minor, Availability: "reported_in_stock", Condition: "new"})
+	}
+	return []pricing.FleetPart{
+		{PublicPart: pricing.PublicPart{Manufacturer: "KINGSTON", PartNumber: "KVR32S22S8/16"}, Type: "memory", Devices: 14, Result: &priced},
+		{PublicPart: pricing.PublicPart{Manufacturer: "Dell", PartNumber: "ABC-123"}, Type: "storage", Devices: 3},
+	}, false, nil
 }

@@ -20,7 +20,8 @@ const (
 )
 
 var conditionStatusLabels = map[string]string{
-	health.ConditionHealthy: "Healthy", health.ConditionDegraded: "Degraded", health.ConditionCritical: "Critical",
+	// Only reported readings are judged, so a clean result is "within limits".
+	health.ConditionHealthy: "Within limits", health.ConditionDegraded: "Degraded", health.ConditionCritical: "Critical",
 	health.ConditionUnknown: "Unknown", health.ConditionInfo: "Context",
 }
 
@@ -54,7 +55,7 @@ type ConditionView struct {
 	Status, StatusLabel                       string
 	OperationalStatus, OperationalStatusLabel string
 	SampleAt                                  string
-	FixtureSource                             bool
+	FixtureSource, Stale                      bool
 	Groups                                    []ConditionGroup
 	CPUShort, CPULong                         CPUWindow
 }
@@ -62,6 +63,8 @@ type ConditionView struct {
 // ConditionSummary is the workspace's one-line condition for a device.
 type ConditionSummary struct {
 	Reported            bool
+	BatteryGraded       bool
+	StorageGraded       bool
 	Status, StatusLabel string
 	Chip                string // roster label for a degraded or critical device
 	BatteryHealth       string // "78%" or empty
@@ -79,6 +82,13 @@ type ConditionSummary struct {
 	MemoryErrors *MemoryErrorSummary
 	// Subsystems has one entry per SubsystemOrder key.
 	Subsystems []SubsystemState
+}
+
+// ConditionAssessmentReader optionally supplies the controller's exact
+// condition-rules.v1 assessment (including 24h storage counter deltas)
+// so console views cannot diverge from controller grading.
+type ConditionAssessmentReader interface {
+	DeviceConditionAssessment(ctx context.Context, deviceID string, asOf time.Time) (health.ConditionAssessment, error)
 }
 
 // ConditionSignalHit records one active hardware or operational signal on a device.
@@ -102,8 +112,8 @@ var SubsystemOrder = []string{"battery", "storage", "disk", "ram", "cpu", "therm
 // SubsystemState is one dashboard subsystem of one device's latest sample.
 // Reported means the sample carries any reading for the subsystem. Checked
 // means it carries the reading the subsystem's signals are graded from: the
-// thermal throttle metric for cpu and a memory error counter for ram; for the
-// other subsystems Checked equals Reported. Status is critical or degraded
+// thermal throttle metric for cpu, a memory error counter for ram or a graded
+// storage reading. Otherwise Checked equals Reported. Status is critical or degraded
 // when one of the subsystem's signals is active, healthy when it was checked
 // and no signal is active, and unknown otherwise.
 type SubsystemState struct {
@@ -217,6 +227,15 @@ func SummarizeCondition(latest *contracts.LatestSampleV1) ConditionSummary {
 		}
 		worstWear := -1.0
 		for _, f := range a.Findings {
+			if f.Domain == health.DomainHardwareWear &&
+				(f.Status == health.ConditionHealthy || f.Status == health.ConditionDegraded || f.Status == health.ConditionCritical) {
+				switch f.Kind {
+				case "battery":
+					s.BatteryGraded = true
+				case "storage":
+					s.StorageGraded = true
+				}
+			}
 			if f.Value != nil {
 				switch f.Signal {
 				case "battery_health":
@@ -312,6 +331,7 @@ func subsystemStates(latest *contracts.LatestSampleV1, s *ConditionSummary) []Su
 				state.Reported = s.BatteryHealthVal != nil
 			case "storage":
 				state.Reported = c != nil && len(c.Storage) > 0
+				state.Checked = s.StorageGraded
 			case "disk":
 				state.Reported = has(m.DiskUsedPercent)
 			case "ram":
@@ -325,7 +345,7 @@ func subsystemStates(latest *contracts.LatestSampleV1, s *ConditionSummary) []Su
 			case "gpu":
 				state.Reported = has(m.GPUUtilization) || has(m.GPUTemperatureC)
 			}
-			if key != "ram" && key != "cpu" {
+			if key != "ram" && key != "cpu" && key != "storage" {
 				state.Checked = state.Reported
 			}
 		}
@@ -358,26 +378,32 @@ func knownCopy(m *contracts.MetricV2) *float64 {
 // applies condition-rules.v1. It returns the error of a failed read for
 // logging; the view then says so and shows no counters.
 func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, now time.Time) (*ConditionView, error) {
+	view, _, _, err := deviceConditionDetailed(ctx, reader, deviceID, now)
+	return view, err
+}
+
+func deviceConditionDetailed(ctx context.Context, reader DeviceReader, deviceID string, now time.Time) (*ConditionView, *contracts.LatestSampleV1, *health.ConditionAssessment, error) {
 	view := &ConditionView{RulesVersion: health.ConditionRulesVersion}
 	state, err := reader.DeviceState(ctx, deviceID)
 	if err != nil {
 		view.State = "error"
-		return view, err
+		return view, nil, nil, err
 	}
 	if state.Latest == nil {
 		view.State = "no-sample"
-		return view, nil
+		return view, nil, nil, nil
 	}
 	view.SampleAt, view.FixtureSource = utc(state.Latest.CollectedAt), state.Latest.Source != "endpoint"
-	short, _, err := operationalWindow(ctx, reader, deviceID, now, ConditionShortWindow)
+	view.Stale = state.Latest.CollectedAt.After(now) || now.Sub(state.Latest.CollectedAt) >= health.MaxEvidenceAge
+	short, _, _, _, err := operationalWindow(ctx, reader, deviceID, now, ConditionShortWindow)
 	if err != nil {
 		view.State = "error"
-		return view, err
+		return view, state.Latest, nil, err
 	}
-	long, longOp, err := operationalWindow(ctx, reader, deviceID, now, ConditionLongWindow)
+	long, longOp, longConditions, lastSeq, err := operationalWindow(ctx, reader, deviceID, now, ConditionLongWindow)
 	if err != nil {
 		view.State = "error"
-		return view, err
+		return view, state.Latest, nil, err
 	}
 	// Point-in-time fixed-volume capacity must always reflect the newest sample
 	// even when a 24h ascending history read stops at conditionHistoryPages.
@@ -398,7 +424,26 @@ func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, 
 		}
 	}
 	view.CPUShort, view.CPULong = short, long
-	a := health.AssessCondition(health.ConditionInput{Latest: state.Latest.Condition, Operational: &longOp})
+	var a health.ConditionAssessment
+	if condReader, ok := reader.(ConditionAssessmentReader); ok {
+		a, err = condReader.DeviceConditionAssessment(ctx, deviceID, now)
+		if err != nil {
+			view.State = "error"
+			return view, state.Latest, nil, err
+		}
+	} else {
+		if state.Latest.Condition != nil && lastSeq != state.Latest.Sequence &&
+			!state.Latest.CollectedAt.Before(now.Add(-ConditionLongWindow)) &&
+			!state.Latest.CollectedAt.After(now.Add(time.Second)) {
+			longConditions = append(longConditions, state.Latest.Condition)
+		}
+		deltas := health.StorageDeltasFrom(longConditions)
+		a = health.AssessCondition(health.ConditionInput{
+			Latest:       state.Latest.Condition,
+			Operational:  &longOp,
+			StorageDelta: deltas,
+		})
+	}
 	view.Status, view.StatusLabel = a.HardwareStatus, conditionStatusLabels[a.HardwareStatus]
 	view.OperationalStatus, view.OperationalStatusLabel = a.OperationalStatus, conditionStatusLabels[a.OperationalStatus]
 	view.State = "ready"
@@ -406,12 +451,14 @@ func DeviceCondition(ctx context.Context, reader DeviceReader, deviceID string, 
 		view.State = "not-reported"
 	}
 	view.Groups = conditionGroups(a.Findings, state.Latest.Condition)
-	return view, nil
+	return view, state.Latest, &a, nil
 }
 
-func operationalWindow(ctx context.Context, reader DeviceReader, deviceID string, now time.Time, window time.Duration) (CPUWindow, health.OperationalSummary, error) {
+func operationalWindow(ctx context.Context, reader DeviceReader, deviceID string, now time.Time, window time.Duration) (CPUWindow, health.OperationalSummary, []*contracts.ConditionV1, uint64, error) {
 	from, to := now.Add(-window), now.Add(time.Second)
 	var metrics []contracts.MetricsV2
+	var conditions []*contracts.ConditionV1
+	var lastSeq uint64
 	after, partial := "", false
 	for page := 0; ; page++ {
 		if page == conditionHistoryPages {
@@ -420,10 +467,14 @@ func operationalWindow(ctx context.Context, reader DeviceReader, deviceID string
 		}
 		h, err := reader.TelemetryHistory(ctx, deviceID, from, to, after, contracts.TelemetryHistoryPageMaxV1)
 		if err != nil {
-			return CPUWindow{}, health.OperationalSummary{}, err
+			return CPUWindow{}, health.OperationalSummary{}, nil, 0, err
 		}
 		for _, s := range h.Samples {
 			metrics = append(metrics, s.Metrics)
+			if s.Condition != nil {
+				conditions = append(conditions, s.Condition)
+			}
+			lastSeq = s.Sequence
 		}
 		if h.NextAfter == nil {
 			break
@@ -436,7 +487,7 @@ func operationalWindow(ctx context.Context, reader DeviceReader, deviceID string
 		out.Known = true
 		out.Average, out.Peak = compactNumber(*op.CPU.Average)+"%", compactNumber(*op.CPU.Peak)+"%"
 	}
-	return out, op, nil
+	return out, op, conditions, lastSeq, nil
 }
 
 func humanWindowLabel(d time.Duration) string {

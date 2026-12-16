@@ -61,6 +61,37 @@ Enroll an endpoint by issuing one bootstrap token per device
 key to `relay-admission.json` itself; no manual edit. The relay rereads that file
 on each admission. Check `relay_admission` in `/readyz` stays `ok`.
 
+Before an enrolled device sends its first accepted telemetry sample, it has no
+recorded prediction and the console does not claim it is healthy. Once telemetry
+is accepted, the controller records the first prediction asynchronously and
+refreshes active devices at most once per `--prediction-min-interval` (default
+`15m`) with a bounded `--prediction-sweep-interval` (default `5m`) catch-up
+sweep. Without an approved active model, records still persist deterministic
+condition and fault results with `model_unavailable` and explicit missing-signal
+coverage; predictions expire after `1h` if telemetry stops.
+
+### Optional part prices
+
+After [opting in](deployment.md#optional-online-part-prices), open **Costs**
+as an administrator. The page shows the last provider outcome since controller
+startup. A cache hit leaves that status unchanged. To verify a fix, refresh a
+confirmed public part. Check the new success time. A failed refresh can still
+show an older estimate.
+
+| Last outcome | Action |
+| --- | --- |
+| Key rejected | Run `sh infra/deploy/setup.sh --part-prices` on the controller host and enter a new key. |
+| Quota exceeded | Retry after the quota resets. |
+| Provider unreachable | Check outbound HTTPS from the controller. |
+| Unexpected response | Check the provider API for format changes. |
+
+For a missing part, check that the latest signed endpoint sample contains a
+manufacturer and public part number. The controller uses the recorded inventory
+when the latest sample has no component report or the inventory is newer.
+The device link shows stored estimates by part. Fleet counts represent distinct
+devices with each part, so multiplying by the count can miss repeated modules.
+Use reviewed supplier quotes for installed costs.
+
 ## 2. Back up, restore and drill
 
 Follow [backup and restore](backup-restore.md) and the
@@ -96,8 +127,10 @@ Recovery limits you must accept:
 
 ## 3. Revoke, retire, rotate and remove a device
 
-Use the administrator console API. Each call is idempotent: a repeat returns the
-original record with no second event.
+In the console, open the device and use Manage device. It offers only the
+actions the device's state allows and needs an administrator sign-in from the
+last five minutes. Scripts use the administrator console API below. Each call
+is idempotent: a repeat returns the original record with no second event.
 
 | Situation | Action | Route |
 | --- | --- | --- |
@@ -260,8 +293,11 @@ Use the [alert runbook](health-metrics.md#runbook) and
 | --- | --- | --- |
 | `admission_overload` | Read `device_audit_admission_refused_total{class,cause}`. Endpoints keep their spool and retry with backoff, so nothing is lost. Check disk and PostgreSQL. | Raise `--*-max-in-flight` past the free share of the pool of ten without raising the pool and rerunning `make fleet-load PROFILE=full`. Raise any queue beyond its coded bound. |
 | `database_unavailable` | Check PostgreSQL and the network path; verify `/readyz` returns `200` afterwards. | Start a second controller on an empty database. |
+| `relay_unavailable` | Check the relay container with `docker compose ... ps relay` and `docker compose ... logs relay`, using the project and env files from [deployment](deployment.md#set-up-a-host-with-one-command), then its certificate and TCP port; HTTPS enrollment and console keep working while new mesh sessions wait. | Reissue `relay.crt` while the previous pair is recoverable; that breaks every endpoint's pin. |
+| `relay_admission_stale` | Check controller write access to `relay-admission.json`, disk space, and `relay admission could not be published` in the controller log; until publication recovers, remove any revoked key by hand (section 3). | Leave a revoked key in `relay-admission.json` while waiting for recovery. |
 | `storage_errors` | Read the log around the first failure: restart, pool exhaustion or a full disk. | Delete rows by hand. |
 | `ingestion_lag` | Check endpoint reachability and that devices are running. A quiet fleet at night also fires it. | Treat one silent device as visible here; it is not. |
+| `federated_round_failures` | Open `/console/federated` and read the failed aggregation reasons (`no_updates`, `insufficient_participants`, `aggregation_failed`; section 4). | Promote a candidate from a round whose integrity check failed. |
 | `anchor_reverted`, `anchor_pending_too_long`, `chain_unavailable` | Section 6. | Resubmit before finding the cause. |
 
 Measured limits (one host, synthetic devices) are in

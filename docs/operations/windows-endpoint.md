@@ -43,10 +43,18 @@ the system trust roots for enrollment.
 Have a signed-in administrator
 [issue the bootstrap JSON](../../infra/enrollment/README.md#issue-and-redeem-one-credential)
 just before installation. It is single use and expires after ten minutes.
-Save the response directly in an admin-only directory. The installer accepts
-only SYSTEM, Administrators and the installing administrator in the file's
-owner and access checks. Keep the JSON out of command arguments, history and
-logs. The command takes the file path.
+Save the response directly in an admin-only NTFS directory. `-BootstrapFile`
+keeps the strict secret check and accepts only SYSTEM, Administrators and the
+installing administrator in the file's owner and access checks, printing an
+exact `icacls` fix command if refused. Keep the JSON out of command arguments,
+history and logs. The command takes the file path. For one-click installs using
+an Onboarding enrollment config (`-EnrollmentConfig` / `DeviceAuditSetup.exe`),
+see the [Windows package README](../../packaging/windows/README.md#install-with-an-installer-config):
+it accepts read-only broad ACLs on a file the installing administrator owns
+and FAT/exFAT removable media, refuses files owned by other accounts and
+non-admin write/DAC/owner grants,
+validates the staged `device-audit.enrollment-config.v1` bytes, and reminds the
+operator to delete the downloaded copy after success.
 
 For a telemetry-only package with local queuing, run:
 

@@ -9,11 +9,15 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -229,9 +233,8 @@ func preflightInstallerConfig(path string) error {
 	if err != nil {
 		return err
 	}
-	if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
-		return errors.New("installer has expired; download a new one from the console")
-	}
+	// The authenticated controller clock decides expiry. A fast endpoint
+	// clock must not cause deletion of a still-valid credential.
 	var ca []byte
 	if installer.CAPEM != nil {
 		ca = []byte(*installer.CAPEM)
@@ -268,6 +271,10 @@ func runServicePipelineWithOptions(ctx context.Context, cfg serviceConfig, newSc
 }
 
 func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, inventory *telemetry.InventoryReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
+	return runServicePipelineWithComponents(ctx, cfg, newScheduler, condition, inventory, telemetry.NewComponentReader(), errorCollector, logf, runInference)
+}
+
+func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, newScheduler func(telemetry.SamplingConfig) telemetry.Scheduler, condition *telemetry.ConditionReader, inventory *telemetry.InventoryReader, components *telemetry.ComponentReader, errorCollector telemetry.ErrorCollector, logf func(string, ...any), runInference inferenceRunner) error {
 	if err := refuseEndedAdmission(cfg.EvidenceDir); err != nil {
 		return err
 	}
@@ -277,13 +284,25 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 	}
 	defer store.close()
 	var receipt contracts.EnrollmentAcceptedV1
+	var startupCaps []string
+	var enrolledNow bool
 	if cfg.upgradeToken != "" {
 		receipt, err = store.status()
 	} else {
-		receipt, err = admitService(ctx, store, cfg, logf)
+		receipt, startupCaps, enrolledNow, err = admitServiceWithCapabilities(ctx, store, cfg, logf)
 	}
 	if err != nil {
 		return err
+	}
+	if !enrolledNow && cfg.upgradeToken == "" && cfg.Enrollment != nil && cfg.Enrollment.Origin != "" {
+		caFile := ""
+		if cfg.Enrollment.CAFile != nil {
+			caFile = *cfg.Enrollment.CAFile
+		}
+		// Re-learn controller capabilities from live TLS-verified discovery at
+		// startup before signing anything new, rather than trusting any
+		// persisted capability state across restarts.
+		startupCaps = probeStartupCapabilities(ctx, cfg.Enrollment.Origin, caFile, receipt.DeploymentID, logf)
 	}
 	logf("identity admitted: signing key %s, last receipt sequence %d", receipt.SigningKeyID, receipt.LastSequence)
 	if cfg.Delivery == nil {
@@ -342,6 +361,11 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			return err
 		}
 	}
+	var emitComponents atomic.Bool
+	// Capabilities are never trusted from disk across restarts; they start from
+	// live TLS-verified discovery/enrollment in this process (or false until
+	// learned from a signature-verified mesh acknowledgement).
+	emitComponents.Store(slices.Contains(startupCaps, contracts.CapabilityComponentPartNumber))
 	var wake chan struct{}
 	var deliveryDone chan error
 	ctx, stopDelivery := context.WithCancel(ctx)
@@ -351,6 +375,22 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 		if err != nil {
 			return fmt.Errorf("configure spool delivery: %w", err)
 		}
+		// Setup can read the public relay address here even when the
+		// provisioned delivery files are private to the service. The client
+		// dials IPv4 when the region sets it, so log that address.
+		relay := sender.config.DERP.Region.Nodes[0]
+		relayHost := relay.IPv4
+		if relayHost == "" {
+			relayHost = relay.HostName
+		}
+		logf("delivery relay %q", net.JoinHostPort(relayHost, strconv.Itoa(relay.DERPPort)))
+		sender.onCapabilities = func(caps []string) {
+			supported := slices.Contains(caps, contracts.CapabilityComponentPartNumber)
+			if prev := emitComponents.Swap(supported); prev != supported {
+				logf("controller component_part_number capability=%v", supported)
+			}
+		}
+		recoverDowngrade := newSpoolDowngradeRecovery(store, &sequenceMu, sink, sender.controllerKey, &emitComponents, time.Now, logf)
 		if cfg.PeripheralSurveys && cfg.upgradeToken == "" {
 			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender)
 			if err != nil {
@@ -365,9 +405,10 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			var err error
 			if diagnostics != nil {
 				diagnostics.transport = sender
+				diagnostics.recoverDowngrade = recoverDowngrade
 				err = diagnostics.run(ctx, sink, sender.controllerKey, sender.send, wake, logf)
 			} else {
-				err = drainEvidence(ctx, sink, sender.controllerKey, sender.send, wake, logf)
+				err = drainEvidenceWithRecovery(ctx, sink, sender.controllerKey, sender.send, wake, logf, recoverDowngrade)
 			}
 			sender.close()
 			err = finishDelivery(cfg.EvidenceDir, err, logf)
@@ -386,10 +427,8 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 	firstSample := true
 	// Condition counters change slowly: read them at most once per
 	// telemetry.ConditionInterval and sign the last block with each sample.
-	// The hardware inventory is read at most once per
-	// telemetry.InventoryInterval and signed only into the first sample after
-	// each read; the spool keeps that sample until it is delivered.
 	conditionFailed := false
+	componentsFailed := false
 	errorPoller := newServiceErrorPoller(store, errorCollector)
 	report, err := newScheduler(sampling).Run(ctx, func(sample telemetry.SensorSample) error {
 		block, conditionErr := condition.Current(ctx)
@@ -398,12 +437,20 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			reason, detail := telemetry.ClassifySensorError(conditionErr)
 			logf("condition block not read (%s, %s); samples are signed without it", reason, detail)
 		}
-		var hardware *contracts.InventoryV2
-		if read, fresh, _ := inventory.Current(ctx); fresh {
-			hardware = read
+		hardware, fresh, _ := inventory.Current(ctx)
+		allowComponents := emitComponents.Load()
+		var collectedComponents []contracts.ComponentV2
+		if allowComponents && components != nil {
+			var compErr error
+			collectedComponents, compErr = components.Current(ctx)
+			if compErr != nil && !componentsFailed {
+				componentsFailed = true
+				logf("hardware components not read (%s); samples are signed without them", compErr)
+			}
 		}
+		hardware = inventoryForSample(hardware, fresh, collectedComponents)
 		errorSummaries, commitErrors := errorPoller.poll(ctx, logf)
-		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries, hardware)
+		payload, err := telemetry.EndpointTelemetryV2(sample, receipt.DeviceID, block, errorSummaries, hardware, telemetry.WithComponents(collectedComponents, allowComponents))
 		if err != nil {
 			// A snapshot with no known metric is not valid telemetry v2. It is
 			// counted rather than padded; sampling continues.
@@ -438,7 +485,7 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 			}
 		}
 		if firstSample {
-			logf(firstSampleLogged)
+			logf("%s", cfg.firstSampleMessage(envelope.Sequence))
 			firstSample = false
 		}
 		inference.observe(payload, envelope.PayloadSHA256, time.Now())
@@ -464,27 +511,50 @@ func runServicePipelineWithCollectors(ctx context.Context, cfg serviceConfig, ne
 	return writeSamplingReport(filepath.Join(cfg.EvidenceDir, name), report)
 }
 
+// Setup waits for spool.acknowledged to reach this sequence. Use the
+// effective delivery settings, including those provisioned by enrollment.
+func (c serviceConfig) firstSampleMessage(sequence uint64) string {
+	if c.Delivery != nil {
+		return fmt.Sprintf("first endpoint telemetry snapshot queued for controller delivery sequence %d", sequence)
+	}
+	return firstSampleLogged
+}
+
 // admitService returns the stored admission, enrolling first when none exists
 // and a bootstrap file was provisioned. The one-use bootstrap file is deleted
 // once admission is confirmed, or at once when it is invalid or expired; after
 // a failed enrollment it stays in its protected directory for the retry.
 func admitService(ctx context.Context, store *identityStore, cfg serviceConfig, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, error) {
+	receipt, _, _, err := admitServiceWithCapabilities(ctx, store, cfg, logf)
+	return receipt, err
+}
+
+func admitServiceWithCapabilities(ctx context.Context, store *identityStore, cfg serviceConfig, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, []string, bool, error) {
 	_, statErr := store.root.Lstat(receiptFile)
 	if statErr == nil {
+		// A kept installer config means admission succeeded but mesh delivery
+		// did not; retry the fetch before removing it.
+		if cfg.Enrollment != nil && cfg.Enrollment.ConfigFile != "" && cfg.Delivery == nil && !store.hasMeshDelivery() {
+			if _, err := os.Stat(cfg.Enrollment.ConfigFile); err == nil {
+				receipt, caps, err := admitWithInstaller(ctx, store, cfg, logf)
+				return receipt, caps, false, err
+			}
+		}
 		receipt, err := store.status()
 		if err == nil && cfg.Enrollment != nil {
 			removeBootstrap(cfg.Enrollment.credentialFile(), cfg.StateDir, logf, "identity is already admitted")
 		}
-		return receipt, err
+		return receipt, nil, false, err
 	}
 	if !errors.Is(statErr, os.ErrNotExist) {
-		return contracts.EnrollmentAcceptedV1{}, errors.New("inspect admission receipt")
+		return contracts.EnrollmentAcceptedV1{}, nil, false, errors.New("inspect admission receipt")
 	}
 	if cfg.Enrollment == nil {
-		return contracts.EnrollmentAcceptedV1{}, errors.New("no admitted identity and no enrollment configured")
+		return contracts.EnrollmentAcceptedV1{}, nil, false, errors.New("no admitted identity and no enrollment configured")
 	}
 	if cfg.Enrollment.ConfigFile != "" {
-		return admitWithInstaller(ctx, store, cfg, logf)
+		receipt, caps, err := admitWithInstaller(ctx, store, cfg, logf)
+		return receipt, caps, err == nil, err
 	}
 	// Validate the local TLS configuration first, so a configuration mistake
 	// does not consume the one-use credential.
@@ -494,56 +564,70 @@ func admitService(ctx context.Context, store *identityStore, cfg serviceConfig, 
 	}
 	client, origin, err := enrollmentClient(cfg.Enrollment.Origin, caFile)
 	if err != nil {
-		return contracts.EnrollmentAcceptedV1{}, err
+		return contracts.EnrollmentAcceptedV1{}, nil, false, err
 	}
 	defer client.CloseIdleConnections()
 	f, err := os.Open(cfg.Enrollment.BootstrapFile)
 	if err != nil {
-		return contracts.EnrollmentAcceptedV1{}, errors.New("no admitted identity and no readable bootstrap file")
+		return contracts.EnrollmentAcceptedV1{}, nil, false, errors.New("no admitted identity and no readable bootstrap file")
 	}
 	token, err := readBootstrap(f)
 	f.Close()
 	if err != nil {
 		// Invalid or expired: it can never be redeemed.
 		removeBootstrap(cfg.Enrollment.BootstrapFile, cfg.StateDir, logf, "bootstrap unusable")
-		return contracts.EnrollmentAcceptedV1{}, err
+		return contracts.EnrollmentAcceptedV1{}, nil, false, err
 	}
 	logf("enrolling with the provisioned bootstrap credential")
-	receipt, err := enroll(ctx, store, client, origin, token)
+	receipt, caps, err := enrollWithCapabilities(ctx, store, client, origin, token)
 	if err != nil {
 		// A failure before redemption, such as an unreachable controller, must
 		// stay retryable after an SCM restart. A consumed token is rejected by
 		// the controller, and the token expires on its own.
 		logf("bootstrap file kept for retry after a failed enrollment")
-		return receipt, err
+		return receipt, nil, false, err
 	}
 	removeBootstrap(cfg.Enrollment.BootstrapFile, cfg.StateDir, logf, "identity admitted")
-	return receipt, nil
+	return receipt, caps, true, nil
 }
 
 // admitWithInstaller enrolls from an installer config. The config holds a
 // multi-use installer key, so it is deleted once admission is confirmed or
 // once it can never succeed; after a failure it stays for the SCM retry.
-func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceConfig, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, error) {
+func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceConfig, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, []string, error) {
 	path := cfg.Enrollment.ConfigFile
 	installer, err := readEnrollmentConfig(path)
-	if err == nil {
-		if expires, _ := time.Parse(time.RFC3339, installer.ExpiresAt); !expires.After(time.Now()) {
-			err = errors.New("installer has expired; download a new one from the console")
-		}
-	}
 	if err != nil {
 		removeBootstrap(path, cfg.StateDir, logf, "installer config unusable")
-		return contracts.EnrollmentAcceptedV1{}, err
+		return contracts.EnrollmentAcceptedV1{}, nil, err
 	}
 	logf("enrolling with the provisioned installer config")
-	receipt, err := installerEnroll(ctx, store, installer, logf)
+	receipt, caps, err := installerEnrollWithCapabilities(ctx, store, installer, logf)
+	var pending *meshDeliveryPending
+	if errors.As(err, &pending) && cfg.Delivery != nil {
+		// Delivery is configured explicitly, so enrollment's files are not needed.
+		logf("%s; using the configured delivery", err)
+		err = nil
+	}
 	if err != nil {
-		logf("installer config kept for retry after a failed enrollment")
-		return receipt, err
+		// The mesh delivery read checks the installer key too, so its refusal
+		// is as final as one from the token exchange.
+		var rejection *enrollmentRejection
+		if errors.As(err, &rejection) && (rejection.installerExchange || pending != nil) && rejection.status == http.StatusForbidden &&
+			(rejection.reason == contracts.EnrollmentRejectionInstallerExpired || rejection.reason == contracts.EnrollmentRejectionInstallerRevoked) {
+			removeBootstrap(path, cfg.StateDir, logf, "controller confirmed unusable installer")
+			if pending != nil {
+				err = fmt.Errorf("identity admitted, but mesh delivery cannot be fetched: %w. This device keeps reports in a local queue. To restore delivery, issue a new installer with the same device prefix in Onboarding and reinstall this device", rejection)
+			}
+		} else if pending != nil {
+			logf("installer config kept until mesh delivery is provisioned")
+		} else {
+			logf("installer config kept for retry after a failed enrollment")
+		}
+		return receipt, nil, err
 	}
 	removeBootstrap(path, cfg.StateDir, logf, "identity admitted")
-	return receipt, nil
+	return receipt, caps, nil
 }
 
 // removeBootstrap deletes a bootstrap or installer config file unless its directory is identity

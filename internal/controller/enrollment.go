@@ -15,11 +15,14 @@ import (
 const maxEnrollmentBodyBytes = 16 << 10
 
 type EnrollmentService struct {
-	repository       *PostgresRepository
-	admin            *auth.Service
-	windowsSetupFile string
-	windowsSetupURL  string
-	meshDelivery     *contracts.MeshDeliveryConfigV1
+	repository                  *PostgresRepository
+	admin                       *auth.Service
+	refuseLegacyInstallerTokens bool
+	windowsSetupFile            string
+	deploymentCA                string
+	defaultOrigin               string
+	windowsSetupURL             string
+	meshDelivery                *contracts.MeshDeliveryConfigV1
 }
 
 // SetMeshDelivery configures the admitted mesh delivery parameters returned in
@@ -84,6 +87,10 @@ func decodeEnrollmentBody(w http.ResponseWriter, r *http.Request, value interfac
 		return false
 	}
 	if err := value.Validate(); err != nil {
+		if errors.Is(err, contracts.ErrEnrollmentCAPEMTooLarge) {
+			enrollmentError(w, contracts.EnrollmentRejectionCAPEMTooLarge, http.StatusBadRequest)
+			return false
+		}
 		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return false
 	}
@@ -153,6 +160,7 @@ func (s *EnrollmentService) admit(w http.ResponseWriter, r *http.Request) {
 	if s.meshDelivery != nil {
 		result.MeshDelivery = s.meshDelivery
 	}
+	w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
 	writeJSON(w, http.StatusCreated, result)
 }
 
@@ -197,4 +205,14 @@ func enrollmentRepositoryError(w http.ResponseWriter, err error) {
 		status = http.StatusServiceUnavailable
 	}
 	enrollmentError(w, rejection.Reason, status)
+}
+
+// SetDefaultOrigin lets a fresh deployment issue installers for the
+// controller's own --public-origin before an admin saves any settings. An
+// origin that is not a canonical enrollment origin leaves no default.
+func (s *EnrollmentService) SetDefaultOrigin(origin string) {
+	s.defaultOrigin = ""
+	if contracts.CanonicalEnrollmentOriginV1(origin) {
+		s.defaultOrigin = origin
+	}
 }

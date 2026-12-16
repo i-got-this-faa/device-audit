@@ -37,6 +37,7 @@ func (c *enrollmentClock) Advance(duration time.Duration) {
 }
 
 type enrollmentTestBed struct {
+	service   *EnrollmentService
 	db        *sql.DB
 	url       string
 	repo      *PostgresRepository
@@ -72,7 +73,7 @@ func newEnrollmentTestBed(t *testing.T) *enrollmentTestBed {
 	handler := NewAPI(Config{MaxDevices: 1, Auth: admin, Enrollment: service}).Handler()
 	server := httptest.NewTLSServer(handler)
 	t.Cleanup(server.Close)
-	bed := &enrollmentTestBed{db: db, url: url, repo: repo, clock: clock, authStore: store, admin: admin, server: server, handler: handler, logs: logs}
+	bed := &enrollmentTestBed{service: service, db: db, url: url, repo: repo, clock: clock, authStore: store, admin: admin, server: server, handler: handler, logs: logs}
 	bed.session, bed.csrf = bed.addSession(t, "admin:test", auth.RoleAdmin, 0)
 	return bed
 }

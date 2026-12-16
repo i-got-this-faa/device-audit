@@ -40,6 +40,7 @@ try {
     $env:GOARCH = 'arm64'
     Invoke-Checked go @('build', '-o', 'bin/endpoint-agent-darwin', './apps/endpoint-agent')
     & "$PSScriptRoot/probes/Test-WindowsProbe.ps1"
+    & "$PSScriptRoot/Test-WindowsSetup.ps1"
     # Validate opt-in desktop scripts without registering a task or showing UI.
     foreach ($script in 'Install-PeripheralSurveyPrompt.ps1', 'Show-PeripheralSurvey.ps1') {
         $tokens = $null

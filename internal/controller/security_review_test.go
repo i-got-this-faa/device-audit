@@ -59,6 +59,8 @@ var reviewedRoutes = map[string]string{
 	"GET /console/api/part-prices":                                     classViewer,
 	"POST /console/api/part-prices":                                    classViewer,
 	"POST /console/api/fleet/reliability":                              classViewer,
+	"GET /console/api/part-prices/fleet":                               classViewer,
+	"POST /console/api/part-prices/fleet":                              classAdmin, // caches public listing data only
 	"POST /console/api/replacement-budget":                             classAdmin, // read-only calculation with same-origin CSRF
 	"GET /console/api/replacement-budget":                              classAdmin,
 	"GET /console/api/peripheral-surveys":                              classAdmin,
@@ -87,6 +89,7 @@ var reviewedRoutes = map[string]string{
 	"POST /console/devices/{device}/lifecycle":                         classFreshAdmin,
 	"GET /admin/role-bindings":                                         classAdmin,
 	"POST /admin/bootstrap-tokens":                                     classFreshAdmin,
+	"GET /admin/enrollment-progress":                                   classAdmin,
 	"GET /admin/enrollment-settings":                                   classAdmin,
 	"PUT /admin/enrollment-settings":                                   classFreshAdmin,
 	"GET /admin/enrollment-installers":                                 classAdmin,
@@ -285,7 +288,8 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 			}
 		case classAdmin:
 			// Quotes in this POST are transient calculation inputs; no records are written.
-			if route != "POST /console/api/replacement-budget" {
+			// Fleet pricing writes only public listings to the price cache.
+			if route != "POST /console/api/replacement-budget" && route != "POST /console/api/part-prices/fleet" {
 				problems = append(problems, "state-changing route has class "+class+": "+route)
 			}
 		default:

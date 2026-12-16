@@ -26,12 +26,13 @@ const control = async (action) => assert.equal((await context.request.post(`${or
 const heading = (name) => page.getByRole("heading", { name, exact: true });
 const signIn = () => page.locator(`a[href="${login}"]`).filter({ visible: true }).click();
 const fixtureDevice = () => page.getByRole("link", { name: "endpoint:browser-fixture", exact: true });
+// The offline device is the only one in the landing action queue.
+const queueDevice = () => page.getByRole("link", { name: "endpoint:browser-b", exact: true });
 const refreshButton = () => page.getByRole("button", { name: "Refresh", exact: true });
 const refresh = () => refreshButton().click();
 const search = () => page.getByRole("searchbox", { name: "Search devices" });
 const rows = () => page.getByRole("table", { name: "Devices" }).getByRole("row");
-const freshChart = () => page.locator('[data-slot="chart"][aria-label="Fleet freshness distribution"]');
-const conditionChart = () => page.locator('[data-slot="chart"][aria-label="Devices by component condition"]');
+const summaryCards = () => page.locator('[data-slot="section-cards"]');
 const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
 try {
@@ -46,31 +47,30 @@ try {
 
   await control("offline-b");
   await signIn();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
   assert.equal(page.url(), dashboard);
-  assert.equal(await page.getByRole("link", { name: "Console access", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).count(), 0);
+  // The landing table is the action queue: the offline device, not the two
+  // healthy current ones, which stay one search or click away.
+  assert.equal(await rows().count(), 2);
   assert.match(await rows().nth(1).innerText(), /endpoint:browser-b\s+Offline/);
-  assert.match(await rows().filter({ has: fixtureDevice() }).innerText(), /Fixture/);
+  assert.equal(await fixtureDevice().count(), 0);
+  await page.getByRole("link", { name: "All 3 devices", exact: true }).waitFor();
   assert.match(await rows().nth(1).innerText(), /0%/);
-  assert.match(await rows().nth(1).innerText(), /Unknown/);
-  await freshChart().locator(".recharts-pie-sector path").first().waitFor();
-  await page.evaluate(() => document.fonts.ready);
-  const freshnessLabelOffset = await freshChart().locator("svg text").filter({ hasText: /%current/ }).evaluate((label) => {
-    const sectors = [...label.ownerSVGElement.querySelectorAll(".recharts-pie-sector path")];
-    const bounds = sectors.map((sector) => sector.getBoundingClientRect());
-    const ringCenter = (Math.min(...bounds.map(({ top }) => top)) + Math.max(...bounds.map(({ bottom }) => bottom))) / 2;
-    const { top, height } = label.getBoundingClientRect();
-    return top + height / 2 - ringCenter;
-  });
-  assert.ok(Math.abs(freshnessLabelOffset) <= 4, `Freshness label is ${freshnessLabelOffset}px from the donut center`);
-  const conditionBar = conditionChart().locator(".recharts-bar-rectangle path").last();
-  await conditionBar.hover();
-  await conditionChart().locator(".recharts-tooltip-wrapper").getByText("Not reported", { exact: true }).waitFor();
-  await page.mouse.move(0, 0);
+  assert.match(await rows().nth(1).innerText(), /No current reading/);
+  // The landing page shows only counts an admin can act on: no fleet CPU
+  // average, no snapshot clock card and no charts that repeat the counts.
+  assert.doesNotMatch(await summaryCards().innerText(), /Fleet CPU average|Audit snapshot/);
+  assert.equal(await page.locator('[data-slot="chart"]').count(), 0);
+  assert.match(await summaryCards().innerText(), /Not yet judged[\s\S]*Open a device to see why/);
   assert.equal((await context.cookies()).find((cookie) => cookie.name === "__Host-device-audit-session").httpOnly, true);
   assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
   await page.screenshot({ path: resolve(artifacts, "dashboard-desktop.png"), fullPage: true });
 
+  // A search reaches past the queue to healthy devices.
+  await search().fill("browser");
+  await fixtureDevice().waitFor();
+  assert.match(await rows().filter({ has: fixtureDevice() }).innerText(), /Fixture/);
   await page.getByRole("button", { name: "Device", exact: true }).click();
   assert.match(await rows().nth(1).innerText(), /endpoint:browser-a/);
   await page.getByRole("button", { name: "Last sample", exact: true }).click();
@@ -83,7 +83,8 @@ try {
   assert.equal(await rows().count(), 2);
   assert.equal(await fixtureDevice().count(), 0);
   const refreshGate = Promise.withResolvers();
-  await page.route(overview, async (route) => {
+  // The queue lists fewer devices than the fleet, so search runs on the server.
+  await page.route(`${overview}?search=browser-b`, async (route) => {
     await refreshGate.promise;
     await route.continue();
   }, { times: 1 });
@@ -91,7 +92,7 @@ try {
   await page.locator('main > [aria-busy="true"]').waitFor();
   assert.equal(await rows().count(), 2);
   assert.equal(await search().inputValue(), "browser-b");
-  await freshChart().waitFor();
+  await summaryCards().waitFor();
   refreshGate.resolve();
   await page.locator('main > [aria-busy="false"]').waitFor();
   assert.equal(await search().inputValue(), "browser-b");
@@ -108,7 +109,29 @@ try {
   assert.equal(await search().inputValue(), "browser-b");
   await search().fill("");
   await search().blur();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
+  assert.equal(await fixtureDevice().count(), 0);
+
+  // An empty queue claims health only when every device reported a healthy
+  // verdict, and a partial scan says which devices it checked.
+  await control("all-healthy");
+  await refresh();
+  await page.getByText("All 3 active devices are reporting. No flags in reported readings.", { exact: true }).waitFor();
+  assert.doesNotMatch(await summaryCards().innerText(), /Not yet judged/);
+  await control("unjudged");
+  await refresh();
+  await page.getByText("No offline or flagged devices, but 3 of 3 active devices have not reported hardware condition yet.", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "All 3 devices", exact: true }).waitFor();
+  await control("partial-on");
+  await refresh();
+  await page.getByText("No offline or flagged devices in the first 3 enrolled devices, but 3 of 3 active devices checked have not reported hardware condition yet.", { exact: true }).waitFor();
+  await page.getByText("Partial scan", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "View all in Devices", exact: true }).getAttribute("href"), "/console/devices");
+  await control("partial-off");
+  await control("offline-b");
+  await refresh();
+  await queueDevice().waitFor();
+  assert.equal(await page.getByText("Partial scan", { exact: true }).count(), 0);
 
   const documents = [];
   const recordDocument = (request) => {
@@ -131,11 +154,15 @@ try {
   await page.getByRole("link", { name: "endpoint:browser-b", exact: true }).click();
   await page.getByRole("button", { name: "Signature and digest" }).click();
   await page.getByText("Request SHA-256", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Manage device" }).count(), 0, "a viewer has no device actions");
   const deviceViews = () => page.getByRole("navigation", { name: "Device views" });
   await deviceViews().getByRole("link", { name: "History", exact: true }).click();
   await deviceViews().getByRole("link", { name: "History", exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
   assert.equal(await deviceViews().getByRole("link", { name: "History", exact: true }).getAttribute("aria-current"), "page");
-  await mainNavigation().getByRole("link", { name: "Fleet trends", exact: true }).click();
+  const sectionViews = () => page.getByRole("navigation", { name: "Section views" });
+  await mainNavigation().getByRole("link", { name: "Insights", exact: true }).click();
+  await sectionViews().getByRole("link", { name: "Hardware", exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
+  await sectionViews().getByRole("link", { name: "Cohorts", exact: true }).click();
   await page.getByRole("table", { name: "Hierarchy devices" }).waitFor();
   await header.getByRole("button", { name: "Filters", exact: true }).click();
   const filters = page.getByRole("dialog", { name: "Filters" });
@@ -147,17 +174,19 @@ try {
   const fleetTabs = page.getByRole("tablist", { name: "Fleet views" });
   await fleetTabs.getByRole("tab", { name: "Diagnostics" }).click();
   await heading("Fleet diagnostic history").waitFor();
-  await mainNavigation().getByRole("link", { name: "Federated rounds", exact: true }).click();
+  await sectionViews().getByRole("link", { name: "Model rounds", exact: true }).click();
   await page.getByRole("table", { name: "Federated rounds" }).waitFor();
-  await mainNavigation().getByRole("link", { name: "Workflows", exact: true }).click();
-  await heading("Workflows").waitFor();
+  assert.equal(await mainNavigation().getByRole("link", { name: "Insights", exact: true }).getAttribute("aria-current"), "page");
+  await mainNavigation().getByRole("link", { name: "Costs", exact: true }).click();
+  await page.getByText("Find a replacement part price", { exact: true }).waitFor();
+  assert.equal(await sectionViews().count(), 0, "a viewer sees one Costs page, so no section tabs");
   await page.goBack();
   await page.getByRole("table", { name: "Federated rounds" }).waitFor();
   await page.goForward();
-  await heading("Workflows").waitFor();
+  await page.getByText("Find a replacement part price", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
-  await mainNavigation().getByRole("link", { name: "Dashboard", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
+  await queueDevice().waitFor();
   assert.deepEqual(documents, [], "console links must use client navigation");
   assert.equal(await originalSidebar.evaluate((node) => node.isConnected), true, "sidebar must stay mounted");
   page.off("request", recordDocument);
@@ -166,8 +195,8 @@ try {
   await page.locator('[data-console-chrome="ready"]').waitFor();
   const directSidebar = await page.locator('[data-slot="sidebar-inner"]').elementHandle();
   page.on("request", recordDocument);
-  await mainNavigation().getByRole("link", { name: "Dashboard", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
+  await queueDevice().waitFor();
   assert.deepEqual(documents, [], "a direct link must mount the same client workspace");
   assert.equal(await directSidebar.evaluate((node) => node.isConnected), true);
   page.off("request", recordDocument);
@@ -203,8 +232,8 @@ try {
   await deviceViews().getByRole("link", { name: "Overview", exact: true }).and(page.locator('[aria-current="page"]')).waitFor();
   assert.deepEqual(documents, [], "device tab navigation must stay in the same document");
   page.off("request", recordDocument);
-  await mainNavigation().getByRole("link", { name: "Dashboard", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await mainNavigation().getByRole("link", { name: "Needs action", exact: true }).click();
+  await queueDevice().waitFor();
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -226,18 +255,112 @@ try {
   await control("devices-outage");
   await refresh();
   await heading("Fleet status could not be loaded").waitFor();
-  assert.equal(await fixtureDevice().count(), 0);
+  assert.equal(await queueDevice().count(), 0);
   await control("devices-restore");
   await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await fixtureDevice().waitFor();
+  await queueDevice().waitFor();
 
+  const showEmptyDashboard = async () => {
+    await page.route(overview, route => route.fulfill({ json: {
+      state: "empty", condition: null, evaluatedAt: new Date().toISOString(), counts: [], rows: [],
+    } }));
+    await page.goto(dashboard);
+    await heading("No devices enrolled").waitFor();
+    await page.unroute(overview);
+  };
+  const openOnboarding = page.getByRole("link", { name: "Open Onboarding", exact: true });
+  await showEmptyDashboard();
+  assert.equal(await openOnboarding.count(), 0);
   await control("expire");
   await refresh();
   await heading("Session expired").waitFor();
-  assert.equal(await fixtureDevice().count(), 0);
+  assert.equal(await queueDevice().count(), 0);
   await control("admin");
   await signIn();
-  await page.getByRole("link", { name: "Console access", exact: true }).waitFor();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).waitFor();
+
+  // The auth fixture has no enrollment repository. Serve only the admin read models.
+  let complete = false;
+  await page.route("**/admin/enrollment-settings", route => route.fulfill({ json: { origins: [origin], ca_pem: null } }));
+  await page.route("**/admin/enrollment-installers", route => route.fulfill({ json: {
+    installers: complete ? [{ id: "one", label: "Pilot", device_prefix: "pilot", uses: 1, max_uses: 2,
+      expires_at: "2099-01-01T00:00:00Z", revoked_at: null }] : [],
+  } }));
+  await page.route("**/admin/enrollment-progress", route => route.fulfill({ json: {
+    mesh_configured: complete, endpoint_reported: complete, deployment_ca_included: !complete,
+  } }));
+  await showEmptyDashboard();
+  await page.getByRole("link", { name: "Open devices" }).waitFor();
+  assert.equal(await openOnboarding.getAttribute("href"), "/console/onboarding");
+  await page.screenshot({ path: resolve(artifacts, "dashboard-empty-admin.png"), fullPage: true });
+  await openOnboarding.click();
+  const checklist = page.getByRole("region", { name: "First device setup" });
+  await checklist.waitFor();
+  await page.getByText("This controller’s certificate authority is included automatically.", { exact: true }).waitFor();
+  await page.getByLabel("Additional CA certificate").waitFor();
+  assert.equal(await checklist.getByRole("listitem").count(), 3);
+  assert.equal(await page.getByRole("button", { name: "Create installer", exact: true }).isEnabled(), true);
+  assert.match(await checklist.innerText(), /1 of 4 complete[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
+  await page.screenshot({ path: resolve(artifacts, "onboarding-first-run.png"), fullPage: true });
+  await page.route("**/admin/enrollment-settings", route =>
+    route.fulfill({ status: 404, json: { reason: "enrollment_settings_required" } }), { times: 1 });
+  await refresh();
+  await checklist.getByText("Save the controller addresses").waitFor();
+  assert.equal(await checklist.getByRole("listitem").count(), 4);
+  assert.equal(await page.getByRole("button", { name: "Create installer", exact: true }).isDisabled(), true);
+  // Done steps fold away; a finished checklist disappears.
+  complete = true;
+  await refresh();
+  await checklist.waitFor({ state: "detached" });
+  await page.getByLabel("Controller CA certificate").waitFor();
+
+  // A device whose latest sample came from a fixture is still enrolled, so
+  // an admin can still revoke it.
+  await page.goto(`${origin}/console/devices/endpoint:browser-fixture`);
+  await page.getByRole("button", { name: "Manage device" }).waitFor();
+
+  // An admin revokes a device from its page. This fixture has no durable
+  // repository, so the test answers the controller's revocation routes.
+  let lifecycle = { state: "active" };
+  let reads = 0;
+  const revocations = [];
+  await page.route((url) => url.pathname.startsWith("/console/api/devices/endpoint%3Abrowser-b/"), async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      // The first read fails, so the panel offers a retry, not setup advice.
+      if (++reads === 1) return route.fulfill({ status: 503, body: "unavailable" });
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(lifecycle) });
+    }
+    revocations.push({ path: new URL(request.url()).pathname, csrf: request.headers()["x-csrf-token"], body: request.postDataJSON() });
+    if (revocations.length === 1) return route.fulfill({ status: 503, body: "revocation unavailable; repeat the request to confirm the outcome" });
+    lifecycle = revocations.length === 2 ? { state: "revoked" }
+      : { state: "removed", evidence_cleanup: { scheduled_at: "2026-01-01T00:00:00Z", complete_after: "2026-02-01T00:00:00Z", completed_at: "2026-02-02T00:00:00Z" } };
+    return route.fulfill({ status: 201, contentType: "application/json", body: "{}" });
+  });
+  await page.goto(`${origin}/console/devices/endpoint:browser-b`);
+  await page.getByRole("button", { name: "Manage device" }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("Active. The controller accepts its reports.").waitFor();
+  await page.getByRole("button", { name: "Revoke", exact: true }).click();
+  await page.getByLabel("Ticket or incident reference").fill("INC-42");
+  await page.getByRole("button", { name: "Revoke endpoint:browser-b" }).click();
+  await page.getByRole("alert").filter({ hasText: "Submit it again" }).waitFor();
+  await page.getByRole("button", { name: "Revoke endpoint:browser-b" }).click();
+  await page.getByText("Revoked. The controller refuses its reports.").waitFor();
+  // A revoked device can still be written off, or have its evidence removed.
+  await page.getByRole("button", { name: "Retire", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Remove records", exact: true }).click();
+  await page.getByLabel("Ticket or incident reference").fill("INC-43");
+  await page.getByRole("button", { name: "Remove records endpoint:browser-b" }).click();
+  await page.getByText(/^Removed\. Its audit evidence was deleted on /).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Retire", exact: true }).count(), 0);
+  assert.equal(revocations.length, 3);
+  assert.equal(revocations[2].path, "/console/api/devices/endpoint%3Abrowser-b/removal");
+  assert.equal(revocations[2].body.schema_version, "device-audit.device-lifecycle-request.v1");
+  assert.equal(revocations[1].path, "/console/api/devices/endpoint%3Abrowser-b/revocation");
+  assert.ok(revocations[1].csrf);
+  assert.deepEqual(revocations[1].body, { schema_version: "device-audit.device-revocation-request.v1", device_id: "endpoint:browser-b", reason_reference: "INC-42" });
+  await page.unrouteAll();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("dialog", { name: "Sidebar" }).waitFor();

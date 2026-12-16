@@ -32,9 +32,10 @@ reference is `enrollment:<admission SHA-256>`, and its observation time is the
 admission time. An administrator correction appends revision 2. Later endpoint
 revisions come from signed telemetry: when a sample's `inventory` changes the
 device's inventory, the controller appends a revision with the same endpoint
-actor, source reference `evidence:<sequence>` and the sample's collection time
-as observation time. It keeps group, network segment and acquisition year from
-earlier revisions and never replaces a value an administrator set (see the
+actor. Hardware reports use `evidence:<sequence>` and preserve administrator
+values. Component-only replacements use `evidence:<request SHA-256>` and
+preserve corrections until the reported components change. Both preserve
+group, network segment and acquisition year (see the
 [controller inventory guide](../../internal/controller/inventory.md)).
 `source_reference`
 is an opaque off-chain observation reference, not a credential or raw log.
@@ -54,17 +55,25 @@ reader verifies administrator authorization or durable storage.
 
 Optional device catalog metadata comprises `manufacturer`, `model`,
 `manufacture_year`, `hardware_class`, and `acquisition_year`. Components can
-also include `manufacturer` and `manufacture_year`. Years are 1950–2100
+also include `manufacturer`, `manufacture_year`, and an optional catalog
+`part_number` (manufacturer part number). Years are 1950–2100
 inclusive and acquisition cannot precede manufacture. Supported hardware
 classes are `laptop`, `desktop`, `workstation`, `server`, `other`, and
 `unknown`. Omit unavailable fields.
 
 Use `NormalizeHardwareLabel` on known catalog labels before constructing an
 assertion or signing telemetry. Canonical labels are lowercase ASCII with
-single spaces or hyphens between alphanumeric tokens. Use catalog fields
-only. Serial numbers, machine names, asset tags, SMBIOS UUIDs and personal
-data are forbidden. Lexical validation catches identifier-like values, but
-a short identifier or personal name can otherwise resemble a catalog label.
-Earlier component model strings retain their original wire format when both
-new component fields are absent. Adding either field requires a canonical
-model if a model is supplied.
+single spaces or hyphens between alphanumeric tokens. Use `NormalizePartNumber`
+for `part_number`: canonical part numbers are uppercase ASCII tokens (3–64
+characters) separated by `.`, `/` or `-`, with at least one letter and one
+digit, and a dedicated validator rejects serial, UUID, MAC, long-hex, hardware
+bus ID, placeholder, and punctuation-separated bypass shapes. Populate
+`part_number` strictly from catalog fields (SMBIOS type 17 `PartNumber` for RAM
+and storage `ProductId`/model for disks) and never from generic device names,
+PCI vendor/device IDs, battery device names or EDID; reject ambiguous values
+rather than guess. Serial numbers, machine names, asset tags, SMBIOS UUIDs and
+personal data are forbidden. Lexical validation catches identifier-like values,
+but a short identifier or personal name can otherwise resemble a catalog label.
+Earlier component model strings retain their original wire format when
+`manufacturer`, `manufacture_year`, and `part_number` are all absent. Adding
+any of those fields requires a canonical model if a model is supplied.

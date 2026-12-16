@@ -97,4 +97,48 @@ func TestPredictionHistoryRecordValidation(t *testing.T) {
 	if err := badModelStatus.Validate("device:a"); err == nil {
 		t.Fatal("invalid model_status accepted")
 	}
+
+	withCoverage := validKnown
+	withCoverage.DeterministicStatus = "unknown"
+	withCoverage.DeterministicReason = "no_hardware_problems_baseline_building"
+	withCoverage.SignalCoverage = &SignalCoverageV1{
+		SchemaVersion:   SignalCoverageV1Version,
+		EvaluatedGroups: []string{SignalGroupHardwareWear},
+		ExpectedGroups:  []string{SignalGroupHardwareWear, SignalGroupFaultHistory},
+		MissingGroups: []SignalCoverageMissingGroupV1{
+			{Group: SignalGroupFaultHistory, Reason: SignalMissingBaselineBuilding, Detail: "current 1/7d, baseline 0/21d"},
+		},
+	}
+	if err := withCoverage.Validate("device:a"); err != nil {
+		t.Fatalf("valid record with signal coverage rejected: %v", err)
+	}
+
+	badCoverage := withCoverage
+	badCoverage.SignalCoverage = &SignalCoverageV1{
+		SchemaVersion:   SignalCoverageV1Version,
+		EvaluatedGroups: []string{SignalGroupHardwareWear},
+		ExpectedGroups:  []string{SignalGroupHardwareWear, SignalGroupFaultHistory},
+		MissingGroups:   []SignalCoverageMissingGroupV1{},
+	}
+	if err := badCoverage.Validate("device:a"); err == nil {
+		t.Fatal("record with invalid signal coverage partition accepted")
+	}
+
+	badDetStatus := withCoverage
+	badDetStatus.DeterministicStatus = "healthy_partial"
+	if err := badDetStatus.Validate("device:a"); err == nil {
+		t.Fatal("invalid deterministic_status accepted")
+	}
+
+	unpairedDetReason := withCoverage
+	unpairedDetReason.DeterministicStatus = ""
+	if err := unpairedDetReason.Validate("device:a"); err == nil {
+		t.Fatal("deterministic_reason without deterministic_status accepted")
+	}
+
+	unpairedDetStatus := withCoverage
+	unpairedDetStatus.DeterministicReason = ""
+	if err := unpairedDetStatus.Validate("device:a"); err == nil {
+		t.Fatal("deterministic_status without deterministic_reason accepted")
+	}
 }

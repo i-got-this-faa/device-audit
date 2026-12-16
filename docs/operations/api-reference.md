@@ -131,7 +131,11 @@ text and the device must keep its signed envelope and retry.
 
 - Every JSON body names a `schema_version` such as `device-audit.device-state.v1`.
   The suffix is the major version. A reader accepts only versions it knows and
-  refuses the rest; there is no negotiation header and no implicit upgrade.
+  refuses the rest. Controllers advertise additive capabilities such as
+  `component_part_number` and `installer_token_request_v2` in the
+  comma-separated `X-Device-Audit-Capabilities` response header on enrollment
+  discovery, enrollment admission, and accepted evidence responses. Their JSON
+  bodies stay unchanged for strict existing readers.
 - The fixture API accepts `device-audit.v1` only (see `telemetry-invalid`).
   Device telemetry on the wire is `device-audit.telemetry.v2`, inside a signed
   evidence envelope.
@@ -270,8 +274,10 @@ The other device reads require `deployment_id`.
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
-| GET | `/console/api/part-prices` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
-| POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with `estimate` (sourced, ambiguous or no_offers) and `expires_at` | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled | executed: 401 503 |
+| GET | `/console/api/part-prices` | console | viewer | 200 enabled flag plus optional admin provider-health reason (bad_key, quota, network, response_shape) and last_success (RFC3339) | 400 query; 401 | executed: 200 401 |
+| POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with estimate, expires_at and an optional low, typical and high bracket | 400 input; 401; 403; 429 busy; 502 provider; 503 disabled | executed: 401 503 |
+| GET | `/console/api/part-prices/fleet` | console | viewer | 200 catalog part numbers with stored market estimates, optionally filtered by device_id; never calls a provider | 400 market; 401; 503 disabled or unavailable | executed: 401 503 |
+| POST | `/console/api/part-prices/fleet` | console | admin + same-origin CSRF | 200 parts priced in this batch (at most 6) and parts remaining; sends only maker, part number and market | 400 not confirmed or market; 401; 403; 502 provider; 503 disabled | executed: 401 403 503 |
 | GET | `/console/api/replacement-budget` | console | admin | 200 lifecycle budget estimate | 400 inputs; 401; 403; 422 select cohort; 503 unavailable | executed: 401 403 503 |
 | POST | `/console/api/replacement-budget` | console | admin + same-origin CSRF | 200 estimate with admin-reviewed quotes | 400 invalid quote; 401; 403; 422 out of scope; 503 unavailable | executed: 400 401 403 |
 | GET | `/console/api/peripheral-surveys` | console | admin | 200 survey response counts and condition trends | 400 query; 401; 403; 503 unavailable | executed: 401 403 503 |
@@ -368,13 +374,14 @@ Installer onboarding is described in the
 | POST | `/admin/bootstrap-tokens` | console | fresh admin | 201 token | 400 `invalid_payload`; 403 other rejections including `tls_required`; 409 `enrollment_conflict`; 503 | executed: 400 401 403 |
 | POST | `/v1/enrollment/challenges` | console | bootstrap bearer | 200 challenge | 400 `invalid_payload`; 403 `bootstrap_invalid` and other rejections, including a device ID that does not match an installer token's key; 409; 503 | executed: 403 |
 | POST | `/v1/enrollment` | console | bootstrap bearer | 201 accepted | 400 `invalid_payload`; 403 including `challenge_expired` and signature failures; 409 `challenge_reused` or `enrollment_conflict`; 503 | executed: 403 |
-| GET | `/v1/enrollment/discovery` | console | none | 200 `enrollment-discovery.v1` with the deployment's SHA-256 | 400 query string; 403 `tls_required` | executed: 200 |
-| POST | `/v1/enrollment/installer-tokens` | console | installer bearer | 201 one-use `bootstrap-token.v1` | 400 `invalid_payload`, including a device ID that does not match the installer prefix; 403 `bootstrap_invalid` for an unknown, revoked, expired or used-up key; 409 `enrollment_conflict` for an enrolled device; 503 | executed: 403 |
-| GET | `/v1/enrollment/mesh-delivery` | console | installer bearer | 200 the `mesh_delivery` object that `enrollment-accepted.v1` carries, for an identity admitted without it. Its address holds the mesh PSK | 403 `bootstrap_invalid` for an unknown, revoked or expired key (spends no use, so a used-up installer still answers); 404 `mesh_delivery_unavailable` when the controller runs without a mesh server; 503 | executed: 403 |
-| GET | `/admin/enrollment-settings` | console | admin | 200 `enrollment-settings.v1` | 404 `enrollment_settings_required` until saved | executed: 401 403 404 |
-| PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload`; 503 | executed: 400 401 403 |
+| GET | `/v1/enrollment/discovery` | console | none | 200 `enrollment-discovery.v1` with the deployment's SHA-256 and `X-Device-Audit-Capabilities` header | 400 query string; 403 `tls_required` | executed: 200 |
+| POST | `/v1/enrollment/installer-tokens` | console | installer bearer and signed v2 key proof, or deprecated v1 with bearer only unless disabled | 201 one-use `bootstrap-token.v1` or (v2 only) 200 recovered `enrollment-accepted.v1` | 400 `invalid_payload`, 403 `bootstrap_invalid`, `invalid_signature`, `deployment_mismatch`, `installer_revoked`, `installer_expired` or `installer_exhausted`, 409 `enrollment_conflict`, 503 | executed: 403 |
+| GET | `/v1/enrollment/mesh-delivery` | console | installer bearer | 200 the `mesh_delivery` object that `enrollment-accepted.v1` carries, for an identity admitted without it. Its address holds the mesh PSK | 403 `bootstrap_invalid`, `installer_revoked` or `installer_expired` (spends no use, so a used-up installer still answers); 404 `mesh_delivery_unavailable` when the controller runs without a mesh server; 503 | executed: 403 |
+| GET | `/admin/enrollment-progress` | console | admin | 200 JSON booleans `mesh_configured`, `endpoint_reported`, `deployment_ca_included` | 503 storage unavailable | executed: 200 401 403 |
+| GET | `/admin/enrollment-settings` | console | admin | 200 `enrollment-settings.v1` | 404 `enrollment_settings_required` without saved settings or a valid `--public-origin` (default sole origin, null CA) | executed: 401 403 404 |
+| PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload` or `ca_pem_too_large` (combined CA over 16 KiB); 503 | executed: 400 401 403 |
 | GET | `/admin/enrollment-installers` | console | admin | 200 `enrollment-installer-list.v1`, newest first, without keys | 503 | executed: 200 401 403 |
-| POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key | 400 `invalid_payload`; 409 `enrollment_settings_required`; 503 | executed: 400 401 403 |
+| POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key | 400 `invalid_payload` or `ca_pem_too_large`; 409 `enrollment_settings_required` without saved settings or a valid `--public-origin`; 503 | executed: 400 401 403 |
 | POST | `/admin/enrollment-installers/{id}/revocation` | console | fresh admin | 200 revoked installer; repeating keeps the first revocation | 400 malformed ID; 404; 503 | executed: 401 403 404 |
 | GET | `/admin/enrollment-setup/windows` | console | admin | 200 `DeviceAuditSetup.exe` (when local file is configured) or 302 redirect to the configured release URL | 404 local file missing | executed: 302 401 403 |
 
@@ -630,6 +637,18 @@ report are `not_reported`. Neither is a zero reading. Units are explicit.
           {
             "availability": "not_reported",
             "metric": "network_latency_ms"
+          },
+          {
+            "availability": "not_reported",
+            "metric": "thermal_throttle_percent"
+          },
+          {
+            "availability": "not_reported",
+            "metric": "network_received_bytes_per_second"
+          },
+          {
+            "availability": "not_reported",
+            "metric": "network_sent_bytes_per_second"
           }
         ],
         "sequence": 2,
@@ -725,6 +744,18 @@ The next page, `...&limit=2&after=device:b`, ends with `next_after: null`:
       {
         "availability": "not_reported",
         "metric": "network_latency_ms"
+      },
+      {
+        "availability": "not_reported",
+        "metric": "thermal_throttle_percent"
+      },
+      {
+        "availability": "not_reported",
+        "metric": "network_received_bytes_per_second"
+      },
+      {
+        "availability": "not_reported",
+        "metric": "network_sent_bytes_per_second"
       }
     ],
     "sequence": 2,

@@ -11,6 +11,65 @@
       ],
       "properties": {
         "schema_version": {
+          "const": "device-audit.installer-token-request.v1"
+        },
+        "device_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "deployment_id",
+        "installer_id",
+        "device_id",
+        "public_key",
+        "network_public_key",
+        "signature"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "device-audit.installer-token-request.v2"
+        },
+        "deployment_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+        },
+        "device_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\\s\\S])"
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "network_public_key": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "installer_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{128}(?![\\s\\S])"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "device_id"
+      ],
+      "properties": {
+        "schema_version": {
           "const": "device-audit.bootstrap-token-request.v1"
         },
         "device_id": {
@@ -258,8 +317,13 @@
             "expired",
             "future_timestamp",
             "storage_unavailable",
+            "enrollment_settings_required",
             "mesh_delivery_unavailable",
-            "tls_required"
+            "ca_pem_too_large",
+            "tls_required",
+            "installer_revoked",
+            "installer_expired",
+            "installer_exhausted"
           ]
         }
       }

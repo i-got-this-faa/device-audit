@@ -61,7 +61,7 @@ func TestCatalogueOutageWithoutCacheAndExpiry(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"shopping_results":[{"title":"Dell ABC-123","source":"Seller A","link":"https://example.com/part","price":"₹1,500","extracted_price":1500,"second_hand_condition":"refurbished"}]}`))}, nil
 	})
-	c := NewCatalogue(p)
+	c := NewCatalogue(p, nil)
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	c.now = func() time.Time { return now }
 	if _, err := c.Lookup(context.Background(), PublicPart{"Dell", "ABC-123"}, "IN", false); !errors.Is(err, ErrUnavailable) {

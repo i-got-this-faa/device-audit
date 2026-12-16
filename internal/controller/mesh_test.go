@@ -507,3 +507,83 @@ func TestMeshHTTPFederatedUpdateBoundary(t *testing.T) {
 		t.Fatalf("repository calls=%d want 3 (malformed/unauthenticated stopped before repo)", repo.calls)
 	}
 }
+
+func TestMeshEvidenceAdvertisesCapabilitiesAndValidatesPartNumber(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID, err := contracts.SigningKeyIDV1(key.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	peer := strings.Repeat("ab", 32)
+	node := &meshTestNode{peer: peer}
+	repo := &meshTestRepository{binding: DeviceNetworkBinding{
+		DeploymentID: "deployment:cap", DeviceID: "device:cap",
+		SigningKeyID: keyID, SigningPublicKey: key.Public().(ed25519.PublicKey),
+		NetworkPublicKey: peer,
+	}}
+	srv := newMeshTestServer(t, MeshConfig{Node: node, Repository: repo, Now: func() time.Time { return now }})
+
+	sign := func(payload []byte, seq uint64) contracts.EvidenceEnvelopeV1 {
+		sum := sha256.Sum256(payload)
+		e := contracts.EvidenceEnvelopeV1{
+			EnvelopeHeaderV1: contracts.EnvelopeHeaderV1{
+				SchemaVersion: contracts.EvidenceEnvelopeV1Version, DeploymentID: "deployment:cap", DeviceID: "device:cap",
+				SigningKeyID: keyID, Sequence: seq, IssuedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(time.Hour).Format(time.RFC3339),
+			},
+			PayloadSchemaVersion: contracts.TelemetryV2Version,
+			PayloadBase64:        base64.StdEncoding.EncodeToString(payload),
+			PayloadSHA256:        hex.EncodeToString(sum[:]),
+		}
+		msg, err := e.SigningBytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Signature = hex.EncodeToString(ed25519.Sign(key, msg))
+		return e
+	}
+
+	validPayload := []byte(`{"schema_version":"device-audit.telemetry.v2","device_id":"device:cap","collected_at":"2026-12-14T12:00:00Z","source":"endpoint","metrics":{"memory_percent":{"value":40,"unit":"percent"}},"inventory":{"components":[{"id":"memory:dimm-0","type":"memory","manufacturer":"crucial","model":"ddr4 16384 mib 3200 mts","part_number":"CT16G4SFRA32A.M8FR"}]},"log_references":[]}`)
+	eValid := sign(validPayload, 2)
+	w := recordMeshEvidence(srv, peer, eValid)
+	if w.Code != http.StatusOK {
+		t.Fatalf("valid part_number status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !contracts.HasCapabilityHeader(w.Header().Get(contracts.ControllerCapabilitiesHeader), contracts.CapabilityComponentPartNumber) {
+		t.Fatalf("missing capability header on accepted evidence: %q", w.Header().Get(contracts.ControllerCapabilitiesHeader))
+	}
+	ack := meshAcknowledgement(t, w, eValid)
+	if ack == nil || ack.Status != "accepted" {
+		t.Fatalf("ack = %+v", ack)
+	}
+
+	// Rejected part_number (dotted MAC bypass) must fail with invalid_payload and omit capability header.
+	badPayload := []byte(`{"schema_version":"device-audit.telemetry.v2","device_id":"device:cap","collected_at":"2026-12-14T12:00:00Z","source":"endpoint","metrics":{"memory_percent":{"value":40,"unit":"percent"}},"inventory":{"components":[{"id":"memory:dimm-0","type":"memory","part_number":"AB.CD.EF.01.23.45"}]},"log_references":[]}`)
+	eBad := sign(badPayload, 3)
+	wBad := recordMeshEvidence(srv, peer, eBad)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("bad part_number status=%d want 400", wBad.Code)
+	}
+	if wBad.Header().Get(contracts.ControllerCapabilitiesHeader) != "" {
+		t.Fatalf("rejected evidence should not advertise capabilities: %q", wBad.Header().Get(contracts.ControllerCapabilitiesHeader))
+	}
+
+	// Enrollment discovery advertises both component_part_number and installer_token_request_v2
+	// via the unified X-Device-Audit-Capabilities header and does not send the dropped legacy header.
+	enrollment := &EnrollmentService{repository: &PostgresRepository{deploymentID: "deployment:cap"}}
+	discW := httptest.NewRecorder()
+	enrollment.discovery(discW, httptest.NewRequest(http.MethodGet, "/v1/enrollment/discovery", nil))
+	if discW.Code != http.StatusOK {
+		t.Fatalf("discovery status=%d", discW.Code)
+	}
+	discCaps := discW.Header().Get(contracts.ControllerCapabilitiesHeader)
+	if !contracts.HasCapabilityHeader(discCaps, contracts.CapabilityComponentPartNumber) || !contracts.HasCapabilityHeader(discCaps, contracts.CapabilityInstallerTokenRequestV2) {
+		t.Fatalf("discovery missing capability tokens: %q", discCaps)
+	}
+	if got := discW.Header().Get("Device-Audit-Installer-Token-Request"); got != "" {
+		t.Fatalf("discovery still emitted dropped header: %q", got)
+	}
+}

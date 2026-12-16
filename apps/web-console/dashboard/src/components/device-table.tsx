@@ -7,13 +7,13 @@ import { columnsFor, DataTable } from "@/components/data-table";
 import { StatusText, type Tone } from "@/components/status-text";
 import { Button } from "@/components/ui/button";
 import type { DeviceRow, Freshness } from "@/lib/dashboard";
-import { formatAge } from "@/lib/format";
+import { formatAge, formatCount } from "@/lib/format";
 
 const column = columnsFor<DeviceRow>();
 
 const conditionLabel: Record<DeviceRow["condition"], [string, Tone]> = {
-  critical: ["Critical", "bad"], degraded: ["Degraded", "warn"], healthy: ["Healthy", "good"],
-  unknown: ["Unknown", "idle"], "not-reported": ["Not reported", "idle"],
+  critical: ["Critical", "bad"], degraded: ["Degraded", "warn"], healthy: ["Reported wear within limits", "good"],
+  unknown: ["No graded wear", "idle"], "not-reported": ["Not reported", "idle"],
 };
 const freshnessTone: Record<Freshness, Tone> = {
   current: "good", stale: "warn", offline: "bad", "no-sample": "idle", revoked: "revoked",
@@ -62,6 +62,7 @@ const baseColumns = [
     header: "Condition",
     enableSorting: false,
     cell: ({ row }) => {
+      if (row.original.freshness !== "current") return <span className="text-muted-foreground">{row.original.freshness === "no-sample" ? "Check agent" : "No current reading"}</span>;
       const [label, tone] = conditionLabel[row.original.condition];
       return tone === "idle" ? <span className="text-muted-foreground">{label}</span> : <StatusText tone={tone}>{label}</StatusText>;
     },
@@ -135,7 +136,9 @@ const tailColumns = [
   })),
 ];
 
-const views: [string, string][] = [["all", "All"], ["current", "Current"], ["stale", "Stale"], ["offline", "Offline"], ["no-sample", "No sample"]];
+// "all" is the landing action queue: the server lists only devices that need
+// action unless a view, signal or search asks for more.
+const views: [string, string][] = [["all", "Needs action"], ["current", "Current"], ["stale", "Stale"], ["offline", "Offline"], ["no-sample", "No sample"]];
 
 // matchesSubsystem reads the server's per-row classification. With any device
 // flagged fleet-wide the filter lists the flagged rows, otherwise the rows that
@@ -152,6 +155,15 @@ export function DeviceTable({
   activeSignal = "",
   activeSubsystem = "",
   subsystemFlagged = 0,
+  search: controlledSearch,
+  onSearchChange,
+  serverSearch = false,
+  serverFiltered = false,
+  total,
+  attention = 0,
+  unjudged = 0,
+  partial = false,
+  moreRows = 0,
   onClearFilter,
 }: {
   rows: DeviceRow[];
@@ -161,11 +173,24 @@ export function DeviceTable({
   activeSignal?: string;
   activeSubsystem?: string;
   subsystemFlagged?: number;
+  search?: string;
+  onSearchChange?: (value: string) => void;
+  serverSearch?: boolean;
+  serverFiltered?: boolean;
+  total?: number;
+  attention?: number;
+  unjudged?: number;
+  partial?: boolean;
+  moreRows?: number;
   onClearFilter?: () => void;
 }) {
   const [internalView, setInternalView] = useState("all");
+  const [internalSearch, setInternalSearch] = useState("");
   const view = controlledView ?? internalView;
   const setView = onViewChange ?? setInternalView;
+  const search = controlledSearch ?? internalSearch;
+  const setSearch = onSearchChange ?? setInternalSearch;
+  const trimmedSearch = search.trim();
   const hasSignal = useMemo(() => rows.some((row) => Boolean(row.topSignal)), [rows]);
   const hasBattery = useMemo(() => rows.some((row) => Boolean(row.batteryHealth)), [rows]);
   const hasSSDWear = useMemo(() => rows.some((row) => Boolean(row.ssdWear)), [rows]);
@@ -184,27 +209,59 @@ export function DeviceTable({
     ],
     [hasSignal, hasBattery, hasSSDWear, hasGPU],
   );
-  const data = useMemo(
-    () =>
-      rows.filter((row) => {
-        if (view !== "all" && row.freshness !== view) return false;
-        if (activeSignal && !row.activeSignals.includes(activeSignal)) return false;
-        if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
-        return true;
-      }),
-    [rows, view, activeSignal, activeSubsystem, subsystemFlagged],
-  );
+  const data = useMemo(() => {
+    const searchLower = trimmedSearch.toLowerCase();
+    if (serverFiltered) {
+      if (!searchLower || serverSearch) return rows;
+      return rows.filter((row) => row.id.toLowerCase().includes(searchLower));
+    }
+    return rows.filter((row) => {
+      if (view !== "all" && row.freshness !== view) return false;
+      if (activeSignal && !row.activeSignals?.includes(activeSignal)) return false;
+      if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
+      if (searchLower && !row.id.toLowerCase().includes(searchLower)) return false;
+      return true;
+    });
+  }, [rows, view, activeSignal, activeSubsystem, subsystemFlagged, trimmedSearch, serverFiltered, serverSearch]);
   const hasActiveFilter = Boolean(activeSignal || activeSubsystem);
-  return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id}
-    search={{ column: "id", placeholder: "Search devices" }}
+  const anyFilter = hasActiveFilter || view !== "all" || Boolean(trimmedSearch);
+  const fleetTotal = total ?? rows.length;
+  const statusNote = useMemo(() => {
+    if (anyFilter && partial) {
+      return `Showing ${formatCount(data.length)} matching in the first ${formatCount(fleetTotal)} enrolled devices (partial scan)`;
+    }
+    if (anyFilter) {
+      return `Showing ${formatCount(data.length)} matching of ${formatCount(fleetTotal)} enrolled devices`;
+    }
+    if (moreRows > 0) {
+      return `Showing the worst ${formatCount(data.length)} of ${formatCount(attention)} needing action${partial ? " (partial scan)" : ""}`;
+    }
+    return undefined;
+  }, [anyFilter, partial, data.length, fleetTotal, moreRows, attention]);
+  // An empty queue says why, and never claims health it has not seen.
+  const revoked = counts.find((item) => item.state === "revoked")?.count ?? 0;
+  const active = fleetTotal - revoked;
+  const empty = anyFilter ? "No devices in this view."
+    : unjudged > 0 ? `No offline or flagged devices${partial ? ` in the first ${formatCount(fleetTotal)} enrolled devices` : ""}, but ${formatCount(unjudged)} of ${formatCount(active)} active devices${partial ? " checked" : ""} have not reported hardware condition yet.`
+      : partial ? `Nothing needs action in the first ${formatCount(fleetTotal)} enrolled devices. Devices beyond them were not checked.`
+        : active === 0 ? "No active devices: every enrolled device is revoked."
+          : `All ${formatCount(active)} active devices are reporting. No flags in reported readings.`;
+  const clear = (hasActiveFilter || Boolean(trimmedSearch)) && onClearFilter;
+  return <DataTable label="Devices" data={data} columns={columns} getRowId={(row) => row.id} pageSize={20}
+    search={{ column: "id", placeholder: "Search devices", value: search, onChange: setSearch, serverSide: true }}
+    statusNote={statusNote}
     views={views.map(([value, label]) => ({ value, label, count: value === "all" ? undefined : counts.find((item) => item.state === value)?.count }))}
     view={view} onViewChange={setView}
-    toolbar={hasActiveFilter && onClearFilter ? (
+    toolbar={clear ? (
       <Button type="button" variant="outline" size="sm" onClick={onClearFilter}>
         Clear filter
+      </Button>
+    ) : !anyFilter && fleetTotal > 0 ? (
+      <Button asChild variant="outline" size="sm">
+        <Link href="/console/devices">{partial ? "View all in Devices" : `All ${formatCount(fleetTotal)} devices`}</Link>
       </Button>
     ) : undefined}
     align={{ battery: "right", ssdWear: "right", CPU: "right", Mem: "right", Disk: "right", Temp: "right", GPU: "right" }}
     columnLabels={{ condition: "Condition", signal: "Primary signal", battery: "Battery", ssdWear: "SSD wear", CPU: "CPU", Mem: "Memory", Disk: "Disk used", Temp: "Temp", GPU: "GPU" }}
-    empty="No devices in this view." />;
+    empty={empty} />;
 }

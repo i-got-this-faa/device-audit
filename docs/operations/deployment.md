@@ -21,7 +21,74 @@ The controller runs the mesh transport with TLS and the deployment ID set. Only
 that mode binds beyond loopback, and its public listener omits the fixture
 telemetry, evidence and device routes. Device telemetry uses the mesh.
 
-## Start a new host
+## Set up a host with one command
+
+On a Linux host with Docker, Compose, `openssl` and `curl`, run:
+
+```sh
+sh infra/deploy/setup.sh
+```
+
+The script asks for the controller address and the GitHub organization and
+admin team, and shows the exact values to register for the GitHub OAuth app.
+It generates everything else: the deployment ID, database password, signing
+keys, mesh identity and relay key. It also creates a private CA for the
+controller and relay certificates. The root (`ca/ca.pem`, the file endpoints
+and browsers trust) signs one issuing CA and its private key is then deleted.
+Both carry name constraints for this deployment's names. Some clients ignore
+constraints on a trust anchor, but they enforce them on the issuing CA, so a
+leaked `ca/issuing.key` can only vouch for this deployment's names and names
+below them. The issuing CA is also limited to TLS server certificates; clients
+that apply an intermediate CA's key usage, such as Go and Windows, reject code
+signing or email certificates it signs. OpenSSL's code-signing check does not
+apply that limit. Keep `ca/issuing.key` as private as the controller key.
+To use your own controller certificate, set `DEVICE_AUDIT_TLS_CERT_FILE` and
+`DEVICE_AUDIT_TLS_KEY_FILE`. The controller and relay default to distinct
+ports (443 and 8444).
+
+For a setup-issued controller certificate, trust the public `ca/ca.pem` in
+your browser. Setup mounts only this public root from the CA directory into
+the controller, read-only. Each installer includes it automatically. Saved
+CA certificates are additional roots. The combined limit is 16 KiB after
+deduplication. Rerun setup after replacing the root. Setup compares the
+fingerprint with the previous run and warns when installers need replacing.
+Renewing the controller certificate under the same CA keeps installers valid.
+
+After setup, sign in as an administrator and open **Onboarding**. The first
+device checklist folds completed steps away and disappears when every step is
+done. Save the HTTPS addresses, confirm mesh delivery is configured, issue an
+installer and run it on one Windows or Linux device. If mesh delivery stays
+unconfigured while the controller runs with `--transport=mesh`, the controller
+log line `mesh delivery for enrollment is not configured` gives the reason. Refresh to check for an endpoint-sourced latest report. Fixture
+samples do not count. Issuance includes expired and revoked installers.
+Saved addresses and mesh configuration cannot establish reachability from a
+device. Test the pilot before distributing installers more widely.
+
+Before starting the stack, the script runs the controller's configuration
+check. When the check finds a problem, setup stops and prints one fix per
+problem. Rerunning resumes from the step that stopped and never overwrites a
+key or certificate. Setup reads `.env` and `auth.env` as data, not as shell
+commands, and stops on any line it did not write. Pass `--yes` to take every
+answer from the environment; the script header lists the variables. Renew the
+private-CA controller certificate within its 397-day validity with
+`sh infra/deploy/setup.sh --renew-certificate`. Endpoints trust the root, so a
+renewal needs no endpoint change. Renewal refuses to replace a certificate
+that the setup CA did not issue.
+
+Check a running or hand-made configuration at any time. The check never
+listens, migrates or prints a secret:
+
+```sh
+docker compose -p device-audit -f infra/deploy/compose.yaml --env-file "$HOME/.local/share/device-audit/.env" \
+  --env-file "$HOME/.local/share/device-audit/auth.env" stop controller
+docker compose -p device-audit -f infra/deploy/compose.yaml --env-file "$HOME/.local/share/device-audit/.env" \
+  --env-file "$HOME/.local/share/device-audit/auth.env" run --rm --no-deps -e DEVICE_AUDIT_CHECK_CONFIG=true controller
+```
+
+The controller must be stopped, because the running controller holds the mesh
+state lock. Outside Compose, pass `--check-config` with the usual flags.
+
+## Start a new host by hand
 
 1. Install Docker with Compose, `openssl`, and a TLS certificate and key for
    the controller and a second pair for the relay hostname. Register a GitHub
@@ -112,6 +179,18 @@ the session and role binding by the numeric GitHub user ID, not the login.
 - **Models.** `model-publisher.pub` is the trust root for model manifests. The
   controller refuses to start the registry without a deployment ID, a database
   and administrator sign-in.
+- **Health predictions.** For every enrolled, active device that sends telemetry,
+  the controller records health predictions asynchronously after accepted
+  evidence commits and reconciles due devices on a bounded periodic sweep
+  (`--prediction-sweep-interval`, default `5m`), respecting a per-device minimum
+  interval (`--prediction-min-interval`, default `15m`; both must be positive
+  and at most `1h`). Before a device delivers its first accepted telemetry
+  sample and the first prediction commits, the console shows no recorded
+  prediction rather than assuming the device is healthy. Without an approved
+  active model, records are still written with deterministic hardware and fault
+  assessment, explicit missing-signal coverage and `model_unavailable`. Revoked,
+  retired and removed devices are skipped; fixture-sourced telemetry stays
+  labelled as `fixture`. Predictions expire after `1h` without fresh telemetry.
 - **Chain.** Anchoring is optional and off by default. Set
   `DEVICE_AUDIT_CHAIN_DESCRIPTOR_FILE=/config/chain-descriptor.json` to enable
   it; `DEVICE_AUDIT_CHAIN_RPC_URL` and `DEVICE_AUDIT_CHAIN_SIGNER_URL` are then
@@ -220,12 +299,22 @@ permitted by your deployment's policy.
 
 ### Optional online part prices
 
-The console's part-price lookup is off unless the controller has
-`DEVICE_AUDIT_PART_PRICES_ENABLED=true` and a server-side
-`DEVICE_AUDIT_PART_PRICES_API_KEY`. Set `DEVICE_AUDIT_PART_PRICES_PROVIDER`
-to `serpapi` (default, Google Shopping) or `firecrawl` (public retailer pages).
-Use the selected provider's key in the deployment's secret storage; search
-requests are sent only to that provider. The provider receives only the selected
+Pricing is off by default. Run `sh infra/deploy/setup.sh --part-prices`
+to enter a SerpApi key at a hidden prompt. With `--yes`, supply
+`DEVICE_AUDIT_PART_PRICES_API_KEY` through the secret environment.
+Setup saves the settings alongside OAuth credentials in the owner-only
+`auth.env` and keeps them on rerun. To replace a rejected key, rerun with
+`--part-prices`; an empty answer keeps the saved key. Never paste keys into
+command arguments.
+
+For manual configuration set `DEVICE_AUDIT_PART_PRICES_ENABLED=true`,
+`DEVICE_AUDIT_PART_PRICES_PROVIDER` and `DEVICE_AUDIT_PART_PRICES_API_KEY`.
+Choose `serpapi` (default, Google Shopping), `firecrawl` (retailer pages)
+or `ebay` (application credentials in `client_id:client_secret` form).
+An optional `DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER` with
+`DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY` can receive the same search
+if the primary fails or returns fewer than three listings.
+The provider receives only the selected
 market and the operator-confirmed public manufacturer/part number, not
 device identifiers or measured telemetry. The confirmation does not verify
 the operator entered a public part number; do not enter a serial number.
@@ -237,7 +326,10 @@ manufacturer and part-number matches with a numeric price in the market currency
 Pages without matching structured data do not produce an offer. Seller-reported
 stock does not verify current checkout availability. SerpApi reports a
 title match only. Neither provider verifies compatibility or installed cost.
-Results are cached in memory for six hours and refresh is explicit.
+The controller caches searches for six hours and saves results in PostgreSQL.
+Reading estimates never contacts a provider. An administrator can confirm a
+batch of up to six missing or 30-day-old searches on the part-price page.
+[Check provider readiness](runbooks.md#optional-part-prices) there.
 
 ### Replacement planning with reviewed part quotes
 
@@ -257,3 +349,12 @@ The comparison does not store quotes or change device records. Export the CSV to
 retain the result, entered system-cost override, disposal and resale assumptions,
 and reviewed quote details. Saved per-device lifecycle records are maintained
 separately.
+
+## Inventory corrections
+
+An administrator’s correction stays in effect until the endpoint reports a different nonempty component list from its previous report, ignoring component order.
+
+On the first startup after migration 035, the controller restores component
+inventory before opening its listener. Allow extra startup time for large
+fleets and long fixture histories. Each transaction checks up to 16 reports
+for one device. Restarting resumes from the last committed page.

@@ -16,6 +16,13 @@ export const agentReleasesURL = "https://github.com/i-got-this-faa/device-audit/
 
 export const windowsConfigName = "device-audit-enrollment.json";
 
+// acceptsInstallers reports whether a discovery response's
+// X-Device-Audit-Capabilities value lets current agents redeem an installer.
+// A proxy that drops the header makes every new agent refuse to enroll.
+export function acceptsInstallers(capabilities: string | null) {
+  return (capabilities ?? "").split(",").some((token) => token.trim() === "installer_token_request_v2");
+}
+
 export function linuxScriptName(prefix: string) {
   return `device-audit-onboard-${prefix}.sh`;
 }
@@ -123,6 +130,43 @@ sha256() {
   fi
 }
 
+diagnose_delivery() {
+  reason="$1"
+  relay="$2"
+  case "$reason" in
+    relay_cert_pin_mismatch)
+      printf '%s\\n' "The relay certificate changed after this device enrolled. Restore the previous relay.crt and relay.key on the controller host. If they are lost, delete both there and rerun setup, which issues a new certificate and pin; then on this device run systemctl stop $unit, delete $state_dir and rerun onboarding with a new installer." ;;
+    relay_tls_failed)
+      printf '%s\\n' "TLS verification failed when connecting to $relay; check the relay certificate chain, hostname, and this machine's clock." ;;
+    relay_unreachable)
+      printf '%s\\n' "Cannot reach the relay at $relay; allow outbound TCP on the relay port and verify the relay service is running." ;;
+    relay_admission_denied)
+      printf '%s\\n' "The relay at $relay refused this device's network key. Open the device in Devices > Manage device. If it is revoked, retired or removed, run systemctl stop $unit, delete $state_dir and rerun onboarding with a new installer. If it is active, look for 'relay admission could not be published' in the controller log." ;;
+    mesh_admission_denied)
+      printf '%s\\n' "The controller refused this device (HTTP 403). Open the device in Devices > Manage device. If it is revoked, retired or removed, run systemctl stop $unit, delete $state_dir and rerun onboarding with a new installer." ;;
+    controller_unreachable)
+      printf '%s\\n' "The relay at $relay connected, but the controller did not answer over the mesh; check that the controller mesh listener is running and this device's network key is admitted." ;;
+    controller_unavailable)
+      printf '%s\\n' "The controller returned a temporary error (HTTP 408/429/5xx); check controller and database health while the service retries." ;;
+    clock_skew_or_expired)
+      printf '%s\\n' "The controller rejected the report timestamp (expired or ahead of clock); synchronize this machine's clock (timedatectl / NTP) and restart $unit." ;;
+    signature_rejected)
+      printf '%s\\n' "The controller does not accept this device's signing key. Revoke the device in Devices > Manage device, then run systemctl stop $unit, delete $state_dir and rerun onboarding with a new installer." ;;
+    device_revoked)
+      printf '%s\\n' "The controller revoked or retired this device; run systemctl stop $unit, delete $state_dir and re-enroll with a new installer if this machine should keep reporting." ;;
+    sequence_replay)
+      printf '%s\\n' "This device's saved state is older than reports the controller already accepted, usually because the machine was restored from a snapshot or cloned from another enrolled machine. Give it its own enrollment: run systemctl stop $unit, delete $state_dir and rerun onboarding with a new installer." ;;
+    enrollment_rejected)
+      printf '%s\\n' "The controller rejected enrollment. Check the device identity in Devices > Manage device, then retry enrollment with a fresh installer from Onboarding." ;;
+    invalid_payload)
+      printf '%s\\n' "The controller rejected the report payload format; check that the endpoint agent and controller versions are compatible." ;;
+    ack_verification_failed)
+      printf '%s\\n' "The controller's acknowledgement key differs from the one this device received at enrollment, usually because the controller was rebuilt without its previous state. Restore the controller's previous state, or run systemctl stop $unit, delete $state_dir and rerun onboarding with a new installer." ;;
+    *)
+      printf '%s\\n' "Delivery failed with code '$reason'; check journalctl -u $unit and connectivity to $relay, then retry." ;;
+  esac
+}
+
 # The whole body is one function, so a shell reading this file from a pipe
 # parses all of it before running any of it.
 main() {
@@ -177,6 +221,15 @@ case "\${1:-}" in
 esac
 
 if [ -z "\${source_agent:-}" ]; then
+  # Name a missing tool before any download, so it is not mistaken for a
+  # blocked network.
+  if [ "\${1:-}" != "--archive" ]; then
+    command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 ||
+      die "install curl or wget, or download the release on another machine and run with --archive <archive> <SHA256SUMS>"
+  fi
+  command -v tar >/dev/null 2>&1 || die "install tar first"
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+    die "install sha256sum (coreutils) or shasum first"
   case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
     aarch64|arm64) arch="arm64" ;;
@@ -311,8 +364,18 @@ while :; do
   sleep 5
   tries=$((tries + 1))
 done
+logs=
 if [ -n "$invocation" ]; then
-  journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | tail -n 20 >&2 || true
+  logs="$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null || true)"
+  if [ -n "$logs" ]; then
+    printf '%s\\n' "$logs" | tail -n 20 >&2 || true
+  fi
+fi
+reason="$(printf '%s\\n' "$logs" | sed -n 's/.*delivery failed reason=\\([a-z0-9_]*\\):.*/\\1/p' | tail -n 1)"
+relay="$(printf '%s\\n' "$logs" | sed -n 's/.*delivery relay "\\([]a-zA-Z0-9.:[%-]*\\)".*/\\1/p' | tail -n 1)"
+[ -n "$relay" ] || relay="the configured relay"
+if [ -n "$reason" ]; then
+  die "no accepted report within 2 minutes ($reason): $(diagnose_delivery "$reason" "$relay")"
 fi
 die "no accepted report within 2 minutes. The service keeps retrying; follow it with: journalctl -fu $unit"
 }

@@ -174,6 +174,43 @@ new evidence until it ends; remove the request only after the journal is gone.
    lacks the SMART inputs for scored inference. Readiness and fresh signed
    telemetry establish separate outcomes from a scored prediction.
 
+## Enrollment reports an untrusted certificate
+
+`TLS certificate untrusted` means the installer does not trust the
+controller's certificate. Installers include the CA that setup created, so
+this follows a CA change (setup printed `the controller CA changed`) or an
+installer created before the change.
+
+1. Create a new installer in Onboarding and run it on the machine.
+2. If the controller uses a certificate from another CA, add that CA under
+   **Additional CA certificate** before creating the installer.
+3. Revoke the older installers in Onboarding.
+
+Endpoints that finished enrolling deliver over the mesh and are unaffected.
+
+## Mesh delivery could not be fetched after admission
+
+1. Look for `identity admitted, but mesh delivery could not be fetched`.
+   The controller admitted the identity, but the endpoint could not read
+   the controller's mesh delivery settings. The endpoint does not start
+   without them, so it never runs silently offline.
+2. Restore the controller's reachability. Then run Setup or the Linux
+   installer script again, or let the service restart. Setup's rollback
+   keeps the admitted identity and its installer config, so the next Setup
+   run repairs the device. The retry spends no installer use. The installer
+   config is removed once delivery is saved.
+3. If the installer was revoked or has expired, the endpoint removes the
+   installer config and runs the admitted identity with a local queue only.
+   To restore delivery, use Create installer in Onboarding with the same
+   device prefix. On Linux, run the installer script again with the new
+   config. On Windows, Setup's repair does not accept a new config: run
+   `Uninstall-EndpointService.ps1 -PurgeState`, revoke the old device record
+   (open the device in the console, then Manage device > Revoke),
+   then install with the new installer. Purging deletes reports
+   that were never delivered.
+4. `no mesh server configured` is not this failure. That controller has no
+   mesh server, and the endpoint queues signed evidence locally by design.
+
 ## The relay is unavailable
 
 1. Look for `self-hosted DERP relay unavailable` and the associated region,
@@ -195,6 +232,37 @@ new evidence until it ends; remove the request only after the journal is gone.
    of the retained head and a fresh signed sample at the controller.
    Account for any overflow, expiry or unclassified loss from the outage
    using the spool procedure above. A relay probe alone does not prove drain.
+
+## Delivery failure codes
+
+When delivery fails after enrollment, the endpoint logs one machine-matchable
+line with no keys, tokens, or raw payload bytes:
+
+```text
+delivery failed reason=<code>: <detail>
+```
+
+Windows Setup (`Distribution.ps1`) and the Linux onboarding script match
+`reason=<code>` to report the cause and fix. Match the logged code against this
+table:
+
+| Code | What the agent observed | Fix |
+| --- | --- | --- |
+| `relay_cert_pin_mismatch` | The relay TLS certificate SHA-256 did not match the `sha256-raw:` pin in `derp-region.json`. | Restore the previous `relay.crt` and `relay.key` on the controller host. If they are lost, delete both and rerun setup, which issues a new certificate and pin; then reinstall. On Windows run `Uninstall-EndpointService.ps1 -PurgeState`; on Linux stop the service and delete the state directory. Then install with a new installer. |
+| `relay_tls_failed` | Relay TLS verification or handshake failed (untrusted CA, hostname mismatch, expired/not-yet-valid cert, or non-TLS port). | Verify the relay certificate chain, hostname, and this machine's system clock. |
+| `relay_unreachable` | TCP dial, DNS resolution, timeout, or DERP upgrade failed before handshake completed. | Allow outbound TCP on the configured relay host and port and verify the relay service is running. |
+| `relay_admission_denied` | TCP, TLS, HTTP 101, and the DERP greeting succeeded, and the relay closed the session after receiving this endpoint's X25519 network key. | Open the device in **Devices > Manage device**. If it is revoked, retired or removed, reinstall it: on Windows run `Uninstall-EndpointService.ps1 -PurgeState`; on Linux stop the service and delete the state directory. Then install with a new installer. If it is active, look for `relay admission could not be published` in the controller log. The controller writes the relay admission file; do not edit it. |
+| `mesh_admission_denied` | The controller rejected the mesh peer with HTTP 403 (`unauthorized_peer` or `deployment_mismatch`, unsigned) or a signed admission rejection (`unauthorized_peer`, `deployment_mismatch`, `unknown_device`). | Open the device in **Devices > Manage device**. If it is revoked, retired or removed, reinstall it: on Windows run `Uninstall-EndpointService.ps1 -PurgeState`; on Linux stop the service and delete the state directory. Then install with a new installer. |
+| `controller_unreachable` | Relay preflight succeeded, then the mesh HTTP request or response to the controller failed (controller offline, mesh path blocked, or Tailcat peer allowlist dropped the key). | Check that the controller mesh listener is running, reachable over the relay, and admits this device's network key. |
+| `controller_unavailable` | The controller returned HTTP 408, 429, or 5xx (for example overload or `storage_unavailable`). | Check controller and PostgreSQL health; the endpoint keeps the report queued and retries with backoff. |
+| `clock_skew_or_expired` | The controller returned a verified signed rejection with `expired` or `future_timestamp`. | Synchronize this machine's clock (`w32tm /resync` on Windows, `timedatectl` / NTP on Linux) and restart the endpoint service. |
+| `signature_rejected` | The controller returned a verified signed rejection with `invalid_signature`, `payload_digest_mismatch`, or `key_mismatch`. | Revoke the device in **Devices > Manage device**, then reinstall. On Windows run `Uninstall-EndpointService.ps1 -PurgeState`; on Linux stop the service and delete the state directory. Then install with a new installer. |
+| `device_revoked` | The controller returned a verified signed rejection with `revoked_key`, ending admission and stopping local collection. | Follow the [retirement and retention procedure](../validation/service-uninstall-137.md); purge local state and re-enroll with a new installer if this host should keep reporting. |
+| `sequence_replay` | The controller returned a verified signed rejection with `replay`. | The machine was usually restored from a snapshot or cloned from another enrolled machine. Give it its own enrollment. On Windows run `Uninstall-EndpointService.ps1 -PurgeState`; on Linux stop the service and delete the state directory. Then install with a new installer. Revoke the old record if no other machine uses it. |
+| `enrollment_rejected` | The controller returned a verified signed rejection with an enrollment code (`bootstrap_invalid`, `challenge_expired`, `challenge_reused`, or `enrollment_conflict`). | Check the device identity in **Devices > Manage device**, then retry enrollment with a fresh installer from **Onboarding**. |
+| `invalid_payload` | The controller returned a verified signed rejection with `invalid_payload` that could not be recovered automatically. | Check that the endpoint agent and controller versions and payload schemas are compatible. |
+| `ack_verification_failed` | The response did not parse as a valid CT04 acknowledgement, failed Ed25519 signature or envelope verification, or returned an accepted acknowledgement with a non-200 HTTP status. | The controller was usually rebuilt without its previous state. Restore that state, or reinstall. On Windows run `Uninstall-EndpointService.ps1 -PurgeState`; on Linux stop the service and delete the state directory. Then install with a new installer. |
+| `unknown` | A delivery failure did not match any known classification. | Inspect the accompanying `service.log` or `journalctl` lines and connectivity to the configured relay. |
 
 ## Dry-run evidence and remaining device checks
 

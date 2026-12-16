@@ -15,9 +15,9 @@ const (
 var (
 	hardwareLabelPattern = regexp.MustCompile(`^[a-z0-9]+([ -][a-z0-9]+)*$`)
 	hardwareDigitRun     = regexp.MustCompile(`[0-9]{7}`)
-	hardwareIdentifier   = regexp.MustCompile(`(^|[ -])([a-f0-9]{8,}|(desktop|laptop|workstation|host|pc|win)-[a-z0-9]+|serial([ -]?number)?|uuid|hostname|asset([ -]?tag)?|service[ -]tag|s-n|sn)([ -]|$)`)
+	hardwareIdentifier   = regexp.MustCompile(`(^|[ -])([a-f0-9]{8,}|(desktop|laptop|workstation|host|pc|win)-[a-z0-9]+|serial([ -]?number)?|uuid|hostname|asset([ -]?tag)?|service[ -]tag|s[ -]n[a-z0-9]*|sn([a-z0-9]*[0-9][a-z0-9]*)?|undefined[0-9]*|unspecified)([ -]|$)`)
 	hardwarePhone        = regexp.MustCompile(`(^|[ -])[0-9]{3}[ -][0-9]{3}[ -][0-9]{4}([ -]|$)`)
-	hardwareMAC          = regexp.MustCompile(`(^|[ -])([a-f0-9]{2}-){5}[a-f0-9]{2}([ -]|$)`)
+	hardwareMAC          = regexp.MustCompile(`(^|[ -])([a-f0-9]{2}[ -]){5}[a-f0-9]{2}([ -]|$)`)
 	hardwareSSN          = regexp.MustCompile(`(^|[ -])[0-9]{3}[ -][0-9]{2}[ -][0-9]{4}([ -]|$)`)
 	hardwareLongToken    = regexp.MustCompile(`[a-z0-9]{16}`)
 	hardwareLetter       = regexp.MustCompile(`[a-z]`)

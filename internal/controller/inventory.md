@@ -54,8 +54,10 @@ Both have `actor_issuer` `device-audit:endpoint` and the device ID as
   in the signed telemetry v2 `inventory`: maker, model, manufacture year,
   hardware class and components such as `cpu-0`, `memory-N`, `gpu-N`,
   `network-N`, `disk-N` and `battery-N`. The disk and battery IDs match the
-  condition.v1 storage and battery entries. Other samples carry
-  `components: []` and no other fields.
+  condition.v1 storage and battery entries. When the controller advertises part-number support, the agent can
+  also send component-only samples between hardware reads. Catalog entries
+  replace the base entries for their hardware type. Other types stay in the
+  list. Samples without either report carry an empty component list.
 
 `AcceptEvidence` handles the report in the evidence transaction, while it holds
 the enrollment row lock. It only does so for a newly committed sample with
@@ -63,7 +65,7 @@ the enrollment row lock. It only does so for a newly committed sample with
 retries, replays and samples with an empty inventory never read
 `inventory_revisions`. Fixture telemetry never becomes inventory.
 
-The report is merged with the device's latest revision:
+A report with hardware metadata is merged with the device's latest revision.
 
 - The report supplies only maker, model, manufacture year, hardware class and
   components. Group, network segment and acquisition year always come from the
@@ -87,7 +89,7 @@ The report is merged with the device's latest revision:
   the reported manufacture year. The sample is still accepted. A storage error
   fails the whole transaction, so the sample is not accepted either.
 
-The new revision is `latest + 1`. Its `observed_at` is the sample's
+For a hardware report the new revision is `latest + 1`. Its `observed_at` is the sample's
 `collected_at`, capped at the receive time. Its `recorded_at` is the receive
 time and its `source_reference` is `evidence:<sequence>`, naming the signed
 sample in `device_evidence`. The revision row itself is not signed. An
@@ -163,3 +165,18 @@ referenced `model_approvals` and embedded `PredictionV2` consistency on every
 read, returning HTTP 500 (`ErrPredictionEvidenceBroken`) on broken evidence or
 model integrity. Not covered: retention, backfill, or the web console view
 (`WEB03 #39`).
+
+### Component-only samples
+
+A component-only report keeps the latest chassis and membership fields.
+The controller ignores empty and duplicate-ID lists and compares the sorted
+components with the last endpoint assertion. An unchanged assertion preserves
+an administrator correction. A changed assertion records a replacement, with
+`observed_at` clamped to the greatest previous observation time and capped at
+receipt. Its source reference is `evidence:<request SHA-256>`. Both report
+forms use the same revision validation and transaction.
+
+Migration 035 queues existing endpoints for backfill. A newer correction
+survives a delayed report. For a correction that predates the latest sample,
+the controller compares the components with those reported before the edit.
+The price lookup uses the latest revision, including administrator corrections.

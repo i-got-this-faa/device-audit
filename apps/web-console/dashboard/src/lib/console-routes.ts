@@ -44,3 +44,41 @@ export function signInTarget(pathname: string) {
     (parts.length === 1 || canonical === "/console/dashboard" || consoleScreen(parts.slice(1)));
   return "/auth/login?return_to=" + encodeURIComponent(requested ? canonical : "/console/dashboard");
 }
+
+type NavTab = { section: string; title: string; url: string; adminOnly?: true };
+type NavGroup = { id: string; title: string; tabs: readonly NavTab[] };
+
+// The console's five task groups. Each tab keeps its own route, so links and
+// bookmarks still work; the sidebar shows groups and a group with more than
+// one visible tab shows them above the page. adminOnly hides a tab from
+// viewers; the controller still refuses those routes on its own.
+export const navGroups = [
+  { id: "attention", title: "Needs action", tabs: [{ section: "overview", title: "Needs action", url: "/console/dashboard" }] },
+  { id: "devices", title: "Devices", tabs: [{ section: "devices", title: "Inventory", url: "/console/devices" }] },
+  { id: "costs", title: "Costs", tabs: [
+    { section: "part-prices", title: "Part prices", url: "/console/part-prices" },
+    { section: "replacement-budget", title: "Replacement budget", url: "/console/replacement-budget", adminOnly: true },
+  ] },
+  { id: "insights", title: "Insights", tabs: [
+    { section: "insights", title: "Hardware", url: "/console/insights" },
+    { section: "fleet", title: "Cohorts", url: "/console/fleet" },
+    { section: "peripheral-surveys", title: "Surveys", url: "/console/peripheral-surveys", adminOnly: true },
+    { section: "federated", title: "Model rounds", url: "/console/federated" },
+  ] },
+  { id: "admin", title: "Admin", tabs: [
+    { section: "onboarding", title: "Onboarding", url: "/console/onboarding", adminOnly: true },
+    { section: "audit_manifests", title: "Audit reports", url: "/console/audit-manifests", adminOnly: true },
+    { section: "access", title: "Access", url: "/console/access", adminOnly: true },
+  ] },
+] as const satisfies readonly NavGroup[];
+
+export type NavGroupId = (typeof navGroups)[number]["id"];
+
+// The groups a role can open, each with only the tabs that role may see.
+// A group's link goes to its first visible tab, so a viewer never lands on
+// an admin page.
+export function visibleNavGroups(role: "admin" | "viewer") {
+  return navGroups
+    .map((group) => ({ id: group.id as NavGroupId, title: group.title, tabs: group.tabs.filter((tab: NavTab) => role === "admin" || !tab.adminOnly) }))
+    .filter((group) => group.tabs.length > 0);
+}

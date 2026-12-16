@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
@@ -13,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -20,8 +22,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,9 +105,12 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 
 	s, _ := testStore(t)
 	log := &testLog{}
-	accepted, err := installerEnroll(ctx, s, cfg, log.logf)
+	accepted, caps, err := installerEnrollWithCapabilities(ctx, s, cfg, log.logf)
 	if err != nil {
 		t.Fatalf("installer enrollment: %v\n%s", err, log)
+	}
+	if !slices.Contains(caps, contracts.CapabilityComponentPartNumber) || !slices.Contains(caps, contracts.CapabilityInstallerTokenRequestV2) {
+		t.Fatalf("installer enrollment caps = %v, want %s and %s", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
 	}
 	if !strings.HasPrefix(accepted.DeviceID, "lab-") || accepted.DeploymentID != "deployment:installer-test" {
 		t.Fatalf("receipt %+v", accepted)
@@ -330,6 +337,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
 		_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{
 			SchemaVersion:    contracts.EnrollmentDiscoveryV1Version,
 			DeploymentSHA256: contracts.DeploymentDigestV1(deploymentID),
@@ -352,7 +360,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 		Origins:      []string{closedOrigin(t), publicServer.URL},
 	}
 	log := &testLog{}
-	client, origin, err := discoverController(context.Background(), cfg, privateCAPEM, log.logf)
+	client, origin, err := discoverController(context.Background(), cfg, privateCAPEM, true, log.logf)
 	if err != nil {
 		t.Fatalf("expected public-CA fallback to succeed: %v\n%s", err, log)
 	}
@@ -363,7 +371,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 
 	// Untrusted cert is rejected even with system-root fallback enabled.
 	cfg.Origins = []string{untrustedServer.URL}
-	if client, _, err := discoverController(context.Background(), cfg, privateCAPEM, log.logf); err == nil {
+	if client, _, err := discoverController(context.Background(), cfg, privateCAPEM, true, log.logf); err == nil {
 		client.CloseIdleConnections()
 		t.Fatal("untrusted origin was accepted")
 	}
@@ -459,5 +467,338 @@ func TestSaveMaximumSizeProvisionedRelayIsIdempotent(t *testing.T) {
 		if err := store.saveMeshDelivery(cfg); err != nil {
 			t.Fatalf("save %d: %v", i, err)
 		}
+	}
+}
+
+// Drop responses after the real handler has committed. The first device
+// reconciles in-process, the second must recover after a store reopen.
+func TestInstallerLostResponsesPostgres(t *testing.T) {
+	configured := os.Getenv("TEST_DATABASE_URL")
+	if configured == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			ctx := t.Context()
+			server, _, repo, db, service := postgresEnrollment(t, configured, "deployment:lost-reply")
+			delivery := testMeshDelivery(t)
+			if err := service.SetMeshDelivery(&delivery); err != nil {
+				t.Fatal(err)
+			}
+			var tokens, admissions atomic.Int32
+			var lostToken atomic.Value
+			proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				drop := false
+				switch r.URL.Path {
+				case "/v1/enrollment/installer-tokens":
+					drop = tokens.Add(1) == 1
+				case "/v1/enrollment":
+					drop = admissions.Add(1) == 1 || restart
+				}
+				if !drop {
+					server.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				recorded := httptest.NewRecorder()
+				server.Config.Handler.ServeHTTP(recorded, r)
+				if r.URL.Path == "/v1/enrollment/installer-tokens" {
+					var token contracts.BootstrapTokenV1
+					if json.Unmarshal(recorded.Body.Bytes(), &token) != nil || token.Validate() != nil {
+						t.Error("expected committed bootstrap token")
+					}
+					lostToken.Store(token.Token)
+				}
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				conn.Close()
+			}))
+			caText := string(ca)
+			settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{proxy.URL}, CAPEM: &caText}
+			issued, err := repo.CreateInstaller(ctx, contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Lost response", DevicePrefix: "lab", MaxUses: 1, LifetimeHours: 1}, settings, "https://id.example.test", "admin:test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, path := testStore(t)
+			log := &testLog{}
+			accepted, caps, err := installerEnrollWithCapabilities(ctx, store, issued.Config, log.logf)
+			if restart {
+				if err == nil {
+					t.Fatal("fabricated receipt during outage")
+				}
+				if _, readErr := store.read(receiptFile); !errors.Is(readErr, os.ErrNotExist) {
+					t.Fatal("unexpected receipt during outage")
+				}
+				before, readErr := store.read(keyFile)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				store.close()
+				store, err = openIdentityStore(path, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.close()
+				accepted, caps, err = installerEnrollWithCapabilities(ctx, store, issued.Config, log.logf)
+				after, readErr := store.read(keyFile)
+				if readErr != nil || !bytes.Equal(before, after) {
+					t.Fatal("identity changed on retry")
+				}
+			}
+			if err != nil || accepted.Validate() != nil || accepted.MeshDelivery != nil || !store.hasMeshDelivery() {
+				t.Fatalf("failed to recover receipt and delivery: %v", err)
+			}
+			if !slices.Contains(caps, contracts.CapabilityComponentPartNumber) || !slices.Contains(caps, contracts.CapabilityInstallerTokenRequestV2) {
+				t.Fatalf("recovered installer caps = %v, want %s and %s", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
+			}
+			var uses, bindings, tokenRows int
+			if err := db.QueryRow(`SELECT uses,(SELECT count(*) FROM device_network_bindings),(SELECT count(*) FROM bootstrap_tokens) FROM enrollment_installers`).Scan(&uses, &bindings, &tokenRows); err != nil || uses != 1 || bindings != 1 || tokenRows != 1 {
+				t.Fatalf("uses=%d bindings=%d rows=%d error=%v", uses, bindings, tokenRows, err)
+			}
+			if tokens.Load() != 3 || admissions.Load() < 2 {
+				t.Fatalf("tokens=%d admissions=%d", tokens.Load(), admissions.Load())
+			}
+			receipt, err := store.read(receiptFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, secret := range []string{issued.Config.InstallerKey, lostToken.Load().(string), delivery.MeshAddress} {
+				if strings.Contains(log.String(), secret) || bytes.Contains(receipt, []byte(secret)) {
+					t.Fatal("secret in log or receipt")
+				}
+			}
+		})
+	}
+}
+
+func TestInstallerRequiresV2BeforeSendingKey(t *testing.T) {
+	const deployment = "deployment:legacy"
+	for _, tc := range []struct {
+		name      string
+		setHeader func(http.Header)
+		wantV2    bool
+	}{
+		{
+			name:      "no capability header (old controller)",
+			setHeader: func(http.Header) {},
+		},
+		{
+			name: "other capability without installer_token_request_v2",
+			setHeader: func(h http.Header) {
+				h.Set(contracts.ControllerCapabilitiesHeader, contracts.CapabilityComponentPartNumber)
+			},
+		},
+		{
+			name: "dropped Device-Audit-Installer-Token-Request header only",
+			setHeader: func(h http.Header) {
+				h.Set("Device-Audit-Installer-Token-Request", contracts.InstallerTokenRequestV2Version)
+			},
+		},
+		{
+			name: "unified multi-token capability header",
+			setHeader: func(h http.Header) {
+				h.Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
+			},
+			wantV2: true,
+		},
+		{
+			name: "repeated X-Device-Audit-Capabilities headers from proxy",
+			setHeader: func(h http.Header) {
+				h.Add(contracts.ControllerCapabilitiesHeader, contracts.CapabilityComponentPartNumber)
+				h.Add(contracts.ControllerCapabilitiesHeader, contracts.CapabilityInstallerTokenRequestV2)
+			},
+			wantV2: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/enrollment/discovery" || r.Header.Get("Authorization") != "" {
+					t.Error("sent credentials or attempted redemption against an incompatible controller")
+					http.Error(w, "unexpected", 400)
+					return
+				}
+				tc.setHeader(w.Header())
+				_ = json.NewEncoder(w).Encode(contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version, DeploymentSHA256: contracts.DeploymentDigestV1(deployment)})
+			}))
+			caText := string(ca)
+			cfg := contracts.EnrollmentConfigV1{SchemaVersion: contracts.EnrollmentConfigV1Version, DeploymentID: deployment, InstallerID: strings.Repeat("ab", 16), Origins: []string{server.URL}, CAPEM: &caText, DevicePrefix: "lab", InstallerKey: strings.Repeat("cd", 32), ExpiresAt: time.Now().UTC().Add(time.Hour).Format(time.RFC3339)}
+			log := &testLog{}
+			if !tc.wantV2 {
+				store, _ := testStore(t)
+				_, err := installerEnroll(t.Context(), store, cfg, log.logf)
+				if err == nil || !strings.Contains(err.Error(), "Upgrade the controller") || !strings.Contains(err.Error(), "installer-token-request.v2") || !strings.Contains(err.Error(), contracts.ControllerCapabilitiesHeader) {
+					t.Fatalf("missing upgrade action: %v", err)
+				}
+				// Existing admissions can still retrieve delivery settings on old controllers.
+				client, _, err := discoverController(t.Context(), cfg, ca, false, log.logf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.CloseIdleConnections()
+				return
+			}
+			client, _, caps, err := discoverControllerWithCapabilities(t.Context(), cfg, ca, true, log.logf)
+			if err != nil {
+				t.Fatalf("expected compatible controller to pass v2 discovery: %v", err)
+			}
+			client.CloseIdleConnections()
+			if len(caps) != 2 || caps[0] != contracts.CapabilityComponentPartNumber || caps[1] != contracts.CapabilityInstallerTokenRequestV2 {
+				t.Fatalf("discovered caps = %v, want [%s %s]", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
+			}
+		})
+	}
+}
+
+func TestInstallerExpiredTokenRetryPostgres(t *testing.T) {
+	configured := os.Getenv("TEST_DATABASE_URL")
+	if configured == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	for _, expireAgain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("expireAgain=%t", expireAgain), func(t *testing.T) {
+			server, _, repo, db, _ := postgresEnrollment(t, configured, "deployment:expiry")
+			var challenges, exchanges atomic.Int32
+			proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/enrollment/installer-tokens":
+					exchanges.Add(1)
+				case "/v1/enrollment/challenges":
+					if count := challenges.Add(1); count == 1 || expireAgain {
+						if _, err := db.Exec(`UPDATE bootstrap_tokens SET created_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' WHERE NOT superseded`); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				server.Config.Handler.ServeHTTP(w, r)
+			}))
+			caText := string(ca)
+			settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{proxy.URL}, CAPEM: &caText}
+			issued, err := repo.CreateInstaller(t.Context(), contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Expiry", DevicePrefix: "lab", MaxUses: 1, LifetimeHours: 1}, settings, "https://id.example.test", "admin:test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, _ := testStore(t)
+			log := &testLog{}
+			accepted, err := installerEnroll(t.Context(), store, issued.Config, log.logf)
+			if (err != nil) != expireAgain || (!expireAgain && accepted.Validate() != nil) || exchanges.Load() != 2 || challenges.Load() != 2 {
+				t.Fatalf("expected one replacement attempt, exchanges=%d challenges=%d err=%v", exchanges.Load(), challenges.Load(), err)
+			}
+			var uses int
+			if err := db.QueryRow("SELECT uses FROM enrollment_installers").Scan(&uses); err != nil || uses != 1 {
+				t.Fatalf("uses=%d err=%v", uses, err)
+			}
+		})
+	}
+}
+
+// A mesh delivery outage right after admission must not leave the endpoint
+// silently offline: enrollment reports it, the service keeps the installer
+// config, and the next run fetches delivery without spending a use. A revoked
+// installer ends the retry instead of failing every start.
+func TestInstallerMeshDeliveryOutagePostgres(t *testing.T) {
+	configured := os.Getenv("TEST_DATABASE_URL")
+	if configured == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	server, _, repo, db, service := postgresEnrollment(t, configured, "deployment:mesh-outage")
+	// outage is the status the proxy answers mesh delivery reads with; 0
+	// forwards them. A 403 carries the controller's "no mesh server" reason,
+	// which only counts as an answer with the controller's own 404.
+	var outage atomic.Int32
+	outage.Store(http.StatusForbidden)
+	proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status := int(outage.Load())
+		if status == 0 || r.URL.Path != "/v1/enrollment/mesh-delivery" {
+			server.Config.Handler.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Retry-After", "0")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(contracts.EnrollmentErrorV1{SchemaVersion: contracts.EnrollmentErrorV1Version, Reason: contracts.EnrollmentRejectionMeshDeliveryUnavailable})
+	}))
+	caText := string(ca)
+	settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{proxy.URL}, CAPEM: &caText}
+	issued, err := repo.CreateInstaller(ctx, contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Mesh outage", DevicePrefix: "lab", MaxUses: 3, LifetimeHours: 1}, settings, "https://id.example.test", "admin:test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &testLog{}
+	serviceAdmission := func() (*identityStore, serviceConfig, string) {
+		store, stateDir := testStore(t)
+		cfg := testServiceConfig(t, stateDir)
+		path := writeInstallerConfig(t, issued.Config)
+		cfg.Enrollment = &serviceEnrollment{ConfigFile: path}
+		if err := cfg.validate(); err != nil {
+			t.Fatal(err)
+		}
+		return store, cfg, path
+	}
+
+	// During the outage each path admits the identity and reports delivery
+	// as pending.
+	direct, _ := testStore(t)
+	var pending *meshDeliveryPending
+	if _, err := installerEnroll(ctx, direct, issued.Config, log.logf); !errors.As(err, &pending) || !strings.Contains(err.Error(), "spends no installer use") {
+		t.Fatalf("installer enrollment during outage: %v", err)
+	}
+	if _, err := direct.status(); err != nil || direct.hasMeshDelivery() {
+		t.Fatalf("direct identity status=%v delivery=%t", err, direct.hasMeshDelivery())
+	}
+	outage.Store(http.StatusServiceUnavailable)
+	kept, keptCfg, keptPath := serviceAdmission()
+	revoked, revokedCfg, revokedPath := serviceAdmission()
+	for _, admitted := range []struct {
+		store *identityStore
+		cfg   serviceConfig
+		path  string
+	}{{kept, keptCfg, keptPath}, {revoked, revokedCfg, revokedPath}} {
+		if _, err := admitService(ctx, admitted.store, admitted.cfg, log.logf); !errors.As(err, &pending) {
+			t.Fatalf("service admission during outage: %v", err)
+		}
+		if _, err := os.Stat(admitted.path); err != nil {
+			t.Fatalf("installer config removed before delivery: %v", err)
+		}
+	}
+
+	// Once delivery is reachable, the same runs finish without another use.
+	delivery := testMeshDelivery(t)
+	if err := service.SetMeshDelivery(&delivery); err != nil {
+		t.Fatal(err)
+	}
+	outage.Store(0)
+	if _, err := installerEnroll(ctx, direct, issued.Config, log.logf); err != nil || !direct.hasMeshDelivery() {
+		t.Fatalf("installer rerun after outage: %v\n%s", err, log)
+	}
+	if _, err := admitService(ctx, kept, keptCfg, log.logf); err != nil || !kept.hasMeshDelivery() {
+		t.Fatalf("service restart after outage: %v\n%s", err, log)
+	}
+	if _, err := os.Stat(keptPath); !os.IsNotExist(err) {
+		t.Fatalf("installer config kept after delivery: %v", err)
+	}
+	var uses int
+	if err := db.QueryRow(`SELECT uses FROM enrollment_installers WHERE id=$1`, issued.Installer.ID).Scan(&uses); err != nil || uses != 3 {
+		t.Fatalf("uses=%d err=%v", uses, err)
+	}
+
+	// A revoked installer can never fetch delivery: its config is removed
+	// and the next start runs the admitted identity without it.
+	if _, _, err := repo.RevokeInstaller(ctx, issued.Installer.ID, "https://id.example.test", "admin:test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err == nil || !strings.Contains(err.Error(), "installer revoked") || !strings.Contains(err.Error(), "issue a new installer") {
+		t.Fatalf("service restart with revoked installer: %v", err)
+	}
+	if _, err := os.Stat(revokedPath); !os.IsNotExist(err) {
+		t.Fatalf("revoked installer config kept: %v", err)
+	}
+	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err != nil || revoked.hasMeshDelivery() {
+		t.Fatalf("start after revoked installer: err=%v delivery=%t", err, revoked.hasMeshDelivery())
+	}
+	if strings.Contains(log.String(), issued.Config.InstallerKey) || strings.Contains(log.String(), delivery.MeshAddress) {
+		t.Fatal("secret in log")
 	}
 }

@@ -90,6 +90,7 @@ export function DataTable<T extends RowData>({
   columns,
   getRowId,
   search,
+  statusNote,
   views,
   view,
   onViewChange,
@@ -104,7 +105,8 @@ export function DataTable<T extends RowData>({
   data: T[]
   columns: ColumnDef<Features, T, any>[]
   getRowId: (row: T) => string
-  search?: { column: string; placeholder: string }
+  search?: { column: string; placeholder: string; value?: string; onChange?: (value: string) => void; serverSide?: boolean }
+  statusNote?: string
   views?: TableView[]
   view?: string
   onViewChange?: (value: string) => void
@@ -135,7 +137,8 @@ export function DataTable<T extends RowData>({
   })
 
   const searchColumn = search ? table.getColumn(search.column) : undefined
-  const query = (searchColumn?.getFilterValue() ?? "") as string
+  const controlledSearch = search?.onChange !== undefined
+  const query = controlledSearch ? (search?.value ?? "") : ((searchColumn?.getFilterValue() ?? "") as string)
   const hideable = table.getAllColumns().filter((column) => column.getCanHide() && columnLabels[column.id])
   const rows = table.getRowModel().rows
   const pages = table.getPageCount()
@@ -185,7 +188,15 @@ export function DataTable<T extends RowData>({
                   aria-label={search.placeholder}
                   placeholder={search.placeholder}
                   value={query}
-                  onChange={(event) => searchColumn.setFilterValue(event.target.value)}
+                  onChange={(event) => {
+                    const next = event.target.value
+                    if (controlledSearch) {
+                      search?.onChange?.(next)
+                      if (!search?.serverSide) searchColumn?.setFilterValue(next)
+                    } else {
+                      searchColumn.setFilterValue(next)
+                    }
+                  }}
                   className="h-8 w-48 bg-card/90 pl-8 backdrop-blur-xs lg:w-64"
                 />
               </div>
@@ -275,10 +286,10 @@ export function DataTable<T extends RowData>({
           </TableBody>
         </Table>
       </div>
-      {(pages > 1 || query) && (
+      {(pages > 1 || query || statusNote) && (
         <div className="flex items-center justify-between gap-4 px-1">
           <div className="flex-1 text-sm text-muted-foreground tabular-nums" role="status">
-            {query ? `${filtered} of ${data.length} rows match` : `${data.length} rows`}
+            {statusNote ?? (query ? `${filtered} of ${data.length} rows match` : `${data.length} rows`)}
           </div>
           {pages > 1 && (
             <div className="flex w-full items-center gap-8 lg:w-fit">

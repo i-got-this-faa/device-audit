@@ -97,6 +97,31 @@ required `provider_sha256`, `event_id`, `level`, `record_count`, time window,
 `condition` or `error_summaries` means not reported, never healthy or
 error-free.
 
+Each entry in `inventory.components` may carry an optional additive
+`part_number` (canonical uppercase MPN allowing `.`, `/` and `-`, validated by
+a dedicated MPN validator that rejects serial, UUID, MAC, long-hex, hardware
+ID and punctuation-separated bypasses). Endpoints may populate `part_number`
+only from catalog fields (SMBIOS type 17 `PartNumber` for RAM and storage
+`ProductId`/model for disks) and never from generic device names, PCI
+vendor/device IDs, battery device names or EDID.
+
+Because strict v1/v2 JSON decoders reject unknown fields, additive controller
+capabilities are advertised out-of-band in the comma-separated HTTP response
+header `X-Device-Audit-Capabilities` on enrollment discovery
+(`GET /v1/enrollment/discovery`), admission (`POST /v1/enrollment`), and
+accepted evidence responses (`POST /v1/evidence`). Strict JSON decoders on
+older endpoints ignore unknown HTTP headers, preserving controller-first
+rollout compatibility. Currently defined capability tokens:
+
+- `component_part_number`: the controller's telemetry v2 and inventory decoders
+  accept `ComponentV2.part_number`. Upgraded endpoints emit collected
+  components with `part_number` only after observing this token; otherwise they
+  emit `inventory.components: []` as before.
+- `installer_token_request_v2`: the controller accepts signed
+  `device-audit.installer-token-request.v2` exchanges and idempotent receipt
+  recovery on `POST /v1/enrollment/installer-tokens`. Upgraded endpoints
+  require this token on discovery before sending an installer key.
+
 ## Federated rounds, updates and promotion v1, #77
 
 [The federated specification](federated-v1.md) defines authorized round records,

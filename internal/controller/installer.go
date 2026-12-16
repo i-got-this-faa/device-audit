@@ -1,8 +1,12 @@
 package controller
 
 import (
+	"context"
 	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,6 +35,51 @@ func (s *EnrollmentService) SetWindowsSetup(filePath, downloadURL string) error 
 	return nil
 }
 
+// SetDeploymentCA configures the public setup root before serving requests.
+func (s *EnrollmentService) SetDeploymentCA(value string) error {
+	root, err := contracts.CanonicalEnrollmentCAPEMV1(value)
+	if err != nil {
+		return err
+	}
+	s.deploymentCA = root
+	return nil
+}
+
+// Keep the deployment root out of editable settings. Validate each source
+// separately so duplicates do not consume the combined size budget.
+func (s *EnrollmentService) installerCA(extra *string) (*string, error) {
+	if s.deploymentCA == "" {
+		return extra, nil
+	}
+	if extra == nil {
+		root := s.deploymentCA
+		return &root, nil
+	}
+	canonical, err := contracts.CanonicalEnrollmentCAPEMV1(*extra)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool)
+	var bundle []byte
+	rest := []byte(s.deploymentCA + canonical)
+	for len(rest) > 0 {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			return nil, errors.New("invalid installer CA")
+		}
+		if !seen[string(block.Bytes)] {
+			seen[string(block.Bytes)] = true
+			bundle = append(bundle, pem.EncodeToMemory(block)...)
+		}
+		rest = next
+	}
+	if len(bundle) > contracts.MaxEnrollmentCAPEMBytesV1 {
+		return nil, contracts.ErrEnrollmentCAPEMTooLarge
+	}
+	result := string(bundle)
+	return &result, nil
+}
+
 // maxEnrollmentSettingsBodyBytes holds the largest valid settings document:
 // a 16 KiB CA PEM grown by JSON escaping, eight origins and the envelope.
 const maxEnrollmentSettingsBodyBytes = 64 << 10
@@ -41,6 +90,7 @@ const maxEnrollmentSettingsBodyBytes = 64 << 10
 func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 	mux.Handle("GET /v1/enrollment/discovery", enrollmentTLS(http.HandlerFunc(s.discovery)))
 	mux.Handle("POST /v1/enrollment/installer-tokens", enrollmentTLS(http.HandlerFunc(s.redeemInstaller)))
+	mux.Handle("GET /admin/enrollment-progress", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.enrollmentProgress))))
 	mux.Handle("GET /admin/enrollment-settings", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.readSettings))))
 	mux.Handle("PUT /admin/enrollment-settings", enrollmentTLS(s.admin.RequireFreshAdmin(http.HandlerFunc(s.saveSettings))))
 	mux.Handle("GET /admin/enrollment-installers", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.listInstallers))))
@@ -50,7 +100,42 @@ func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 }
 
 func (s *EnrollmentService) discovery(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
 	writeJSON(w, http.StatusOK, contracts.EnrollmentDiscoveryV1{SchemaVersion: contracts.EnrollmentDiscoveryV1Version, DeploymentSHA256: contracts.DeploymentDigestV1(s.repository.deploymentID)})
+}
+
+// RefuseLegacyInstallerTokens disables new v1 exchanges before serving.
+// Previously issued tokens remain usable until expiry or revocation.
+func (s *EnrollmentService) RefuseLegacyInstallerTokens() {
+	s.refuseLegacyInstallerTokens = true
+}
+
+type installerTokenRequest struct {
+	legacy *contracts.InstallerTokenRequestV1
+	signed contracts.InstallerTokenRequestV2
+}
+
+func (v *installerTokenRequest) UnmarshalJSON(data []byte) error {
+	var version struct {
+		SchemaVersion string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(data, &version); err != nil {
+		return err
+	}
+	// Both readers reject duplicate, missing and unknown fields. Never
+	// retry a malformed signed request as an unsigned exchange.
+	if version.SchemaVersion == contracts.InstallerTokenRequestV1Version {
+		v.legacy = new(contracts.InstallerTokenRequestV1)
+		return json.Unmarshal(data, v.legacy)
+	}
+	return json.Unmarshal(data, &v.signed)
+}
+
+func (v installerTokenRequest) Validate() error {
+	if v.legacy != nil {
+		return v.legacy.Validate()
+	}
+	return v.signed.Validate()
 }
 
 func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Request) {
@@ -59,20 +144,47 @@ func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Reque
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
 		return
 	}
-	var request contracts.InstallerTokenRequestV1
+	var request installerTokenRequest
 	if !decodeEnrollmentBody(w, r, &request, maxEnrollmentBodyBytes) {
 		return
 	}
-	result, err := s.repository.RedeemInstaller(r.Context(), key, request)
+	if request.legacy != nil {
+		if s.refuseLegacyInstallerTokens {
+			enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
+			return
+		}
+		token, err := s.repository.redeemLegacyInstaller(r.Context(), key, *request.legacy)
+		if err != nil {
+			enrollmentRepositoryError(w, err)
+			return
+		}
+		slog.Warn("deprecated installer-token-request.v1 redeemed, upgrade the endpoint agent", "total", deprecatedInstallerRedemptions.Add(1))
+		writeJSON(w, http.StatusCreated, token)
+		return
+	}
+	result, err := s.repository.RedeemInstaller(r.Context(), key, request.signed)
 	if err != nil {
 		enrollmentRepositoryError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, result)
+	if result.Receipt != nil {
+		result.Receipt.MeshDelivery = s.meshDelivery
+		writeJSON(w, http.StatusOK, result.Receipt)
+		return
+	}
+	writeJSON(w, http.StatusCreated, result.Token)
+}
+
+func (s *EnrollmentService) effectiveSettings(ctx context.Context) (contracts.EnrollmentSettingsV1, error) {
+	settings, err := s.repository.EnrollmentSettings(ctx)
+	if errors.Is(err, ErrRepositoryNotFound) && s.defaultOrigin != "" {
+		return contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{s.defaultOrigin}}, nil
+	}
+	return settings, err
 }
 
 func (s *EnrollmentService) readSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.repository.EnrollmentSettings(r.Context())
+	settings, err := s.effectiveSettings(r.Context())
 	if errors.Is(err, ErrRepositoryNotFound) {
 		enrollmentError(w, contracts.EnrollmentRejectionSettingsRequired, http.StatusNotFound)
 		return
@@ -92,6 +204,15 @@ func (s *EnrollmentService) saveSettings(w http.ResponseWriter, r *http.Request)
 	issuer, subject, ok := auth.SessionIdentity(r.Context())
 	if !ok {
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
+		return
+	}
+	_, err := s.installerCA(settings.CAPEM)
+	if err != nil {
+		if errors.Is(err, contracts.ErrEnrollmentCAPEMTooLarge) {
+			enrollmentError(w, contracts.EnrollmentRejectionCAPEMTooLarge, http.StatusBadRequest)
+			return
+		}
+		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return
 	}
 	saved, err := s.repository.SaveEnrollmentSettings(r.Context(), settings, issuer, subject)
@@ -121,13 +242,22 @@ func (s *EnrollmentService) createInstaller(w http.ResponseWriter, r *http.Reque
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusForbidden)
 		return
 	}
-	settings, err := s.repository.EnrollmentSettings(r.Context())
+	settings, err := s.effectiveSettings(r.Context())
 	if errors.Is(err, ErrRepositoryNotFound) {
 		enrollmentError(w, contracts.EnrollmentRejectionSettingsRequired, http.StatusConflict)
 		return
 	}
 	if err != nil {
 		enrollmentRepositoryError(w, err)
+		return
+	}
+	settings.CAPEM, err = s.installerCA(settings.CAPEM)
+	if err != nil {
+		if errors.Is(err, contracts.ErrEnrollmentCAPEMTooLarge) {
+			enrollmentError(w, contracts.EnrollmentRejectionCAPEMTooLarge, http.StatusBadRequest)
+			return
+		}
+		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusBadRequest)
 		return
 	}
 	result, err := s.repository.CreateInstaller(r.Context(), request, settings, issuer, subject)
@@ -163,19 +293,22 @@ func (s *EnrollmentService) revokeInstaller(w http.ResponseWriter, r *http.Reque
 
 func (s *EnrollmentService) downloadWindowsSetup(w http.ResponseWriter, r *http.Request) {
 	if s.windowsSetupFile != "" {
+		// The admin reaches this through a plain download link, so the body
+		// itself must say how to restore the file.
+		const fix = "DeviceAuditSetup.exe is not available on the controller. Restore a readable file at --windows-setup-file (DEVICE_AUDIT_WINDOWS_SETUP_FILE), or unset it to download from the release page, then run controller --check-config."
 		f, err := os.Open(s.windowsSetupFile)
 		if err != nil {
+			status := http.StatusInternalServerError
 			if errors.Is(err, os.ErrNotExist) {
-				http.NotFound(w, r)
-				return
+				status = http.StatusNotFound
 			}
-			http.Error(w, "windows setup file unavailable", http.StatusInternalServerError)
+			http.Error(w, fix, status)
 			return
 		}
 		defer f.Close()
 		info, err := f.Stat()
 		if err != nil || !info.Mode().IsRegular() {
-			http.NotFound(w, r)
+			http.Error(w, fix, http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
