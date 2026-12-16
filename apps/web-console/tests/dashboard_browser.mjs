@@ -301,7 +301,9 @@ try {
   await control("all-healthy");
   await control("predictions-healthy");
   await refresh();
-  await summaryCards().getByRole("link", { name: /Replacement budget/ }).waitFor();
+  // refresh() only clicks; the sign-in render may already show the budget
+  // link, so wait for content that exists only after this refresh lands.
+  await summaryCards().filter({ hasText: "All clear" }).filter({ hasText: "1 replace · 1 repair" }).waitFor();
   assert.match(await summaryCards().innerText(), /Enrolled devices[\s\S]*3 \/ 3[\s\S]*All clear/);
   assert.match(await summaryCards().innerText(), /Replacement budget[\s\S]*580[\s\S]*1 replace · 1 repair/);
   assert.equal(await summaryCards().getByRole("link", { name: /Replacement budget/ }).getAttribute("href"), "/console/replacement-budget");

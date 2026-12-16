@@ -520,30 +520,25 @@ func TestConsoleBrowser(t *testing.T) {
 		t.Skip("run make browser-check with Bun and a Chromium executable")
 	}
 	app := consoleBrowserFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
-	defer cancel()
 	bun := os.Getenv("DASHBOARD_BUN")
 	if bun == "" {
 		bun = "bun"
 	}
-	cmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/browser.mjs", app.URL)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("browser acceptance: %v\n%s", err, output)
+	// Each script gets its own deadline so a slow earlier script on a loaded
+	// machine does not starve the later ones.
+	for _, script := range []struct{ name, path string }{
+		{"browser", "../../../apps/web-console/tests/browser.mjs"},
+		{"fleet browser", "../../../apps/web-console/tests/fleet_browser.mjs"},
+		{"insights browser", "../../../apps/web-console/tests/insights_browser.mjs"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+		output, err := exec.CommandContext(ctx, bun, script.path, app.URL).CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("%s acceptance: %v\n%s", script.name, err, output)
+		}
+		t.Log(string(output))
 	}
-	t.Log(string(output))
-	fleetCmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/fleet_browser.mjs", app.URL)
-	fleetOut, err := fleetCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("fleet browser acceptance: %v\n%s", err, fleetOut)
-	}
-	t.Log(string(fleetOut))
-	insightsCmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/insights_browser.mjs", app.URL)
-	insightsOut, err := insightsCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("insights browser acceptance: %v\n%s", err, insightsOut)
-	}
-	t.Log(string(insightsOut))
 }
 
 func TestConsolePreview(t *testing.T) {
