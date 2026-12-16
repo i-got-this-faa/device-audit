@@ -486,6 +486,8 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			var tokens, admissions atomic.Int32
+			store, path := testStore(t)
+			marker := filepath.Join(path, "admission.pending")
 			var lostToken atomic.Value
 			proxy, _, ca := distinctTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				drop := false
@@ -493,6 +495,9 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 				case "/v1/enrollment/installer-tokens":
 					drop = tokens.Add(1) == 1
 				case "/v1/enrollment":
+					if _, err := os.Stat(marker); err != nil {
+						t.Error("missing marker before admission POST")
+					}
 					drop = admissions.Add(1) == 1 || restart
 				}
 				if !drop {
@@ -521,7 +526,6 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			store, path := testStore(t)
 			log := &testLog{}
 			accepted, caps, err := installerEnrollWithCapabilities(ctx, store, issued.Config, log.logf)
 			if restart {
@@ -530,6 +534,9 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 				}
 				if _, readErr := store.read(receiptFile); !errors.Is(readErr, os.ErrNotExist) {
 					t.Fatal("unexpected receipt during outage")
+				}
+				if _, err := os.Stat(marker); err != nil {
+					t.Fatal("lost pending marker")
 				}
 				before, readErr := store.read(keyFile)
 				if readErr != nil {
@@ -797,6 +804,27 @@ func TestInstallerMeshDeliveryOutagePostgres(t *testing.T) {
 	}
 	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err != nil || revoked.hasMeshDelivery() {
 		t.Fatalf("start after revoked installer: err=%v delivery=%t", err, revoked.hasMeshDelivery())
+	}
+	original, err := revoked.status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := repo.CreateInstaller(ctx, contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Replacement", DevicePrefix: "other", MaxUses: 1, LifetimeHours: 1}, settings, "https://id.example.test", "admin:test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := replacement.Config
+	wrong.DeploymentID = "deployment:other"
+	revokedCfg.Enrollment.ConfigFile = writeInstallerConfig(t, wrong)
+	if _, err := admitService(ctx, revoked, revokedCfg, log.logf); err == nil || !strings.Contains(err.Error(), "same deployment") {
+		t.Errorf("wrong deployment: %v", err)
+	}
+	revokedCfg.Enrollment.ConfigFile = writeInstallerConfig(t, replacement.Config)
+	if got, err := admitService(ctx, revoked, revokedCfg, log.logf); err != nil || got != original || !revoked.hasMeshDelivery() {
+		t.Fatalf("replacement failed: %v", err)
+	}
+	if err := db.QueryRow("SELECT uses FROM enrollment_installers WHERE id=$1", replacement.Installer.ID).Scan(&uses); err != nil || uses != 0 {
+		t.Fatalf("replacement uses=%d err=%v", uses, err)
 	}
 	if strings.Contains(log.String(), issued.Config.InstallerKey) || strings.Contains(log.String(), delivery.MeshAddress) {
 		t.Fatal("secret in log")

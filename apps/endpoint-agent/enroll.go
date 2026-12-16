@@ -111,7 +111,7 @@ func enrollWithCapabilities(ctx context.Context, s *identityStore, client *http.
 	if err != nil {
 		return contracts.EnrollmentAcceptedV1{}, nil, err
 	}
-	return enrollIdentityWithCapabilities(ctx, s, i, client, origin, token)
+	return enrollIdentityWithCapabilities(ctx, s, i, client, origin, token, false)
 }
 
 // pendingIdentity loads the identity to enroll, creating keys on first use.
@@ -151,11 +151,13 @@ func (s *identityStore) pinScope(start contracts.EnrollmentStartV1) error {
 }
 
 func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, error) {
-	accepted, _, err := enrollIdentityWithCapabilities(ctx, s, i, client, origin, token)
+	accepted, _, err := enrollIdentityWithCapabilities(ctx, s, i, client, origin, token, false)
 	return accepted, err
 }
 
-func enrollIdentityWithCapabilities(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, []string, error) {
+const admissionPendingFile = "admission.pending"
+
+func enrollIdentityWithCapabilities(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1, installer bool) (contracts.EnrollmentAcceptedV1, []string, error) {
 	var accepted contracts.EnrollmentAcceptedV1
 	start := i.start(token.DeploymentID, token.DeviceID)
 	if err := start.Validate(); err != nil {
@@ -177,6 +179,17 @@ func enrollIdentityWithCapabilities(ctx context.Context, s *identityStore, i *id
 	admission, err := i.admission(start, challenge, token.ExpiresAt, now, detectHardware(now))
 	if err != nil {
 		return accepted, nil, err
+	}
+	// Setup may purge unadmitted keys on rollback. Persist the uncertainty
+	// before the first request that can commit, including across retries.
+	if installer {
+		_, err := s.read(admissionPendingFile)
+		if errors.Is(err, os.ErrNotExist) {
+			err = s.write(admissionPendingFile, []byte("pending"))
+		}
+		if err != nil {
+			return accepted, nil, errors.New("cannot mark admission pending. Restore write access to the identity directory and rerun Setup")
+		}
 	}
 	headers, err := postEnrollment(ctx, client, origin+"/v1/enrollment", token.Token, http.StatusCreated, admission, &accepted)
 	if err != nil {
@@ -210,6 +223,7 @@ func (s *identityStore) saveAcceptance(start contracts.EnrollmentStartV1, accept
 	if err := s.write(receiptFile, data); err != nil {
 		return accepted, errors.New("admission committed but the receipt was not saved. Restore write access to the identity directory")
 	}
+	_ = s.root.Remove(admissionPendingFile) // The durable receipt now protects rollback.
 	return accepted, nil
 }
 
