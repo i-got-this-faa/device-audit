@@ -622,9 +622,11 @@ try {
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "");
   assert.equal(await page.getByRole("checkbox", { name: /I checked that this part fits/ }).isChecked(), false);
   assert.equal(await page.evaluate(() => sessionStorage.getItem("device-audit:part-listing:v1")), null);
-  await page.getByLabel("Device IDs (optional)", { exact: true }).fill("endpoint:browser-a");
-  await page.getByLabel("Quote device ID", { exact: true }).fill("endpoint:browser-a");
-  await page.getByLabel("Component ID", { exact: true }).fill("storage:disk-0");
+  await page.getByLabel("Search Devices (optional)").fill("elitebook");
+  await page.getByRole("checkbox", { name: /endpoint:browser-a/ }).check();
+  await page.getByRole("radio", { name: /endpoint:browser-a/ }).check();
+  await page.getByLabel("Component", { exact: true }).selectOption("disk:0");
+  await page.screenshot({ path: resolve(artifacts, "budget-picker.png"), fullPage: true });
   await page.getByLabel("Total installed price for this line", { exact: true }).fill("35");
   const date = new Date().toISOString().slice(0, 10);
   await page.getByLabel("Quote date", { exact: true }).fill(date);
@@ -649,14 +651,62 @@ try {
   assert.match(csv, /"Resale per replaced system \(minor units\)",500/);
   assert.match(csv, /"Planned cycle date","\d{4}-\d{2}-\d{2}"/);
   assert.match(csv, /"Repair",1,100/);
-  assert.match(csv, /"endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","storage:disk-0",3500,3500/);
+  assert.match(csv, /"endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","disk:0",3500,3500/);
   await page.getByRole("heading", { name: "Assumptions", exact: true }).waitFor();
   await page.getByText("Why: Elevated failure risk; Repair costs less than replacement", { exact: true }).waitFor();
-  await page.getByText("Components: storage:disk-0", { exact: true }).waitFor();
+  await page.getByText("Components: disk:0", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: "Export CSV", exact: true }).waitFor({ state: "hidden" });
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "35");
   console.log("PASS budget quotes, savings, export assumptions, and refresh without losing inputs");
+  const inventoryURL = origin + "/console/api/views/devices";
+  const surveyURL = origin + "/console/peripheral-surveys";
+  await page.goto(surveyURL);
+  const eligible = page.getByRole("checkbox", { name: /endpoint:browser-a/ });
+  await eligible.check();
+  await page.getByRole("checkbox", { name: /endpoint:browser-b/ }).check();
+  await page.screenshot({ path: resolve(artifacts, "survey-picker.png"), fullPage: true });
+  await page.getByText("Review selection or paste IDs in bulk").click();
+  assert.equal(await page.getByLabel("Bulk device IDs").inputValue(), "endpoint:browser-a\nendpoint:browser-b");
+  const surveyAPI = origin + "/console/api/peripheral-surveys";
+  await page.route(surveyAPI, route => route.fulfill({ status: 201, json: { cycles: [{}] } }), { times: 1 });
+  const refreshedDevices = page.waitForResponse(response => response.url() === inventoryURL);
+  const submitted = page.waitForRequest(req => req.method() === "POST" && req.url() === surveyAPI);
+  await page.getByRole("button", { name: "Open survey", exact: true }).click();
+  assert.deepEqual((await submitted).postDataJSON().devices, ["endpoint:browser-a", "endpoint:browser-b"]);
+  await page.getByText(/^Survey opened/).waitFor();
+  await refreshedDevices;
+
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ID: "endpoint:test-" + i }));
+  await page.route(inventoryURL, route => route.fulfill({ json: { Inventory: {
+    State: "ready", Rows: rows, NextURL: "/console/devices?after=last",
+  } } }), { times: 1 });
+  await page.route(inventoryURL + "?after=last", route => route.fulfill({ json: { Inventory: {
+    State: "ready", Rows: [{ ID: "endpoint:last", HardwareModel: "ThinkPad" }, { ID: "retired", RevokedAt: "yesterday" }],
+  } } }), { times: 1 });
+  await page.reload();
+  await page.getByText("Showing 20 of 21. Narrow your search.").waitFor();
+  assert.equal(await page.getByRole("checkbox").count(), 20);
+  await page.getByLabel("Search Eligible devices").fill("thinkpad");
+  await page.getByRole("checkbox", { name: /endpoint:last/ }).check();
+  await page.route(inventoryURL, route => route.fulfill({ json: { Inventory: { State: "empty", Rows: null } } }));
+  await page.reload();
+  await page.getByText(/No enrolled devices yet/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Open Onboarding", exact: true }).getAttribute("href"), "/console/onboarding");
+  await page.unroute(inventoryURL);
+  let releaseInventory;
+  const holdInventory = new Promise(resolve => { releaseInventory = resolve; });
+  await page.route(inventoryURL, async route => {
+    await holdInventory;
+    await route.fulfill({ status: 503 });
+  }, { times: 1 });
+  await page.reload();
+  await page.getByText("Loading devices…", { exact: true }).waitFor();
+  releaseInventory();
+  await page.getByText(/Couldn’t load devices/).waitFor();
+  await page.getByRole("button", { name: "Retry loading devices" }).click();
+  await eligible.waitFor();
+  console.log("PASS survey multi-select, empty onboarding link and inventory retry");
 
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.

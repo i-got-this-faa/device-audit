@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
+import { DevicePicker, useDeviceChoices } from "@/components/device-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
@@ -43,6 +42,7 @@ export function PeripheralSurveys() {
 function SurveyAdmin() {
   const { session, sessionExpired, requestRefresh } = useConsoleWorkspace();
   const { state } = useConsoleData(api, decode);
+  const choices = useDeviceChoices();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [stepUp, setStepUp] = useState(false);
@@ -55,7 +55,7 @@ function SurveyAdmin() {
     const days = Number(data.get("days"));
     const quietFrom = optionalNumber(data.get("quiet_from")), quietUntil = optionalNumber(data.get("quiet_until"));
     if (!devices.length || devices.length > 100 || new Set(devices).size !== devices.length) {
-      setMessage("Enter 1 to 100 unique device IDs."); return;
+      setMessage("Select 1 to 100 unique devices."); return;
     }
     if ((quietFrom === undefined) !== (quietUntil === undefined)) {
       setMessage("Enter both quiet-hour bounds or leave both empty."); return;
@@ -96,9 +96,7 @@ function SurveyAdmin() {
       <CardDescription>Ask people how their monitor, keyboard and mouse are working. Surveys are tied to enrolled devices, not a person's name.</CardDescription>
     </CardHeader><CardContent>
       <form className="grid gap-3" onSubmit={create}>
-        <div className="space-y-2"><Label htmlFor="survey-devices">Eligible device IDs</Label>
-          <Textarea id="survey-devices" name="devices" maxLength={14500} rows={3} required placeholder="One device ID per line." />
-          <p className="text-xs text-muted-foreground">Select up to 100 IDs from <Link className="underline" href="/console/devices">Devices</Link>.</p></div>
+        <DevicePicker choices={choices} id="survey-devices" label="Eligible devices" />
         <div className="space-y-2"><Label htmlFor="survey-days">Days to accept responses</Label>
           <Input className="w-28" id="survey-days" name="days" type="number" min={1} max={30} defaultValue={7} required /></div>
         <fieldset className="grid gap-3 sm:grid-cols-3">
