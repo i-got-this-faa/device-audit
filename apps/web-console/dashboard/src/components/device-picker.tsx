@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { formatHardwareLabel, formatHardwareName } from "@/lib/format";
 import { useConsoleData } from "@/lib/use-console-data";
 import type { DeviceInventory } from "@/components/views/device-views";
 
@@ -44,7 +45,7 @@ export function useDeviceChoices() {
         if (page.State !== "ready" || !Array.isArray(page.Rows)) throw new Error();
         for (const row of page.Rows) {
           if (row.RevokedAt || row.FixtureSource) continue;
-          const model = [row.Manufacturer, row.HardwareModel].filter(Boolean).join(" ");
+          const model = formatHardwareName(row.Manufacturer, row.HardwareModel);
           choices.push({ id: row.ID, label: model ? row.ID + " · " + model : row.ID });
         }
         url = page.NextURL ? endpoint + new URL(page.NextURL, location.origin).search : "";
@@ -127,7 +128,7 @@ function ComponentPicker({ device, id }: { device: string; id: string }) {
     <Label htmlFor={id}>Component</Label>
     <NativeSelect id={id} name={id} required defaultValue="">
       <option value="" disabled>Choose a component</option>
-      {state.value.map(c => <option key={c.id} value={c.id}>{[c.id, c.type, c.model].filter(Boolean).join(" · ")}</option>)}
+      {state.value.map(c => <option key={c.id} value={c.id}>{[c.id, c.type, formatHardwareLabel(c.model)].filter(Boolean).join(" · ")}</option>)}
     </NativeSelect>
   </div>;
 }

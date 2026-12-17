@@ -623,7 +623,7 @@ try {
   assert.equal(await page.getByRole("checkbox", { name: /I checked that this part fits/ }).isChecked(), false);
   assert.equal(await page.evaluate(() => sessionStorage.getItem("device-audit:part-listing:v1")), null);
   await page.getByLabel("Search Devices (optional)").fill("elitebook");
-  await page.getByRole("checkbox", { name: /endpoint:browser-a/ }).check();
+  await page.getByRole("checkbox", { name: "endpoint:browser-a · HP EliteBook 840 G8", exact: true }).check();
   await page.getByRole("radio", { name: /endpoint:browser-a/ }).check();
   await page.getByLabel("Component", { exact: true }).selectOption("disk:0");
   await page.screenshot({ path: resolve(artifacts, "budget-picker.png"), fullPage: true });
