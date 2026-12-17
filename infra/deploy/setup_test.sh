@@ -90,6 +90,17 @@ else
 fi
 grep -qx DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi "$auth_file" || bad "failed switch altered auth_file"
 
+# An older auth file has a key but no provider line, so the key is SerpApi's;
+# a provider from the environment must not adopt it.
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_API_KEY=old-serp >"$auth_file"
+DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay
+unset DEVICE_AUDIT_PART_PRICES_API_KEY
+if (. "$tmp/load_env"; . "$tmp/prices") 2>"$tmp/error"; then
+	bad "kept a SerpApi key from an auth file without a provider line for ebay"
+else
+	grep -q 'fix: .*DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay sh infra/deploy/setup.sh --part-prices' "$tmp/error" || bad "missing rerun fix for an old auth file"
+fi
+
 # An invalid provider fails with the valid list and rerun command.
 DEVICE_AUDIT_PART_PRICES_PROVIDER=bogus
 DEVICE_AUDIT_PART_PRICES_API_KEY=some-key

@@ -488,7 +488,9 @@ fi
 # provider rejected a key or when switching providers. An empty answer keeps
 # the saved key only when the provider did not change.
 if [ "$pricing" = 1 ]; then
-	saved_provider=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}
+	# Read the saved provider from the file: an older file has no provider line,
+	# and the environment value must not pass for the saved one.
+	saved_provider=$(sed -n 's/^DEVICE_AUDIT_PART_PRICES_PROVIDER=//p' "$auth_file" 2>/dev/null | tail -n 1)
 	saved_key=$(grep '^DEVICE_AUDIT_PART_PRICES_API_KEY=' "$auth_file" || true)
 	if [ -n "$saved_key" ] && [ -z "$saved_provider" ]; then
 		saved_provider=serpapi
