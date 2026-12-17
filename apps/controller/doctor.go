@@ -136,7 +136,7 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 	if enrollment || consoleAuth || cfg.databaseURL != "" {
 		add(databaseCheck(ctx, cfg.databaseURL))
 	}
-	if c, configured := partPriceCheck(); configured {
+	if c, configured := partPriceCheck(cfg.databaseURL, cfg.deploymentID); configured {
 		add(c)
 	}
 
@@ -346,15 +346,18 @@ func regionCheck(path string, origin *url.URL) doctorCheck {
 
 // partPriceCheck builds the configured price providers the way the
 // controller does. configured is false when online pricing is off.
-func partPriceCheck() (c doctorCheck, configured bool) {
+func partPriceCheck(databaseURL, deploymentID string) (c doctorCheck, configured bool) {
 	c = doctorCheck{name: "Part prices"}
-	provider, err := partPriceProvider()
+	prices, err := configuredPrices(databaseURL, deploymentID)
 	switch {
 	case err != nil:
-		// Provider errors name the expected key format, never the key.
-		c.problem = err.Error()
-		c.fix = "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay with its DEVICE_AUDIT_PART_PRICES_API_KEY, or unset DEVICE_AUDIT_PART_PRICES_ENABLED"
-	case provider == nil:
+		c.problem = "invalid pricing configuration"
+		c.fix = err.Error()
+		if _, ok := err.(priceProviderError); ok {
+			c.problem = err.Error()
+			c.fix = "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay with its DEVICE_AUDIT_PART_PRICES_API_KEY, or disable pricing"
+		}
+	case prices.provider == nil:
 		return c, false
 	default:
 		c.detail = "online lookup enabled"

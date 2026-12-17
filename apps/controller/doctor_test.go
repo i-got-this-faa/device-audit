@@ -647,3 +647,46 @@ func TestDoctorRelayAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestPriceScheduleConfiguration(t *testing.T) {
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_ENABLED", "true")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_PROVIDER", "ebay")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_API_KEY", "id:secret")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER", "")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED", "")
+	if cfg, err := configuredPrices("", ""); err != nil || cfg.budget != 0 {
+		t.Fatalf("default schedule: %+v %v", cfg, err)
+	}
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED", "true")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET", "US")
+	t.Setenv("DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET", "200")
+	if cfg, err := configuredPrices("postgres", "fleet"); err != nil || cfg.budget != 200 || cfg.market != "US" {
+		t.Fatal(cfg, err)
+	}
+	for _, tc := range []struct{ key, value, fix string }{
+		{"ENABLED", "false", "PART_PRICES_ENABLED=true"},
+		{"SCHEDULE_ENABLED", "yes", "true or false"},
+		{"SCHEDULE_MARKET", "IN", "US, GB, DE"},
+		{"SCHEDULE_DAILY_BUDGET", "", "1 to 200"},
+		{"SCHEDULE_DAILY_BUDGET", "0", "1 to 200"},
+		{"SCHEDULE_DAILY_BUDGET", "201", "1 to 200"},
+		{"SCHEDULE_DAILY_BUDGET", "1.5", "1 to 200"},
+	} {
+		t.Run(tc.key+tc.value, func(t *testing.T) {
+			t.Setenv("DEVICE_AUDIT_PART_PRICES_"+tc.key, tc.value)
+			c, ok := partPriceCheck("postgres", "fleet")
+			if !ok || c.problem == "" || !strings.Contains(c.fix, tc.fix) {
+				t.Fatal(c)
+			}
+			if _, err := configuredPrices("postgres", "fleet"); err == nil {
+				t.Fatal("startup accepted invalid schedule")
+			}
+		})
+	}
+	if c, _ := partPriceCheck("", "fleet"); !strings.Contains(c.fix, "DATABASE_URL") {
+		t.Fatal(c)
+	}
+	if err := run(context.Background(), nil, environment{}); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("startup: %v", err)
+	}
+}

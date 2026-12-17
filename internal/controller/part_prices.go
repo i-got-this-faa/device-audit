@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
@@ -126,4 +127,30 @@ ORDER BY p.devices DESC, p.manufacturer, p.part_number`, s.deploymentID, market,
 		return nil, false, repositoryUnavailable(err)
 	}
 	return parts, truncated, nil
+}
+
+// ReservePriceAttempt commits before the provider call. Concurrent replicas
+// serialize on the deployment's UTC day row, including its first insert.
+func (s *PostgresRepository) ReservePriceAttempt(ctx context.Context, limit int) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `
+INSERT INTO part_price_budget (deployment_id, utc_day, attempts) VALUES ($1, $2, 1)
+ON CONFLICT (deployment_id, utc_day) DO UPDATE SET attempts = part_price_budget.attempts + 1
+WHERE part_price_budget.attempts < $3`, s.deploymentID, s.now().UTC().Format(time.DateOnly), limit)
+	if err != nil {
+		return false, repositoryUnavailable(err)
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func (s *PostgresRepository) PriceAttempts(ctx context.Context) (int, error) {
+	var used int
+	err := s.db.QueryRowContext(ctx, `SELECT attempts FROM part_price_budget WHERE deployment_id=$1 AND utc_day=$2`, s.deploymentID, s.now().UTC().Format(time.DateOnly)).Scan(&used)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, repositoryUnavailable(err)
+	}
+	return used, nil
 }
