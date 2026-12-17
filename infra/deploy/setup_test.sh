@@ -111,6 +111,43 @@ else
 fi
 unset DEVICE_AUDIT_PART_PRICES_PROVIDER DEVICE_AUDIT_PART_PRICES_API_KEY pricing_provider pricing_key
 
+# Scheduled pricing starts only with a named budget and market, keeps the
+# other saved value when one changes, survives a plain rerun and can be
+# turned off. Every refusal names the rerun command.
+schedule() {
+	(
+		DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
+		unset DEVICE_AUDIT_PART_PRICES_API_KEY
+		[ -z "${1:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=$1
+		[ -z "${2:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=$2
+		[ -z "${3:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=$3
+		. "$tmp/load_env"
+		. "$tmp/prices"
+	) >"$tmp/out" 2>"$tmp/error"
+}
+unset DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_ENABLED=true DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi DEVICE_AUDIT_PART_PRICES_API_KEY=serp-key >"$auth_file"
+schedule || bad "plain --part-prices failed: $(cat "$tmp/error")"
+grep -q 'DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=<1-200>' "$tmp/out" || bad "no hint for scheduled pricing"
+grep -q SCHEDULE "$auth_file" && bad "schedule turned on without consent"
+schedule 50 US || bad "schedule opt-in failed: $(cat "$tmp/error")"
+grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true "$auth_file" && grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=US "$auth_file" &&
+	grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=50 "$auth_file" || bad "schedule not saved"
+grep -qx DEVICE_AUDIT_PART_PRICES_API_KEY=serp-key "$auth_file" || bad "schedule dropped the saved key"
+schedule '' GB || bad "market change failed: $(cat "$tmp/error")"
+grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=GB "$auth_file" && grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=50 "$auth_file" || bad "market change lost the saved budget"
+[ "$(grep -c '^DEVICE_AUDIT_PART_PRICES_SCHEDULE_' "$auth_file")" = 3 ] || bad "duplicate schedule lines"
+schedule || bad "plain rerun failed with a saved schedule"
+grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true "$auth_file" || bad "plain rerun dropped the schedule"
+grep -q 'DAILY_BUDGET=<1-200>' "$tmp/out" && bad "hint shown although a schedule is on"
+(. "$tmp/functions"; load "$auth_file") || bad "saved schedule does not load"
+if schedule 500 US; then bad "accepted a budget above 200"; else grep -q 'fix: .*DAILY_BUDGET=<1-200>' "$tmp/error" || bad "budget refusal without fix"; fi
+if schedule 10 XX; then bad "accepted an unknown market"; else grep -q 'fix: .*MARKET=<IN|US|GB|DE>' "$tmp/error" || bad "market refusal without fix"; fi
+schedule '' '' false || bad "turning off failed: $(cat "$tmp/error")"
+grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false "$auth_file" && ! grep -q '^DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=' "$auth_file" || bad "schedule not turned off"
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_ENABLED=true DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi DEVICE_AUDIT_PART_PRICES_API_KEY=serp-key >"$auth_file"
+if schedule 10; then bad "accepted a budget without a market"; else grep -q 'needs a market' "$tmp/error" || bad "missing-market refusal unclear"; fi
+
 # start_stack retries once when a port is still held, then names the port.
 home=$tmp/home
 mkdir -p "$home"

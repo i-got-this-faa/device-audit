@@ -162,7 +162,9 @@ valid() {
 	DEVICE_AUDIT_POSTGRES_PASSWORD) printf '%s' "$2" | grep -Eq '^[0-9a-f]{48}$' ;;
 	DEVICE_AUDIT_PROJECT) printf '%s' "$2" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' ;;
 	DEVICE_AUDIT_IMAGE_TAG) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$' ;;
-	DEVICE_AUDIT_PART_PRICES_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
+	DEVICE_AUDIT_PART_PRICES_ENABLED | DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
+	DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET) case $2 in IN|US|GB|DE) return 0 ;; *) return 1 ;; esac ;;
+	DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET) printf '%s' "$2" | grep -Eq '^[1-9][0-9]{0,2}$' && [ "$2" -le 200 ] ;;
 	DEVICE_AUDIT_PART_PRICES_PROVIDER | DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER) case $2 in serpapi|firecrawl|ebay) return 0 ;; *) return 1 ;; esac ;;
 	DEVICE_AUDIT_PART_PRICES_API_KEY | DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.:-]{1,512}$' ;;
 	DEVICE_AUDIT_GITHUB_CLIENT_ID | DEVICE_AUDIT_GITHUB_CLIENT_SECRET) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.]{1,100}$' ;;
@@ -187,6 +189,9 @@ load() {
 # A provider or key from the environment replaces a saved one, so read both before the files.
 pricing_provider=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}
 pricing_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
+schedule_enabled=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED:-}
+schedule_market=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET:-}
+schedule_budget=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET:-}
 # A rerun reads the answers recorded by the first run.
 [ ! -f "$env_file" ] || load "$env_file"
 [ ! -f "$auth_file" ] || load "$auth_file"
@@ -534,6 +539,44 @@ EOF
 		echo "saved the $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key to $auth_file; the controller restarts with it (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
 	fi
 	load "$auth_file"
+	# Scheduled pricing spends provider credits unattended, so it starts only
+	# when the admin names a daily budget and a market. A rerun without them
+	# keeps the saved schedule; SCHEDULE_ENABLED=false turns it off.
+	schedule_fix="rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=<1-200> DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=<IN|US|GB|DE> sh infra/deploy/setup.sh --part-prices"
+	if [ "${schedule_enabled:-}" = false ]; then
+		schedule_lines=DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false
+	elif [ -n "${schedule_budget:-}${schedule_market:-}" ] || [ "${schedule_enabled:-}" = true ]; then
+		# Changing one setting keeps the other saved one.
+		schedule_budget=${schedule_budget:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET:-}}
+		schedule_market=${schedule_market:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET:-}}
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET "$schedule_budget" ||
+			fail "scheduled part pricing needs a daily lookup budget from 1 to 200" "$schedule_fix"
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET "$schedule_market" ||
+			fail "scheduled part pricing needs a market (IN, US, GB or DE)" "$schedule_fix"
+		schedule_lines="DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true
+DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=$schedule_market
+DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=$schedule_budget"
+	else
+		schedule_lines=
+		if ! grep -q '^DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true$' "$auth_file"; then
+			echo "to price parts automatically within a daily budget, $schedule_fix"
+		fi
+	fi
+	if [ -n "$schedule_lines" ]; then
+		rm -f "$auth_file.new"
+		if grep -Ev '^DEVICE_AUDIT_PART_PRICES_SCHEDULE_(ENABLED|MARKET|DAILY_BUDGET)=' "$auth_file" >"$auth_file.new"; then :
+		elif [ $? -ne 1 ]; then
+			rm -f "$auth_file.new"
+			fail "could not read $auth_file" "check that the disk is healthy and the file is readable, then rerun setup with --part-prices"
+		fi
+		printf '%s\n' "$schedule_lines" >>"$auth_file.new"
+		mv "$auth_file.new" "$auth_file"
+		case $schedule_lines in
+		*=false) echo "turned off scheduled part pricing in $auth_file" ;;
+		*) echo "scheduled part pricing: up to $schedule_budget lookups a day for market $schedule_market; the controller checks the provider supports it" ;;
+		esac
+		load "$auth_file"
+	fi
 fi
 
 step "Checking the configuration"
