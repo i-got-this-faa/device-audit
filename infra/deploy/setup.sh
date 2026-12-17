@@ -573,9 +573,16 @@ DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=$schedule_budget"
 		mv "$auth_file.new" "$auth_file"
 		case $schedule_lines in
 		*=false) echo "turned off scheduled part pricing in $auth_file" ;;
-		*) echo "scheduled part pricing: up to $schedule_budget lookups a day for market $schedule_market; the controller checks the provider supports it" ;;
+		*) echo "scheduled part pricing: up to $schedule_budget lookups a day for market $schedule_market, starting one hour after the controller starts" ;;
 		esac
 		load "$auth_file"
+	fi
+	# eBay has no India marketplace, and the controller refuses to start with
+	# a scheduled market its providers cannot search. This also catches a
+	# provider switch that leaves a saved IN schedule.
+	if [ "${DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED:-}" = true ] && [ "${DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET:-}" = IN ] &&
+		[ "${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}" = ebay ] && case ${DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER:-ebay} in ebay) true ;; *) false ;; esac; then
+		fail "eBay part prices cover US, GB and DE, not the scheduled market IN" "rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=US sh infra/deploy/setup.sh --part-prices, or choose serpapi or firecrawl with DEVICE_AUDIT_PART_PRICES_PROVIDER"
 	fi
 fi
 

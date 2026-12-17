@@ -116,7 +116,7 @@ unset DEVICE_AUDIT_PART_PRICES_PROVIDER DEVICE_AUDIT_PART_PRICES_API_KEY pricing
 # turned off. Every refusal names the rerun command.
 schedule() {
 	(
-		DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
+		DEVICE_AUDIT_PART_PRICES_PROVIDER=${4:-serpapi}
 		unset DEVICE_AUDIT_PART_PRICES_API_KEY
 		[ -z "${1:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=$1
 		[ -z "${2:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=$2
@@ -147,6 +147,12 @@ schedule '' '' false || bad "turning off failed: $(cat "$tmp/error")"
 grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false "$auth_file" && ! grep -q '^DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=' "$auth_file" || bad "schedule not turned off"
 printf '%s\n' DEVICE_AUDIT_PART_PRICES_ENABLED=true DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi DEVICE_AUDIT_PART_PRICES_API_KEY=serp-key >"$auth_file"
 if schedule 10; then bad "accepted a budget without a market"; else grep -q 'needs a market' "$tmp/error" || bad "missing-market refusal unclear"; fi
+# eBay alone has no IN marketplace; the controller would refuse to start.
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_ENABLED=true DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_API_KEY=ebay-key >"$auth_file"
+if schedule 10 IN '' ebay; then bad "accepted IN for eBay"; else grep -q 'fix: .*SCHEDULE_MARKET=US' "$tmp/error" || bad "eBay IN refusal without fix"; fi
+schedule 10 US '' ebay || bad "eBay US schedule failed: $(cat "$tmp/error")"
+echo DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=serpapi >>"$auth_file"
+schedule '' IN '' ebay || bad "eBay with a SerpApi fallback refused IN: $(cat "$tmp/error")"
 
 # start_stack retries once when a port is still held, then names the port.
 home=$tmp/home
