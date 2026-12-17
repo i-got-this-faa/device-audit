@@ -35,17 +35,21 @@ type DashboardSnapshot struct {
 // DashboardPredictionsSummary reports fleet-wide active predictions or why
 // prediction data is absent so the rest of the dashboard stays usable.
 type DashboardPredictionsSummary struct {
-	State       string `json:"state"`
-	Open        int    `json:"open"`
-	Critical    int    `json:"critical"`
-	Degraded    int    `json:"degraded"`
-	Assessed    int    `json:"assessed"`
-	Stale       int    `json:"stale"`
-	Partial     bool   `json:"partial,omitempty"`
-	Href        string `json:"href,omitempty"`
-	ActionLabel string `json:"actionLabel,omitempty"`
-	Message     string `json:"message,omitempty"`
-	Fix         string `json:"fix,omitempty"`
+	State                string `json:"state"`
+	Open                 int    `json:"open"`
+	Critical             int    `json:"critical"`
+	Degraded             int    `json:"degraded"`
+	Assessed             int    `json:"assessed"`
+	ModelUnavailable     *int   `json:"modelUnavailable"`
+	InsufficientEvidence *int   `json:"insufficientEvidence"`
+	OtherUnknown         *int   `json:"otherUnknown"`
+	FullyScored          bool   `json:"fullyScored"`
+	Stale                int    `json:"stale"`
+	Partial              bool   `json:"partial,omitempty"`
+	Href                 string `json:"href,omitempty"`
+	ActionLabel          string `json:"actionLabel,omitempty"`
+	Message              string `json:"message,omitempty"`
+	Fix                  string `json:"fix,omitempty"`
 }
 
 // DashboardBudgetSummary reports the admin-only replacement budget estimate or

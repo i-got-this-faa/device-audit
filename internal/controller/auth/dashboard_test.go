@@ -173,7 +173,7 @@ func TestDashboardOverviewSecondaryStatsAndSourceIsolation(t *testing.T) {
 	if vSnap.Reporting != 3 || vSnap.Total != 3 || vSnap.LatestSampleAgeSeconds == nil {
 		t.Fatalf("viewer reporting/freshness = %+v", vSnap)
 	}
-	if vSnap.Predictions == nil || vSnap.Predictions.State != "ready" || vSnap.Predictions.Open != 1 || vSnap.Predictions.Degraded != 1 || vSnap.Predictions.Assessed != 2 || vSnap.Predictions.Stale != 1 {
+	if vSnap.Predictions == nil || vSnap.Predictions.State != "ready" || vSnap.Predictions.Open != 1 || vSnap.Predictions.Degraded != 1 || vSnap.Predictions.Assessed != 1 || vSnap.Predictions.Stale != 1 {
 		t.Fatalf("viewer predictions = %+v", vSnap.Predictions)
 	}
 	if vSnap.Predictions.Href != "/console/devices/endpoint:browser-a/predictions" {
@@ -191,15 +191,27 @@ func TestDashboardOverviewSecondaryStatsAndSourceIsolation(t *testing.T) {
 		t.Fatalf("admin budget = %+v", aSnap.Budget)
 	}
 
-	// Healthy predictions point to Insights with 0 open predictions.
-	devices.set(func() { devices.predictionsHealthy = true })
-	hSnap := fetch(admin)
-	if hSnap.Predictions == nil || hSnap.Predictions.State != "ready" || hSnap.Predictions.Open != 0 || hSnap.Predictions.Href != "/console/insights" {
-		t.Fatalf("healthy predictions = %+v", hSnap.Predictions)
+	for _, tc := range []struct {
+		scenario                      string
+		scored, model, history, other int
+	}{
+		{"model_unavailable", 0, 2, 0, 0},
+		{"insufficient_evidence", 0, 0, 2, 0},
+		{"mixed", 1, 0, 1, 0},
+		{"other", 0, 0, 0, 2},
+		{"healthy", 2, 0, 0, 0},
+	} {
+		devices.set(func() { devices.predictionScenario = tc.scenario })
+		p := fetch(admin).Predictions
+		if p == nil || p.State != "ready" || p.Open != 0 || p.Assessed != tc.scored || p.FullyScored != (tc.scored == 2) ||
+			p.ModelUnavailable == nil || *p.ModelUnavailable != tc.model || p.InsufficientEvidence == nil || *p.InsufficientEvidence != tc.history ||
+			p.OtherUnknown == nil || *p.OtherUnknown != tc.other || (p.FullyScored && p.Href != "/console/insights") {
+			t.Errorf("scenario %q: predictions = %+v", tc.scenario, p)
+		}
 	}
 
 	// Empty predictions leave reporting, freshness, and budget intact with a short fix.
-	devices.set(func() { devices.predictionsHealthy = false; devices.predictionsEmpty = true })
+	devices.set(func() { devices.predictionScenario = ""; devices.predictionsEmpty = true })
 	emptyPred := fetch(admin)
 	if emptyPred.Reporting != 3 || emptyPred.LatestSampleAgeSeconds == nil || emptyPred.Budget == nil || emptyPred.Budget.State != "ready" {
 		t.Fatalf("empty predictions hid remaining stats: %+v", emptyPred)

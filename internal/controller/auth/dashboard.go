@@ -11,6 +11,7 @@ import (
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 	"github.com/i-got-this-faa/device-audit/packages/lifecycle"
 )
 
@@ -108,11 +109,12 @@ func (s *Service) dashboardPredictionsSummary(ctx context.Context, liveDeviceIDs
 	defer cancel()
 
 	var (
-		open, critical, degraded, assessed, stale int
-		failed, denied                            int
-		firstErr                                  error
-		topDeviceID                               string
-		topSeverity                               int // 2 = critical, 1 = degraded
+		open, critical, degraded, assessed, stale, recorded  int
+		modelUnavailable, insufficientEvidence, otherUnknown int
+		failed, denied                                       int
+		firstErr                                             error
+		topDeviceID                                          string
+		topSeverity                                          int // 2 = critical, 1 = degraded
 	)
 	for _, id := range scan {
 		latest, err := reader.LatestPrediction(readCtx, id)
@@ -129,13 +131,20 @@ func (s *Service) dashboardPredictionsSummary(ctx context.Context, liveDeviceIDs
 			}
 			continue
 		}
-		assessed++
-		if latest.Stale {
+		recorded++
+		if latest.CurrentHealth.UnknownReason == health.UnknownReasonModelUnavailable || latest.Record.Health.UnknownReason == health.UnknownReasonModelUnavailable {
+			modelUnavailable++
+			continue
+		}
+		if latest.Stale || latest.CurrentHealth.UnknownReason == health.UnknownReasonStaleEvidence {
 			stale++
 			continue
 		}
 		switch latest.CurrentHealth.Status {
+		case "healthy":
+			assessed++
 		case "critical":
+			assessed++
 			open++
 			critical++
 			if topSeverity < 2 || (topSeverity == 2 && id < topDeviceID) {
@@ -143,18 +152,25 @@ func (s *Service) dashboardPredictionsSummary(ctx context.Context, liveDeviceIDs
 				topDeviceID = id
 			}
 		case "degraded":
+			assessed++
 			open++
 			degraded++
 			if topSeverity < 1 || (topSeverity == 1 && id < topDeviceID) {
 				topSeverity = 1
 				topDeviceID = id
 			}
+		default:
+			if latest.CurrentHealth.UnknownReason == health.UnknownReasonInsufficientEvidence {
+				insufficientEvidence++
+			} else {
+				otherUnknown++
+			}
 		}
 	}
 	if firstErr != nil {
 		s.logger.Warn("dashboard predictions summary read failed", "failed", failed, "error", firstErr)
 	}
-	if failed > 0 && assessed == 0 {
+	if failed > 0 && recorded == 0 {
 		msg := "Predictions could not be loaded."
 		fix := "Refresh or check controller prediction storage."
 		if denied > 0 {
@@ -169,7 +185,7 @@ func (s *Service) dashboardPredictionsSummary(ctx context.Context, liveDeviceIDs
 			Fix:         fix,
 		}
 	}
-	if assessed == 0 {
+	if recorded == 0 {
 		return &webconsole.DashboardPredictionsSummary{
 			State:       "empty",
 			Href:        "/console/devices",
@@ -191,17 +207,21 @@ func (s *Service) dashboardPredictionsSummary(ctx context.Context, liveDeviceIDs
 		fix = "Refresh or inspect affected devices."
 	}
 	return &webconsole.DashboardPredictionsSummary{
-		State:       "ready",
-		Open:        open,
-		Critical:    critical,
-		Degraded:    degraded,
-		Assessed:    assessed,
-		Stale:       stale,
-		Partial:     partial,
-		Href:        href,
-		ActionLabel: actionLabel,
-		Message:     msg,
-		Fix:         fix,
+		State:                "ready",
+		Open:                 open,
+		Critical:             critical,
+		Degraded:             degraded,
+		Assessed:             assessed,
+		ModelUnavailable:     &modelUnavailable,
+		InsufficientEvidence: &insufficientEvidence,
+		OtherUnknown:         &otherUnknown,
+		FullyScored:          !partial && assessed == len(liveDeviceIDs),
+		Stale:                stale,
+		Partial:              partial,
+		Href:                 href,
+		ActionLabel:          actionLabel,
+		Message:              msg,
+		Fix:                  fix,
 	}
 }
 
