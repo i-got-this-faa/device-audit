@@ -173,7 +173,7 @@ func TestParseDiagnosticFormAllowsOnlyOfferedBoundedProbes(t *testing.T) {
 	}
 	// An ID the endpoint probe would refuse is caught here, with a message
 	// that says what to type instead of a later component_not_found.
-	for _, id := range []string{"disk:0", "storage:disk-100", "storage:disk-01"} {
+	for _, id := range []string{"disk:0", "storage:disk-64", "storage:disk-100", "storage:disk-01"} {
 		form := url.Values{"assignment_id": {"console:abc"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {id}}
 		_, err := ParseDiagnosticForm(form, "device:a")
 		if !errors.Is(err, ErrDiagnosticDiskInvalid) {

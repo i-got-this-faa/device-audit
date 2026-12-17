@@ -346,7 +346,7 @@ func diagnosticActionStatus(err error) (int, string) {
 	case errors.Is(err, contracts.ErrDiagnosticProbeNotAllowlisted):
 		return http.StatusBadRequest, "That diagnostic is not on the allowlist. Only the listed read-only probes can be requested."
 	case errors.Is(err, ErrDiagnosticDiskInvalid):
-		return http.StatusBadRequest, "Enter the disk as storage:disk-N, for example storage:disk-0. N is the Windows disk number shown in Disk Management."
+		return http.StatusBadRequest, "Enter the disk as storage:disk-N, for example storage:disk-0. N is the Windows disk number (0 to 63) shown in Disk Management."
 	case errors.Is(err, workflows.ErrAssignmentInvalid), errors.Is(err, ErrDeviceQueryInvalid):
 		return http.StatusBadRequest, "The request was not valid. Choose a listed probe and its offered options."
 	case errors.Is(err, ErrDeviceNotFound), errors.Is(err, workflows.ErrAssignmentNotFound):

@@ -85,7 +85,10 @@ const
   AlreadyInstalled = 'Device Audit is already installed on this machine. Nothing to change.';
   UpgradeInterrupted = 'An earlier Device Audit upgrade was interrupted. Rerun Setup to restore the previous version, or in elevated PowerShell 7 run ' +
     'Update-DeviceAudit.ps1 -Recover from the same release. Keep C:\Program Files\DeviceAudit\upgrade-pending.json until it succeeds.';
-  PwshHelp = 'Install x64 PowerShell 7.4 or later: in an elevated terminal run "winget install --id Microsoft.PowerShell --exact", ' +
+  // WinGet installs the MSIX package by default from PowerShell 7.6; Setup
+  // needs the x64 MSI, which installs to Program Files\PowerShell\7.
+  WingetPwshArgs = ' --id Microsoft.PowerShell --exact --source winget --installer-type wix --architecture x64';
+  PwshHelp = 'Install x64 PowerShell 7.4 or later: in an elevated terminal run "winget install' + WingetPwshArgs + '", ' +
     'or download the x64 MSI from https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows. Then run this setup again.';
 var
   Repair, Pending: Boolean;
@@ -110,6 +113,37 @@ begin
     (((MS shr 16) > 7) or (((MS shr 16) = 7) and ((MS and $FFFF) >= 4)));
 end;
 
+// IsX64Exe reads the PE header: only an x64 pwsh.exe passes the install
+// script's architecture check, whatever folder it is in.
+function IsX64Exe(Path: String): Boolean;
+var
+  Stream: TFileStream;
+  Buf: AnsiString;
+  Offset: Integer;
+begin
+  Result := False;
+  try
+    Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+    try
+      SetLength(Buf, 4);
+      Stream.Seek($3C, soFromBeginning);
+      Stream.ReadBuffer(Buf, 4);
+      Offset := Ord(Buf[1]) + Ord(Buf[2]) * $100 + Ord(Buf[3]) * $10000 + Ord(Buf[4]) * $1000000;
+      Stream.Seek(Offset, soFromBeginning);
+      Stream.ReadBuffer(Buf, 4);
+      if Buf <> 'PE'#0#0 then
+        Exit;
+      SetLength(Buf, 2);
+      Stream.ReadBuffer(Buf, 2);
+      Result := (Ord(Buf[1]) = $64) and (Ord(Buf[2]) = $86);
+    finally
+      Stream.Free;
+    end;
+  except
+    Result := False;
+  end;
+end;
+
 // FindPwsh returns a usable x64 pwsh.exe, or '' and sets OldPwsh to an
 // installed copy that is too old (or x86) so Setup can offer an upgrade.
 function FindPwsh(): String;
@@ -120,7 +154,7 @@ begin
   OldPwsh := '';
   Candidate := ExpandConstant('{commonpf64}\PowerShell\7\pwsh.exe');
   if FileExists(Candidate) then begin
-    if PwshVersionOK(Candidate) then begin
+    if PwshVersionOK(Candidate) and IsX64Exe(Candidate) then begin
       Result := Candidate;
       Exit;
     end;
@@ -128,8 +162,7 @@ begin
   end;
   Candidate := FileSearch('pwsh.exe', GetEnv('PATH'));
   if (Candidate <> '') and FileExists(Candidate) then begin
-    // An x86 PowerShell under Program Files (x86) fails the x64 check.
-    if (Pos(Lowercase(ExpandConstant('{commonpf32}\')), Lowercase(Candidate)) <> 1) and PwshVersionOK(Candidate) then
+    if PwshVersionOK(Candidate) and IsX64Exe(Candidate) then
       Result := Candidate
     else if OldPwsh = '' then
       OldPwsh := Candidate;
@@ -275,7 +308,7 @@ begin
     if WingetPath = '' then
       WingetProblem := 'winget is not available to this administrator account.'
     else if WizardSilent or (MsgBox(Prompt, mbConfirmation, MB_YESNO) = IDYES) then begin
-      if not Exec(WingetPath, WingetArgs + ' --id Microsoft.PowerShell --exact --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      if not Exec(WingetPath, WingetArgs + WingetPwshArgs + ' --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
         WingetProblem := 'winget could not start: ' + SysErrorMessage(ResultCode)
       else if ResultCode <> 0 then
         WingetProblem := 'winget ' + WingetArgs + ' exited with code ' + IntToStr(ResultCode) + '.';

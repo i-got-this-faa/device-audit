@@ -737,11 +737,18 @@ Set-Content (Join-Path $Root 'policy') $Retention
     }
     $findPwsh = [regex]::Match($iss, '(?s)function\s+FindPwsh\(\):\s*String;.*?\r?\nend;')
     if (-not $findPwsh.Success -or ([regex]::Matches($findPwsh.Value, 'PwshVersionOK\(')).Count -lt 2 -or
-        $findPwsh.Value -notmatch '\{commonpf32\}') {
-        throw 'FindPwsh must version-check every candidate and skip an x86 PowerShell.'
+        ([regex]::Matches($findPwsh.Value, 'IsX64Exe\(')).Count -lt 2 -or
+        $iss -notmatch "(?s)function\s+IsX64Exe.*?Ord\(Buf\[1\]\)\s*=\s*\`$64\).*?Ord\(Buf\[2\]\)\s*=\s*\`$86") {
+        throw 'FindPwsh must version-check every candidate and read its PE header for x64.'
+    }
+    # WinGet defaults to MSIX for PowerShell 7.6+, which does not install to
+    # Program Files\PowerShell\7; Setup must ask for the x64 MSI.
+    if ($iss -notmatch "WingetPwshArgs\s*=\s*'[^']*--installer-type wix[^']*--architecture x64'" -or
+        $iss -notmatch 'WingetArgs\s*\+\s*WingetPwshArgs') {
+        throw 'DeviceAuditSetup.iss must request the x64 MSI from winget.'
     }
     if ($iss -notmatch 'ResultCode\s*<>\s*0' -or $iss -notmatch 'exited with code' -or
-        $iss -notmatch 'winget install --id Microsoft\.PowerShell --exact' -or
+        $iss -notmatch '"winget install''\s*\+\s*WingetPwshArgs' -or
         $iss -notmatch 'https://learn\.microsoft\.com/powershell/scripting/install/installing-powershell-on-windows' -or
         $iss -match 'PowerShell 7\.4 or later \(x64\) is required\. Install it, then run this setup again\.') {
         throw 'DeviceAuditSetup.iss must report the winget result and give the exact PowerShell install command and download page.'
