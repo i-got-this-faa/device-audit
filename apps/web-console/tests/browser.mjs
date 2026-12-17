@@ -706,7 +706,26 @@ try {
   await page.getByText(/Couldn’t load devices/).waitFor();
   await page.getByRole("button", { name: "Retry loading devices" }).click();
   await eligible.waitFor();
-  console.log("PASS survey multi-select, empty onboarding link and inventory retry");
+  // A fleet larger than the picker lists: the walk stops at 20 pages and an
+  // exact typed ID stays selectable.
+  let inventoryPages = 0;
+  const inventoryPath = url => url.pathname === "/console/api/views/devices";
+  await page.route(inventoryPath, route => {
+    const n = Number(new URL(route.request().url()).searchParams.get("after") ?? 0);
+    inventoryPages++;
+    return route.fulfill({ json: { Inventory: {
+      State: "ready", Rows: [{ ID: "endpoint:page-" + n }], NextURL: "/console/devices?after=" + (n + 1),
+    } } });
+  });
+  await page.reload();
+  await page.getByText("Listing the first 1,000 devices. Type an exact device ID to use another.", { exact: true }).waitFor();
+  assert.equal(inventoryPages, 20);
+  await page.getByLabel("Search Eligible devices").fill("endpoint:far-away");
+  await page.getByRole("checkbox", { name: "Use device ID “endpoint:far-away”", exact: true }).check();
+  await page.getByText("Review selection or paste IDs in bulk").click();
+  assert.equal(await page.getByLabel("Bulk device IDs").inputValue(), "endpoint:far-away");
+  await page.unroute(inventoryPath);
+  console.log("PASS survey multi-select, empty onboarding link, inventory retry and large-fleet cap");
 
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.
