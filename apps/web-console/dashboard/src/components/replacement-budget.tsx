@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
+import { DevicePicker, useDeviceChoices } from "@/components/device-picker";
 import { download } from "@/lib/installer-files";
 
 type Range = { Low: number; High: number };
@@ -126,6 +126,7 @@ function exportPlan(result: Result) {
 
 export function ReplacementBudget() {
   const { session, sessionExpired, revision } = useConsoleWorkspace();
+  const choices = useDeviceChoices();
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -175,6 +176,7 @@ export function ReplacementBudget() {
       quotes = quoteRows.map(({ id }) => {
         const get = (name: string) => String(form.get(`quote-${id}-${name}`) ?? "").trim();
         const installed = minor(get("installed"));
+        if (!get("device") || !get("component")) throw new Error("Select a device and component for each quote.");
         if (!installed || get("compatible") !== "on") throw new Error("Confirm fit and enter the installed amount for each quote.");
         return {
           device_id: get("device"), component_id: get("component"), part_number: get("part"), source_url: get("source"),
@@ -251,10 +253,8 @@ export function ReplacementBudget() {
           <div className="space-y-2"><Label htmlFor="disposal">Disposal per replaced system (optional)</Label><Input id="disposal" name="disposal_minor" inputMode="decimal" placeholder="Not included if blank" /></div>
           <div className="space-y-2"><Label htmlFor="resale">Resale per replaced system (optional)</Label><Input id="resale" name="resale_minor" inputMode="decimal" placeholder="Not included if blank" /></div>
         </div>
-        <div className="space-y-2"><Label htmlFor="budget-devices">Device IDs (optional)</Label>
-          <Textarea id="budget-devices" name="devices" rows={3} placeholder="Separate IDs with commas or new lines." />
-          <p className="text-sm text-muted-foreground">Leave blank to use the active fleet if it fits in one page. For larger fleets, choose up to 100 devices from <Link href="/console/devices" className="underline">Devices</Link>.</p>
-        </div>
+        <DevicePicker choices={choices} id="budget-devices" label="Devices (optional)" />
+        <p className="text-sm text-muted-foreground">Leave empty to compare the active fleet (up to 100 devices).</p>
         <section className="space-y-3" aria-labelledby="reviewed-quote-inputs">
           <h3 className="font-semibold" id="reviewed-quote-inputs">Reviewed part quotes</h3>
           <p className="text-sm text-muted-foreground">Use a written quote or verified retailer price, including tax, delivery and installation. Quotes are used for this calculation only. Check the manufacturer or service manual for fit. Don’t paste a private link or serial number.</p>
@@ -264,8 +264,7 @@ export function ReplacementBudget() {
               <legend className="px-1 text-sm font-medium">Quote {index + 1}</legend>
               {listing && <p className="text-sm text-muted-foreground">Listing for {listing.manufacturer}: {new Intl.NumberFormat(undefined, { style: "currency", currency: listing.currency }).format(listing.listed_minor / 100)} before installation. Check the source and enter the verified installed price below.</p>}
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1"><Label htmlFor={field("device")}>Quote device ID</Label><Input id={field("device")} name={field("device")} maxLength={128} required /></div>
-                <div className="space-y-1"><Label htmlFor={field("component")}>Component ID</Label><Input id={field("component")} name={field("component")} maxLength={128} placeholder="For example: storage:disk-0" required /></div>
+                <DevicePicker choices={choices} id={field("device")} label="Quote device" componentId={field("component")} />
                 <div className="space-y-1"><Label htmlFor={field("part")}>Manufacturer part number</Label><Input id={field("part")} name={field("part")} maxLength={80} defaultValue={listing?.part_number} required /></div>
                 <div className="space-y-1"><Label htmlFor={field("source")}>Quote source link</Label><Input type="url" id={field("source")} name={field("source")} maxLength={1024} defaultValue={listing?.source_url} placeholder="https://…" required /></div>
                 <div className="space-y-1"><Label htmlFor={field("currency")}>Quote currency</Label><NativeSelect id={field("currency")} name={field("currency")} defaultValue={listing?.currency}>{["INR","USD","GBP","EUR"].map(c => <option key={c}>{c}</option>)}</NativeSelect></div>
