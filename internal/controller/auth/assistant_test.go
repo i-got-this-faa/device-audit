@@ -46,6 +46,20 @@ func (d assistantTestDevices) LatestDeviceInventory(_ context.Context, id string
 		}}}, true, nil
 }
 
+func (d assistantTestDevices) LatestDeviceInventories(ctx context.Context, ids []string) (map[string]contracts.InventoryRecordV1, error) {
+	out := make(map[string]contracts.InventoryRecordV1, len(ids))
+	for _, id := range ids {
+		rec, ok, err := d.LatestDeviceInventory(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out[id] = rec
+		}
+	}
+	return out, nil
+}
+
 func (assistantTestDevices) DeviceFaultHistory(_ context.Context, _ string, now time.Time) (health.FaultHistory, error) {
 	return health.FaultHistory{AsOf: now, Current: health.FaultWindow{Days: 7, SampledDays: 3}, Baseline: health.FaultWindow{Days: 28, SampledDays: 12},
 		Faults: []health.FaultComparison{{Type: "secret-fault-label", Recurrence: health.FaultRecurrent,

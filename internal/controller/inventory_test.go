@@ -455,3 +455,58 @@ func TestInventoryPersistsAndValidatesComponentPartNumber(t *testing.T) {
 		t.Fatalf("invalid part_number err = %v, want ErrInventoryInvalid", err)
 	}
 }
+
+func TestLatestInventoriesBatchesLatestRevisionPerDevice(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	for _, id := range []string{"device:batch-a", "device:batch-b", "device:batch-c", "device:batch-d"} {
+		enrollTestDevice(t, b, id)
+	}
+	writeInv := func(id string, expected uint64, maker, model string) contracts.InventoryRecordV1 {
+		t.Helper()
+		rec, err := b.repo.UpdateInventory(ctx, contracts.InventoryUpdateV1{
+			SchemaVersion:    contracts.InventoryUpdateV1Version,
+			DeviceID:         id,
+			ExpectedRevision: expected,
+			ObservedAt:       b.clock.Now(),
+			SourceReference:  "observation:batch",
+			Inventory: contracts.InventoryV2{
+				Manufacturer: maker,
+				Model:        model,
+				Components:   []contracts.ComponentV2{{ID: "component:cpu-0", Type: "cpu", Model: "test-cpu"}},
+			},
+		}, "https://id.example.test", "admin:batch")
+		if err != nil {
+			t.Fatalf("UpdateInventory(%s, rev %d): %v", id, expected+1, err)
+		}
+		return rec
+	}
+
+	writeInv("device:batch-a", 0, "acer", "nitro v 15 anv15-51")
+	wantA := writeInv("device:batch-a", 1, "dell", "latitude 5450")
+	wantB := writeInv("device:batch-b", 0, "hp", "elitebook 840 g8")
+	// device:batch-c intentionally has no inventory revision.
+	writeInv("device:batch-d", 0, "lenovo", "thinkpad t14 gen 5")
+
+	got, err := b.repo.LatestInventories(ctx, []string{"device:batch-a", "device:batch-b", "device:batch-c"})
+	if err != nil {
+		t.Fatalf("LatestInventories: %v", err)
+	}
+	if len(got) != 2 || !reflect.DeepEqual(got["device:batch-a"], wantA) || !reflect.DeepEqual(got["device:batch-b"], wantB) {
+		t.Fatalf("LatestInventories = %+v, want a=%+v b=%+v", got, wantA, wantB)
+	}
+	if _, ok := got["device:batch-c"]; ok {
+		t.Fatalf("device without inventory returned: %+v", got["device:batch-c"])
+	}
+	if _, ok := got["device:batch-d"]; ok {
+		t.Fatalf("unrequested device returned: %+v", got["device:batch-d"])
+	}
+
+	empty, err := b.repo.LatestInventories(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty LatestInventories = %+v %v", empty, err)
+	}
+	if _, err := b.repo.LatestInventories(ctx, []string{"bad id"}); !errors.Is(err, ErrInventoryInvalid) {
+		t.Fatalf("invalid device ID err = %v, want ErrInventoryInvalid", err)
+	}
+}

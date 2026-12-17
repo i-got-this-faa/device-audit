@@ -26,7 +26,7 @@ func TestConsoleInsightsCatalogAndReport(t *testing.T) {
 	writeReliabilityInventory(t, b.repo, device, start, 0, "synthetic old")
 	writeReliabilityInventory(t, b.repo, device, start, 1, "synthetic new")
 	catalog, err = insights.HardwareCatalog(ctx, 10)
-	want := []webconsole.HardwareCatalogEntry{{Manufacturer: "synthetic new", Model: "synthetic model", ManufactureYear: 2024, Devices: 1, ExampleDeviceID: device}}
+	want := []webconsole.HardwareCatalogEntry{{Manufacturer: "synthetic new", Model: "synthetic model", ManufactureYear: 2024, Devices: 1}}
 	if err != nil || !reflect.DeepEqual(catalog, want) {
 		t.Fatalf("catalog=%+v err=%v", catalog, err)
 	}

@@ -239,11 +239,16 @@ func TestEnrolledDeviceDetailCarriesConditionSummary(t *testing.T) {
 
 type fakeListInventoryReader struct {
 	*fakeReader
-	inv map[string]contracts.InventoryRecordV1
-	err error
+	inv        map[string]contracts.InventoryRecordV1
+	err        error
+	singleHits int
+	batchHits  int
+	lastIDs    []string
+	lastFilter DeviceHardwareFilter
 }
 
-func (f fakeListInventoryReader) LatestDeviceInventory(_ context.Context, deviceID string) (contracts.InventoryRecordV1, bool, error) {
+func (f *fakeListInventoryReader) LatestDeviceInventory(_ context.Context, deviceID string) (contracts.InventoryRecordV1, bool, error) {
+	f.singleHits++
 	if f.err != nil {
 		return contracts.InventoryRecordV1{}, false, f.err
 	}
@@ -251,18 +256,56 @@ func (f fakeListInventoryReader) LatestDeviceInventory(_ context.Context, device
 	return rec, ok, nil
 }
 
+func (f *fakeListInventoryReader) LatestDeviceInventories(_ context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error) {
+	f.batchHits++
+	f.lastIDs = append([]string(nil), deviceIDs...)
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make(map[string]contracts.InventoryRecordV1, len(deviceIDs))
+	for _, id := range deviceIDs {
+		if rec, ok := f.inv[id]; ok {
+			out[id] = rec
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeListInventoryReader) FilteredDeviceStates(_ context.Context, filter DeviceHardwareFilter, after string, _ int) (contracts.DeviceStatePageV1, error) {
+	f.lastFilter = filter
+	f.after = after
+	if f.fakeReader.err != nil {
+		return contracts.DeviceStatePageV1{}, f.fakeReader.err
+	}
+	page := contracts.DeviceStatePageV1{NextAfter: f.page.NextAfter, Devices: []contracts.DeviceStateV1{}}
+	for _, dev := range f.page.Devices {
+		rec, ok := f.inv[dev.DeviceID]
+		if !ok {
+			continue
+		}
+		if filter.Manufacturer != "" && rec.Inventory.Manufacturer != filter.Manufacturer {
+			continue
+		}
+		if filter.Model != "" && rec.Inventory.Model != filter.Model {
+			continue
+		}
+		page.Devices = append(page.Devices, dev)
+	}
+	return page, nil
+}
+
 func TestEnrolledDevicesListCarriesConditionModelAndGroup(t *testing.T) {
 	a := conditionDevice(evaluatedAt.Add(-time.Minute))
 	a.DeviceID = "device:a"
 	b := sampledDevice("device:b", "endpoint", evaluatedAt.Add(-time.Minute), contracts.MetricsV2{})
-	reader := fakeListInventoryReader{
+	reader := &fakeListInventoryReader{
 		fakeReader: &fakeReader{page: contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{a, b}}},
 		inv: map[string]contracts.InventoryRecordV1{
 			"device:a": {
 				DeviceID: "device:a",
 				Inventory: contracts.InventoryV2{
-					Manufacturer:     "HP",
-					Model:            "EliteBook 840 G8",
+					Manufacturer:     "hp",
+					Model:            "elitebook 840 g8",
 					GroupID:          "group:west",
 					NetworkSegmentID: "seg:rack-a",
 				},
@@ -273,7 +316,10 @@ func TestEnrolledDevicesListCarriesConditionModelAndGroup(t *testing.T) {
 	if err != nil || status != http.StatusOK || len(view.Rows) != 2 {
 		t.Fatalf("list: status=%d err=%v rows=%d", status, err, len(view.Rows))
 	}
-	if view.Rows[0].Manufacturer != "HP" || view.Rows[0].HardwareModel != "EliteBook 840 G8" ||
+	if reader.batchHits != 1 || reader.singleHits != 0 || len(reader.lastIDs) != 2 {
+		t.Fatalf("expected one batched inventory read for 2 rows: batch=%d single=%d ids=%v", reader.batchHits, reader.singleHits, reader.lastIDs)
+	}
+	if view.Rows[0].Manufacturer != "hp" || view.Rows[0].HardwareModel != "elitebook 840 g8" ||
 		view.Rows[0].GroupID != "group:west" || view.Rows[0].FleetGroupURL != "/console/fleet?scope=group&group_id=group%3Awest" ||
 		view.Rows[0].Condition == nil || !view.Rows[0].Condition.Reported {
 		t.Fatalf("row 0 missing inventory or condition: %+v", view.Rows[0])
@@ -283,10 +329,60 @@ func TestEnrolledDevicesListCarriesConditionModelAndGroup(t *testing.T) {
 		t.Fatalf("row 1 invented missing inventory or condition: %+v", view.Rows[1])
 	}
 
-	// An inventory read error degrades without discarding device rows.
-	errReader := fakeListInventoryReader{fakeReader: reader.fakeReader, err: errors.New("inventory read failed")}
+	// An inventory batch read error degrades per-row without discarding device rows.
+	errReader := &fakeListInventoryReader{fakeReader: reader.fakeReader, err: errors.New("inventory read failed")}
 	errView, errStatus, readErr := EnrolledDevices(context.Background(), errReader, nil, "", evaluatedAt)
-	if errStatus != http.StatusOK || readErr == nil || len(errView.Rows) != 2 || !errView.Rows[0].InventoryError {
-		t.Fatalf("inventory outage: status=%d err=%v row0=%+v", errStatus, readErr, errView.Rows[0])
+	if errStatus != http.StatusOK || readErr == nil || len(errView.Rows) != 2 || !errView.Rows[0].InventoryError || !errView.Rows[1].InventoryError {
+		t.Fatalf("inventory outage: status=%d err=%v rows=%+v", errStatus, readErr, errView.Rows)
+	}
+	if errReader.batchHits != 1 || errReader.singleHits != 0 {
+		t.Fatalf("expected one failed batch read: batch=%d single=%d", errReader.batchHits, errReader.singleHits)
+	}
+}
+
+func TestEnrolledDevicesHardwareFilterAndPaging(t *testing.T) {
+	a := sampledDevice("device:a", "endpoint", evaluatedAt.Add(-time.Minute), contracts.MetricsV2{})
+	b := sampledDevice("device:b", "endpoint", evaluatedAt.Add(-time.Minute), contracts.MetricsV2{})
+	next := "device:a"
+	reader := &fakeListInventoryReader{
+		fakeReader: &fakeReader{page: contracts.DeviceStatePageV1{NextAfter: &next, Devices: []contracts.DeviceStateV1{a, b}}},
+		inv: map[string]contracts.InventoryRecordV1{
+			"device:a": {DeviceID: "device:a", Inventory: contracts.InventoryV2{Manufacturer: "dell", Model: "latitude 5450"}},
+			"device:b": {DeviceID: "device:b", Inventory: contracts.InventoryV2{Manufacturer: "acer", Model: "nitro v 15 anv15-51"}},
+		},
+	}
+	view, status, err := EnrolledDevices(context.Background(), reader, url.Values{"manufacturer": {"dell"}, "model": {"latitude 5450"}}, "", evaluatedAt)
+	if err != nil || status != http.StatusOK || view.State != "ready" || len(view.Rows) != 1 || view.Rows[0].ID != "device:a" {
+		t.Fatalf("filtered list: status=%d err=%v view=%+v", status, err, view)
+	}
+	if view.FilterManufacturer != "dell" || view.FilterModel != "latitude 5450" {
+		t.Fatalf("active filter fields missing: %+v", view)
+	}
+	if view.NextURL != "/console/devices?after=device%3Aa&manufacturer=dell&model=latitude+5450" {
+		t.Fatalf("next URL dropped hardware filter: %q", view.NextURL)
+	}
+	if reader.lastFilter != (DeviceHardwareFilter{Manufacturer: "dell", Model: "latitude 5450"}) {
+		t.Fatalf("filter passed to reader = %+v", reader.lastFilter)
+	}
+
+	// Invalid hardware labels and detail-route filters fail closed with 400.
+	for _, tc := range []struct {
+		query url.Values
+		id    string
+	}{
+		{url.Values{"manufacturer": {"Bad!Maker"}}, ""},
+		{url.Values{"model": {"Bad!Model"}}, ""},
+		{url.Values{"manufacturer": {"dell"}}, "device:a"},
+	} {
+		bad, badStatus, badErr := EnrolledDevices(context.Background(), reader, tc.query, tc.id, evaluatedAt)
+		if badErr != nil || badStatus != http.StatusBadRequest || bad.State != "invalid" {
+			t.Fatalf("query=%v id=%q: status=%d state=%q err=%v", tc.query, tc.id, badStatus, bad.State, badErr)
+		}
+	}
+
+	// A reader without DeviceFilterReader fails explicitly instead of returning unfiltered rows.
+	plainView, plainStatus, plainErr := EnrolledDevices(context.Background(), &fakeReader{}, url.Values{"manufacturer": {"dell"}}, "", evaluatedAt)
+	if plainErr == nil || plainStatus != http.StatusServiceUnavailable || plainView.State != "error" {
+		t.Fatalf("unsupported filter reader: status=%d state=%q err=%v", plainStatus, plainView.State, plainErr)
 	}
 }

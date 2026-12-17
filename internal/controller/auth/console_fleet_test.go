@@ -22,8 +22,8 @@ const browserDeploymentID = "deployment:browser"
 
 var browserInventories = map[string]contracts.InventoryV2{
 	"endpoint:browser-a": {
-		Manufacturer:     "HP",
-		Model:            "EliteBook 840 G8",
+		Manufacturer:     "hp",
+		Model:            "elitebook 840 g8",
 		GroupID:          "group:west",
 		NetworkSegmentID: "seg:rack-a",
 		Components: []contracts.ComponentV2{
@@ -62,6 +62,33 @@ func (d *browserDevices) LatestDeviceInventory(_ context.Context, id string) (co
 		RecordedAt:    now.Add(-4 * time.Minute),
 		Inventory:     inv,
 	}, true, nil
+}
+
+// LatestDeviceInventories batches inventory lookups for browser acceptance device list pages.
+func (d *browserDevices) LatestDeviceInventories(_ context.Context, ids []string) (map[string]contracts.InventoryRecordV1, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fail {
+		return nil, errors.New("synthetic inventory outage")
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	out := make(map[string]contracts.InventoryRecordV1, len(ids))
+	for _, id := range ids {
+		inv, ok := browserInventories[id]
+		if !ok {
+			continue
+		}
+		out[id] = contracts.InventoryRecordV1{
+			SchemaVersion: contracts.InventoryRecordV1Version,
+			DeploymentID:  browserDeploymentID,
+			DeviceID:      id,
+			Revision:      1,
+			ObservedAt:    now.Add(-5 * time.Minute),
+			RecordedAt:    now.Add(-4 * time.Minute),
+			Inventory:     inv,
+		}
+	}
+	return out, nil
 }
 
 type browserFleetFixture struct {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CpuIcon, LaptopIcon, MonitorIcon, RotateCcwIcon, ServerIcon } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
@@ -37,7 +38,7 @@ import {
 import { InsightsNextSteps, type InsightCohort } from "@/components/views/insights-tips";
 import { colors, dash, Padded, Page, ReportState, TableSection } from "@/components/views/reports-kit";
 import { formatCount, humanize, list, type List } from "@/components/views/view-kit";
-import { percent } from "@/lib/format";
+import { formatHardwareLabel, formatHardwareName, percent } from "@/lib/format";
 
 // Mirrors webconsole.InsightsView and contracts.FleetReliabilityV1.
 type Interval = { lower: number; upper: number };
@@ -81,7 +82,7 @@ type Report = {
   fleet_breakdown: Breakdown;
   cohorts: List<Cohort>;
 };
-type CatalogEntry = { manufacturer: string; model: string; manufacture_year: number; hardware_class?: string; devices: number; example_device_id?: string };
+type CatalogEntry = { manufacturer: string; model: string; manufacture_year: number; hardware_class?: string; devices: number };
 type GroupBy = "maker" | "model" | "model_year" | "component";
 
 type Filters = {
@@ -139,52 +140,12 @@ const groupLabels: Record<GroupBy, string> = {
   component: "Component",
 };
 
-const knownTokens: Record<string, string> = {
-  hp: "HP",
-  asus: "ASUS",
-  ibm: "IBM",
-  msi: "MSI",
-  lg: "LG",
-  sff: "SFF",
-  aio: "AIO",
-  tuf: "TUF",
-  xps: "XPS",
-  optiplex: "OptiPlex",
-  poweredge: "PowerEdge",
-  thinkpad: "ThinkPad",
-  thinkcentre: "ThinkCentre",
-  thinkstation: "ThinkStation",
-  thinksystem: "ThinkSystem",
-  elitebook: "EliteBook",
-  elitedesk: "EliteDesk",
-  probook: "ProBook",
-  proliant: "ProLiant",
-  expertbook: "ExpertBook",
-  expertcenter: "ExpertCenter",
-  ideapad: "IdeaPad",
-};
-
-function formatToken(token: string) {
-  const lower = token.toLowerCase();
-  if (knownTokens[lower]) return knownTokens[lower];
-  if (/^gen\d+$/.test(lower)) return `Gen${lower.slice(3)}`;
-  if (/[0-9]/.test(token) && /[a-z]/i.test(token)) return token.toUpperCase();
-  return token ? token[0]!.toUpperCase() + token.slice(1) : "";
-}
-
-function formatHardwareText(value: string) {
-  return value.trim().split(/\s+/).filter(Boolean).map(formatToken).join(" ");
-}
-
 function cohortId({ key }: Cohort) {
   return [key.manufacturer, key.model, key.manufacture_year ? String(key.manufacture_year) : ""].filter(Boolean).join("|");
 }
 
 function cohortDisplayName({ key }: Cohort, omitManufacturer = false) {
-  const maker = omitManufacturer && key.model ? "" : formatHardwareText(key.manufacturer);
-  const model = formatHardwareText(key.model);
-  const year = key.manufacture_year ? `(${key.manufacture_year})` : "";
-  return [maker, model, year].filter(Boolean).join(" ");
+  return formatHardwareName(omitManufacturer && key.model ? "" : key.manufacturer, key.model, key.manufacture_year);
 }
 
 const rate = (value: number | null | undefined) => (value == null ? undefined : value.toFixed(1));
@@ -371,7 +332,7 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
               <NativeSelectOption value="">All makers</NativeSelectOption>
               {makers.map((maker) => (
                 <NativeSelectOption key={maker} value={maker}>
-                  {formatHardwareText(maker)}
+                  {formatHardwareLabel(maker)}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -391,7 +352,7 @@ function InsightsHeaderBanner({ data, report }: { data: InsightsData; report?: R
               <NativeSelectOption value="">All models</NativeSelectOption>
               {models.map((model) => (
                 <NativeSelectOption key={model} value={model}>
-                  {formatHardwareText(model)}
+                  {formatHardwareLabel(model)}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -898,15 +859,21 @@ function HardwareBreakdownTable({
           const cohort = row.original;
           const label = cohortDisplayName(cohort);
           const component = filters.group_by === "component";
-          // Current inventory can identify a matching device, not which devices recorded issues.
-          const example = !component && !filters.group_id && !filters.network_segment_id &&
-            !filters.component_type && !filters.component_manufacturer && !filters.component_model &&
-            catalog.find((entry) => entry.manufacturer === cohort.key.manufacturer &&
-              (!(cohort.key.model || filters.model) || entry.model === (cohort.key.model || filters.model)) &&
-              (!(cohort.key.manufacture_year || filters.manufacture_year) || entry.manufacture_year === (cohort.key.manufacture_year || filters.manufacture_year)) &&
-              (!filters.min_manufacture_year || entry.manufacture_year >= filters.min_manufacture_year) &&
-              (!filters.max_manufacture_year || (entry.manufacture_year > 0 && entry.manufacture_year <= filters.max_manufacture_year)) &&
-              (!filters.hardware_class || entry.hardware_class === filters.hardware_class))?.example_device_id;
+          const filterModel = cohort.key.model || filters.model;
+          // Count current inventory matching the exact maker/model filter the Devices link opens.
+          const matchingDevices = !component && cohort.key.manufacturer
+            ? catalog.reduce((sum, entry) => (
+                entry.manufacturer === cohort.key.manufacturer &&
+                (!filterModel || entry.model === filterModel)
+                  ? sum + entry.devices
+                  : sum
+              ), 0)
+            : 0;
+          const devicesHref = matchingDevices > 0
+            ? `/console/devices?${new URLSearchParams(filterModel
+              ? { manufacturer: cohort.key.manufacturer, model: filterModel }
+              : { manufacturer: cohort.key.manufacturer }).toString()}`
+            : undefined;
           const canDrillComponent = component && !filters.component_model && Boolean(cohort.key.manufacturer && cohort.key.model);
           const canDrillMaker = filters.group_by === "maker" && !filters.manufacturer && Boolean(cohort.key.manufacturer);
           const canDrillModel = !component && filters.group_by !== "maker" && !filters.model && Boolean(cohort.key.manufacturer && cohort.key.model);
@@ -948,7 +915,11 @@ function HardwareBreakdownTable({
               ) : (
                 <span className="font-medium">{label}</span>
               )}
-              {example && <a className="text-xs underline" href={`/console/devices/${encodeURIComponent(example)}`}>Example device</a>}
+              {devicesHref && (
+                <Link className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" href={devicesHref}>
+                  View {formatCount(matchingDevices)} {matchingDevices === 1 ? "device" : "devices"}
+                </Link>
+              )}
               {cohort.summary.status !== "complete" && (
                 <Badge variant="outline" className="h-4.5 px-1.5 text-[10px] font-normal text-muted-foreground">
                   Unranked

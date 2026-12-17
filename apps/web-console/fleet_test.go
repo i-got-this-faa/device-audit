@@ -89,6 +89,21 @@ func (f fakeInventoryDeviceReader) LatestDeviceInventory(context.Context, string
 	return f.rev, f.found, f.err
 }
 
+func (f fakeInventoryDeviceReader) LatestDeviceInventories(_ context.Context, ids []string) (map[string]contracts.InventoryRecordV1, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[string]contracts.InventoryRecordV1{}
+	if f.found {
+		for _, id := range ids {
+			if id == f.rev.DeviceID {
+				out[id] = f.rev
+			}
+		}
+	}
+	return out, nil
+}
+
 func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	rate := 50.0

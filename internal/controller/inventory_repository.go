@@ -97,11 +97,49 @@ func (s *PostgresRepository) Inventory(ctx context.Context, deviceID string, rev
 		ORDER BY revision DESC LIMIT 1`, s.deploymentID, deviceID, revision))
 }
 
+// LatestInventories returns the latest durable inventory revision for each
+// requested device ID in one query. Devices without a recorded revision are
+// omitted from the map.
+func (s *PostgresRepository) LatestInventories(ctx context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error) {
+	out := make(map[string]contracts.InventoryRecordV1, len(deviceIDs))
+	if len(deviceIDs) == 0 {
+		return out, nil
+	}
+	for _, id := range deviceIDs {
+		if !repositoryIDPattern.MatchString(id) {
+			return nil, ErrInventoryInvalid
+		}
+	}
+	// Order both columns DESC so PostgreSQL scans inventory_revisions_pkey
+	// (deployment_id, device_id, revision) backwards without an extra sort.
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ON (device_id) `+inventoryRecordColumns+`
+		FROM inventory_revisions
+		WHERE deployment_id=$1 AND device_id = ANY($2)
+		ORDER BY device_id DESC, revision DESC`, s.deploymentID, deviceIDs)
+	if err != nil {
+		return nil, repositoryUnavailable(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		record, err := scanInventoryRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[record.DeviceID] = record
+	}
+	if err := rows.Err(); err != nil {
+		return nil, repositoryUnavailable(err)
+	}
+	return out, nil
+}
+
 const inventoryRecordColumns = `schema_version, deployment_id, device_id, revision,
 	observed_at, recorded_at, source_reference, enrollment_sha256, actor_issuer, actor_subject, inventory`
 
+type inventoryRecordScanner interface{ Scan(...any) error }
+
 // scanInventoryRecord decodes and validates one row of inventoryRecordColumns.
-func scanInventoryRecord(row *sql.Row) (contracts.InventoryRecordV1, error) {
+func scanInventoryRecord(row inventoryRecordScanner) (contracts.InventoryRecordV1, error) {
 	var record contracts.InventoryRecordV1
 	var digest, encoded []byte
 	err := row.Scan(&record.SchemaVersion, &record.DeploymentID, &record.DeviceID, &record.Revision, &record.ObservedAt,
