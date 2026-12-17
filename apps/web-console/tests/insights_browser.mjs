@@ -158,6 +158,10 @@ try {
   await page.getByText("More filters", { exact: true }).click();
   assert.equal(await page.locator("#insights-class").isVisible(), true);
   assert.equal(await page.locator("#insights-class").inputValue(), "laptop");
+  // Devices cannot filter by device type, so a scoped row must not link to an
+  // unscoped list whose count would include desktops and servers.
+  await cohortRows(page).nth(1).waitFor();
+  assert.equal(await cohortRows(page).getByRole("link", { name: /^View \d+ devices?$/ }).count(), 0);
   assert.equal(await page.locator("#insights-baseline").getAttribute("data-state"), "checked");
   const trendLines = await page.locator('[data-insights-trends="true"] path.recharts-line-curve').count();
   assert.ok(trendLines > 0, "monthly trend chart has no lines");

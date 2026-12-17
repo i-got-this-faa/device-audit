@@ -860,8 +860,14 @@ function HardwareBreakdownTable({
           const label = cohortDisplayName(cohort);
           const component = filters.group_by === "component";
           const filterModel = cohort.key.model || filters.model;
+          // Devices filters on maker and model only. Link only when that list is
+          // this cohort, so the count never includes devices from outside the scope.
+          const devicesScoped = Boolean(cohort.key.manufacture_year || filters.manufacture_year ||
+            filters.min_manufacture_year || filters.max_manufacture_year || filters.hardware_class ||
+            filters.group_id || filters.network_segment_id ||
+            filters.component_type || filters.component_manufacturer || filters.component_model);
           // Count current inventory matching the exact maker/model filter the Devices link opens.
-          const matchingDevices = !component && cohort.key.manufacturer
+          const matchingDevices = !component && !devicesScoped && cohort.key.manufacturer
             ? catalog.reduce((sum, entry) => (
                 entry.manufacturer === cohort.key.manufacturer &&
                 (!filterModel || entry.model === filterModel)
