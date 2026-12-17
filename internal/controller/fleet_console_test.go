@@ -61,7 +61,7 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 			Inventory: contracts.InventoryV2{
 				GroupID:          item.group,
 				NetworkSegmentID: item.segment,
-				Components:       []contracts.ComponentV2{{ID: "disk:0", Type: "storage", Model: item.model}},
+				Components:       []contracts.ComponentV2{{ID: "storage:disk-0", Type: "storage", Model: item.model}},
 			},
 		}, actor.Issuer, actor.Subject); err != nil {
 			t.Fatalf("inventory %s: %v", item.id, err)
@@ -70,7 +70,7 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 
 	// Trigger/record diagnostic assignments including duplicate evidence artifacts
 	// on devWestA & devWestB, and link one diagnostic evidence record into an audit manifest.
-	comp := "disk:0"
+	comp := "storage:disk-0"
 	dupPayload := []byte(`{"schema_version":"device-audit.probe-evidence.v1","fault":"smart_warning"}`)
 	dupSum := sha256.Sum256(dupPayload)
 	dupHex := hex.EncodeToString(dupSum[:])

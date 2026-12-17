@@ -19,7 +19,7 @@ func TestEndpointInventoryHistory(t *testing.T) {
 	keys := enrollTestDevice(t, b, device)
 	start := reliabilityUTCDate(b.clock.Now())
 	for i, part := range []string{"KVR32S22S8/16", "MZ-V8V1T0"} {
-		acceptTelemetrySampleWithCondition(t, b, device, keys, uint64(i+2), b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "component:disk", Type: "storage", Manufacturer: "kingston", PartNumber: part})
+		acceptTelemetrySampleWithCondition(t, b, device, keys, uint64(i+2), b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Manufacturer: "kingston", PartNumber: part})
 		b.clock.Advance(24 * time.Hour)
 		rows, err := b.repo.loadCohortWindowDevices(ctx, start.AddDate(0, 0, i+1), nil)
 		if err != nil || len(rows) != 1 || !rows[0].HasInventory || rows[0].Inventory.Components[0].PartNumber != part {
@@ -112,7 +112,7 @@ func TestEndpointInventoryBackfill(t *testing.T) {
 	const device = "device:backfill"
 	keys := enrollTestDevice(t, b, device)
 	for i, part := range []string{"KVR32S22S8/16", "MZ-V8V1T0"} {
-		acceptTelemetrySampleWithCondition(t, b, device, keys, uint64(i+2), b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "component:disk", Type: "storage", Manufacturer: "kingston", PartNumber: part})
+		acceptTelemetrySampleWithCondition(t, b, device, keys, uint64(i+2), b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Manufacturer: "kingston", PartNumber: part})
 	}
 	if _, err := b.repo.db.Exec("DELETE FROM inventory_revisions WHERE revision=2"); err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestEndpointInventoryBackfillPreservesLaterCorrection(t *testing.T) {
 	ctx := context.Background()
 	const device = "device:legacy-correction"
 	keys := enrollTestDevice(t, b, device)
-	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "old"}
+	part := contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Model: "old"}
 	send := func(seq uint64) {
 		acceptTelemetrySampleWithCondition(t, b, device, keys, seq, b.clock.Now(), nil, nil, part)
 	}
@@ -216,7 +216,7 @@ func TestEndpointInventoryLaggingClockStaysVisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.clock.Advance(2 * time.Second)
-	reported := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "reported"}
+	reported := contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Model: "reported"}
 	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now().Add(-5*time.Second), nil, nil, reported)
 	if r, err := b.repo.Inventory(ctx, device, 0); err != nil || r.Revision != 2 {
 		t.Fatal(r, err)
@@ -232,7 +232,7 @@ func TestEndpointInventoryIgnoresDuplicateIDs(t *testing.T) {
 	b := newEnrollmentTestBed(t)
 	const device = "device:duplicate-ids"
 	keys := enrollTestDevice(t, b, device)
-	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "one"}
+	part := contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Model: "one"}
 	other := part
 	other.Model = "two"
 	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, part, other)
@@ -248,7 +248,7 @@ func TestEndpointInventoryBackfillSkipsEmptyReports(t *testing.T) {
 	ctx := context.Background()
 	const device = "device:backfill-empty"
 	keys := enrollTestDevice(t, b, device)
-	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "reported"}
+	part := contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Model: "reported"}
 	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, part)
 	b.clock.Advance(time.Minute)
 	acceptTelemetrySampleWithCondition(t, b, device, keys, 3, b.clock.Now(), nil, nil)
@@ -273,7 +273,7 @@ func TestEndpointInventoryBackfillKeepsCorrectionBeforeUnchangedReport(t *testin
 	ctx := context.Background()
 	const device = "device:legacy-unchanged"
 	keys := enrollTestDevice(t, b, device)
-	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "old"}
+	part := contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Model: "old"}
 	send := func(seq uint64) {
 		b.clock.Advance(time.Minute)
 		acceptTelemetrySampleWithCondition(t, b, device, keys, seq, b.clock.Now(), nil, nil, part)
@@ -315,7 +315,7 @@ func TestEndpointInventoryBackfillRecordsChangeAfterCorrection(t *testing.T) {
 	ctx := context.Background()
 	const device = "device:legacy-replaced"
 	keys := enrollTestDevice(t, b, device)
-	part := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "disk-a"}
+	part := contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Model: "disk-a"}
 	send := func(seq uint64) {
 		b.clock.Advance(time.Minute)
 		acceptTelemetrySampleWithCondition(t, b, device, keys, seq, b.clock.Now(), nil, nil, part)
@@ -352,7 +352,7 @@ func TestEndpointInventoryBackdatedCorrectionKeepsHistoryCurrent(t *testing.T) {
 	ctx := context.Background()
 	const device = "device:backdated"
 	keys := enrollTestDevice(t, b, device)
-	disk := contracts.ComponentV2{ID: "component:disk", Type: "storage", Model: "disk-a"}
+	disk := contracts.ComponentV2{ID: "storage:disk-0", Type: "storage", Model: "disk-a"}
 	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, disk)
 	first := b.clock.Now()
 	b.clock.Advance(10 * time.Minute)

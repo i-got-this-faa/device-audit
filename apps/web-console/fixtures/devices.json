@@ -50,12 +50,12 @@
           "network_segment_id": "fixture:office",
           "components": [
             {
-              "id": "fixture:cpu",
-              "type": "processor",
+              "id": "cpu-0",
+              "type": "cpu",
               "model": "Example processor"
             },
             {
-              "id": "fixture:disk",
+              "id": "storage:disk-0",
               "type": "storage"
             }
           ]
