@@ -130,6 +130,8 @@ try {
   await page.route(isFleetPricesAPI, route => route.fulfill({ status: 503, json: { reason: "disabled" } }));
   await page.reload();
   await ready();
+  // The estimate loads after the page is ready; wait for the error before reading the bar.
+  await page.locator('[data-device-pricing="true"] [role="alert"]').waitFor();
   const viewerEstimateBar = await page.locator('[data-device-pricing="true"]').innerText();
   assert.match(viewerEstimateBar, /Ask your Device Audit admin/);
   assert.doesNotMatch(viewerEstimateBar, /setup\.sh|DEVICE_AUDIT_PART_PRICES_API_KEY/);
