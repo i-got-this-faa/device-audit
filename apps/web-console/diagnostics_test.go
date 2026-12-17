@@ -36,7 +36,7 @@ func (f *fakeDiagnostics) CancelDiagnostic(context.Context, string, string, work
 var diagIssued = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 
 func assignment(id string, status workflows.AssignmentStatus) workflows.AssignmentRecord {
-	component := "disk:0"
+	component := "storage:disk-0"
 	return workflows.AssignmentRecord{AssignmentID: id, DeviceID: "device:a", ProbeID: contracts.DiagnosticProbeStorageHealthV1, Status: status,
 		IssuedAt: diagIssued, ExpiresAt: diagIssued.Add(time.Hour), RequestedBy: workflows.Actor{Subject: "admin:a"},
 		SignedAssignment: contracts.DiagnosticAssignmentV1{Arguments: contracts.DiagnosticArgumentsV1{ComponentID: &component}},
@@ -137,14 +137,14 @@ func TestDiagnosticsPageFailureStates(t *testing.T) {
 }
 
 func TestParseDiagnosticFormAllowsOnlyOfferedBoundedProbes(t *testing.T) {
-	storage := url.Values{"_csrf": {"t"}, "assignment_id": {"console:abc"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk:0"}}
+	storage := url.Values{"_csrf": {"t"}, "assignment_id": {"console:abc"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"storage:disk-0"}}
 	request, err := ParseDiagnosticForm(storage, "device:a")
-	if err != nil || request.DeviceID != "device:a" || *request.Arguments.ComponentID != "disk:0" || request.Budget.WallSeconds != 30 ||
+	if err != nil || request.DeviceID != "device:a" || *request.Arguments.ComponentID != "storage:disk-0" || request.Budget.WallSeconds != 30 ||
 		request.ExpiresInSeconds != 3600 || request.Arguments.LookbackSeconds != nil {
 		t.Fatalf("storage request: %+v %v", request, err)
 	}
 	errorsForm := url.Values{"assignment_id": {"console:abc"}, "probe_id": {contracts.DiagnosticProbeSystemErrorsV1}, "lookback_seconds": {"86400"}, "max_entries": {"256"},
-		"component_id": {"disk:0"}}
+		"component_id": {"storage:disk-0"}}
 	request, err = ParseDiagnosticForm(errorsForm, "device:a")
 	if err != nil || *request.Arguments.LookbackSeconds != 86400 || *request.Arguments.MaxEntries != 256 || request.Arguments.ComponentID != nil || request.Budget.MaxOutputBytes != 262144 {
 		t.Fatalf("system errors request: %+v %v", request, err)
@@ -169,6 +169,18 @@ func TestParseDiagnosticFormAllowsOnlyOfferedBoundedProbes(t *testing.T) {
 		edit(form)
 		if _, err := ParseDiagnosticForm(form, "device:a"); err == nil {
 			t.Fatalf("%s: accepted", name)
+		}
+	}
+	// An ID the endpoint probe would refuse is caught here, with a message
+	// that says what to type instead of a later component_not_found.
+	for _, id := range []string{"disk:0", "storage:disk-100", "storage:disk-01"} {
+		form := url.Values{"assignment_id": {"console:abc"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {id}}
+		_, err := ParseDiagnosticForm(form, "device:a")
+		if !errors.Is(err, ErrDiagnosticDiskInvalid) {
+			t.Fatalf("%s: err = %v, want ErrDiagnosticDiskInvalid", id, err)
+		}
+		if status, text := diagnosticActionStatus(err); status != http.StatusBadRequest || !strings.Contains(text, "storage:disk-0") {
+			t.Fatalf("%s: status=%d text=%q", id, status, text)
 		}
 	}
 }
