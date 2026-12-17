@@ -108,6 +108,64 @@ func (s *PostgresRepository) DeviceStates(ctx context.Context, after string, lim
 	return page, nil
 }
 
+// FilteredDeviceStates returns up to limit enrolled devices after the cursor
+// whose latest inventory revision matches filter, ordered by device ID.
+// Filtering runs in SQL before LIMIT so keyset pagination stays exact across
+// multi-page fleets.
+func (s *PostgresRepository) FilteredDeviceStates(ctx context.Context, filter webconsole.DeviceHardwareFilter, after string, limit int) (contracts.DeviceStatePageV1, error) {
+	if !filter.Active() {
+		return s.DeviceStates(ctx, after, limit)
+	}
+	if limit < 1 || limit > contracts.DeviceStatePageMaxV1 || (after != "" && !repositoryIDPattern.MatchString(after)) {
+		return contracts.DeviceStatePageV1{}, ErrDeviceStateInvalid
+	}
+	if err := (contracts.ReliabilityFiltersV1{Manufacturer: filter.Manufacturer, Model: filter.Model}).Validate(); err != nil {
+		return contracts.DeviceStatePageV1{}, ErrDeviceStateInvalid
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT d.device_id, d.signing_key_id, d.enrolled_at, d.revoked_at, d.last_sequence,
+		e.sequence, e.payload_bytes, e.request_sha256, e.collected_at, e.received_at
+		FROM device_enrollments d
+		JOIN LATERAL (
+			SELECT inventory
+			FROM inventory_revisions
+			WHERE deployment_id=d.deployment_id AND device_id=d.device_id
+			ORDER BY revision DESC LIMIT 1
+		) ir ON true
+		LEFT JOIN LATERAL (
+			SELECT sequence, payload_bytes, request_sha256, collected_at, received_at
+			FROM device_evidence
+			WHERE deployment_id=d.deployment_id AND device_id=d.device_id
+			ORDER BY sequence DESC LIMIT 1
+		) e ON true
+		WHERE d.deployment_id=$1
+			AND d.device_id > $2
+			AND ($3 = '' OR COALESCE(ir.inventory->>'manufacturer', '') = $3)
+			AND ($4 = '' OR COALESCE(ir.inventory->>'model', '') = $4)
+		ORDER BY d.device_id LIMIT $5`,
+		s.deploymentID, after, filter.Manufacturer, filter.Model, limit+1)
+	if err != nil {
+		return contracts.DeviceStatePageV1{}, repositoryUnavailable(err)
+	}
+	defer rows.Close()
+	page := contracts.DeviceStatePageV1{SchemaVersion: contracts.DeviceStatePageV1Version, DeploymentID: s.deploymentID, Devices: []contracts.DeviceStateV1{}}
+	for rows.Next() {
+		state, err := s.scanDeviceState(rows)
+		if err != nil {
+			return contracts.DeviceStatePageV1{}, err
+		}
+		page.Devices = append(page.Devices, state)
+	}
+	if err := rows.Err(); err != nil {
+		return contracts.DeviceStatePageV1{}, repositoryUnavailable(err)
+	}
+	if len(page.Devices) > limit {
+		page.Devices = page.Devices[:limit]
+		next := page.Devices[limit-1].DeviceID
+		page.NextAfter = &next
+	}
+	return page, nil
+}
+
 // ConsoleDevices gives console pages the same durable reads as the device
 // state API, with errors mapped to the console's not-found and invalid cases.
 func (s *PostgresRepository) ConsoleDevices() webconsole.DeviceReader { return consoleDevices{s} }
@@ -116,6 +174,11 @@ type consoleDevices struct{ repository *PostgresRepository }
 
 func (c consoleDevices) DeviceStates(ctx context.Context, after string, limit int) (contracts.DeviceStatePageV1, error) {
 	page, err := c.repository.DeviceStates(ctx, after, limit)
+	return page, consoleDeviceError(err)
+}
+
+func (c consoleDevices) FilteredDeviceStates(ctx context.Context, filter webconsole.DeviceHardwareFilter, after string, limit int) (contracts.DeviceStatePageV1, error) {
+	page, err := c.repository.FilteredDeviceStates(ctx, filter, after, limit)
 	return page, consoleDeviceError(err)
 }
 

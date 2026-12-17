@@ -18,6 +18,34 @@ import (
 // inventory revision recorded for an enrolled device via the inventory API.
 type DeviceInventoryReader interface {
 	LatestDeviceInventory(ctx context.Context, deviceID string) (contracts.InventoryRecordV1, bool, error)
+	// LatestDeviceInventories may return InventoryLookupErrors with the
+	// records it could read; any other error fails the whole batch.
+	LatestDeviceInventories(ctx context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error)
+}
+
+// InventoryLookupErrors names devices whose stored inventory could not be
+// decoded or validated. The rest of the batch was read normally.
+type InventoryLookupErrors map[string]error
+
+func (e InventoryLookupErrors) Error() string {
+	return "stored inventory unreadable for " + strconv.Itoa(len(e)) + " device(s)"
+}
+
+// DeviceHardwareFilter narrows a device list to devices whose latest durable
+// inventory revision matches the selected manufacturer and optional model.
+type DeviceHardwareFilter struct {
+	Manufacturer string
+	Model        string
+}
+
+func (f DeviceHardwareFilter) Active() bool {
+	return f.Manufacturer != "" || f.Model != ""
+}
+
+// DeviceFilterReader optionally filters device state pages by latest hardware
+// inventory metadata in durable storage so keyset pagination stays exact.
+type DeviceFilterReader interface {
+	FilteredDeviceStates(ctx context.Context, filter DeviceHardwareFilter, after string, limit int) (contracts.DeviceStatePageV1, error)
 }
 
 // InventoryComponentRow summarizes one recorded hardware component and whether model metadata is missing.
@@ -142,6 +170,8 @@ type InventoryView struct {
 	IsDetail                 bool
 	NextURL                  string
 	Paged                    bool
+	FilterManufacturer       string `json:",omitempty"`
+	FilterModel              string `json:",omitempty"`
 }
 
 // EnrolledDevices renders one page of the durable inventory, or one device
@@ -150,12 +180,28 @@ type InventoryView struct {
 func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values, deviceID string, now time.Time) (*InventoryView, int, error) {
 	view := &InventoryView{EvaluatedAt: utc(now), IsDetail: deviceID != "",
 		StaleAfter: humanAge(StaleAfter), OfflineAfter: humanAge(OfflineAfter)}
-	allowed := map[string]bool{"after": !view.IsDetail}
+	allowed := map[string]bool{
+		"after":        !view.IsDetail,
+		"manufacturer": !view.IsDetail,
+		"model":        !view.IsDetail,
+	}
 	for key, values := range query {
 		if !allowed[key] || len(values) != 1 || values[0] == "" {
 			view.State = "invalid"
 			return view, http.StatusBadRequest, nil
 		}
+	}
+	filter := DeviceHardwareFilter{
+		Manufacturer: query.Get("manufacturer"),
+		Model:        query.Get("model"),
+	}
+	if filter.Active() {
+		if err := (contracts.ReliabilityFiltersV1{Manufacturer: filter.Manufacturer, Model: filter.Model}).Validate(); err != nil {
+			view.State = "invalid"
+			return view, http.StatusBadRequest, nil
+		}
+		view.FilterManufacturer = filter.Manufacturer
+		view.FilterModel = filter.Model
 	}
 	if reader == nil {
 		view.State = "not-configured"
@@ -224,21 +270,37 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 	} else {
 		var page contracts.DeviceStatePageV1
 		after := query.Get("after")
-		if page, err = reader.DeviceStates(ctx, after, contracts.DeviceStatePageDefaultV1); err == nil {
+		if filter.Active() {
+			filterReader, ok := reader.(DeviceFilterReader)
+			if !ok {
+				err = errors.New("device hardware filter is not supported by this reader")
+			} else {
+				page, err = filterReader.FilteredDeviceStates(ctx, filter, after, contracts.DeviceStatePageDefaultV1)
+			}
+		} else {
+			page, err = reader.DeviceStates(ctx, after, contracts.DeviceStatePageDefaultV1)
+		}
+		if err == nil {
 			invReader, hasInvReader := reader.(DeviceInventoryReader)
+			var inventories map[string]contracts.InventoryRecordV1
+			if hasInvReader && len(page.Devices) > 0 {
+				ids := make([]string, len(page.Devices))
+				for i, state := range page.Devices {
+					ids[i] = state.DeviceID
+				}
+				inventories, inventoryErr = invReader.LatestDeviceInventories(ctx, ids)
+			}
+			var unreadable InventoryLookupErrors
+			batchFailed := inventoryErr != nil && !errors.As(inventoryErr, &unreadable)
 			for _, state := range page.Devices {
 				row := inventoryRow(state, now)
 				summary := SummarizeCondition(state.Latest)
 				row.Condition = &summary
 				if hasInvReader {
-					rev, found, invErr := invReader.LatestDeviceInventory(ctx, state.DeviceID)
 					row.InventoryAware = true
-					if invErr != nil {
+					if batchFailed || unreadable[state.DeviceID] != nil {
 						row.InventoryError = true
-						if inventoryErr == nil {
-							inventoryErr = invErr
-						}
-					} else if found {
+					} else if rev, found := inventories[state.DeviceID]; found {
 						row.HasInventory = true
 						row.GroupID = rev.Inventory.GroupID
 						row.NetworkSegmentID = rev.Inventory.NetworkSegmentID
@@ -259,7 +321,14 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 				view.State = "empty"
 			}
 			if page.NextAfter != nil {
-				view.NextURL = "/console/devices?after=" + url.QueryEscape(*page.NextAfter)
+				next := url.Values{"after": {*page.NextAfter}}
+				if filter.Manufacturer != "" {
+					next.Set("manufacturer", filter.Manufacturer)
+				}
+				if filter.Model != "" {
+					next.Set("model", filter.Model)
+				}
+				view.NextURL = "/console/devices?" + next.Encode()
 			}
 			return view, http.StatusOK, inventoryErr
 		}

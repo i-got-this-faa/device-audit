@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -303,5 +304,80 @@ func TestConsoleFreshnessFromSignedEvidence(t *testing.T) {
 	if err := json.Unmarshal([]byte(get(handler, "/console/api/views/devices?fixture=live", 200)), &fixture); err != nil ||
 		fixture.Devices == nil || len(fixture.Devices.Scenarios) == 0 {
 		t.Fatalf("explicit fixture selection lost its fixture scenarios: %+v", fixture.Devices)
+	}
+}
+
+func TestFilteredDeviceStatesSQLFilteringAndPagination(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+	for _, id := range []string{"device:01", "device:02", "device:03", "device:04", "device:05"} {
+		enrollTestDevice(t, b, id)
+	}
+	writeInv := func(id string, expected uint64, maker, model string) {
+		t.Helper()
+		_, err := b.repo.UpdateInventory(ctx, contracts.InventoryUpdateV1{
+			SchemaVersion:    contracts.InventoryUpdateV1Version,
+			DeviceID:         id,
+			ExpectedRevision: expected,
+			ObservedAt:       b.clock.Now(),
+			SourceReference:  "observation:filter",
+			Inventory: contracts.InventoryV2{
+				Manufacturer: maker,
+				Model:        model,
+				Components:   []contracts.ComponentV2{},
+			},
+		}, "https://id.example.test", "admin:filter")
+		if err != nil {
+			t.Fatalf("UpdateInventory(%s): %v", id, err)
+		}
+	}
+
+	// device:01 changes from acer to dell so only its latest revision matches dell.
+	writeInv("device:01", 0, "acer", "nitro v 15 anv15-51")
+	writeInv("device:01", 1, "dell", "latitude 5450")
+	writeInv("device:02", 0, "acer", "nitro v 15 anv15-51")
+	writeInv("device:03", 0, "dell", "optiplex 7020")
+	writeInv("device:04", 0, "dell", "latitude 5450")
+	// device:05 has no inventory revision.
+
+	page1, err := b.repo.FilteredDeviceStates(ctx, webconsole.DeviceHardwareFilter{Manufacturer: "dell"}, "", 2)
+	if err != nil {
+		t.Fatalf("FilteredDeviceStates page 1: %v", err)
+	}
+	if len(page1.Devices) != 2 || page1.Devices[0].DeviceID != "device:01" || page1.Devices[1].DeviceID != "device:03" ||
+		page1.NextAfter == nil || *page1.NextAfter != "device:03" {
+		t.Fatalf("page 1 = %+v", page1)
+	}
+	page2, err := b.repo.FilteredDeviceStates(ctx, webconsole.DeviceHardwareFilter{Manufacturer: "dell"}, *page1.NextAfter, 2)
+	if err != nil {
+		t.Fatalf("FilteredDeviceStates page 2: %v", err)
+	}
+	if len(page2.Devices) != 1 || page2.Devices[0].DeviceID != "device:04" || page2.NextAfter != nil {
+		t.Fatalf("page 2 = %+v", page2)
+	}
+
+	// Manufacturer + model filters across non-matching rows in between.
+	lat1, err := b.repo.FilteredDeviceStates(ctx, webconsole.DeviceHardwareFilter{Manufacturer: "dell", Model: "latitude 5450"}, "", 1)
+	if err != nil || len(lat1.Devices) != 1 || lat1.Devices[0].DeviceID != "device:01" || lat1.NextAfter == nil || *lat1.NextAfter != "device:01" {
+		t.Fatalf("latitude page 1 = %+v err=%v", lat1, err)
+	}
+	lat2, err := b.repo.FilteredDeviceStates(ctx, webconsole.DeviceHardwareFilter{Manufacturer: "dell", Model: "latitude 5450"}, *lat1.NextAfter, 1)
+	if err != nil || len(lat2.Devices) != 1 || lat2.Devices[0].DeviceID != "device:04" || lat2.NextAfter != nil {
+		t.Fatalf("latitude page 2 = %+v err=%v", lat2, err)
+	}
+
+	// Superseded revision must not match acer.
+	acer, err := b.repo.FilteredDeviceStates(ctx, webconsole.DeviceHardwareFilter{Manufacturer: "acer"}, "", 10)
+	if err != nil || len(acer.Devices) != 1 || acer.Devices[0].DeviceID != "device:02" || acer.NextAfter != nil {
+		t.Fatalf("acer filter = %+v err=%v", acer, err)
+	}
+
+	// Console EnrolledDevices wires SQL filtering and batched inventory together.
+	view, status, err := webconsole.EnrolledDevices(ctx, b.repo.ConsoleDevices(),
+		url.Values{"manufacturer": {"dell"}, "model": {"latitude 5450"}}, "", b.clock.Now())
+	if err != nil || status != http.StatusOK || view.State != "ready" || len(view.Rows) != 2 ||
+		view.Rows[0].ID != "device:01" || view.Rows[0].Manufacturer != "dell" || view.Rows[0].HardwareModel != "latitude 5450" ||
+		view.Rows[1].ID != "device:04" || view.FilterManufacturer != "dell" || view.FilterModel != "latitude 5450" {
+		t.Fatalf("console filtered view: status=%d err=%v view=%+v", status, err, view)
 	}
 }

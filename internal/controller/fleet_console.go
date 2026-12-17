@@ -36,6 +36,17 @@ func (c consoleDevices) LatestDeviceInventory(ctx context.Context, deviceID stri
 	return rec, true, nil
 }
 
+// LatestDeviceInventories batches the latest durable inventory lookup for a
+// page of enrolled devices into a single query.
+func (c consoleDevices) LatestDeviceInventories(ctx context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error) {
+	records, err := c.repository.LatestInventories(ctx, deviceIDs)
+	var unreadable webconsole.InventoryLookupErrors
+	if err != nil && !errors.As(err, &unreadable) {
+		return nil, consoleDeviceError(err)
+	}
+	return records, err
+}
+
 // FleetDevices returns bounded keyset-paginated hierarchy devices and missing metadata
 // accounting for enterprise, group, network-segment, or single-device scope.
 func (s *PostgresRepository) FleetDevices(ctx context.Context, q webconsole.FleetDevicesQuery) (webconsole.FleetDevicesResponse, error) {

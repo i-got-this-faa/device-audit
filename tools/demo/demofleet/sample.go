@@ -72,6 +72,8 @@ func (n node) sample(at time.Time, index int) (contracts.TelemetryV2, error) {
 	}
 	if n.BatteryPercent != nil {
 		sample.Metrics.BatteryPercent = metric(vary(*n.BatteryPercent, 5, 100), "percent")
+	} else if n.Role != "laptop" && n.Role != "field" {
+		sample.Metrics.BatteryPercent = &contracts.MetricV2{Unit: "percent", MissingReason: "not_applicable"}
 	}
 	if err := sample.Validate(); err != nil {
 		return contracts.TelemetryV2{}, err

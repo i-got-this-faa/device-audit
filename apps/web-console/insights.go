@@ -50,7 +50,6 @@ type HardwareCatalogEntry struct {
 	ManufactureYear int    `json:"manufacture_year"`
 	HardwareClass   string `json:"hardware_class,omitempty"`
 	Devices         int    `json:"devices"`
-	ExampleDeviceID string `json:"example_device_id,omitempty"`
 }
 
 // InsightsConsole reads filter options and reliability reports for one deployment.
@@ -113,10 +112,13 @@ func (f InsightsFilters) window(now time.Time) (contracts.ReliabilityWindowV1, b
 // InsightsView is the console read model. State is one of ready, invalid,
 // not-configured, pending, too-large or error.
 type InsightsView struct {
-	State                 string                        `json:"state"`
-	Filters               InsightsFilters               `json:"filters"`
-	WindowOptions         []int                         `json:"window_options"`
-	Catalog               []HardwareCatalogEntry        `json:"catalog"`
+	State         string                 `json:"state"`
+	Filters       InsightsFilters        `json:"filters"`
+	WindowOptions []int                  `json:"window_options"`
+	Catalog       []HardwareCatalogEntry `json:"catalog"`
+	// CatalogTruncated is true when more combinations exist than Catalog
+	// holds, so per-maker sums over Catalog would undercount.
+	CatalogTruncated      bool                          `json:"catalog_truncated,omitempty"`
 	MinCohortDevices      int                           `json:"min_cohort_devices"`
 	MinObservedDeviceDays int                           `json:"min_observed_device_days"`
 	Report                *contracts.FleetReliabilityV1 `json:"report,omitempty"`
@@ -163,10 +165,13 @@ func Insights(ctx context.Context, console InsightsConsole, rawQuery string, now
 		view.State = "not-configured"
 		return view, http.StatusOK, nil
 	}
-	catalog, err := console.HardwareCatalog(ctx, maxInsightsCatalogEntries)
+	catalog, err := console.HardwareCatalog(ctx, maxInsightsCatalogEntries+1)
 	if err != nil {
 		view.State = "error"
 		return view, http.StatusServiceUnavailable, err
+	}
+	if len(catalog) > maxInsightsCatalogEntries {
+		catalog, view.CatalogTruncated = catalog[:maxInsightsCatalogEntries], true
 	}
 	view.Catalog = catalog
 	report, err := console.FleetReliability(ctx, request)

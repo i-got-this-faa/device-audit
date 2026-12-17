@@ -68,6 +68,14 @@ func TestCatalogGrades(t *testing.T) {
 			if sample.Source != "fixture" || sample.DeviceID != n.DeviceID {
 				t.Fatalf("%s: sample provenance", n.DeviceID)
 			}
+			bp := sample.Metrics.BatteryPercent
+			if n.BatteryPercent == nil && n.Role != "laptop" && n.Role != "field" {
+				if bp == nil || bp.Value != nil || bp.Unit != "percent" || bp.MissingReason != "not_applicable" {
+					t.Fatalf("%s (%s) battery_percent=%+v, want not_applicable", n.DeviceID, n.Role, bp)
+				}
+			} else if n.BatteryPercent != nil && (bp == nil || bp.Value == nil || bp.Unit != "percent") {
+				t.Fatalf("%s (%s) battery_percent=%+v, want measured percent", n.DeviceID, n.Role, bp)
+			}
 		}
 		if got := n.expectedCondition(); got != n.Condition && !(n.Freshness == "no-sample") {
 			// no-sample is excluded above. A seeded sample's grade must match the catalog.

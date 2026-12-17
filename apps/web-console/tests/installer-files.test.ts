@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { acceptsInstallers, linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
 import { adminRejectionFix, adminRejectionFixes } from "../dashboard/src/lib/admin-request";
 import { partPriceReadinessFixes, readPartPriceStatus } from "../dashboard/src/lib/part-prices";
+import { formatHardwareLabel, formatHardwareName } from "../dashboard/src/lib/format";
 
 const config: EnrollmentConfig = {
   schema_version: "device-audit.enrollment-config.v1",
@@ -266,4 +267,19 @@ test("adminRejectionFix returns named 16 KiB guidance for ca_pem_too_large and r
     expect(fix.trim().length).toBeGreaterThan(0);
   }
   expect(adminRejectionFix("unknown_mesh_code")).toBeUndefined();
+});
+
+test("formatHardwareLabel and formatHardwareName format canonical hardware labels consistently", () => {
+  expect(formatHardwareLabel("hp")).toBe("HP");
+  expect(formatHardwareLabel("asus")).toBe("ASUS");
+  expect(formatHardwareLabel("elitebook 840 g8")).toBe("EliteBook 840 G8");
+  expect(formatHardwareLabel("poweredge r760xa")).toBe("PowerEdge R760XA");
+  expect(formatHardwareLabel("optiplex 7020")).toBe("OptiPlex 7020");
+  expect(formatHardwareLabel("thinkpad t14 gen5")).toBe("ThinkPad T14 Gen5");
+  expect(formatHardwareLabel("nitro v 15 anv15-51")).toBe("Nitro V 15 ANV15-51");
+  expect(formatHardwareName("hp", "elitebook 840 g8")).toBe("HP EliteBook 840 G8");
+  expect(formatHardwareName("dell", "latitude 5450", 2024)).toBe("Dell Latitude 5450 (2024)");
+  expect(formatHardwareName("", "latitude 5450")).toBe("Latitude 5450");
+  expect(formatHardwareName("dell", "")).toBe("Dell");
+  expect(formatHardwareName(null, undefined)).toBe("");
 });

@@ -3,14 +3,16 @@
 import { DevicePartsEstimate } from "@/components/parts-estimate";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { X } from "lucide-react";
 import { cn } from "cn";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { DeviceLifecycle } from "@/components/device-lifecycle";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusText, type Tone } from "@/components/status-text";
-import { formatAge, formatCount } from "@/lib/format";
+import { formatAge, formatCount, formatHardwareName } from "@/lib/format";
 import {
   DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning, isIrrelevantSensor,
   measuredValue, secondsBetween, sensorDisplayValue, sensorUnit, utc, type Sensor,
@@ -84,6 +86,8 @@ export type DeviceInventory = {
   IsDetail: boolean;
   NextURL: string;
   Paged: boolean;
+  FilterManufacturer?: string;
+  FilterModel?: string;
 };
 
 type FixtureDevice = {
@@ -339,7 +343,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
           <span>Revision {device.InventoryRevision}, <time>{utc(device.InventoryObservedAt)}</time></span>
           <span>Hardware {device.Manufacturer
             ? <Link className="font-medium text-foreground hover:underline" href={device.InsightsURL} title="Compare issue rates for this hardware">
-              {[device.Manufacturer, device.HardwareModel, device.ManufactureYear ? `(${device.ManufactureYear})` : ""].filter(Boolean).join(" ")}
+              {formatHardwareName(device.Manufacturer, device.HardwareModel, device.ManufactureYear)}
             </Link>
             : "not recorded"}{device.HardwareClass && `, ${device.HardwareClass}`}</span>
           <span>Group {device.GroupID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetGroupURL}>{device.GroupID}</Link> : "unassigned"}</span>
@@ -412,10 +416,10 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
           return tone === "idle" ? <span className="text-muted-foreground">{label}</span> : <StatusText tone={tone}>{label}</StatusText>;
         },
       }),
-      ...(hasModel ? [rowColumn.accessor((row) => [row.Manufacturer, row.HardwareModel].filter(Boolean).join(" "), {
+      ...(hasModel ? [rowColumn.accessor((row) => formatHardwareName(row.Manufacturer, row.HardwareModel), {
         id: "model", header: "Model", sortFn: "alphanumeric", sortDescFirst: false,
         cell: ({ row }) => {
-          const model = [row.original.Manufacturer, row.original.HardwareModel].filter(Boolean).join(" ");
+          const model = formatHardwareName(row.original.Manufacturer, row.original.HardwareModel);
           return model ? <span className="block max-w-52 truncate" title={model}>{model}</span> : <span className="text-muted-foreground">—</span>;
         },
       })] : []),
@@ -457,9 +461,45 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
     view={view} onViewChange={setView} align={align} columnLabels={labels} empty="No devices in this view." />;
 }
 
+function hardwareFilter(inventory: DeviceInventory): { prefix: string; name: string; firstPageHref: string } | null {
+  const name = formatHardwareName(inventory.FilterManufacturer, inventory.FilterModel);
+  if (!name) return null;
+  const params = new URLSearchParams();
+  if (inventory.FilterManufacturer) params.set("manufacturer", inventory.FilterManufacturer);
+  if (inventory.FilterModel) params.set("model", inventory.FilterModel);
+  return {
+    prefix: inventory.FilterModel ? "Model" : "Maker",
+    name,
+    firstPageHref: `/console/devices?${params.toString()}`,
+  };
+}
+
+function HardwareFilterChip({ inventory }: { inventory: DeviceInventory }) {
+  const active = hardwareFilter(inventory);
+  if (!active) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-hardware-filter="true">
+      <Badge variant="secondary" className="h-7 gap-1.5 rounded-full pr-1.5 pl-2.5 text-xs font-normal">
+        <span>
+          <span className="text-muted-foreground">{active.prefix}:</span>{" "}
+          <span className="font-medium text-foreground">{active.name}</span>
+        </span>
+        <Link
+          href="/console/devices"
+          aria-label={`Remove ${active.prefix.toLowerCase()} filter ${active.name}`}
+          className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted-foreground/20 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X aria-hidden="true" className="size-3" />
+        </Link>
+      </Badge>
+    </div>
+  );
+}
+
 export function InventorySummary({ inventory }: { inventory: DeviceInventory }) {
   const rows = inventory.Rows ?? [];
   const fixtures = rows.filter((row) => row.FixtureSource).length;
+  const filtered = Boolean(inventory.FilterManufacturer || inventory.FilterModel);
   const [clock, setClock] = useState(() => ({ key: inventory.EvaluatedAt, fetchedAt: Date.now(), now: Date.now() }));
   useEffect(() => {
     const fetchedAt = Date.now();
@@ -472,7 +512,7 @@ export function InventorySummary({ inventory }: { inventory: DeviceInventory }) 
   const elapsed = clock.key === inventory.EvaluatedAt ? Math.max(0, Math.floor((clock.now - clock.fetchedAt) / 1000)) : 0;
   return <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
     <span>
-      <strong className="font-medium text-foreground">{formatCount(rows.length)}</strong> enrolled {rows.length === 1 ? "device" : "devices"} on this page
+      <strong className="font-medium text-foreground">{formatCount(rows.length)}</strong> {filtered ? "matching" : "enrolled"} {rows.length === 1 ? "device" : "devices"} on this page
       {fixtures > 0 && <> · {formatCount(fixtures)} fixture source</>}
     </span>
     {inventory.EvaluatedAt && (
@@ -488,16 +528,31 @@ export function InventorySummary({ inventory }: { inventory: DeviceInventory }) 
 
 function InventoryList({ inventory }: { inventory: DeviceInventory }) {
   return <Page>
+    <HardwareFilterChip inventory={inventory} />
     <EnrolledTable rows={inventory.Rows ?? []} evaluatedAt={inventory.EvaluatedAt} />
     <NextPage href={inventory.NextURL} />
   </Page>;
 }
 
 export function DeviceInventoryView({ inventory }: { inventory: DeviceInventory }) {
+  const activeFilter = hardwareFilter(inventory);
   switch (inventory.State) {
     case "error": return <Page><DeviceEmpty title="Device data could not be loaded" role="alert" href={inventory.IsDetail ? "?" : "/console/devices"} link="Try again" /></Page>;
     case "not-configured": return <Page><DeviceEmpty title="Enrolled device inventory is not configured">Configure a deployment to see its enrolled devices.</DeviceEmpty></Page>;
-    case "empty": return <Page><DeviceEmpty title={`No enrolled devices${inventory.Paged ? " after this point" : ""}`} href={inventory.Paged ? "/console/devices" : undefined} link="Return to the first page" /></Page>;
+    case "empty":
+      if (activeFilter) {
+        return <Page>
+          <HardwareFilterChip inventory={inventory} />
+          <DeviceEmpty
+            title={`No matching devices${inventory.Paged ? " after this point" : ""}`}
+            href={inventory.Paged ? activeFilter.firstPageHref : "/console/devices"}
+            link={inventory.Paged ? "Return to the first page" : "Show all devices"}
+          >
+            {!inventory.Paged && `No enrolled devices match ${activeFilter.name}.`}
+          </DeviceEmpty>
+        </Page>;
+      }
+      return <Page><DeviceEmpty title={`No enrolled devices${inventory.Paged ? " after this point" : ""}`} href={inventory.Paged ? "/console/devices" : undefined} link="Return to the first page" /></Page>;
     case "not-found": return <Page><DeviceNotFound /></Page>;
     case "invalid": return <Page><DeviceEmpty title="Device selection is not valid" href="/console/devices" link="Open enrolled devices">This device ID, page cursor or query parameter is not accepted.</DeviceEmpty></Page>;
     case "ready": return inventory.IsDetail ? inventory.Detail && <EnrolledDetail device={inventory.Detail} evaluatedAt={inventory.EvaluatedAt} /> : <InventoryList inventory={inventory} />;

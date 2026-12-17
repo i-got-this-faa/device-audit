@@ -93,6 +93,11 @@ func previewSyntheticReadings(node browserNode, index int) browserNode {
 	received := previewBaseReceivedBPS + float64((index*7919)%1000)/1000*previewReceivedSpreadBPS
 	m.NetworkReceivedBPS = metric(math.Round(received), "bytes_per_second")
 	m.NetworkSentBPS = metric(math.Round(received/previewSentToReceivedPart), "bytes_per_second")
+	// Match packages/telemetry/sensors_parse.go BatteryReadings: machines
+	// without a system battery report not_applicable rather than unavailable.
+	if m.BatteryPercent == nil && len(node.Condition.Batteries) == 0 {
+		m.BatteryPercent = &contracts.MetricV2{Unit: "percent", MissingReason: "not_applicable"}
+	}
 	node.Metrics = m
 
 	corrected, uncorrected := 0.0, 0.0
@@ -299,6 +304,37 @@ func (p *previewFleetDevices) DeviceStates(_ context.Context, after string, limi
 	return page, nil
 }
 
+func (p *previewFleetDevices) FilteredDeviceStates(_ context.Context, filter webconsole.DeviceHardwareFilter, after string, limit int) (contracts.DeviceStatePageV1, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	now := time.Now()
+	page := contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{}}
+	for i, entry := range p.entries {
+		id := entry.id
+		if id <= after {
+			continue
+		}
+		inv := entry.node.inventory
+		if inv == nil {
+			continue
+		}
+		if filter.Manufacturer != "" && inv.Manufacturer != filter.Manufacturer {
+			continue
+		}
+		if filter.Model != "" && inv.Model != filter.Model {
+			continue
+		}
+		if len(page.Devices) == limit {
+			next := page.Devices[len(page.Devices)-1].DeviceID
+			page.NextAfter = &next
+			break
+		}
+		page.Devices = append(page.Devices, p.stateOf(i, now))
+	}
+	return page, nil
+}
+
 func (p *previewFleetDevices) DeviceState(_ context.Context, id string) (contracts.DeviceStateV1, error) {
 	idx, ok := p.indexOf(id)
 	if !ok {
@@ -322,6 +358,27 @@ func (p *previewFleetDevices) LatestDeviceInventory(_ context.Context, id string
 		RecordedAt:    now.Add(-time.Hour),
 		Inventory:     p.inventoryOf(idx),
 	}, true, nil
+}
+
+func (p *previewFleetDevices) LatestDeviceInventories(_ context.Context, ids []string) (map[string]contracts.InventoryRecordV1, error) {
+	now := time.Now().UTC().Truncate(time.Second)
+	out := make(map[string]contracts.InventoryRecordV1, len(ids))
+	for _, id := range ids {
+		idx, ok := p.indexOf(id)
+		if !ok {
+			continue
+		}
+		out[id] = contracts.InventoryRecordV1{
+			SchemaVersion: contracts.InventoryRecordV1Version,
+			DeploymentID:  browserDeploymentID,
+			DeviceID:      id,
+			Revision:      1,
+			ObservedAt:    now.Add(-time.Hour),
+			RecordedAt:    now.Add(-time.Hour),
+			Inventory:     p.inventoryOf(idx),
+		}
+	}
+	return out, nil
 }
 
 func (p *previewFleetDevices) TelemetryHistory(_ context.Context, id string, from, to time.Time, after string, _ int) (contracts.TelemetryHistoryV1, error) {
@@ -610,6 +667,14 @@ func TestConsolePreviewFixtureCarriesAgentReadings(t *testing.T) {
 		}
 		if err := cond.Validate(); err != nil {
 			t.Fatalf("%s condition: %v", preview.entries[i].id, err)
+		}
+		bp := preview.entries[i].node.Metrics.BatteryPercent
+		if len(cond.Batteries) == 0 {
+			if bp == nil || bp.Value != nil || bp.Unit != "percent" || bp.MissingReason != "not_applicable" {
+				t.Fatalf("%s without battery has battery_percent=%+v, want not_applicable", preview.entries[i].id, bp)
+			}
+		} else if bp == nil || bp.Value == nil || bp.Unit != "percent" {
+			t.Fatalf("%s with battery has battery_percent=%+v, want measured percent", preview.entries[i].id, bp)
 		}
 	}
 }

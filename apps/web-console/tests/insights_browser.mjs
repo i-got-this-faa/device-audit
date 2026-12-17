@@ -86,10 +86,34 @@ try {
   assert.equal(await outlook.locator('[data-wear-gauge="storage_endurance_used"] [data-wear-median]').innerText(), "3.7 years");
   assert.match(await outlook.locator('[data-wear-gauge="battery_health"]').innerText(), /3 due now[\s\S]*1\.0% \/ mo[\s\S]*35 \/ 35/);
 
-  await cohortRows(page).filter({ hasText: "Acer" }).getByRole("link", { name: "Example device" }).click();
-  await page.waitForURL(/devices\/endpoint(:|%3A)browser-a$/);
+  // Each hardware row links directly to the filtered Devices list instead of one example device.
+  assert.equal(await page.getByRole("link", { name: "Example device" }).count(), 0);
+  const hpDevicesLink = cohortRows(page).filter({ hasText: "HP" }).getByRole("link", { name: /^View \d+ devices?$/ });
+  await hpDevicesLink.click();
+  await page.waitForURL(/\/console\/devices\?manufacturer=hp$/);
   await ready(page);
-  await page.getByRole("navigation", { name: "Device views" }).waitFor();
+  const makerChip = page.locator('[data-hardware-filter="true"]');
+  assert.match(await makerChip.innerText(), /Maker:\s*HP/);
+  const filteredRows = page.locator(".device-list tbody tr");
+  assert.equal(await filteredRows.count(), 1);
+  assert.match(await filteredRows.first().innerText(), /endpoint:browser-a[\s\S]*HP EliteBook 840 G8/);
+  // Removing the chip clears the hardware filter from the URL and shows the full fleet page.
+  await makerChip.getByRole("link", { name: /Remove maker filter HP/ }).click();
+  await page.waitForURL(/\/console\/devices$/);
+  await ready(page);
+  assert.equal(await page.locator('[data-hardware-filter="true"]').count(), 0);
+  assert.equal(await page.locator(".device-list tbody tr").count(), 3);
+  // A model filter URL shows the Model chip and matches the same normalized form.
+  await page.goto(origin + "/console/devices?manufacturer=hp&model=elitebook+840+g8");
+  await ready(page);
+  assert.match(await page.locator('[data-hardware-filter="true"]').innerText(), /Model:\s*HP EliteBook 840 G8/);
+  assert.equal(await page.locator(".device-list tbody tr").count(), 1);
+  // An unmatched hardware filter still shows the removable chip and a clear link.
+  await page.goto(origin + "/console/devices?manufacturer=acer");
+  await ready(page);
+  assert.match(await page.locator('[data-hardware-filter="true"]').innerText(), /Maker:\s*Acer/);
+  await page.getByRole("heading", { name: "No matching devices" }).waitFor();
+  await page.getByRole("link", { name: "Show all devices" }).waitFor();
   await page.goto(origin + "/console/insights");
   await ready(page);
 
@@ -118,6 +142,8 @@ try {
   await page.getByText("Needs two ranked groups").first().waitFor();
   await ready(page);
   assert.equal(await cohortRows(page).count(), 2);
+  const latitudeLink = cohortRows(page).filter({ hasText: "Latitude 5450" }).getByRole("link", { name: /^View \d+ devices?$/ });
+  assert.match((await latitudeLink.getAttribute("href")) ?? "", /^\/console\/devices\?manufacturer=dell&model=latitude(\+|%20)5450$/);
   assert.deepEqual(await page.getByLabel("Year of manufacture").locator("option").allTextContents(), ["All years"]);
   assert.equal(await page.locator('[data-replacement-outlook="true"] [data-wear-gauge="battery_health"] [data-wear-median]').innerText(), "21 months");
 
@@ -132,6 +158,10 @@ try {
   await page.getByText("More filters", { exact: true }).click();
   assert.equal(await page.locator("#insights-class").isVisible(), true);
   assert.equal(await page.locator("#insights-class").inputValue(), "laptop");
+  // Devices cannot filter by device type, so a scoped row must not link to an
+  // unscoped list whose count would include desktops and servers.
+  await cohortRows(page).nth(1).waitFor();
+  assert.equal(await cohortRows(page).getByRole("link", { name: /^View \d+ devices?$/ }).count(), 0);
   assert.equal(await page.locator("#insights-baseline").getAttribute("data-state"), "checked");
   const trendLines = await page.locator('[data-insights-trends="true"] path.recharts-line-curve').count();
   assert.ok(trendLines > 0, "monthly trend chart has no lines");

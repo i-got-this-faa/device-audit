@@ -181,6 +181,41 @@ func (d *browserDevices) DeviceStates(_ context.Context, after string, _ int) (c
 	return page, nil
 }
 
+func (d *browserDevices) FilteredDeviceStates(_ context.Context, filter webconsole.DeviceHardwareFilter, after string, limit int) (contracts.DeviceStatePageV1, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	page := contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{}}
+	if d.fail {
+		return page, errors.New("synthetic inventory outage")
+	}
+	if limit <= 0 || limit > contracts.DeviceStatePageMaxV1 {
+		limit = contracts.DeviceStatePageDefaultV1
+	}
+	now := time.Now()
+	for _, id := range browserDeviceIDs {
+		if id <= after {
+			continue
+		}
+		inv, ok := browserInventories[id]
+		if !ok {
+			continue
+		}
+		if filter.Manufacturer != "" && inv.Manufacturer != filter.Manufacturer {
+			continue
+		}
+		if filter.Model != "" && inv.Model != filter.Model {
+			continue
+		}
+		if len(page.Devices) == limit {
+			next := page.Devices[len(page.Devices)-1].DeviceID
+			page.NextAfter = &next
+			break
+		}
+		page.Devices = append(page.Devices, d.state(id, now))
+	}
+	return page, nil
+}
+
 func (d *browserDevices) DeviceState(_ context.Context, id string) (contracts.DeviceStateV1, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -12,13 +13,35 @@ import (
 
 type fakeInsights struct {
 	catalog []HardwareCatalogEntry
+	limit   int
 	err     error
 	request contracts.FleetReliabilityRequestV1
 	calls   int
 }
 
-func (f *fakeInsights) HardwareCatalog(context.Context, int) ([]HardwareCatalogEntry, error) {
-	return f.catalog, nil
+func (f *fakeInsights) HardwareCatalog(_ context.Context, limit int) ([]HardwareCatalogEntry, error) {
+	f.limit = limit
+	return f.catalog[:min(limit, len(f.catalog))], nil
+}
+
+// A catalog with more combinations than the view holds is flagged, so the
+// console does not sum a partial catalog into device counts.
+func TestInsightsFlagsTruncatedCatalog(t *testing.T) {
+	now := time.Date(2026, 12, 8, 15, 30, 0, 0, time.UTC)
+	full := make([]HardwareCatalogEntry, maxInsightsCatalogEntries)
+	for i := range full {
+		full[i] = HardwareCatalogEntry{Manufacturer: "dell", Model: "latitude " + strconv.Itoa(i), Devices: 1}
+	}
+	console := &fakeInsights{catalog: full}
+	view, _, err := Insights(context.Background(), console, "", now)
+	if err != nil || view.CatalogTruncated || len(view.Catalog) != maxInsightsCatalogEntries {
+		t.Fatalf("exact fit: truncated=%v len=%d err=%v", view.CatalogTruncated, len(view.Catalog), err)
+	}
+	console.catalog = append(full, HardwareCatalogEntry{Manufacturer: "hp", Model: "elitebook", Devices: 1})
+	view, _, err = Insights(context.Background(), console, "", now)
+	if err != nil || !view.CatalogTruncated || len(view.Catalog) != maxInsightsCatalogEntries || console.limit != maxInsightsCatalogEntries+1 {
+		t.Fatalf("overflow: truncated=%v len=%d limit=%d err=%v", view.CatalogTruncated, len(view.Catalog), console.limit, err)
+	}
 }
 
 func (f *fakeInsights) FleetReliability(_ context.Context, request contracts.FleetReliabilityRequestV1) (contracts.FleetReliabilityV1, error) {
