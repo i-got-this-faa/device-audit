@@ -307,6 +307,16 @@ Setup saves the settings alongside OAuth credentials in the owner-only
 `--part-prices`; an empty answer keeps the saved key. Never paste keys into
 command arguments.
 
+Lookups run only when an admin asks, unless you turn on scheduled pricing.
+It spends provider credits unattended, so it starts only when you name a
+daily budget and a market:
+`DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=50 DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=US sh infra/deploy/setup.sh --part-prices`.
+The budget (1 to 200) counts upstream provider attempts per UTC day. A rerun
+without these variables keeps the saved schedule; setting only one changes
+it and keeps the other. `DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false`
+turns it off. The configuration check refuses a market the provider does not
+serve.
+
 For manual configuration set `DEVICE_AUDIT_PART_PRICES_ENABLED=true`,
 `DEVICE_AUDIT_PART_PRICES_PROVIDER` and `DEVICE_AUDIT_PART_PRICES_API_KEY`.
 Choose `serpapi` (default, Google Shopping), `firecrawl` (retailer pages)

@@ -162,7 +162,9 @@ valid() {
 	DEVICE_AUDIT_POSTGRES_PASSWORD) printf '%s' "$2" | grep -Eq '^[0-9a-f]{48}$' ;;
 	DEVICE_AUDIT_PROJECT) printf '%s' "$2" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' ;;
 	DEVICE_AUDIT_IMAGE_TAG) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$' ;;
-	DEVICE_AUDIT_PART_PRICES_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
+	DEVICE_AUDIT_PART_PRICES_ENABLED | DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
+	DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET) case $2 in IN|US|GB|DE) return 0 ;; *) return 1 ;; esac ;;
+	DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET) printf '%s' "$2" | grep -Eq '^[1-9][0-9]{0,2}$' && [ "$2" -le 200 ] ;;
 	DEVICE_AUDIT_PART_PRICES_PROVIDER | DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER) case $2 in serpapi|firecrawl|ebay) return 0 ;; *) return 1 ;; esac ;;
 	DEVICE_AUDIT_PART_PRICES_API_KEY | DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.:-]{1,512}$' ;;
 	DEVICE_AUDIT_GITHUB_CLIENT_ID | DEVICE_AUDIT_GITHUB_CLIENT_SECRET) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.]{1,100}$' ;;
@@ -187,6 +189,9 @@ load() {
 # A provider or key from the environment replaces a saved one, so read both before the files.
 pricing_provider=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}
 pricing_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
+schedule_enabled=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED:-}
+schedule_market=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET:-}
+schedule_budget=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET:-}
 # A rerun reads the answers recorded by the first run.
 [ ! -f "$env_file" ] || load "$env_file"
 [ ! -f "$auth_file" ] || load "$auth_file"
@@ -505,35 +510,95 @@ if [ "$pricing" = 1 ]; then
 	if [ -n "$saved_key" ] && [ "$DEVICE_AUDIT_PART_PRICES_PROVIDER" = "$saved_provider" ]; then
 		same_provider=1
 	fi
+	saved_price_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
 	DEVICE_AUDIT_PART_PRICES_API_KEY=$pricing_key
 	if [ "$same_provider" = 1 ]; then
 		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "New $DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices (empty keeps the saved key)"
 	else
 		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices"
 	fi
+	key_note="saved the $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key to $auth_file; the controller restarts with it (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
 	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ "$same_provider" = 1 ]; then
-		echo "keeping the saved $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key in $auth_file (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
+		DEVICE_AUDIT_PART_PRICES_API_KEY=$saved_price_key
+		key_note="keeping the saved $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key in $auth_file (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
+	fi
+	valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
+		fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun: DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER sh infra/deploy/setup.sh --part-prices and enter the key at the hidden prompt"
+	if [ -n "${DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER:-}" ]; then
+		valid DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY "${DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY:-}" ||
+			fail "missing or invalid fallback key" "set DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY in $auth_file and rerun setup"
+	fi
+	check_ebay_key() {
+		[ "$1" = ebay ] || return 0
+		case $2 in
+		:*) ;;
+		*:*) [ -z "${2#*:}" ] || return 0 ;;
+		esac
+		fail "invalid $3 eBay key" "use client_id:client_secret for the $3 key and rerun sh infra/deploy/setup.sh --part-prices"
+	}
+	check_ebay_key "$DEVICE_AUDIT_PART_PRICES_PROVIDER" "$DEVICE_AUDIT_PART_PRICES_API_KEY" primary
+	check_ebay_key "${DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER:-}" "${DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY:-}" fallback
+	requested_enabled=${schedule_enabled:-}
+	schedule_enabled=${requested_enabled:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED:-}}
+	if [ -n "$schedule_enabled" ]; then
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED "$schedule_enabled" ||
+			fail "invalid schedule flag" "rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false sh infra/deploy/setup.sh --part-prices"
+	fi
+	# Scheduled pricing spends provider credits unattended, so it starts only
+	# when the admin names a daily budget and a market. A rerun without them
+	# keeps the saved schedule; SCHEDULE_ENABLED=false turns it off.
+	schedule_fix="rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=<1-200> DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=<IN|US|GB|DE> sh infra/deploy/setup.sh --part-prices"
+	if [ "$requested_enabled" = false ]; then
+		schedule_lines=DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false
+	elif [ -n "${schedule_budget:-}${schedule_market:-}" ] || [ "$schedule_enabled" = true ]; then
+		# Changing one setting keeps the other saved one.
+		schedule_budget=${schedule_budget:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET:-}}
+		schedule_market=${schedule_market:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET:-}}
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET "$schedule_budget" ||
+			fail "scheduled part pricing needs a daily lookup budget from 1 to 200" "$schedule_fix"
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET "$schedule_market" ||
+			fail "scheduled part pricing needs a market (IN, US, GB or DE)" "$schedule_fix"
+		schedule_enabled=true
+		schedule_lines="DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true
+DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=$schedule_market
+DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=$schedule_budget"
 	else
-		valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
-			fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun: DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER sh infra/deploy/setup.sh --part-prices and enter the key at the hidden prompt"
-		# Fallback provider lines stay; the primary settings are replaced. grep
-		# exits 1 when it keeps no line; any other failure would drop sign-in
-		# settings, so it stops setup before the file is replaced.
-		rm -f "$auth_file.new"
-		if grep -Ev '^DEVICE_AUDIT_PART_PRICES_(ENABLED|PROVIDER|API_KEY)=' "$auth_file" >"$auth_file.new"; then :
-		elif [ $? -ne 1 ]; then
-			rm -f "$auth_file.new"
-			fail "could not read $auth_file" "check that the disk is healthy and the file is readable, then rerun setup with --part-prices"
+		schedule_lines=
+		if [ "$schedule_enabled" = false ]; then
+			schedule_lines=DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false
+		else
+			echo "to price parts automatically within a daily budget, $schedule_fix"
 		fi
-		cat >>"$auth_file.new" <<EOF
+	fi
+	# eBay has no India marketplace, and the controller refuses to start with
+	# a scheduled market its providers cannot search. This also catches a
+	# provider switch that leaves a saved IN schedule.
+	if [ "$schedule_enabled" = true ] && [ "${schedule_market:-}" = IN ] &&
+		[ "${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}" = ebay ] && [ "${DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER:-ebay}" = ebay ]; then
+		fail "eBay part prices cover US, GB and DE, not the scheduled market IN" "rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=US sh infra/deploy/setup.sh --part-prices, or choose serpapi or firecrawl with DEVICE_AUDIT_PART_PRICES_PROVIDER"
+	fi
+	# Commit the provider and schedule together after validating both.
+	rm -f "$auth_file.new"
+	if grep -Ev '^DEVICE_AUDIT_PART_PRICES_(ENABLED|PROVIDER|API_KEY|SCHEDULE_ENABLED|SCHEDULE_MARKET|SCHEDULE_DAILY_BUDGET)=' "$auth_file" >"$auth_file.new"; then :
+	elif [ $? -ne 1 ]; then
+		rm -f "$auth_file.new"
+		fail "could not read $auth_file" "check that the disk is healthy and the file is readable, then rerun setup with --part-prices"
+	fi
+	cat >>"$auth_file.new" <<EOF
 DEVICE_AUDIT_PART_PRICES_ENABLED=true
 DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER
 DEVICE_AUDIT_PART_PRICES_API_KEY=$DEVICE_AUDIT_PART_PRICES_API_KEY
 EOF
-		mv "$auth_file.new" "$auth_file"
-		echo "saved the $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key to $auth_file; the controller restarts with it (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
+	if [ -n "$schedule_lines" ]; then
+		printf '%s\n' "$schedule_lines" >>"$auth_file.new"
 	fi
+	mv "$auth_file.new" "$auth_file"
 	load "$auth_file"
+	echo "$key_note"
+	case $schedule_lines in
+	*=false) echo "turned off scheduled part pricing in $auth_file" ;;
+	?*) echo "scheduled part pricing: up to $schedule_budget attempts a day for market $schedule_market, starting one hour after the controller starts" ;;
+	esac
 fi
 
 step "Checking the configuration"

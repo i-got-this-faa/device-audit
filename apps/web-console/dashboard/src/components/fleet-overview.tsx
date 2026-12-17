@@ -377,7 +377,7 @@ export function FleetOverview({
       pred.modelUnavailable && !noModel ? `${formatCount(pred.modelUnavailable)} without a model` : null,
       pred.otherUnknown ? `${formatCount(pred.otherUnknown)} unknown` : null,
       pred.stale > 0 ? `${formatCount(pred.stale)} expired` : null,
-      noModel ? "Automatic hardware wear checks still run. To turn on forecasts, promote an approved model in the model registry." : null,
+      noModel ? "Automatic hardware wear checks still run. To turn on forecasts, promote an approved model through the model registry API." : null,
     ].filter(Boolean).join(" · ");
     metrics.push({
       label: pred.assessed ? "Open predictions" : "Predictions",
