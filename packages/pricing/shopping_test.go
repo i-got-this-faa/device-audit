@@ -145,10 +145,10 @@ func TestProviderReadiness(t *testing.T) {
 
 // One part, market or caller must not change the readiness every admin sees.
 func TestReadinessIgnoresPerRequestOutcomes(t *testing.T) {
-	provider := &stubProvider{err: errKey}
+	provider := &stubProvider{err: ErrKey}
 	c := NewCatalogue(provider, nil)
 	part := PublicPart{"Dell", "ABC-123"}
-	if _, err := c.Lookup(context.Background(), part, "US", true); !errors.Is(err, errKey) {
+	if _, err := c.Lookup(context.Background(), part, "US", true); !errors.Is(err, ErrKey) {
 		t.Fatalf("lookup error = %v", err)
 	}
 	provider.err = ErrMarket

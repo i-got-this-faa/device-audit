@@ -119,7 +119,24 @@ const labelOf = (device: EnrolledDevice) => device.RevokedAt ? "Revoked" : devic
 
 const componentColumn = columnsFor<ComponentRecord>();
 
-function ComponentsTable({ components, missingModel }: { components: ComponentRecord[]; missingModel: string }) {
+function componentSearchPart(part: ComponentRecord): string {
+  return (part.part_number?.trim() || part.model?.trim() || "");
+}
+
+function componentPriceHref(part: ComponentRecord, deviceId: string | undefined): string | undefined {
+  if (!deviceId || part.price_reason || !part.manufacturer?.trim()) return undefined;
+  const partNumber = componentSearchPart(part);
+  if (!partNumber) return undefined;
+  return "/console/part-prices?" + new URLSearchParams({
+    maker: part.manufacturer.trim(),
+    model: partNumber,
+    device_id: deviceId,
+  }).toString();
+}
+
+function ComponentsTable({ components, missingModel, deviceId }: { components: ComponentRecord[]; missingModel: string; deviceId?: string }) {
+  const hasPartNumber = useMemo(() => components.some((part) => Boolean(part.part_number?.trim())), [components]);
+  const hasPriceLink = useMemo(() => Boolean(deviceId) && components.some((part) => Boolean(componentPriceHref(part, deviceId))), [components, deviceId]);
   const columns = useMemo(() => [
     componentColumn.accessor("id", {
       header: "Component", filterFn: "includesString", sortFn: "alphanumeric", sortDescFirst: false, enableHiding: false,
@@ -135,7 +152,22 @@ function ComponentsTable({ components, missingModel }: { components: ComponentRe
         ? <span className="whitespace-nowrap">{part.model}</span>
         : <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>,
     }),
-  ], [missingModel]);
+    ...(hasPartNumber ? [componentColumn.accessor((row) => row.part_number ?? "", {
+      id: "partNumber", header: "Part number", sortFn: "alphanumeric", sortDescFirst: false,
+      cell: ({ row: { original: part } }) => part.part_number?.trim()
+        ? <span className="font-mono text-[13px] whitespace-nowrap">{part.part_number}</span>
+        : <span className="text-muted-foreground">—</span>,
+    })] : []),
+    ...(hasPriceLink ? [componentColumn.display({
+      id: "partPrice", header: "Part price",
+      cell: ({ row: { original: part } }) => {
+        const href = componentPriceHref(part, deviceId);
+        return href
+          ? <Link className="text-xs font-medium whitespace-nowrap underline underline-offset-4" href={href}>Find price</Link>
+          : <span className="text-muted-foreground">—</span>;
+      },
+    })] : []),
+  ], [missingModel, hasPartNumber, hasPriceLink, deviceId]);
   return <DataTable label="Components" className="component-list" data={components} columns={columns} getRowId={(row) => row.id}
     search={components.length > 10 ? { column: "id", placeholder: "Search components" } : undefined} empty="No components." />;
 }
@@ -351,7 +383,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         </p>}
       </div>
       {hasInventory ? components.length > 0
-        ? <ComponentsTable components={components} missingModel="Missing model metadata" />
+        ? <ComponentsTable components={components} missingModel="Missing model metadata" deviceId={!device.RevokedAt && device.Source !== "fixture" ? device.ID : undefined} />
         : <p className="text-sm text-muted-foreground">Durable inventory contains zero component entries.</p>
         : <p className="text-sm text-muted-foreground">{device.InventoryError ? "Inventory could not be loaded; try again" : "No durable inventory revision recorded"}</p>}
     </div> : <p className="text-sm text-muted-foreground">Component inventory metadata is read through the inventory API and is not shown here.</p>}

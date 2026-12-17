@@ -634,7 +634,7 @@ type browserFleetParts struct{}
 func (f browserFleetParts) PartsForDevice(ctx context.Context, market, device string) ([]pricing.FleetPart, bool, error) {
 	if device == "endpoint:browser-a" {
 		parts, _, _ := f.FleetParts(ctx, market)
-		return parts[:1], false, nil
+		return parts, false, nil
 	}
 	if device != "" {
 		return []pricing.FleetPart{}, false, nil

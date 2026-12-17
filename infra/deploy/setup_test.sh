@@ -9,6 +9,7 @@ sed -n '/^fail() {/,/^step "Checking this host"/{ /^step "/!p; }
  /^load() {/,/^}/p' "$setup" >"$tmp/functions"
 . "$tmp/functions"
 sed -n '/^if \[ -z "\${DEVICE_AUDIT_RELAY_IPV4:-}"/,/^controller_port=/{ /^controller_port=/!p; }' "$setup" >"$tmp/address"
+sed -n '/^pricing_provider=/,/\[ ! -f "\$auth_file" \]/p' "$setup" >"$tmp/load_env"
 sed -n '/^if \[ "\$pricing" = 1 /,/^fi$/p' "$setup" >"$tmp/prices"
 assume_yes=1
 getent() { echo '127.0.1.1 STREAM audit'; }
@@ -58,12 +59,57 @@ pricing_key=
 cmp "$auth_file" "$tmp/before"
 for provider in ebay serpapi; do
 	: >"$auth_file"
-	unset DEVICE_AUDIT_PART_PRICES_PROVIDER
+	unset DEVICE_AUDIT_PART_PRICES_PROVIDER pricing_provider
 	if [ "$provider" = ebay ]; then DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay; fi
 	pricing_key=example
 	. "$tmp/prices"
 	grep -qx "DEVICE_AUDIT_PART_PRICES_PROVIDER=$provider" "$auth_file"
 done
+
+# Environment DEVICE_AUDIT_PART_PRICES_PROVIDER must survive load "$auth_file" and switch providers cleanly.
+env_file=$tmp/missing.env
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_PROVIDER=firecrawl DEVICE_AUDIT_PART_PRICES_API_KEY=old-fc DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=backup >"$auth_file"
+DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
+DEVICE_AUDIT_PART_PRICES_API_KEY=new-serp
+. "$tmp/load_env"
+[ "$pricing_provider" = serpapi ] || bad "env provider was not preserved before load"
+[ "$DEVICE_AUDIT_PART_PRICES_PROVIDER" = firecrawl ] || bad "load did not read saved provider"
+. "$tmp/prices"
+[ "$DEVICE_AUDIT_PART_PRICES_PROVIDER" = serpapi ] || bad "env provider did not override saved provider"
+grep -qx DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi "$auth_file" || bad "saved provider not updated"
+grep -qx DEVICE_AUDIT_PART_PRICES_API_KEY=new-serp "$auth_file" || bad "saved key not updated"
+grep -qx DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=ebay "$auth_file" || bad "fallback provider dropped"
+
+# Switching providers without supplying a new key must fail instead of reusing the old provider's key.
+DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay
+unset DEVICE_AUDIT_PART_PRICES_API_KEY
+if (. "$tmp/load_env"; . "$tmp/prices") 2>"$tmp/error"; then
+	bad "accepted switching provider without a new key"
+else
+	grep -q 'fix: .*DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay sh infra/deploy/setup.sh --part-prices' "$tmp/error" || bad "missing exact rerun fix when switching provider"
+fi
+grep -qx DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi "$auth_file" || bad "failed switch altered auth_file"
+
+# An older auth file has a key but no provider line, so the key is SerpApi's;
+# a provider from the environment must not adopt it.
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_API_KEY=old-serp >"$auth_file"
+DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay
+unset DEVICE_AUDIT_PART_PRICES_API_KEY
+if (. "$tmp/load_env"; . "$tmp/prices") 2>"$tmp/error"; then
+	bad "kept a SerpApi key from an auth file without a provider line for ebay"
+else
+	grep -q 'fix: .*DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay sh infra/deploy/setup.sh --part-prices' "$tmp/error" || bad "missing rerun fix for an old auth file"
+fi
+
+# An invalid provider fails with the valid list and rerun command.
+DEVICE_AUDIT_PART_PRICES_PROVIDER=bogus
+DEVICE_AUDIT_PART_PRICES_API_KEY=some-key
+if (. "$tmp/load_env"; . "$tmp/prices") 2>"$tmp/error"; then
+	bad "accepted invalid part-price provider"
+else
+	grep -q 'fix: .*serpapi, firecrawl or ebay' "$tmp/error" || bad "invalid provider fix missing valid list"
+fi
+unset DEVICE_AUDIT_PART_PRICES_PROVIDER DEVICE_AUDIT_PART_PRICES_API_KEY pricing_provider pricing_key
 
 # start_stack retries once when a port is still held, then names the port.
 home=$tmp/home

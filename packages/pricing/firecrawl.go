@@ -87,7 +87,7 @@ func (p *Firecrawl) Lookup(ctx context.Context, part PublicPart, market string) 
 		Data    json.RawMessage `json:"data"`
 	}
 	if json.Unmarshal(raw, &payload) != nil || !payload.Success || len(payload.Data) == 0 {
-		return SearchResult{}, errShape
+		return SearchResult{}, ErrShape
 	}
 	var data struct {
 		Web []firecrawlPage `json:"web"`
@@ -95,11 +95,11 @@ func (p *Firecrawl) Lookup(ctx context.Context, part PublicPart, market string) 
 	if json.Unmarshal(payload.Data, &data) != nil {
 		// The scrape-enabled search guide also documents a flat data array.
 		if json.Unmarshal(payload.Data, &data.Web) != nil {
-			return SearchResult{}, errShape
+			return SearchResult{}, ErrShape
 		}
 	}
 	if data.Web == nil {
-		return SearchResult{}, errShape
+		return SearchResult{}, ErrShape
 	}
 	result := SearchResult{Provider: "firecrawl", Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
 	seen := map[string]bool{}

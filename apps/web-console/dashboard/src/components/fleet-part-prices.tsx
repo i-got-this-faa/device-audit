@@ -7,17 +7,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { estimate, isBracket, type Bracket } from "@/lib/part-prices";
+import {
+  defaultMarketFor, estimate, formatPartPriceError, isBracket, partPriceMarkets,
+  readPartPriceError, readSupportedMarkets, type Bracket,
+} from "@/lib/part-prices";
 import { isRecord } from "@/lib/use-console-data";
 
 const api = "/console/api/part-prices/fleet";
-const markets = [["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["DE", "Germany"]];
 const batch = 6;
 // The most common parts come first; the rest stay one click away.
 const shown = 20;
 
 type Part = { manufacturer: string; part_number: string; type: string; devices: number; bracket: Bracket | null; outdated: boolean };
-type Fleet = { market: string; parts: Part[]; unpriced: number; truncated: boolean };
+type Fleet = { market: string; supported_markets?: string[]; parts: Part[]; unpriced: number; truncated: boolean };
+type Feedback = { kind: "status" | "error"; text: string };
 
 function isPart(value: unknown): value is Part {
   return isRecord(value) && typeof value.manufacturer === "string" && typeof value.part_number === "string" &&
@@ -31,53 +34,85 @@ function isFleet(value: unknown): value is Fleet {
 }
 
 /** Market estimates for the part numbers enrolled devices report. Listing never calls a provider; pricing is an explicit admin action. */
-export function FleetPartPrices({ device, onLookup }: { device: string; onLookup: () => void }) {
+export function FleetPartPrices({ device, supportedMarkets, onLookup }: {
+  device: string;
+  supportedMarkets?: readonly string[];
+  onLookup: () => void;
+}) {
   const { session, sessionExpired } = useConsoleWorkspace();
-  const [market, setMarket] = useState(markets[0][0]);
+  const [market, setMarket] = useState(() => defaultMarketFor(supportedMarkets));
+  const [marketPicked, setMarketPicked] = useState(false);
   const [fleet, setFleet] = useState<Fleet>();
   const [error, setError] = useState("");
   const [loads, setLoads] = useState(0);
   const [confirmed, setConfirmed] = useState(false);
   const [working, setWorking] = useState(false);
-  const [note, setNote] = useState("");
+  const [feedback, setFeedback] = useState<Feedback>();
   const [showAll, setShowAll] = useState(false);
+
+  const effectiveSupported = supportedMarkets ?? readSupportedMarkets(fleet?.supported_markets);
+  useEffect(() => {
+    if (marketPicked || !effectiveSupported || effectiveSupported.includes(market)) return;
+    setMarket(defaultMarketFor(effectiveSupported));
+  }, [marketPicked, effectiveSupported, market]);
 
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch(`${api}?market=${market}${device ? "&device_id=" + encodeURIComponent(device) : ""}`, { cache: "no-store", credentials: "same-origin", signal: controller.signal, headers: { Accept: "application/json" } });
+        const response = await fetch(`${api}?market=${market}${device ? "&device_id=" + encodeURIComponent(device) : ""}`, {
+          cache: "no-store", credentials: "same-origin", signal: controller.signal, headers: { Accept: "application/json" },
+        });
         if (response.status === 401) { sessionExpired(); return; }
-        const raw: unknown = response.ok ? await response.json() : undefined;
+        const raw: unknown = await response.json().catch(() => undefined);
         if (controller.signal.aborted) return;
-        if (isFleet(raw)) { setFleet(raw); setError(""); } else { setFleet(undefined); setError("Fleet parts couldn’t be loaded."); }
+        if (response.ok && isFleet(raw)) {
+          setFleet(raw);
+          setError("");
+        } else {
+          setFleet(undefined);
+          setError(formatPartPriceError(readPartPriceError(raw), response.status, session.role));
+        }
       } catch {
-        if (!controller.signal.aborted) setError("Fleet parts couldn’t be loaded.");
+        if (!controller.signal.aborted) setError(formatPartPriceError({ reason: "network" }, 0, session.role));
       }
     })();
     return () => controller.abort();
-  }, [market, device, loads, sessionExpired]);
+  }, [market, device, loads, session.role, sessionExpired]);
+
+  const marketUnsupported = Boolean(effectiveSupported && !effectiveSupported.includes(market));
+  const marketWarning = marketUnsupported && session.role === "admin"
+    ? formatPartPriceError({ reason: "unsupported_market", supportedMarkets: [...effectiveSupported!] }, 400, session.role)
+    : "";
 
   async function price() {
-    if (!confirmed || working) return;
+    if (!confirmed || working || marketUnsupported) return;
     setWorking(true);
-    setNote("");
+    setFeedback(undefined);
     try {
       const response = await fetch(api, {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": session.csrf_token },
-        body: JSON.stringify({ market, public_parts_confirmed: true }),
+        body: JSON.stringify(device
+          ? { market, device_id: device, public_parts_confirmed: true }
+          : { market, public_parts_confirmed: true }),
       });
       if (response.status === 401) { sessionExpired(); return; }
-      const raw: unknown = response.ok ? await response.json() : undefined;
-      if (isRecord(raw) && Number.isSafeInteger(raw.priced) && Number.isSafeInteger(raw.remaining)) {
-        setNote(raw.remaining === 0 && raw.priced === 0 ? "No prices found in this batch." : raw.remaining === 0 ? `Priced ${raw.priced} part${raw.priced === 1 ? "" : "s"}.` :
-          `Priced ${raw.priced}. ${raw.remaining} still need a lookup.`);
+      const raw: unknown = await response.json().catch(() => undefined);
+      if (response.ok && isRecord(raw) && Number.isSafeInteger(raw.priced) && Number.isSafeInteger(raw.remaining)) {
+        const priced = raw.priced as number;
+        const remaining = raw.remaining as number;
+        setFeedback({
+          kind: "status",
+          text: remaining === 0 && priced === 0 ? "No prices found in this batch."
+            : remaining === 0 ? `Priced ${priced} part${priced === 1 ? "" : "s"}.`
+              : `Priced ${priced}. ${remaining} still need a lookup.`,
+        });
       } else {
-        setNote("The batch couldn’t be completed.");
+        setFeedback({ kind: "error", text: formatPartPriceError(readPartPriceError(raw), response.status, session.role) });
       }
     } catch {
-      setNote("The price provider couldn’t be reached.");
+      setFeedback({ kind: "error", text: formatPartPriceError({ reason: "network" }, 0, session.role) });
     } finally {
       setWorking(false);
       onLookup();
@@ -86,23 +121,24 @@ export function FleetPartPrices({ device, onLookup }: { device: string; onLookup
   }
 
   const next = Math.min(fleet?.unpriced ?? 0, batch);
+  const notice = marketWarning ? { kind: "error" as const, text: marketWarning } : feedback;
   return <Card>
     <CardHeader>
       <CardTitle>{device ? "Parts in " + device : "Parts in your fleet"}</CardTitle>
     </CardHeader>
     <CardContent className="space-y-3">
       <div className="max-w-xs space-y-2"><Label htmlFor="fleet-market">Estimate market</Label>
-        <NativeSelect id="fleet-market" value={market} onChange={e => { setMarket(e.target.value); setNote(""); }}>
-          {markets.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+        <NativeSelect id="fleet-market" value={market} onChange={e => { setMarketPicked(true); setMarket(e.target.value); setFeedback(undefined); }}>
+          {partPriceMarkets.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
         </NativeSelect></div>
-      {!device && session.role === "admin" && fleet && next > 0 && <div className="space-y-2">
+      {session.role === "admin" && fleet && next > 0 && <div className="space-y-2">
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
           Send these parts’ manufacturer and part number to the configured price provider. No device or user information is sent.</label>
-        <Button type="button" disabled={!confirmed || working} onClick={() => void price()}>{working ? "Checking prices…" : fleet.unpriced > next ? `Price ${next} of ${fleet.unpriced} unpriced parts` : `Price ${next} part${next === 1 ? "" : "s"}`}</Button>
+        <Button type="button" disabled={!confirmed || working || marketUnsupported} onClick={() => void price()}>{working ? "Checking prices…" : fleet.unpriced > next ? `Price ${next} of ${fleet.unpriced} unpriced parts` : `Price ${next} part${next === 1 ? "" : "s"}`}</Button>
       </div>}
       {device && <a className="text-sm underline" href="/console/part-prices">View and price fleet parts</a>}
-      {note && <p role="status" className="text-sm">{note}</p>}
-      {error ? <p role="alert">{error}</p> : !fleet ? <p role="status">Loading fleet parts…</p> :
+      {notice && <p role={notice.kind === "error" ? "alert" : "status"} className={notice.kind === "error" ? "text-sm text-destructive" : "text-sm"}>{notice.text}</p>}
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : !fleet ? <p role="status">Loading fleet parts…</p> :
         fleet.parts.length === 0 ? <p>No searchable catalog part numbers reported yet.</p> :
         <Table>
           <TableHeader><TableRow><TableHead>Part</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Devices</TableHead><TableHead>Market estimate</TableHead></TableRow></TableHeader>

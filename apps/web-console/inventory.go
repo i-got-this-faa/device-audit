@@ -56,8 +56,9 @@ type InventoryComponentRow struct {
 	Manufacturer string `json:"manufacturer,omitempty"`
 	PartNumber   string `json:"part_number,omitempty"`
 	MissingModel bool   `json:"missing_model"`
-	// PriceReason is empty when Manufacturer and Model can prefill a public
-	// part-price lookup, or a pricing.PartReason* code explaining why not.
+	// PriceReason is empty when Manufacturer and PartNumber (falling back to
+	// Model) can prefill a public part-price lookup, or a pricing.PartReason*
+	// code explaining why not.
 	PriceReason string `json:"price_reason,omitempty"`
 }
 
@@ -257,7 +258,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 							Manufacturer: comp.Manufacturer,
 							PartNumber:   comp.PartNumber,
 							MissingModel: missing,
-							PriceReason:  priceReason(comp.Manufacturer, comp.Model),
+							PriceReason:  priceReason(comp.Manufacturer, comp.PartNumber, comp.Model),
 						})
 					}
 				}
@@ -445,8 +446,14 @@ func byteRate(v float64) string {
 	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) + " " + units[i]
 }
 
-// priceReason reads only the public manufacturer and model strings.
-func priceReason(manufacturer, model string) string {
-	_, reason := pricing.InventoryPart(manufacturer, model)
+// priceReason reads only the public manufacturer, part number, and model strings.
+// It judges partNumber when present (matching internal/controller/part_prices.go),
+// falling back to model when partNumber is blank.
+func priceReason(manufacturer, partNumber, model string) string {
+	candidate := strings.TrimSpace(partNumber)
+	if candidate == "" {
+		candidate = model
+	}
+	_, reason := pricing.InventoryPart(manufacturer, candidate)
 	return reason
 }
