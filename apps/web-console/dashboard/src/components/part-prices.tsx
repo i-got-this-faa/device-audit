@@ -8,11 +8,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { isRecord, useConsoleData } from "@/lib/use-console-data";
-import { bracketSummary, isBracket, money, readPartPriceStatus, type Bracket } from "@/lib/part-prices";
+import {
+  bracketSummary, defaultMarketFor, formatPartPriceError, isBracket, money, partPriceErrorFixes,
+  partPriceMarkets, readPartPriceError, readPartPriceStatus, type Bracket,
+} from "@/lib/part-prices";
 import { FleetPartPrices } from "@/components/fleet-part-prices";
 
 const api = "/console/api/part-prices";
-const markets = [["IN", "India"], ["US", "United States"], ["GB", "United Kingdom"], ["DE", "Germany"]];
 const providers: Record<string, string> = { serpapi: "Google Shopping via SerpApi", firecrawl: "Retailer pages via Firecrawl", ebay: "eBay" };
 const stockLabels: Record<string, string> = { reported_in_stock: "Seller lists in stock", reported_out_of_stock: "Seller lists out of stock", reported_backorder: "Seller lists preorder or backorder", unknown: "Stock not checked" };
 const conditionLabels: Record<string, string> = { new: "New", used: "Used", refurbished: "Refurbished", unknown: "Condition not stated" };
@@ -82,7 +84,8 @@ function EstimateSummary({ estimate, expiresAt }: { estimate: Estimate; expiresA
 export function PartPrices({ maker = "", model = "", device = "" }: { maker?: string; model?: string; device?: string }) {
   const { session, sessionExpired } = useConsoleWorkspace();
   const { state, refresh: refreshStatus } = useConsoleData(api, readPartPriceStatus);
-  const [values, setValues] = useState<Values>({ manufacturer: maker, part_number: model, market: markets[0][0] });
+  const [values, setValues] = useState<Values>({ manufacturer: maker, part_number: model, market: partPriceMarkets[0][0] });
+  const [marketPicked, setMarketPicked] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<{ values: Values; reply: Result }>();
   const [error, setError] = useState("");
@@ -91,8 +94,23 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
+  const supportedMarkets = state.kind === "data" && state.value.enabled ? state.value.supportedMarkets : undefined;
+  useEffect(() => {
+    if (marketPicked || !supportedMarkets || supportedMarkets.includes(values.market)) return;
+    setValues(v => ({ ...v, market: defaultMarketFor(supportedMarkets) }));
+  }, [marketPicked, supportedMarkets, values.market]);
+
+  const marketUnsupported = Boolean(supportedMarkets && !supportedMarkets.includes(values.market));
+  const marketWarning = marketUnsupported
+    ? formatPartPriceError({ reason: "unsupported_market", supportedMarkets }, 400, session.role)
+    : "";
+
   async function lookup(search: Values, refresh: boolean) {
     if (!confirmed || request.current || state.kind !== "data" || !state.value.enabled) return;
+    if (supportedMarkets && !supportedMarkets.includes(search.market)) {
+      setError(formatPartPriceError({ reason: "unsupported_market", supportedMarkets }, 400, session.role));
+      return;
+    }
     const controller = new AbortController();
     request.current = controller;
     setWorking(true);
@@ -105,16 +123,20 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
         body: JSON.stringify({ ...search, refresh, public_part_confirmed: true }),
       });
       if (response.status === 401) { sessionExpired(); return; }
+      const raw: unknown = await response.json().catch(() => undefined);
       if (!response.ok) {
-        setError(response.status === 400 ? "Check the manufacturer and public part number." :
-          response.status === 429 ? "Too many lookups just now. Try again shortly." : "The lookup failed.");
+        if (!controller.signal.aborted) {
+          setError(formatPartPriceError(readPartPriceError(raw), response.status, session.role));
+        }
         return;
       }
-      const raw: unknown = await response.json();
-      if (!isResult(raw)) { setError("No usable price result came back."); return; }
+      if (!isResult(raw)) {
+        if (!controller.signal.aborted) setError(formatPartPriceError({ reason: "response_shape" }, 502, session.role));
+        return;
+      }
       if (!controller.signal.aborted) setResult({ values: search, reply: raw });
     } catch {
-      if (!controller.signal.aborted) setError("The price provider couldn’t be reached.");
+      if (!controller.signal.aborted) setError(formatPartPriceError({ reason: "network" }, 0, session.role));
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -173,23 +195,23 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
       </CardHeader>
       <CardContent className="space-y-4">
         {state.kind === "loading" ? <p role="status">Checking availability…</p> :
-          state.kind === "error" ? <p role="alert">Part price settings couldn’t be loaded.</p> :
-          !state.value.enabled ? <p role="status">Online price lookup is turned off. Ask your Device Audit administrator to enable it.</p> :
+          state.kind === "error" ? <p role="alert">{formatPartPriceError(undefined, state.status, session.role)}</p> :
+          !state.value.enabled ? <p role="status">{partPriceErrorFixes.disabled[session.role === "admin" ? "admin" : "viewer"]}</p> :
           <form onSubmit={submit} className="grid gap-3">
-            {session.role === "admin" && <p role="status" className="text-sm">{state.value.message}</p>}
+            {session.role === "admin" && state.value.message !== (error || marketWarning) && <p role="status" className="text-sm">{state.value.message}</p>}
             {model && <p className="text-sm text-muted-foreground">Confirm the prefilled manufacturer part number before searching.</p>}
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="space-y-2"><Label htmlFor="part-maker">Manufacturer</Label><Input id="part-maker" required maxLength={64} value={values.manufacturer} onChange={e => setValues(v => ({ ...v, manufacturer: e.target.value }))} /></div>
               <div className="space-y-2"><Label htmlFor="part-number">Public part number</Label><Input id="part-number" required maxLength={64} value={values.part_number} onChange={e => setValues(v => ({ ...v, part_number: e.target.value }))} /></div>
-              <div className="space-y-2"><Label htmlFor="part-market">Market</Label><NativeSelect id="part-market" value={values.market} onChange={e => setValues(v => ({ ...v, market: e.target.value }))}>
-                {markets.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              <div className="space-y-2"><Label htmlFor="part-market">Market</Label><NativeSelect id="part-market" value={values.market} onChange={e => { setMarketPicked(true); setError(""); setValues(v => ({ ...v, market: e.target.value })); }}>
+                {partPriceMarkets.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </NativeSelect></div>
             </div>
             <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
               This is a public part number. Send it and the manufacturer to the configured price provider.</label>
-            <Button type="submit" disabled={working || !confirmed} className="justify-self-start">{working ? "Checking prices…" : "Find prices"}</Button>
+            <Button type="submit" disabled={working || !confirmed || marketUnsupported} className="justify-self-start">{working ? "Checking prices…" : "Find prices"}</Button>
           </form>}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {(marketWarning || error) && <p role="alert" className="text-sm text-destructive">{marketWarning || error}</p>}
       </CardContent>
     </Card>
     {result && <Card aria-live="polite">
@@ -213,6 +235,6 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
         <Button type="button" variant="outline" disabled={working || !confirmed} onClick={() => void lookup(result.values, true)}>Refresh these prices</Button>
       </CardContent>
     </Card>}
-    {state.kind === "data" && state.value.enabled && <FleetPartPrices device={device} onLookup={refreshStatus} />}
+    {state.kind === "data" && state.value.enabled && <FleetPartPrices device={device} supportedMarkets={supportedMarkets} onLookup={refreshStatus} />}
   </div>;
 }

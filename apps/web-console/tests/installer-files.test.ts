@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { acceptsInstallers, linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
 import { adminRejectionFix, adminRejectionFixes } from "../dashboard/src/lib/admin-request";
-import { partPriceReadinessFixes, readPartPriceStatus } from "../dashboard/src/lib/part-prices";
+import {
+  defaultMarketFor, formatPartPriceError, partPriceErrorFixes, partPriceReadinessFixes,
+  readPartPriceError, readPartPriceStatus,
+} from "../dashboard/src/lib/part-prices";
 import { formatHardwareLabel, formatHardwareName } from "../dashboard/src/lib/format";
 
 const config: EnrollmentConfig = {
@@ -256,6 +259,42 @@ test("part price readiness maps every reason from packages/pricing and surfaces 
   expect(unknown?.message).toContain("provider_throttled");
   expect(unknown?.message).not.toContain("Last successful price lookup");
   expect(unknown?.message).not.toContain("Price provider configured");
+  const withMarkets = readPartPriceStatus({ enabled: true, supported_markets: ["US", "GB", "DE"] });
+  expect(withMarkets?.supportedMarkets).toEqual(["US", "GB", "DE"]);
+  expect(defaultMarketFor(withMarkets?.supportedMarkets)).toBe("US");
+  expect(defaultMarketFor(["IN", "US", "GB", "DE"])).toBe("IN");
+});
+
+test("part price error formatting maps every Go code with role-safe fixes", () => {
+  const pricingSource = readFileSync(join(import.meta.dir, "../../../packages/pricing/catalog.go"), "utf8");
+  const readiness = [...pricingSource.matchAll(/Readiness[A-Z]\w*\s*=\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  const errorCodes = [...pricingSource.matchAll(/Error[A-Z]\w*\s*=\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  expect(readiness.length).toBeGreaterThan(0);
+  expect(errorCodes.length).toBeGreaterThan(0);
+
+  for (const code of errorCodes) {
+    expect(partPriceErrorFixes[code]?.admin.trim().length).toBeGreaterThan(0);
+    expect(partPriceErrorFixes[code]?.viewer.trim().length).toBeGreaterThan(0);
+  }
+  for (const code of [...readiness, ...errorCodes]) {
+    const adminMsg = formatPartPriceError({ reason: code }, 502, "admin");
+    const viewerMsg = formatPartPriceError({ reason: code }, 502, "viewer");
+    expect(adminMsg.length).toBeGreaterThan(0);
+    expect(viewerMsg.length).toBeGreaterThan(0);
+    // Viewers never see host commands, env vars, or readiness internals.
+    expect(viewerMsg).not.toContain("setup.sh");
+    expect(viewerMsg).not.toContain("DEVICE_AUDIT_");
+    expect(viewerMsg).not.toContain("check-config");
+  }
+  expect(formatPartPriceError({ reason: "bad_key" }, 502, "admin")).toContain("sh infra/deploy/setup.sh --part-prices");
+  expect(formatPartPriceError({ reason: "disabled" }, 503, "admin")).toContain("sh infra/deploy/setup.sh --part-prices");
+  expect(formatPartPriceError({ reason: "bad_key" }, 502, "viewer")).toContain("Ask your Device Audit admin");
+  expect(formatPartPriceError({ reason: "disabled" }, 503, "viewer")).toContain("Ask your Device Audit admin");
+  expect(formatPartPriceError({ reason: "unavailable" }, 502, "viewer")).toContain("Ask your Device Audit admin");
+
+  const parsedMarket = readPartPriceError({ reason: "unsupported_market", supported_markets: ["US", "GB", "DE"] });
+  expect(formatPartPriceError(parsedMarket, 400, "viewer")).toContain("United States (US), United Kingdom (GB), Germany (DE)");
+  expect(formatPartPriceError(parsedMarket, 400, "admin")).toContain("United States (US), United Kingdom (GB), Germany (DE)");
 });
 
 test("adminRejectionFix returns named 16 KiB guidance for ca_pem_too_large and rejects unknown codes", () => {

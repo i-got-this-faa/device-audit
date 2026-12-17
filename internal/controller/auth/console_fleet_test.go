@@ -27,7 +27,7 @@ var browserInventories = map[string]contracts.InventoryV2{
 		GroupID:          "group:west",
 		NetworkSegmentID: "seg:rack-a",
 		Components: []contracts.ComponentV2{
-			{ID: "disk:0", Type: "storage", Model: "PM9A3"},
+			{ID: "disk:0", Type: "storage", Manufacturer: "Dell", Model: "PM9A3", PartNumber: "ABC-123"},
 			{ID: "nic:0", Type: "network"},
 		},
 	},

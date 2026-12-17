@@ -119,6 +119,21 @@ try {
   await ready();
   assert.equal(await page.locator('a[href^="/console/assistant"]').count(), 1, "device detail must show only one Assistant CTA");
   assert.equal(await page.getByRole("link", { name: "Ask the assistant", exact: true }).count(), 0);
+  await page.locator(".component-list").getByText("ABC-123", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator(".component-list").getByRole("link", { name: "Find price", exact: true }).getAttribute("href"),
+    "/console/part-prices?maker=Dell&model=ABC-123&device_id=endpoint%3Abrowser-a",
+  );
+  assert.equal(await page.locator('[data-device-pricing="true"]').getByRole("button", { name: /^Price \d+ unpriced part/ }).count(), 0);
+  const viewerDisabledFleet = origin + "/console/api/part-prices/fleet";
+  const isFleetPricesAPI = url => url.origin + url.pathname === viewerDisabledFleet;
+  await page.route(isFleetPricesAPI, route => route.fulfill({ status: 503, json: { reason: "disabled" } }));
+  await page.reload();
+  await ready();
+  const viewerEstimateBar = await page.locator('[data-device-pricing="true"]').innerText();
+  assert.match(viewerEstimateBar, /Ask your Device Audit admin/);
+  assert.doesNotMatch(viewerEstimateBar, /setup\.sh|DEVICE_AUDIT_PART_PRICES_API_KEY/);
+  await page.unroute(isFleetPricesAPI);
   await page.getByRole("link", { name: "Fleet assistant", exact: true }).click();
   await page.getByRole("button", { name: "Why should this device be repaired?", exact: true }).waitFor();
   assert.equal(await page.getByLabel("Device ID (optional)", { exact: true }).inputValue(), "endpoint:browser-a");
@@ -576,11 +591,24 @@ try {
     await page.getByText(/Replacement parts.*3,100.*3,300.*ebay.*checked/i).first().waitFor({ timeout: 5000 }).catch(() => missingEstimates.push(view));
   }
   await checkEstimate("device");
+  await page.locator(".component-list").getByText("ABC-123", { exact: true }).waitFor();
+  const componentPriceLink = page.locator(".component-list").getByRole("link", { name: "Find price", exact: true });
+  assert.equal(await componentPriceLink.getAttribute("href"), "/console/part-prices?maker=Dell&model=ABC-123&device_id=endpoint%3Abrowser-a");
+  const devicePriceReq = page.waitForRequest(req => req.url() === origin + "/console/api/part-prices/fleet" && req.method() === "POST");
+  await page.locator('[data-device-pricing="true"]').getByRole("button", { name: "Price 1 unpriced part", exact: true }).click();
+  const devicePricePayload = (await devicePriceReq).postDataJSON();
+  assert.deepEqual(devicePricePayload, { market: "IN", device_id: "endpoint:browser-a", public_parts_confirmed: true });
+  await page.locator('[data-device-pricing="true"]').getByText("Priced 1 part.", { exact: true }).waitFor();
+  await componentPriceLink.click();
+  await page.waitForURL(/\/console\/part-prices\?maker=Dell&model=ABC-123&device_id=endpoint%3Abrowser-a/);
+  await page.getByText("Parts in endpoint:browser-a", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Manufacturer", { exact: true }).inputValue(), "Dell");
+  assert.equal(await page.getByLabel("Public part number", { exact: true }).inputValue(), "ABC-123");
   assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
   const pricingURL = origin + "/console/api/part-prices";
   const missingPricingStates = [];
   for (const [status, message] of [
-    [{ enabled: false }, "Online price lookup is turned off"],
+    [{ enabled: false }, "sh infra/deploy/setup.sh --part-prices"],
     [{ enabled: true, reason: "quota" }, "Provider quota exceeded"],
     [{ enabled: true, last_success: "2026-12-01T10:00:00Z" }, "Last successful price lookup"],
     [{ enabled: true }, "Price provider configured"],
@@ -591,6 +619,35 @@ try {
     if (!status.enabled) assert.equal(await page.getByText(/Price provider configured|Last successful price lookup/).count(), 0);
     await page.unroute(pricingURL);
   }
+  // When the default IN market is unsupported, the form defaults to a supported market and warns before submit if switched back.
+  await page.route(pricingURL, route => route.fulfill({ json: { enabled: true, supported_markets: ["US", "GB", "DE"] } }));
+  await page.reload();
+  await page.getByLabel("Market", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Market", { exact: true }).inputValue(), "US");
+  await page.getByLabel("Market", { exact: true }).selectOption("IN");
+  await page.getByText(/United States \(US\), United Kingdom \(GB\), Germany \(DE\)/).waitFor();
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  assert.equal(await page.getByRole("button", { name: "Find prices", exact: true }).isDisabled(), true);
+  await page.unroute(pricingURL);
+
+  // Admin bad_key lookup failure renders one actionable sentence without stacking a duplicate readiness banner.
+  let badKeyCalled = false;
+  await page.route(pricingURL, route => {
+    if (route.request().method() === "POST") {
+      badKeyCalled = true;
+      return route.fulfill({ status: 502, json: { reason: "bad_key" } });
+    }
+    return route.fulfill({ json: badKeyCalled ? { enabled: true, reason: "bad_key" } : { enabled: true } });
+  });
+  await page.reload();
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await page.getByRole("button", { name: "Find prices", exact: true }).click();
+  await page.getByRole("alert").getByText(/sh infra\/deploy\/setup\.sh --part-prices/).waitFor();
+  assert.equal(await page.getByText(/Provider rejected the key\./).count(), 1, "bad_key error must not stack duplicate banners");
+  await page.unroute(pricingURL);
+  await page.reload();
   const priceFleet = page.getByRole("button", { name: "Price 1 part", exact: true });
   assert.equal(await priceFleet.isDisabled(), true);
   await page.getByRole("checkbox", { name: /Send these parts’ manufacturer and part number/ }).check();

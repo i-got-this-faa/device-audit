@@ -72,16 +72,21 @@ func (e *EBay) accessToken(ctx context.Context) (string, error) {
 		ExpiresIn   int    `json:"expires_in"`
 	}
 	if resp.StatusCode == http.StatusBadRequest {
-		return "", errKey
+		return "", ErrKey
 	}
 	if resp.StatusCode != http.StatusOK {
 		return "", providerError(resp.StatusCode)
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) != nil || body.AccessToken == "" {
-		return "", errShape
+		return "", ErrShape
 	}
 	e.token, e.expires = body.AccessToken, time.Now().Add(time.Duration(body.ExpiresIn)*time.Second)
 	return e.token, nil
+}
+
+// SupportedMarkets reports the markets eBay Browse covers (no India site).
+func (*EBay) SupportedMarkets() []string {
+	return []string{"US", "GB", "DE"}
 }
 
 func (e *EBay) Lookup(ctx context.Context, part PublicPart, market string) (SearchResult, error) {
@@ -153,7 +158,7 @@ func (e *EBay) Lookup(ctx context.Context, part PublicPart, market string) (Sear
 		} `json:"itemSummaries"`
 	}
 	if json.Unmarshal(data, &payload) != nil || (payload.Items == nil && (payload.Total == nil || *payload.Total != 0)) {
-		return SearchResult{}, errShape
+		return SearchResult{}, ErrShape
 	}
 	result := SearchResult{Provider: "ebay", Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
 	seen := map[string]bool{}
@@ -202,6 +207,24 @@ func ebayCondition(id string) string {
 // returns fewer than three listings, and merges both sets of listings.
 type Fallback struct{ Primary, Secondary Provider }
 
+// SupportedMarkets returns the union of markets covered by Primary and Secondary.
+func (f Fallback) SupportedMarkets() []string {
+	combined := map[string]bool{}
+	for _, code := range ProviderMarkets(f.Primary) {
+		combined[code] = true
+	}
+	for _, code := range ProviderMarkets(f.Secondary) {
+		combined[code] = true
+	}
+	out := make([]string, 0, len(AllMarkets))
+	for _, code := range AllMarkets {
+		if combined[code] {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
 func (f Fallback) Lookup(ctx context.Context, part PublicPart, market string) (SearchResult, error) {
 	primary, err := f.Primary.Lookup(ctx, part, market)
 	if err == nil && len(primary.Leads) >= 3 {
@@ -219,6 +242,9 @@ func (f Fallback) Lookup(ctx context.Context, part PublicPart, market string) (S
 	case ctx.Err() != nil:
 		return SearchResult{}, ctx.Err()
 	case secondErr != nil && err != nil:
+		if errors.Is(err, ErrMarket) && !errors.Is(secondErr, ErrMarket) {
+			return SearchResult{}, secondErr
+		}
 		return SearchResult{}, err
 	case secondErr != nil:
 		return primary, nil

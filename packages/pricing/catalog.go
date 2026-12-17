@@ -30,6 +30,72 @@ var ReadinessReasons = []string{
 	ReadinessResponseShape,
 }
 
+// Endpoint error reason values returned by part-pricing API handlers.
+const (
+	ErrorUnsupportedMarket = "unsupported_market"
+	ErrorInvalidPart       = "invalid_part"
+	ErrorBusy              = "busy"
+	ErrorDisabled          = "disabled"
+	ErrorUnavailable       = "unavailable"
+)
+
+// ErrorReasons lists every non-readiness reason code emitted by part-pricing handlers.
+var ErrorReasons = []string{
+	ErrorUnsupportedMarket,
+	ErrorInvalidPart,
+	ErrorBusy,
+	ErrorDisabled,
+	ErrorUnavailable,
+}
+
+// AllMarkets lists every market code supported by the pricing package in display order.
+var AllMarkets = []string{"IN", "US", "GB", "DE"}
+
+// MarketProvider is optionally implemented by providers that support a subset of AllMarkets.
+type MarketProvider interface {
+	SupportedMarkets() []string
+}
+
+// ProviderMarkets returns the canonical list of market codes supported by p.
+func ProviderMarkets(p Provider) []string {
+	if p == nil {
+		return nil
+	}
+	mp, ok := p.(MarketProvider)
+	if !ok {
+		return append([]string(nil), AllMarkets...)
+	}
+	raw := mp.SupportedMarkets()
+	allowed := make(map[string]bool, len(raw))
+	for _, code := range raw {
+		allowed[code] = true
+	}
+	out := make([]string, 0, len(AllMarkets))
+	for _, code := range AllMarkets {
+		if allowed[code] {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+// ReadinessReason classifies a provider failure into one of ReadinessReasons.
+// It returns "" for nil or non-provider errors (ErrInvalidPart, ErrMarket, ErrBusy).
+func ReadinessReason(err error) string {
+	switch {
+	case err == nil, errors.Is(err, ErrInvalidPart), errors.Is(err, ErrMarket), errors.Is(err, ErrBusy):
+		return ""
+	case errors.Is(err, ErrKey):
+		return ReadinessBadKey
+	case errors.Is(err, ErrQuota):
+		return ReadinessQuota
+	case errors.Is(err, ErrShape):
+		return ReadinessResponseShape
+	default:
+		return ReadinessNetwork
+	}
+}
+
 // Provider reports public price leads only, never a procurement approval.
 type Provider interface {
 	Lookup(context.Context, PublicPart, string) (SearchResult, error)
@@ -142,11 +208,11 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 	// the key, quota or network, so those outcomes leave readiness unchanged.
 	switch {
 	case ctx.Err() != nil, errors.Is(err, ErrMarket):
-	case errors.Is(err, errKey):
+	case errors.Is(err, ErrKey):
 		c.reason = ReadinessBadKey
-	case errors.Is(err, errQuota):
+	case errors.Is(err, ErrQuota):
 		c.reason = ReadinessQuota
-	case errors.Is(err, errShape):
+	case errors.Is(err, ErrShape):
 		c.reason = ReadinessResponseShape
 	case err != nil:
 		c.reason = ReadinessNetwork
@@ -204,18 +270,27 @@ func (c *Catalogue) Readiness() (string, time.Time) {
 	return c.reason, c.lastSuccess
 }
 
+// SupportedMarkets returns the markets covered by the catalogue's provider.
+func (c *Catalogue) SupportedMarkets() []string {
+	if c == nil {
+		return nil
+	}
+	return ProviderMarkets(c.provider)
+}
+
+// Provider failure sentinels wrapping ErrUnavailable for readiness classification.
 var (
-	errKey   = fmt.Errorf("%w: credentials rejected", ErrUnavailable)
-	errQuota = fmt.Errorf("%w: quota exceeded", ErrUnavailable)
-	errShape = fmt.Errorf("%w: unexpected response", ErrUnavailable)
+	ErrKey   = fmt.Errorf("%w: credentials rejected", ErrUnavailable)
+	ErrQuota = fmt.Errorf("%w: quota exceeded", ErrUnavailable)
+	ErrShape = fmt.Errorf("%w: unexpected response", ErrUnavailable)
 )
 
 func providerError(code int) error {
 	switch code {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return errKey
+		return ErrKey
 	case http.StatusPaymentRequired, http.StatusTooManyRequests:
-		return errQuota
+		return ErrQuota
 	default:
 		return ErrUnavailable
 	}

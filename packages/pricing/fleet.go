@@ -84,7 +84,8 @@ func PriceFleetParts(ctx context.Context, c Lookuper, parts []FleetPart, market 
 			if MakeBracket(result).TypicalMinor != nil {
 				priced++
 			}
-		case lookupErr == nil, errors.Is(lookupErr, ErrBusy):
+		case lookupErr == nil:
+			// A stale refresh fallback stops the batch without overwriting the error.
 			remaining++
 			stopped = true
 		case errors.Is(lookupErr, ErrInvalidPart):

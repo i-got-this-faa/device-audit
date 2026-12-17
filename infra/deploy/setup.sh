@@ -184,7 +184,8 @@ load() {
 	done <"$1"
 }
 
-# A key from the environment replaces a saved one, so read it before the files.
+# A provider or key from the environment replaces a saved one, so read both before the files.
+pricing_provider=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}
 pricing_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
 # A rerun reads the answers recorded by the first run.
 [ ! -f "$env_file" ] || load "$env_file"
@@ -483,24 +484,36 @@ else
 	echo "keeping the sign-in settings in $auth_file"
 fi
 
-# --part-prices also replaces a saved key, for example after the provider
-# rejected it. An empty answer keeps the saved key.
+# --part-prices also replaces a saved provider or key, for example after the
+# provider rejected a key or when switching providers. An empty answer keeps
+# the saved key only when the provider did not change.
 if [ "$pricing" = 1 ]; then
+	saved_provider=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}
+	saved_key=$(grep '^DEVICE_AUDIT_PART_PRICES_API_KEY=' "$auth_file" || true)
+	if [ -n "$saved_key" ] && [ -z "$saved_provider" ]; then
+		saved_provider=serpapi
+	fi
+	if [ -n "${pricing_provider:-}" ]; then
+		DEVICE_AUDIT_PART_PRICES_PROVIDER=$pricing_provider
+	fi
 	DEVICE_AUDIT_PART_PRICES_PROVIDER=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-serpapi}
 	valid DEVICE_AUDIT_PART_PRICES_PROVIDER "$DEVICE_AUDIT_PART_PRICES_PROVIDER" ||
-		fail "invalid part-price provider" "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay"
-	saved_key=$(grep '^DEVICE_AUDIT_PART_PRICES_API_KEY=' "$auth_file" || true)
+		fail "invalid part-price provider '$DEVICE_AUDIT_PART_PRICES_PROVIDER'" "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay, then rerun: DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi sh infra/deploy/setup.sh --part-prices"
+	same_provider=0
+	if [ -n "$saved_key" ] && [ "$DEVICE_AUDIT_PART_PRICES_PROVIDER" = "$saved_provider" ]; then
+		same_provider=1
+	fi
 	DEVICE_AUDIT_PART_PRICES_API_KEY=$pricing_key
-	if [ -n "$saved_key" ]; then
+	if [ "$same_provider" = 1 ]; then
 		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "New $DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices (empty keeps the saved key)"
 	else
 		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices"
 	fi
-	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ -n "$saved_key" ]; then
-		echo "keeping the saved part-price key in $auth_file"
+	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ "$same_provider" = 1 ]; then
+		echo "keeping the saved $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key in $auth_file (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
 	else
 		valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
-			fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun setup with --part-prices and enter the key at the hidden prompt"
+			fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun: DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER sh infra/deploy/setup.sh --part-prices and enter the key at the hidden prompt"
 		# Fallback provider lines stay; the primary settings are replaced. grep
 		# exits 1 when it keeps no line; any other failure would drop sign-in
 		# settings, so it stops setup before the file is replaced.
@@ -516,7 +529,7 @@ DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER
 DEVICE_AUDIT_PART_PRICES_API_KEY=$DEVICE_AUDIT_PART_PRICES_API_KEY
 EOF
 		mv "$auth_file.new" "$auth_file"
-		echo "saved the part-price key to $auth_file; the controller restarts with it"
+		echo "saved the $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key to $auth_file; the controller restarts with it (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
 	fi
 	load "$auth_file"
 fi

@@ -332,13 +332,16 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 					{ID: "gpu:0", Type: "gpu"},
 					{ID: "disk:1", Type: "storage", Manufacturer: "Samsung", Model: "MZ-V8P1T0"},
 					{ID: "disk:2", Type: "storage", Manufacturer: "Samsung", Model: "SSD 980 PRO 1TB"},
+					{ID: "disk:3", Type: "storage", Manufacturer: "Samsung", Model: "SSD 980 PRO 1TB", PartNumber: "MZ-V8P1T0B/AM"},
+					{ID: "ram:0", Type: "memory", Manufacturer: "Kingston", PartNumber: "KVR32S22S8/16"},
+					{ID: "bat:0", Type: "battery", Manufacturer: "LG", Model: "LG-BAT-100", PartNumber: "X"},
 				},
 				Manufacturer: "dell", Model: "latitude 7440", ManufactureYear: 2023,
 			},
 		},
 	}
 	view, status, err := EnrolledDevices(context.Background(), reader, url.Values{}, "device:inv-1", now)
-	if err != nil || status != http.StatusOK || view.Detail == nil || !view.Detail.InventoryAware || view.Detail.MissingModelCount != 1 {
+	if err != nil || status != http.StatusOK || view.Detail == nil || !view.Detail.InventoryAware || view.Detail.MissingModelCount != 2 {
 		t.Fatalf("device detail inventory = (%+v, %d, %v)", view.Detail, status, err)
 	}
 	if d := view.Detail; d.Manufacturer != "dell" || d.HardwareModel != "latitude 7440" || d.ManufactureYear != 2023 ||
@@ -348,7 +351,7 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WritePage(rec, status, Page{Title: "device:inv-1", Section: "devices", Subject: "viewer@test", Role: "viewer", Inventory: view})
 	body := rec.Body.String()
-	for i, want := range []string{"no_manufacturer", "no_model", "", "model_not_part_number"} {
+	for i, want := range []string{"no_manufacturer", "no_model", "", "model_not_part_number", "", "", "model_not_part_number"} {
 		if got := view.Detail.Components[i].PriceReason; got != want {
 			t.Fatalf("component %d price reason = %q, want %q", i, got, want)
 		}
