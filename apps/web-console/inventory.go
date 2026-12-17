@@ -18,7 +18,17 @@ import (
 // inventory revision recorded for an enrolled device via the inventory API.
 type DeviceInventoryReader interface {
 	LatestDeviceInventory(ctx context.Context, deviceID string) (contracts.InventoryRecordV1, bool, error)
+	// LatestDeviceInventories may return InventoryLookupErrors with the
+	// records it could read; any other error fails the whole batch.
 	LatestDeviceInventories(ctx context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error)
+}
+
+// InventoryLookupErrors names devices whose stored inventory could not be
+// decoded or validated. The rest of the batch was read normally.
+type InventoryLookupErrors map[string]error
+
+func (e InventoryLookupErrors) Error() string {
+	return "stored inventory unreadable for " + strconv.Itoa(len(e)) + " device(s)"
 }
 
 // DeviceHardwareFilter narrows a device list to devices whose latest durable
@@ -280,13 +290,15 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 				}
 				inventories, inventoryErr = invReader.LatestDeviceInventories(ctx, ids)
 			}
+			var unreadable InventoryLookupErrors
+			batchFailed := inventoryErr != nil && !errors.As(inventoryErr, &unreadable)
 			for _, state := range page.Devices {
 				row := inventoryRow(state, now)
 				summary := SummarizeCondition(state.Latest)
 				row.Condition = &summary
 				if hasInvReader {
 					row.InventoryAware = true
-					if inventoryErr != nil {
+					if batchFailed || unreadable[state.DeviceID] != nil {
 						row.InventoryError = true
 					} else if rev, found := inventories[state.DeviceID]; found {
 						row.HasInventory = true

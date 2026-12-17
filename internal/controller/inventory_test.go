@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -508,5 +509,19 @@ func TestLatestInventoriesBatchesLatestRevisionPerDevice(t *testing.T) {
 	}
 	if _, err := b.repo.LatestInventories(ctx, []string{"bad id"}); !errors.Is(err, ErrInventoryInvalid) {
 		t.Fatalf("invalid device ID err = %v, want ErrInventoryInvalid", err)
+	}
+	// A stored record that no longer validates is named on its own; the
+	// readable record in the same batch is still returned.
+	if _, err := b.repo.db.ExecContext(ctx, `UPDATE inventory_revisions SET inventory = jsonb_set(inventory, '{manufacturer}', '"HP"')
+		WHERE deployment_id=$1 AND device_id='device:batch-b'`, b.repo.deploymentID); err != nil {
+		t.Fatalf("corrupt stored inventory: %v", err)
+	}
+	got, err = b.repo.LatestInventories(ctx, []string{"device:batch-a", "device:batch-b"})
+	var unreadable webconsole.InventoryLookupErrors
+	if !errors.As(err, &unreadable) || len(unreadable) != 1 || unreadable["device:batch-b"] == nil {
+		t.Fatalf("corrupt record err = %v, want InventoryLookupErrors for device:batch-b", err)
+	}
+	if len(got) != 1 || !reflect.DeepEqual(got["device:batch-a"], wantA) {
+		t.Fatalf("readable record dropped beside a corrupt one: %+v", got)
 	}
 }

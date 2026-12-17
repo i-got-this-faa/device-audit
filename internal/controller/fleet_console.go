@@ -40,10 +40,11 @@ func (c consoleDevices) LatestDeviceInventory(ctx context.Context, deviceID stri
 // page of enrolled devices into a single query.
 func (c consoleDevices) LatestDeviceInventories(ctx context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error) {
 	records, err := c.repository.LatestInventories(ctx, deviceIDs)
-	if err != nil {
+	var unreadable webconsole.InventoryLookupErrors
+	if err != nil && !errors.As(err, &unreadable) {
 		return nil, consoleDeviceError(err)
 	}
-	return records, nil
+	return records, err
 }
 
 // FleetDevices returns bounded keyset-paginated hierarchy devices and missing metadata

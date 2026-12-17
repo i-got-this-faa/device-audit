@@ -109,6 +109,7 @@ export type InsightsData = {
   filters: Filters;
   window_options: List<number>;
   catalog: List<CatalogEntry>;
+  catalog_truncated?: boolean;
   min_cohort_devices: number;
   min_observed_device_days: number;
   report?: Report;
@@ -1231,7 +1232,8 @@ function Ready({ data, report }: { data: InsightsData; report: Report }) {
         <ReplacementOutlookCard breakdown={report.fleet_breakdown} />
       </div>
       <IssueTrendCard cohorts={cohorts} groupBy={data.filters.group_by} omitManufacturer={omitManufacturer} />
-      <HardwareBreakdownTable catalog={list(data.catalog)} cohorts={cohorts} filters={data.filters} view={tableView} onViewChange={setTableView} />
+      {/* A truncated catalog would undercount, so its rows get no device links. */}
+      <HardwareBreakdownTable catalog={data.catalog_truncated ? [] : list(data.catalog)} cohorts={cohorts} filters={data.filters} view={tableView} onViewChange={setTableView} />
     </>
   );
 }

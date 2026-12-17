@@ -240,6 +240,7 @@ func TestEnrolledDeviceDetailCarriesConditionSummary(t *testing.T) {
 type fakeListInventoryReader struct {
 	*fakeReader
 	inv        map[string]contracts.InventoryRecordV1
+	unreadable InventoryLookupErrors
 	err        error
 	singleHits int
 	batchHits  int
@@ -267,6 +268,9 @@ func (f *fakeListInventoryReader) LatestDeviceInventories(_ context.Context, dev
 		if rec, ok := f.inv[id]; ok {
 			out[id] = rec
 		}
+	}
+	if len(f.unreadable) > 0 {
+		return out, f.unreadable
 	}
 	return out, nil
 }
@@ -337,6 +341,28 @@ func TestEnrolledDevicesListCarriesConditionModelAndGroup(t *testing.T) {
 	}
 	if errReader.batchHits != 1 || errReader.singleHits != 0 {
 		t.Fatalf("expected one failed batch read: batch=%d single=%d", errReader.batchHits, errReader.singleHits)
+	}
+
+	// One unreadable stored record marks only its own row; a readable row keeps
+	// its inventory and a device with none stays plain.
+	c := sampledDevice("device:c", "endpoint", evaluatedAt.Add(-time.Minute), contracts.MetricsV2{})
+	mixed := &fakeListInventoryReader{
+		fakeReader: &fakeReader{page: contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{a, b, c}}},
+		inv:        reader.inv,
+		unreadable: InventoryLookupErrors{"device:b": errors.New("invalid stored inventory")},
+	}
+	mixedView, mixedStatus, mixedErr := EnrolledDevices(context.Background(), mixed, nil, "", evaluatedAt)
+	if mixedStatus != http.StatusOK || mixedErr == nil || len(mixedView.Rows) != 3 {
+		t.Fatalf("mixed: status=%d err=%v rows=%d", mixedStatus, mixedErr, len(mixedView.Rows))
+	}
+	if r := mixedView.Rows[0]; r.InventoryError || !r.HasInventory || r.HardwareModel != "elitebook 840 g8" {
+		t.Fatalf("readable row lost its inventory: %+v", r)
+	}
+	if r := mixedView.Rows[1]; !r.InventoryError || r.HasInventory {
+		t.Fatalf("unreadable row not marked: %+v", r)
+	}
+	if r := mixedView.Rows[2]; r.InventoryError || r.HasInventory {
+		t.Fatalf("device without inventory marked or invented: %+v", r)
 	}
 }
 

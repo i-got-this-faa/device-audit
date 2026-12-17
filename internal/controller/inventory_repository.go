@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -99,7 +100,8 @@ func (s *PostgresRepository) Inventory(ctx context.Context, deviceID string, rev
 
 // LatestInventories returns the latest durable inventory revision for each
 // requested device ID in one query. Devices without a recorded revision are
-// omitted from the map.
+// omitted from the map. A stored record that fails to decode or validate is
+// reported in webconsole.InventoryLookupErrors beside the readable records.
 func (s *PostgresRepository) LatestInventories(ctx context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error) {
 	out := make(map[string]contracts.InventoryRecordV1, len(deviceIDs))
 	if len(deviceIDs) == 0 {
@@ -120,15 +122,23 @@ func (s *PostgresRepository) LatestInventories(ctx context.Context, deviceIDs []
 		return nil, repositoryUnavailable(err)
 	}
 	defer rows.Close()
+	unreadable := webconsole.InventoryLookupErrors{}
 	for rows.Next() {
 		record, err := scanInventoryRecord(rows)
-		if err != nil {
+		if err != nil && record.DeviceID == "" {
 			return nil, err
+		}
+		if err != nil {
+			unreadable[record.DeviceID] = err
+			continue
 		}
 		out[record.DeviceID] = record
 	}
 	if err := rows.Err(); err != nil {
 		return nil, repositoryUnavailable(err)
+	}
+	if len(unreadable) > 0 {
+		return out, unreadable
 	}
 	return out, nil
 }
@@ -139,6 +149,7 @@ const inventoryRecordColumns = `schema_version, deployment_id, device_id, revisi
 type inventoryRecordScanner interface{ Scan(...any) error }
 
 // scanInventoryRecord decodes and validates one row of inventoryRecordColumns.
+// After a decode or validation error the record still carries its DeviceID.
 func scanInventoryRecord(row inventoryRecordScanner) (contracts.InventoryRecordV1, error) {
 	var record contracts.InventoryRecordV1
 	var digest, encoded []byte
@@ -151,10 +162,10 @@ func scanInventoryRecord(row inventoryRecordScanner) (contracts.InventoryRecordV
 	record.ObservedAt = record.ObservedAt.UTC()
 	record.RecordedAt = record.RecordedAt.UTC()
 	if err := json.Unmarshal(encoded, &record.Inventory); err != nil {
-		return contracts.InventoryRecordV1{}, repositoryUnavailable(err)
+		return contracts.InventoryRecordV1{DeviceID: record.DeviceID}, repositoryUnavailable(err)
 	}
 	if err := record.Validate(); err != nil {
-		return contracts.InventoryRecordV1{}, repositoryUnavailable(err)
+		return contracts.InventoryRecordV1{DeviceID: record.DeviceID}, repositoryUnavailable(err)
 	}
 	return record, nil
 }
