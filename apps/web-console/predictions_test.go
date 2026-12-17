@@ -474,8 +474,8 @@ func TestCurrentPredictionWithholdsUnsupportedRisk(t *testing.T) {
 		change               func(*contracts.PredictionHistoryRecordV1)
 	}{
 		{"expired without stale flag", "stale_evidence", "fresh", func(r *contracts.PredictionHistoryRecordV1) { r.ExpiresAt = &evaluatedAt }},
-		{"model unavailable", "model_unavailable", "hardware wear checks still run. Ask the controller operator to activate an approved model", func(r *contracts.PredictionHistoryRecordV1) { r.ModelStatus = "unavailable" }},
-		{"expired while model unavailable", "model_unavailable", "hardware wear checks still run. Ask the controller operator to activate an approved model", func(r *contracts.PredictionHistoryRecordV1) {
+		{"model unavailable", "model_unavailable", "hardware wear checks still run. To turn on forecasts, promote an approved model in the model registry", func(r *contracts.PredictionHistoryRecordV1) { r.ModelStatus = "unavailable" }},
+		{"expired while model unavailable", "model_unavailable", "hardware wear checks still run. To turn on forecasts, promote an approved model in the model registry", func(r *contracts.PredictionHistoryRecordV1) {
 			r.ModelStatus, r.ExpiresAt = "unavailable", &evaluatedAt
 			r.Health = contracts.HealthV2{Status: health.HealthStatusUnknown, ProbabilityUnit: "probability", UnknownReason: health.UnknownReasonModelUnavailable}
 		}},

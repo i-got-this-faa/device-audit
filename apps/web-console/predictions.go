@@ -546,7 +546,7 @@ var statusLabels = map[string]string{"healthy": "Healthy", "degraded": "Degraded
 
 var unknownReasons = map[string]string{
 	"insufficient_evidence": "Not enough evidence for an assessment. Check telemetry collection and wait for more samples.",
-	"model_unavailable":     "No prediction model available. Automatic hardware wear checks still run. Ask the controller operator to activate an approved model.",
+	"model_unavailable":     "No prediction model available. Automatic hardware wear checks still run. To turn on forecasts, promote an approved model in the model registry.",
 	"stale_evidence":        "The evidence was too old to assess current health. Check the agent for fresh telemetry.",
 }
 
