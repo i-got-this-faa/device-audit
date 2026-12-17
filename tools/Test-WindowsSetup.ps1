@@ -726,6 +726,42 @@ Set-Content (Join-Path $Root 'policy') $Retention
         $endedText -notmatch 'new enrollment config') {
         throw "Case 16 in DeviceAuditSetup.iss must explain the marker, local evidence purge, and concrete Uninstall-EndpointService.ps1 -PurgeState steps: $endedText"
     }
+
+    # 7. WP26-C: an old or x86 PowerShell is caught before install, a winget
+    # failure is named with its fix, and an interrupted upgrade is restored by
+    # the bundled script instead of a script the admin does not have.
+    $pwshMatch = [regex]::Match($iss, '(?s)function\s+PwshVersionOK\([^)]*\):\s*Boolean;.*?\r?\nend;')
+    if (-not $pwshMatch.Success -or $pwshMatch.Value -notmatch 'GetVersionNumbers' -or
+        $pwshMatch.Value -notmatch '>\s*7\)' -or $pwshMatch.Value -notmatch '>=\s*4') {
+        throw 'DeviceAuditSetup.iss must check the pwsh.exe file version is 7.4 or later.'
+    }
+    $findPwsh = [regex]::Match($iss, '(?s)function\s+FindPwsh\(\):\s*String;.*?\r?\nend;')
+    if (-not $findPwsh.Success -or ([regex]::Matches($findPwsh.Value, 'PwshVersionOK\(')).Count -lt 2 -or
+        ([regex]::Matches($findPwsh.Value, 'IsX64Exe\(')).Count -lt 2 -or
+        $iss -notmatch "(?s)function\s+IsX64Exe.*?Ord\(Buf\[1\]\)\s*=\s*\`$64\).*?Ord\(Buf\[2\]\)\s*=\s*\`$86") {
+        throw 'FindPwsh must version-check every candidate and read its PE header for x64.'
+    }
+    # WinGet defaults to MSIX for PowerShell 7.6+, which does not install to
+    # Program Files\PowerShell\7; Setup must ask for the x64 MSI.
+    if ($iss -notmatch "WingetPwshArgs\s*=\s*'[^']*--installer-type wix[^']*--architecture x64'" -or
+        $iss -notmatch 'WingetArgs\s*\+\s*WingetPwshArgs') {
+        throw 'DeviceAuditSetup.iss must request the x64 MSI from winget.'
+    }
+    if ($iss -notmatch 'ResultCode\s*<>\s*0' -or $iss -notmatch 'exited with code' -or
+        $iss -notmatch '"winget install''\s*\+\s*WingetPwshArgs' -or
+        $iss -notmatch 'https://learn\.microsoft\.com/powershell/scripting/install/installing-powershell-on-windows' -or
+        $iss -match 'PowerShell 7\.4 or later \(x64\) is required\. Install it, then run this setup again\.') {
+        throw 'DeviceAuditSetup.iss must report the winget result and give the exact PowerShell install command and download page.'
+    }
+    if ($iss -notmatch 'Source:\s*"Update-DeviceAudit\.ps1";[^\r\n]*dontcopy' -or
+        $iss -notmatch "ExtractTemporaryFile\('Update-DeviceAudit\.ps1'\)" -or
+        $iss -notmatch 'Update-DeviceAudit\.ps1''\)\s*\+\s*''"\s*-Recover') {
+        throw 'DeviceAuditSetup.iss must bundle Update-DeviceAudit.ps1 and run -Recover for an interrupted upgrade.'
+    }
+    if ($iss -notmatch '\b15:\s*Result\s*:=\s*UpgradeInterrupted;' -or
+        $iss -notmatch "(?s)UpgradeInterrupted\s*=\s*'[^;]*-Recover[^;]*upgrade-pending\.json") {
+        throw 'Case 15 must name the -Recover fix and the upgrade journal to keep.'
+    }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }

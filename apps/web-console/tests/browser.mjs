@@ -508,7 +508,7 @@ try {
   const viewerSession = await (await context.request.get(origin + "/auth/session")).json();
   const viewerPost = await context.request.post(origin + "/console/devices/endpoint:browser-a/diagnostics", {
     headers: { Origin: origin, "X-CSRF-Token": viewerSession.csrf_token, Accept: "text/html" },
-    form: { assignment_id: "console:viewer", probe_id: "storage_health.v1", component_id: "disk:0" }, maxRedirects: 0 });
+    form: { assignment_id: "console:viewer", probe_id: "storage_health.v1", component_id: "storage:disk-0" }, maxRedirects: 0 });
   assert.equal(viewerPost.status(), 403);
   await checkView(origin + "/console/devices/no-such-device/diagnostics", 404);
   console.log("PASS viewer reads diagnostics without request or cancel actions; a viewer request is denied");

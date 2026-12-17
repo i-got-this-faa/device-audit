@@ -68,6 +68,8 @@ Source: "{#PackageDir}\provenance.json"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PackageDir}\provenance.p7s"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Reinstall-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Install-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+; Restores an interrupted upgrade (state 15) without asking the admin to find the script.
+Source: "Update-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 #ifdef DERPRegionFile
 Source: "{#DERPRegionFile}"; DestDir: "{tmp}"; DestName: "derp-region.json"; Flags: dontcopy
 #endif
@@ -81,6 +83,13 @@ Source: "{#DiagnosticControllerKeyFile}"; DestDir: "{tmp}"; DestName: "diagnosti
 [Code]
 const
   AlreadyInstalled = 'Device Audit is already installed on this machine. Nothing to change.';
+  UpgradeInterrupted = 'An earlier Device Audit upgrade was interrupted. Rerun Setup to restore the previous version, or in elevated PowerShell 7 run ' +
+    'Update-DeviceAudit.ps1 -Recover from the same release. Keep C:\Program Files\DeviceAudit\upgrade-pending.json until it succeeds.';
+  // WinGet installs the MSIX package by default from PowerShell 7.6; Setup
+  // needs the x64 MSI, which installs to Program Files\PowerShell\7.
+  WingetPwshArgs = ' --id Microsoft.PowerShell --exact --source winget --installer-type wix --architecture x64';
+  PwshHelp = 'Install x64 PowerShell 7.4 or later: in an elevated terminal run "winget install' + WingetPwshArgs + '", ' +
+    'or download the x64 MSI from https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows. Then run this setup again.';
 var
   Repair, Pending: Boolean;
   Report: String;
@@ -89,24 +98,75 @@ var
   CandidateStatus: String;
   CandidatePaths: TArrayOfString;
   CandidateLabels: TArrayOfString;
-  PwshPath: String;
+  PwshPath, OldPwsh: String;
   ChoicePage: TInputOptionWizardPage;
   ConfigPage: TInputFileWizardPage;
   Progress: TOutputProgressWizardPage;
 
+// PwshVersionOK reports whether Path is PowerShell 7.4 or later.
+// Install-DeviceAudit.ps1 requires it and would otherwise fail mid-install.
+function PwshVersionOK(Path: String): Boolean;
+var
+  MS, LS: Cardinal;
+begin
+  Result := GetVersionNumbers(Path, MS, LS) and
+    (((MS shr 16) > 7) or (((MS shr 16) = 7) and ((MS and $FFFF) >= 4)));
+end;
+
+// IsX64Exe reads the PE header: only an x64 pwsh.exe passes the install
+// script's architecture check, whatever folder it is in.
+function IsX64Exe(Path: String): Boolean;
+var
+  Stream: TFileStream;
+  Buf: AnsiString;
+  Offset: Integer;
+begin
+  Result := False;
+  try
+    Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+    try
+      SetLength(Buf, 4);
+      Stream.Seek($3C, soFromBeginning);
+      Stream.ReadBuffer(Buf, 4);
+      Offset := Ord(Buf[1]) + Ord(Buf[2]) * $100 + Ord(Buf[3]) * $10000 + Ord(Buf[4]) * $1000000;
+      Stream.Seek(Offset, soFromBeginning);
+      Stream.ReadBuffer(Buf, 4);
+      if Buf <> 'PE'#0#0 then
+        Exit;
+      SetLength(Buf, 2);
+      Stream.ReadBuffer(Buf, 2);
+      Result := (Ord(Buf[1]) = $64) and (Ord(Buf[2]) = $86);
+    finally
+      Stream.Free;
+    end;
+  except
+    Result := False;
+  end;
+end;
+
+// FindPwsh returns a usable x64 pwsh.exe, or '' and sets OldPwsh to an
+// installed copy that is too old (or x86) so Setup can offer an upgrade.
 function FindPwsh(): String;
 var
   Candidate: String;
 begin
   Result := '';
+  OldPwsh := '';
   Candidate := ExpandConstant('{commonpf64}\PowerShell\7\pwsh.exe');
   if FileExists(Candidate) then begin
-    Result := Candidate;
-    Exit;
+    if PwshVersionOK(Candidate) and IsX64Exe(Candidate) then begin
+      Result := Candidate;
+      Exit;
+    end;
+    OldPwsh := Candidate;
   end;
   Candidate := FileSearch('pwsh.exe', GetEnv('PATH'));
-  if (Candidate <> '') and FileExists(Candidate) then
-    Result := Candidate;
+  if (Candidate <> '') and FileExists(Candidate) then begin
+    if PwshVersionOK(Candidate) and IsX64Exe(Candidate) then
+      Result := Candidate
+    else if OldPwsh = '' then
+      OldPwsh := Candidate;
+  end;
 end;
 
 function FindWinget(): String;
@@ -203,7 +263,7 @@ begin
     12: Result := AlreadyInstalled;
     13: Result := 'The Device Audit service needs repair. Check ProgramData\DeviceAudit\Endpoint\evidence\service.log. Run the trusted Uninstall-EndpointService.ps1 -Retention keep as administrator, then rerun Setup.';
     14: Result := 'Device Audit files are incomplete. Check C:\ProgramData\DeviceAudit and C:\Program Files\DeviceAudit. If the service remains, run .\Uninstall-EndpointService.ps1 -Retention keep in elevated PowerShell from a trusted release. Restore missing files from backup or remove only empty installation directories, then retry Setup.';
-    15: Result := 'An upgrade was interrupted. Run Update-DeviceAudit.ps1 -Recover as administrator before retrying Setup.';
+    15: Result := UpgradeInterrupted;
     16: Result := 'This device''s previous admission was revoked or retired by the controller (evidence\admission-ended.json), so Setup will not reuse its identity.' + #13#10 + #13#10 +
       'To enroll this machine as a new device (this purges the previous identity, local model, and any undelivered local evidence):' + #13#10 +
       '1. In elevated PowerShell 7, run: & "C:\Program Files\DeviceAudit\Uninstall-EndpointService.ps1" -PurgeState' + #13#10 +
@@ -212,27 +272,57 @@ begin
   end;
 end;
 
+// RecoverUpgrade runs the bundled Update-DeviceAudit.ps1 -Recover, which
+// restores the prior service image and keeps the live endpoint state.
+function RecoverUpgrade(): String;
+var
+  ResultCode: Integer;
+begin
+  Result := UpgradeInterrupted;
+  if not WizardSilent and
+     (MsgBox('An earlier Device Audit upgrade was interrupted. Restore the previous working version now? The device keeps its enrollment and collected evidence.', mbConfirmation, MB_YESNO) <> IDYES) then
+    Exit;
+  ExtractTemporaryFile('Update-DeviceAudit.ps1');
+  if Exec(PwshPath, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Update-DeviceAudit.ps1') + '" -Recover',
+       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    Result := DetectInstallation();
+end;
+
 function InitializeSetup(): Boolean;
 var
-  WingetPath, Problem: String;
+  WingetPath, WingetArgs, WingetProblem, Prompt, Problem: String;
   ResultCode: Integer;
 begin
   Result := False;
+  WingetProblem := '';
   PwshPath := FindPwsh();
   if PwshPath = '' then begin
     WingetPath := FindWinget();
-    if (WingetPath <> '') and
-       (WizardSilent or (MsgBox('PowerShell 7 is required to install Device Audit. Install it automatically with winget now?', mbConfirmation, MB_YESNO) = IDYES)) then begin
-      Exec(WingetPath, 'install --id Microsoft.PowerShell --exact --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if OldPwsh <> '' then begin
+      Prompt := 'Device Audit needs x64 PowerShell 7.4 or later, and ' + OldPwsh + ' is older or not x64. Upgrade PowerShell automatically with winget now?';
+      WingetArgs := 'upgrade';
+    end else begin
+      Prompt := 'PowerShell 7 is required to install Device Audit. Install it automatically with winget now?';
+      WingetArgs := 'install';
+    end;
+    if WingetPath = '' then
+      WingetProblem := 'winget is not available to this administrator account.'
+    else if WizardSilent or (MsgBox(Prompt, mbConfirmation, MB_YESNO) = IDYES) then begin
+      if not Exec(WingetPath, WingetArgs + WingetPwshArgs + ' --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+        WingetProblem := 'winget could not start: ' + SysErrorMessage(ResultCode)
+      else if ResultCode <> 0 then
+        WingetProblem := 'winget ' + WingetArgs + ' exited with code ' + IntToStr(ResultCode) + '.';
       PwshPath := FindPwsh();
     end;
   end;
   if PwshPath = '' then begin
-    SuppressibleMsgBox('PowerShell 7.4 or later (x64) is required. Install it, then run this setup again.', mbCriticalError, MB_OK, IDOK);
+    SuppressibleMsgBox(Trim(WingetProblem + ' ' + PwshHelp), mbCriticalError, MB_OK, IDOK);
     Exit;
   end;
   ExtractTemporaryFile('Distribution.ps1');
   Problem := DetectInstallation();
+  if Problem = UpgradeInterrupted then
+    Problem := RecoverUpgrade();
   if Problem <> '' then begin
     if Problem = AlreadyInstalled then
       SuppressibleMsgBox(Problem, mbInformation, MB_OK, IDOK)
