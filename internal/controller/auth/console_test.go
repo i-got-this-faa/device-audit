@@ -121,7 +121,7 @@ type browserDevices struct {
 	denied             bool
 	predictionsFail    bool
 	predictionsEmpty   bool
-	predictionsHealthy bool
+	predictionScenario string
 	precisePercentages bool
 	// healthyCondition attaches a healthy storage verdict to every sample.
 	healthyCondition bool
@@ -148,8 +148,11 @@ func (d *browserDevices) state(id string, now time.Time) contracts.DeviceStateV1
 	observed := now.Add(-d.observed[id]).Truncate(time.Second)
 	latest := &contracts.LatestSampleV1{Sequence: 9, Source: source, CollectedAt: observed, ReceivedAt: observed,
 		RequestSHA256: strings.Repeat("0f", 32), Metrics: metrics, Sensors: contracts.SensorStates(metrics)}
-	if d.healthyCondition {
+	if d.healthyCondition || d.predictionScenario == "baseline-wear" {
 		wear := 5.0
+		if d.predictionScenario == "baseline-wear" && id == "endpoint:browser-a" {
+			wear = 100
+		}
 		latest.Condition = &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
 			Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: "ssd", BusType: "nvme",
 				PercentageUsed: &contracts.MetricV2{Value: &wear, Unit: "percent"}}}}
@@ -354,10 +357,28 @@ func (d *browserDevices) LatestPrediction(_ context.Context, id string) (contrac
 		return contracts.LatestPredictionV1{}, webconsole.ErrDeviceNotFound
 	}
 	rec := records[len(records)-1]
-	if d.predictionsHealthy {
-		prob, horizon, expires := 0.02, uint32(72), now.Add(time.Hour)
-		rec.ExpiresAt = &expires
-		rec.Health = contracts.HealthV2{Status: "healthy", Probability: &prob, ProbabilityUnit: "probability", HorizonHours: &horizon}
+	scenario := d.predictionScenario
+	if scenario == "mixed" {
+		scenario = "insufficient_evidence"
+		if id == "endpoint:browser-a" {
+			scenario = "healthy"
+		}
+	}
+	switch scenario {
+	case "healthy":
+		rec = browserPrediction(rec.ID, id, now.Add(-time.Minute), true)
+		prob := 0.02
+		rec.Health.Status, rec.Health.Probability = "healthy", &prob
+		rec.Prediction.Health = rec.Health
+	case "insufficient_evidence", "baseline-wear":
+		rec = browserBaselinePrediction(rec.ID, id, now.Add(-time.Minute))
+	case "model_unavailable", "other":
+		if scenario == "other" {
+			rec.ExpiresAt = nil
+		}
+		rec.ModelStatus, rec.ModelProvenance, rec.Prediction = "unavailable", nil, nil
+		rec.RuleReason = scenario
+		rec.Health = contracts.HealthV2{Status: "unknown", UnknownReason: scenario, ProbabilityUnit: "probability"}
 	}
 	latest := contracts.LatestPredictionV1{EvaluatedAt: now, Record: rec, CurrentHealth: rec.Health}
 	if rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt) {
@@ -513,9 +534,11 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			devices.set(func() { devices.predictionsEmpty = true; devices.predictionsFail = false; devices.denied = false })
 		case "predictions-outage":
 			devices.set(func() { devices.predictionsFail = true; devices.predictionsEmpty = false })
+		case "model_unavailable", "insufficient_evidence", "mixed", "baseline-wear":
+			devices.set(func() { devices.predictionScenario = r.PathValue("action") })
 		case "predictions-healthy":
 			devices.set(func() {
-				devices.predictionsHealthy = true
+				devices.predictionScenario = "healthy"
 				devices.predictionsEmpty = false
 				devices.predictionsFail = false
 				devices.denied = false
@@ -527,7 +550,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 				devices.denied = false
 				devices.predictionsEmpty = false
 				devices.predictionsFail = false
-				devices.predictionsHealthy = false
+				devices.predictionScenario = ""
 			})
 		case "budget-empty":
 			budgetLifecycle.mu.Lock()

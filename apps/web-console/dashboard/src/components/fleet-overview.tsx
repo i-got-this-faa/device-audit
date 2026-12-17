@@ -302,7 +302,7 @@ export function FleetOverview({
     ? (snapshot.latestSampleClockAhead ? "Clock ahead" : formatAge(snapshot.latestSampleAgeSeconds))
     : "None";
   const queueClear = attentionCount === 0 && blindSpots === 0 && !snapshot.partial && active > 0;
-  const allClear = queueClear && !(snapshot.predictions?.state === "ready" && snapshot.predictions.open > 0);
+  const allClear = queueClear && snapshot.predictions?.fullyScored && snapshot.predictions.open === 0;
 
   const enrolledDetails = [
     "reporting of enrolled",
@@ -366,17 +366,22 @@ export function FleetOverview({
 
   if (snapshot.predictions?.state === "ready") {
     const pred = snapshot.predictions;
-    const predTone: Tone = pred.critical > 0 ? "bad" : pred.degraded > 0 ? "warn" : "good";
-    const predSummary = pred.open > 0
-      ? [
-          pred.critical > 0 ? `${formatCount(pred.critical)} critical` : null,
-          pred.degraded > 0 ? `${formatCount(pred.degraded)} degraded` : null,
-          pred.stale > 0 ? `${formatCount(pred.stale)} expired` : null,
-        ].filter(Boolean).join(" · ")
-      : `${formatCount(pred.assessed)} assessed${pred.stale > 0 ? ` · ${formatCount(pred.stale)} expired` : ""}`;
+    const predTone: Tone = pred.critical > 0 ? "bad" : pred.degraded > 0 ? "warn" : pred.fullyScored ? "good" : "idle";
+    const noModel = pred.assessed === 0 && !!pred.modelUnavailable;
+    const predSummary = [
+      pred.critical > 0 ? `${formatCount(pred.critical)} critical` : null,
+      pred.degraded > 0 ? `${formatCount(pred.degraded)} degraded` : null,
+      pred.assessed && !pred.fullyScored ? `${formatCount(pred.assessed)} scored` : null,
+      pred.fullyScored && !pred.open ? `${formatCount(pred.assessed)} assessed` : null,
+      pred.insufficientEvidence ? `${formatCount(pred.insufficientEvidence)} building history` : null,
+      pred.modelUnavailable && !noModel ? `${formatCount(pred.modelUnavailable)} without a model` : null,
+      pred.otherUnknown ? `${formatCount(pred.otherUnknown)} unknown` : null,
+      pred.stale > 0 ? `${formatCount(pred.stale)} expired` : null,
+      noModel ? "Automatic hardware wear checks still run. To turn on forecasts, promote an approved model in the model registry." : null,
+    ].filter(Boolean).join(" · ");
     metrics.push({
-      label: "Open predictions",
-      value: <StatusText tone={predTone}>{formatCount(pred.open)}</StatusText>,
+      label: pred.assessed ? "Open predictions" : "Predictions",
+      value: <StatusText tone={predTone}>{noModel ? "No prediction model available" : pred.assessed ? formatCount(pred.open) : "Unscored"}</StatusText>,
       badge: pred.partial ? "Partial" : undefined,
       summary: predSummary,
       href: pred.href ?? "/console/insights",

@@ -82,6 +82,10 @@ export type DashboardPredictionsSummary = {
   critical: number;
   degraded: number;
   assessed: number;
+  modelUnavailable: number | null;
+  insufficientEvidence: number | null;
+  otherUnknown: number | null;
+  fullyScored: boolean;
   stale: number;
   partial?: boolean;
   href?: string;

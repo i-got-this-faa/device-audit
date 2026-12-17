@@ -118,8 +118,21 @@ try {
   // verdict, keeps actionable fleet stats visible without dead or duplicate
   // tiles, and a partial scan says which devices it checked.
   await control("all-healthy");
+  for (const [scenario, expected] of [
+    ["model_unavailable", /No prediction model.*hardware wear checks.*approved model/is],
+    ["insufficient_evidence", /2 building history/],
+    ["mixed", /1 scored · 1 building history/],
+  ]) {
+    await control(scenario);
+    await refresh();
+    const predictions = summaryCards().getByRole("link", { name: /predictions/i });
+    await predictions.filter({ hasText: expected }).waitFor();
+    assert.doesNotMatch(await summaryCards().innerText(), /All clear/);
+    assert.equal(await predictions.locator(".text-status-good").count(), 0);
+  }
   await control("predictions-healthy");
   await refresh();
+  await summaryCards().filter({ hasText: "2 assessed" }).waitFor();
   await page.getByText("All 3 active devices are reporting. No flags in reported readings.", { exact: true }).waitFor();
   assert.doesNotMatch(await summaryCards().innerText(), /Not yet judged|Attention needed/);
   assert.match(await summaryCards().innerText(), /Enrolled devices[\s\S]*3 \/ 3[\s\S]*All clear/);

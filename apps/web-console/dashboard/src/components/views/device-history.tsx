@@ -224,6 +224,7 @@ type PredictionRecord = {
   RiskKnown: boolean;
   Risk: string;
   Horizon: string;
+  UnknownReason: string;
   UnknownExplanation: string;
   UnknownWaiting: boolean;
   Expired: boolean;
@@ -240,7 +241,7 @@ type PredictionRecord = {
   Coverage?: SignalCoverage | null;
   Forecasts: { Category: string; Risk: string; Horizon: string }[] | null;
 };
-type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownExplanation" | "UnknownWaiting" | "Expired"> & {
+type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownReason" | "UnknownExplanation" | "UnknownWaiting" | "Expired"> & {
   EvaluatedAt: string;
   Record: PredictionRecord;
 };
@@ -823,7 +824,7 @@ function CurrentHealth({ current, assessment, condition, faults }: { current: Pr
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <PredictionSheet record={current.Record} label="View newest assessment" />
         </div>
-        {current.Expired ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Check the agent for fresh telemetry.</Warning>
+        {current.Expired && current.UnknownReason !== "model_unavailable" ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Check the agent for fresh telemetry.</Warning>
           : <UnknownNote text={current.UnknownExplanation} waiting={current.UnknownWaiting} />}
       </> : <Warning>No assessment has been recorded for this device. Check telemetry collection and the prediction schedule.</Warning>}
     </div>

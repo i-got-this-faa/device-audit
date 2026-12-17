@@ -417,6 +417,16 @@ try {
     await closeSheet();
   }
   assert.ok(expiredReference, "an expired assessment must say its reference expired");
+  await control("model_unavailable");
+  await openView(origin + "/console/devices/endpoint:browser-b/predictions");
+  assert.match(await current.innerText(), /Model unavailable[\s\S]*hardware wear checks still run[\s\S]*activate an approved model/);
+  assert.doesNotMatch(await current.innerText(), /Check the agent for fresh telemetry|failure probability/);
+  await control("baseline-wear");
+  await openView(origin + "/console/devices/endpoint:browser-a/predictions");
+  assert.match(await current.locator(".prediction-waiting").innerText(), /No action needed/);
+  assert.match(await current.innerText(), /Hardware wear\s+Critical/);
+  assert.equal(await current.locator(".prediction-risk").count(), 0);
+  await control("predictions-restore");
   await openView(origin + "/console/devices/endpoint:browser-fixture/predictions");
   assert.match(await page.locator(".prediction-current").innerText(), /No assessment has been recorded/);
   assert.match(await current.innerText(), /Fixture data included/);
