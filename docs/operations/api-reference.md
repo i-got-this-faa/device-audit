@@ -270,11 +270,21 @@ query parameters. Inventory, lifecycle history, and fleet reads accept an
 optional `deployment_id` that must match the configured deployment when supplied.
 The other device reads require `deployment_id`.
 
+Only administrators receive the `schedule` object on the part-price status
+request. Its `state` is `disabled`, `idle`, `running`, `paused_bad_key`,
+`paused_quota`, `budget_exhausted` or `unavailable` (ledger unreadable).
+`daily_used` counts scheduled provider attempts across the deployment since
+midnight UTC. Ignore that count when the ledger is unavailable. The last run
+and reason describe this controller process. Before its first run,
+`last_run_at` is null and `last_reason` is empty. A successful run clears
+the reason. A stopped run reports a provider reason, `busy`,
+`budget_exhausted` or `unavailable`.
+
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
-| GET | `/console/api/part-prices` | console | viewer | 200 enabled flag, supported_markets when enabled, plus optional admin provider-health reason (bad_key, quota, network, response_shape) and last_success (RFC3339) | 400 query; 401 | executed: 200 401 |
+| GET | `/console/api/part-prices` | console | viewer | 200 enabled flag, supported_markets when enabled, plus optional admin provider-health reason (bad_key, quota, network, response_shape) and last_success (RFC3339), plus admin-only schedule (enabled, market, state, daily_used, daily_budget, last_run_at as nullable RFC3339, last_reason) | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with estimate, expires_at and an optional low, typical and high bracket | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 403; 429 `busy`; 502 admin readiness code (`bad_key`, `quota`, `network`, `response_shape`) or viewer `unavailable`; 503 `disabled` | executed: 401 503 |
 | GET | `/console/api/part-prices/fleet` | console | viewer | 200 catalog part numbers with stored market estimates and supported_markets, optionally filtered by device_id; never calls a provider | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 503 `disabled` or `unavailable` | executed: 401 503 |
 | POST | `/console/api/part-prices/fleet` | console | admin + same-origin CSRF | 200 parts priced in this batch (at most 6) and parts remaining; accepts optional `device_id` and sends only maker, part number and market | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 403; 429 `busy`; 502 readiness code (`bad_key`, `quota`, `network`, `response_shape`); 503 `disabled` or `unavailable` | executed: 401 403 503 |

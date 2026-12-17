@@ -331,6 +331,18 @@ Reading estimates never contacts a provider. An administrator can confirm a
 batch of up to six missing or 30-day-old searches on the part-price page.
 [Check provider readiness](runbooks.md#optional-part-prices) there.
 
+To opt into hourly fleet searches, set `DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true`
+(default false), `DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET` to a supported code
+(such as US) and `DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET` to 1–200.
+Online pricing and a PostgreSQL deployment are required. The first run is
+one hour after startup. Each run checks up to six missing or 30-day-old
+parts, most common first. Only maker, catalog part number and market leave
+the fleet. Each scheduled provider attempt, including fallback, failures and
+empty answers, spends one unit across replicas until midnight UTC. Manual
+searches share the cache and rate limit but do not spend scheduled units.
+A rejected key pauses searches until restart or a successful manual lookup.
+Quota errors pause until midnight UTC. Other failures end the current run.
+
 ### Replacement planning with reviewed part quotes
 
 In the administrator console, run **Replacement budget** to select the cohort

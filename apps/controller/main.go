@@ -233,6 +233,10 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		return errors.New("bootstrap enrollment requires TLS and an HTTPS public origin")
 	}
 
+	prices, err := configuredPrices(*databaseURL, *deploymentID)
+	if err != nil {
+		return err
+	}
 	databaseStatus := "not_configured"
 	schemaVersion := 0
 	var db *sql.DB
@@ -342,9 +346,26 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return errors.New("console auth requires --database-url for durable sessions and role bindings")
 		}
 		var err error
-		consoleAuth, err = configureAuth(db, authConfig, repository, roleJournal)
+		var schedule *pricing.Schedule
+		var catalogue *pricing.Catalogue
+		if prices.provider != nil {
+			var store pricing.Store
+			if repository != nil {
+				store = repository.PartPriceStore()
+			}
+			catalogue = pricing.NewCatalogue(prices.provider, store)
+			if prices.budget > 0 {
+				schedule = pricing.NewSchedule(catalogue, repository, prices.market, prices.budget)
+			}
+		}
+		consoleAuth, err = configureAuth(db, authConfig, repository, roleJournal, catalogue, schedule)
 		if err != nil {
 			return fmt.Errorf("console auth startup failed: %w", err)
+		}
+		if schedule != nil {
+			workerCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			go schedule.Run(workerCtx)
 		}
 		authStatus = "github"
 		slog.Info("console authentication ready", "github_org", authConfig.org, "github_admin_team", authConfig.adminTeam, "require_2fa", authConfig.require2FA)
@@ -762,7 +783,7 @@ func (f authFlags) configured() bool {
 
 // configureAuth builds console authentication. A nil repository means no
 // deployment is configured, so device pages have no enrolled inventory.
-func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRepository, roleJournal auth.RoleJournal) (*auth.Service, error) {
+func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRepository, roleJournal auth.RoleJournal, catalogue *pricing.Catalogue, schedule *pricing.Schedule) (*auth.Service, error) {
 	required := []struct {
 		name  string
 		value string
@@ -818,18 +839,12 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		}
 		authConfig.Assistant = assistant.NewOpenAI(key, model)
 	}
-	prices, err := partPriceProvider()
-	if err != nil {
-		return nil, err
-	}
-	if prices != nil {
-		// Assign only a non-nil store: a typed nil would look configured.
-		var store pricing.Store
+	if catalogue != nil {
+		authConfig.Pricing = catalogue
+		authConfig.PriceSchedule = schedule
 		if repository != nil {
-			store = repository.PartPriceStore()
 			authConfig.FleetParts = repository
 		}
-		authConfig.Pricing = pricing.NewCatalogue(prices, store)
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"

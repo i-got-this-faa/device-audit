@@ -163,6 +163,10 @@ func normalizedPart(part PublicPart) PublicPart {
 }
 
 func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, refresh bool) (SearchResult, error) {
+	return c.lookup(ctx, part, market, refresh, nil)
+}
+
+func (c *Catalogue) lookup(ctx context.Context, part PublicPart, market string, refresh bool, scheduled Provider) (SearchResult, error) {
 	if c == nil || c.provider == nil {
 		return SearchResult{}, ErrUnavailable
 	}
@@ -200,14 +204,18 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 	c.flight[key] = true
 	c.starts++
 	c.mu.Unlock()
-	result, err := c.provider.Lookup(ctx, part, market)
+	provider := c.provider
+	if scheduled != nil {
+		provider = scheduled
+	}
+	result, err := provider.Lookup(ctx, part, market)
 	c.mu.Lock()
 	delete(c.flight, key)
 	// Readiness tracks provider health only. One unlisted part, a market the
 	// provider does not cover, or a caller that went away says nothing about
 	// the key, quota or network, so those outcomes leave readiness unchanged.
 	switch {
-	case ctx.Err() != nil, errors.Is(err, ErrMarket):
+	case ctx.Err() != nil, errors.Is(err, ErrMarket), errors.Is(err, errBudget), errors.Is(err, errLedger):
 	case errors.Is(err, ErrKey):
 		c.reason = ReadinessBadKey
 	case errors.Is(err, ErrQuota):
@@ -223,7 +231,7 @@ func (c *Catalogue) Lookup(ctx context.Context, part PublicPart, market string, 
 	}
 	if err != nil {
 		c.mu.Unlock()
-		if found && ctx.Err() == nil && errors.Is(err, ErrUnavailable) {
+		if scheduled == nil && found && ctx.Err() == nil && errors.Is(err, ErrUnavailable) {
 			hit.Stale = true
 			return cloneResult(hit), nil
 		}

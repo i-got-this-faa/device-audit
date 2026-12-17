@@ -86,12 +86,16 @@ func TestPartPricesStatusExposesSupportedMarketsAndAdminOnlyReadiness(t *testing
 			t.Fatalf("%s status = %d: %s", tc.name, r.StatusCode, body)
 		}
 		var got struct {
-			Enabled          bool     `json:"enabled"`
-			SupportedMarkets []string `json:"supported_markets"`
-			Reason           string   `json:"reason"`
+			Enabled          bool            `json:"enabled"`
+			SupportedMarkets []string        `json:"supported_markets"`
+			Reason           string          `json:"reason"`
+			Schedule         json.RawMessage `json:"schedule"`
 		}
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatal(err)
+		}
+		if (got.Schedule != nil) != (tc.name == "admin") {
+			t.Fatalf("%s schedule: %s", tc.name, body)
 		}
 		if !got.Enabled || !slices.Equal(got.SupportedMarkets, []string{"US", "GB", "DE"}) || got.Reason != tc.wantReason {
 			t.Fatalf("%s got = %+v", tc.name, got)

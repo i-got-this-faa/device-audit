@@ -40,15 +40,20 @@ func (s *Service) partPricesStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	status := struct {
-		Enabled          bool     `json:"enabled"`
-		SupportedMarkets []string `json:"supported_markets,omitempty"`
-		Reason           string   `json:"reason,omitempty"`
-		LastSuccess      string   `json:"last_success,omitempty"`
+		Enabled          bool                    `json:"enabled"`
+		SupportedMarkets []string                `json:"supported_markets,omitempty"`
+		Reason           string                  `json:"reason,omitempty"`
+		LastSuccess      string                  `json:"last_success,omitempty"`
+		Schedule         *pricing.ScheduleStatus `json:"schedule,omitempty"`
 	}{Enabled: s.pricing != nil}
 	if s.pricing != nil {
 		status.SupportedMarkets = s.pricing.SupportedMarkets()
 	}
 	current, _ := sessionFrom(r.Context())
+	if current.Role == RoleAdmin {
+		schedule := s.priceSchedule.Status(r.Context())
+		status.Schedule = &schedule
+	}
 	if s.pricing != nil && current.Role == RoleAdmin {
 		reason, last := s.pricing.Readiness()
 		status.Reason = reason
