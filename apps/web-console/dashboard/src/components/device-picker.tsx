@@ -14,6 +14,9 @@ const endpoint = "/console/api/views/devices";
 // Stop listing after 20 pages (1,000 devices) so a large fleet does not wait
 // on every page; exact IDs past the cap can still be typed.
 const maxPages = 20;
+// packages/contracts OpaqueIDPattern: only text that can be a device ID is
+// offered as a typed choice.
+const opaqueID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 type Device = { id: string; label: string };
 
 export function useDeviceChoices() {
@@ -66,16 +69,18 @@ export function DevicePicker({ choices, id, label, componentId }: {
   const typed = search.trim();
   const query = typed.toLowerCase();
   const limit = 20;
-  const matches = devices?.filter(d => d.label.toLowerCase().includes(query)) ?? [];
+  const exact = devices?.find(d => d.id === typed);
+  // An exact ID match leads, so twenty label matches cannot hide it.
+  const matches = [...(exact ? [exact] : []), ...(devices?.filter(d => d !== exact && d.label.toLowerCase().includes(query)) ?? [])];
   const shown = matches.slice(0, limit);
-  if (partial && typed && !devices?.some(d => d.id === typed)) shown.push({ id: typed, label: "Use device ID “" + typed + "”" });
+  if (partial && !exact && opaqueID.test(typed)) shown.push({ id: typed, label: "Use device ID “" + typed + "”" });
   const single = componentId !== undefined;
   return <>
     <fieldset className="min-w-0 space-y-2 text-sm">
       <legend className="font-medium">{label}{!single && selected.length > 0 && " · " + selected.length + " of 100 selected"}</legend>
       {devices === undefined ? <p role="status">Loading devices…</p> :
         devices === null ? <p role="alert">Couldn’t load devices. <button type="button" className="underline" onClick={reload}>Retry loading devices</button></p> :
-        !devices.length ? <p>No enrolled devices yet. <Link className="underline" href="/console/onboarding">Open Onboarding</Link></p> :
+        !devices.length && !partial ? <p>No enrolled devices yet. <Link className="underline" href="/console/onboarding">Open Onboarding</Link></p> :
         <>
           <Input id={id} aria-label={"Search " + label} placeholder="Search by device name or model" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
