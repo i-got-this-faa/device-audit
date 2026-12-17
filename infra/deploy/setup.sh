@@ -517,8 +517,10 @@ if [ "$pricing" = 1 ]; then
 	else
 		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices"
 	fi
+	key_note="saved the $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key to $auth_file; the controller restarts with it (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
 	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ "$same_provider" = 1 ]; then
 		DEVICE_AUDIT_PART_PRICES_API_KEY=$saved_price_key
+		key_note="keeping the saved $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key in $auth_file (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
 	fi
 	valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
 		fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun: DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER sh infra/deploy/setup.sh --part-prices and enter the key at the hidden prompt"
@@ -592,7 +594,7 @@ EOF
 	fi
 	mv "$auth_file.new" "$auth_file"
 	load "$auth_file"
-	echo "saved $DEVICE_AUDIT_PART_PRICES_PROVIDER part pricing to $auth_file"
+	echo "$key_note"
 	case $schedule_lines in
 	*=false) echo "turned off scheduled part pricing in $auth_file" ;;
 	?*) echo "scheduled part pricing: up to $schedule_budget attempts a day for market $schedule_market, starting one hour after the controller starts" ;;
