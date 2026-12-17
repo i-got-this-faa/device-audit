@@ -45,13 +45,13 @@ DEVICE_AUDIT_RELAY_IPV4=127.0.0.1
 
 pricing=1
 auth_file=$tmp/auth
-printf '%s\n' DEVICE_AUDIT_PART_PRICES_PROVIDER=firecrawl DEVICE_AUDIT_PART_PRICES_API_KEY=old DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=backup >"$auth_file"
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_PROVIDER=firecrawl DEVICE_AUDIT_PART_PRICES_API_KEY=old DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=backup:fixture >"$auth_file"
 load "$auth_file"
 pricing_key=replacement
 . "$tmp/prices"
 [ "$DEVICE_AUDIT_PART_PRICES_PROVIDER" = firecrawl ] || bad "provider changed"
 grep -qx DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=ebay "$auth_file"
-grep -qx DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=backup "$auth_file"
+grep -qx DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=backup:fixture "$auth_file"
 grep -qx DEVICE_AUDIT_PART_PRICES_API_KEY=replacement "$auth_file"
 cp "$auth_file" "$tmp/before"
 pricing_key=
@@ -61,14 +61,14 @@ for provider in ebay serpapi; do
 	: >"$auth_file"
 	unset DEVICE_AUDIT_PART_PRICES_PROVIDER pricing_provider
 	if [ "$provider" = ebay ]; then DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay; fi
-	pricing_key=example
+	pricing_key=example:fixture
 	. "$tmp/prices"
 	grep -qx "DEVICE_AUDIT_PART_PRICES_PROVIDER=$provider" "$auth_file"
 done
 
 # Environment DEVICE_AUDIT_PART_PRICES_PROVIDER must survive load "$auth_file" and switch providers cleanly.
 env_file=$tmp/missing.env
-printf '%s\n' DEVICE_AUDIT_PART_PRICES_PROVIDER=firecrawl DEVICE_AUDIT_PART_PRICES_API_KEY=old-fc DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=backup >"$auth_file"
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_PROVIDER=firecrawl DEVICE_AUDIT_PART_PRICES_API_KEY=old-fc DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=backup:fixture >"$auth_file"
 DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi
 DEVICE_AUDIT_PART_PRICES_API_KEY=new-serp
 . "$tmp/load_env"
@@ -117,7 +117,8 @@ unset DEVICE_AUDIT_PART_PRICES_PROVIDER DEVICE_AUDIT_PART_PRICES_API_KEY pricing
 schedule() {
 	(
 		DEVICE_AUDIT_PART_PRICES_PROVIDER=${4:-serpapi}
-		unset DEVICE_AUDIT_PART_PRICES_API_KEY
+		unset DEVICE_AUDIT_PART_PRICES_API_KEY DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY
+		DEVICE_AUDIT_PART_PRICES_API_KEY=${5:-}
 		[ -z "${1:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=$1
 		[ -z "${2:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=$2
 		[ -z "${3:-}" ] || DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=$3
@@ -147,11 +148,21 @@ schedule '' '' false || bad "turning off failed: $(cat "$tmp/error")"
 grep -qx DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false "$auth_file" && ! grep -q '^DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=' "$auth_file" || bad "schedule not turned off"
 printf '%s\n' DEVICE_AUDIT_PART_PRICES_ENABLED=true DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi DEVICE_AUDIT_PART_PRICES_API_KEY=serp-key >"$auth_file"
 if schedule 10; then bad "accepted a budget without a market"; else grep -q 'needs a market' "$tmp/error" || bad "missing-market refusal unclear"; fi
+schedule 10 IN || bad "SerpApi IN schedule failed"
+cp "$auth_file" "$tmp/before"
+if schedule '' '' '' ebay id:fixture; then bad "switched to eBay with saved IN"; fi
+cmp "$auth_file" "$tmp/before" || bad "failed switch changed saved provider"
 # eBay alone has no IN marketplace; the controller would refuse to start.
-printf '%s\n' DEVICE_AUDIT_PART_PRICES_ENABLED=true DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_API_KEY=ebay-key >"$auth_file"
+printf '%s\n' DEVICE_AUDIT_PART_PRICES_ENABLED=true DEVICE_AUDIT_PART_PRICES_PROVIDER=ebay DEVICE_AUDIT_PART_PRICES_API_KEY=ebay:fixture >"$auth_file"
+cp "$auth_file" "$tmp/before"
+if schedule 10 US typo ebay; then bad "invalid enable flag accepted"; fi
+if schedule 10 US true ebay invalid; then bad "invalid eBay key accepted"; fi
 if schedule 10 IN '' ebay; then bad "accepted IN for eBay"; else grep -q 'fix: .*SCHEDULE_MARKET=US' "$tmp/error" || bad "eBay IN refusal without fix"; fi
+cmp "$auth_file" "$tmp/before" || bad "failed schedule changed auth file"
 schedule 10 US '' ebay || bad "eBay US schedule failed: $(cat "$tmp/error")"
 echo DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER=serpapi >>"$auth_file"
+if schedule 10 IN true ebay; then bad "accepted missing fallback key"; fi
+echo DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY=fixture >>"$auth_file"
 schedule '' IN '' ebay || bad "eBay with a SerpApi fallback refused IN: $(cat "$tmp/error")"
 
 # start_stack retries once when a port is still held, then names the port.
