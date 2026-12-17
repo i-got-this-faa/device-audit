@@ -419,7 +419,7 @@ try {
   assert.ok(expiredReference, "an expired assessment must say its reference expired");
   await control("model_unavailable");
   await openView(origin + "/console/devices/endpoint:browser-b/predictions");
-  assert.match(await current.innerText(), /Model unavailable[\s\S]*hardware wear checks still run[\s\S]*activate an approved model/);
+  assert.match(await current.innerText(), /Model unavailable[\s\S]*hardware wear checks still run[\s\S]*promote an approved model in the model registry/);
   assert.doesNotMatch(await current.innerText(), /Check the agent for fresh telemetry|failure probability/);
   await control("baseline-wear");
   await openView(origin + "/console/devices/endpoint:browser-a/predictions");
