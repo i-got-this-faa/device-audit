@@ -43,7 +43,7 @@ func TestComponentCohortsHTTPIntegrationDeduplicationMetadataAndRestart(t *testi
 		NetworkSegmentID: "vlan-10",
 		Components: []contracts.ComponentV2{
 			{ID: "storage:disk-0", Type: "storage", Model: "Samsung PM9A3"},
-			{ID: "bat-0", Type: "battery", Model: "Dell-97Wh"},
+			{ID: "battery:0", Type: "battery", Model: "Dell-97Wh"},
 		},
 	}
 	invTime := b.startDay.AddDate(0, 0, 1)
@@ -54,8 +54,8 @@ func TestComponentCohortsHTTPIntegrationDeduplicationMetadataAndRestart(t *testi
 		GroupID:          "lab-east",
 		NetworkSegmentID: "vlan-10",
 		Components: []contracts.ComponentV2{
-			{ID: "disk-a", Type: "storage", Model: "WD SN840"},
-			{ID: "disk-b", Type: "storage", Model: "WD SN840"},
+			{ID: "storage:disk-0", Type: "storage", Model: "WD SN840"},
+			{ID: "storage:disk-1", Type: "storage", Model: "WD SN840"},
 			{ID: "fan-0", Type: "fan", Model: ""}, // missing model metadata
 		},
 	})
@@ -63,7 +63,7 @@ func TestComponentCohortsHTTPIntegrationDeduplicationMetadataAndRestart(t *testi
 		GroupID:          "lab-east",
 		NetworkSegmentID: "vlan-10",
 		Components: []contracts.ComponentV2{
-			{ID: "disk-0", Type: "storage", Model: "WD SN840"},
+			{ID: "storage:disk-0", Type: "storage", Model: "WD SN840"},
 		},
 	})
 	// dev-no-inv intentionally has no inventory revisions.
@@ -221,13 +221,13 @@ ORDER BY id DESC LIMIT 1`,
 		t.Fatal(err)
 	}
 
-	// Ambiguous storage prediction on dev-wd-1 (has disk-a & disk-b, no component_id).
+	// Ambiguous storage prediction on dev-wd-1 (has storage:disk-0 & storage:disk-1, no component_id).
 	if _, err := b.repo.evaluateAndRecordDeviceHealth(ctx, b.cfg, "dev-wd-1", curEvalAt, makeSMARTMapReader(forecastDegradedSMART)); err != nil {
 		t.Fatal(err)
 	}
 
 	// Failed diagnostic probe on dev-wd-2 must NOT count as a WD SN840 failure.
-	disk0 := "disk-0"
+	disk0 := "storage:disk-0"
 	asgFail, _, err := b.repo.CreateDiagnosticAssignment(ctx, workflows.AssignmentRequest{
 		AssignmentID:     "asg:wd2:fail",
 		DeviceID:         "dev-wd-2",
@@ -263,7 +263,7 @@ ORDER BY id DESC LIMIT 1`,
 		GroupID:          "lab-east",
 		NetworkSegmentID: "vlan-10",
 		Components: []contracts.ComponentV2{
-			{ID: "disk-0", Type: "storage", Model: "Replaced-Future-Model"},
+			{ID: "storage:disk-0", Type: "storage", Model: "Replaced-Future-Model"},
 		},
 	})
 

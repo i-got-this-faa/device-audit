@@ -692,7 +692,7 @@ try {
   await page.getByLabel("Search Devices (optional)").fill("elitebook");
   await page.getByRole("checkbox", { name: "endpoint:browser-a · HP EliteBook 840 G8", exact: true }).check();
   await page.getByRole("radio", { name: /endpoint:browser-a/ }).check();
-  await page.getByLabel("Component", { exact: true }).selectOption("disk:0");
+  await page.getByLabel("Component", { exact: true }).selectOption("storage:disk-0");
   await page.screenshot({ path: resolve(artifacts, "budget-picker.png"), fullPage: true });
   await page.getByLabel("Total installed price for this line", { exact: true }).fill("35");
   const date = new Date().toISOString().slice(0, 10);
@@ -718,10 +718,10 @@ try {
   assert.match(csv, /"Resale per replaced system \(minor units\)",500/);
   assert.match(csv, /"Planned cycle date","\d{4}-\d{2}-\d{2}"/);
   assert.match(csv, /"Repair",1,100/);
-  assert.match(csv, /"endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","disk:0",3500,3500/);
+  assert.match(csv, /"endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","storage:disk-0",3500,3500/);
   await page.getByRole("heading", { name: "Assumptions", exact: true }).waitFor();
   await page.getByText("Why: Elevated failure risk; Repair costs less than replacement", { exact: true }).waitFor();
-  await page.getByText("Components: disk:0", { exact: true }).waitFor();
+  await page.getByText("Components: storage:disk-0", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: "Export CSV", exact: true }).waitFor({ state: "hidden" });
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "35");

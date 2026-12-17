@@ -24,7 +24,7 @@ import (
 func inventoryUpdate(device string, now time.Time) contracts.InventoryUpdateV1 {
 	return contracts.InventoryUpdateV1{SchemaVersion: contracts.InventoryUpdateV1Version, DeviceID: device,
 		ObservedAt: now, SourceReference: "observation:test", Inventory: contracts.InventoryV2{
-			GroupID: "group:it", NetworkSegmentID: "segment:office", Components: []contracts.ComponentV2{{ID: "component:disk", Type: "storage", Model: "fixture-model"}}}}
+			GroupID: "group:it", NetworkSegmentID: "segment:office", Components: []contracts.ComponentV2{{ID: "storage:disk-0", Type: "storage", Model: "fixture-model"}}}}
 }
 
 func TestInventoryHistoryProvenanceAndReopen(t *testing.T) {
@@ -474,7 +474,7 @@ func TestLatestInventoriesBatchesLatestRevisionPerDevice(t *testing.T) {
 			Inventory: contracts.InventoryV2{
 				Manufacturer: maker,
 				Model:        model,
-				Components:   []contracts.ComponentV2{{ID: "component:cpu-0", Type: "cpu", Model: "test-cpu"}},
+				Components:   []contracts.ComponentV2{{ID: "cpu-0", Type: "cpu", Model: "test-cpu"}},
 			},
 		}, "https://id.example.test", "admin:batch")
 		if err != nil {
