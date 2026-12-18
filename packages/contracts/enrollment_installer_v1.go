@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -96,6 +98,9 @@ type EnrollmentInstallerRequestV1 struct {
 	DevicePrefix  string `json:"device_prefix"`
 	MaxUses       int    `json:"max_uses"`
 	LifetimeHours int    `json:"lifetime_hours"`
+	// GroupID is the optional lab or area that devices admitted with this
+	// installer join when they first report inventory.
+	GroupID string `json:"group_id,omitempty"`
 }
 
 // EnrollmentInstallerV1 describes an installer without its key. Uses counts
@@ -111,6 +116,7 @@ type EnrollmentInstallerV1 struct {
 	CreatedAt     string  `json:"created_at"`
 	ExpiresAt     string  `json:"expires_at"`
 	RevokedAt     *string `json:"revoked_at"`
+	GroupID       string  `json:"group_id,omitempty"`
 }
 
 type EnrollmentInstallerListV1 struct {
@@ -178,13 +184,30 @@ func (v *EnrollmentSettingsV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentSettingsV1
 	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "origins", "ca_pem"}, "ca_pem")
 }
+
+// withPresentFields adds each optional field that data contains to required,
+// because decodeEnvelopeJSON accepts exactly the fields it is given.
+func withPresentFields(data []byte, required []string, optional ...string) []string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return required
+	}
+	out := slices.Clone(required)
+	for _, name := range optional {
+		if _, ok := fields[name]; ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (v *EnrollmentInstallerRequestV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentInstallerRequestV1
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "label", "device_prefix", "max_uses", "lifetime_hours"})
+	return decodeEnvelopeJSON(data, (*wire)(v), withPresentFields(data, []string{"schema_version", "label", "device_prefix", "max_uses", "lifetime_hours"}, "group_id"))
 }
 func (v *EnrollmentInstallerV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentInstallerV1
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "id", "label", "device_prefix", "max_uses", "uses", "created_by", "created_at", "expires_at", "revoked_at"}, "revoked_at")
+	return decodeEnvelopeJSON(data, (*wire)(v), withPresentFields(data, []string{"schema_version", "id", "label", "device_prefix", "max_uses", "uses", "created_by", "created_at", "expires_at", "revoked_at"}, "group_id"), "revoked_at")
 }
 func (v *EnrollmentInstallerListV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentInstallerListV1
@@ -330,7 +353,8 @@ func (v EnrollmentSettingsV1) Validate() error {
 
 func (v EnrollmentInstallerRequestV1) Validate() error {
 	if v.SchemaVersion != EnrollmentInstallerRequestV1Version || !validInstallerLabel(v.Label) || !installerPrefixPattern.MatchString(v.DevicePrefix) ||
-		v.MaxUses < 1 || v.MaxUses > MaxInstallerUsesV1 || v.LifetimeHours < 1 || v.LifetimeHours > MaxInstallerLifetimeHoursV1 {
+		v.MaxUses < 1 || v.MaxUses > MaxInstallerUsesV1 || v.LifetimeHours < 1 || v.LifetimeHours > MaxInstallerLifetimeHoursV1 ||
+		(v.GroupID != "" && !opaqueIDPattern.MatchString(v.GroupID)) {
 		return fmt.Errorf("invalid installer request")
 	}
 	return nil
@@ -338,7 +362,8 @@ func (v EnrollmentInstallerRequestV1) Validate() error {
 
 func (v EnrollmentInstallerV1) Validate() error {
 	if v.SchemaVersion != EnrollmentInstallerV1Version || !fixedEnvelopeHex(v.ID, 16) || !validInstallerLabel(v.Label) || !installerPrefixPattern.MatchString(v.DevicePrefix) ||
-		v.MaxUses < 1 || v.MaxUses > MaxInstallerUsesV1 || v.Uses < 0 || v.Uses > v.MaxUses || v.CreatedBy == "" {
+		v.MaxUses < 1 || v.MaxUses > MaxInstallerUsesV1 || v.Uses < 0 || v.Uses > v.MaxUses || v.CreatedBy == "" ||
+		(v.GroupID != "" && !opaqueIDPattern.MatchString(v.GroupID)) {
 		return fmt.Errorf("invalid installer")
 	}
 	created, err := parseEnvelopeTime(v.CreatedAt)

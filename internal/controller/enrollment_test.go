@@ -70,7 +70,11 @@ func newEnrollmentTestBed(t *testing.T) *enrollmentTestBed {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := NewAPI(Config{MaxDevices: 1, Auth: admin, Enrollment: service}).Handler()
+	inventory, err := NewInventoryService(repo, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewAPI(Config{MaxDevices: 1, Auth: admin, Enrollment: service, Inventory: inventory}).Handler()
 	server := httptest.NewTLSServer(handler)
 	t.Cleanup(server.Close)
 	bed := &enrollmentTestBed{service: service, db: db, url: url, repo: repo, clock: clock, authStore: store, admin: admin, server: server, handler: handler, logs: logs}

@@ -249,12 +249,13 @@ func (s *PostgresRepository) AdmitEnrollment(ctx context.Context, token string, 
 	if err != nil {
 		return result, repositoryUnavailable(err)
 	}
+	inner, _ := request.Enrollment.SigningBytes()
+	enrollmentDigest, _ := contracts.EnvelopeRequestSHA256V1(inner, request.Enrollment.Signature)
+	var first *contracts.InventoryRecordV1
 	if request.Hardware != nil {
 		// The signed admission carries the device's own hardware report. It
 		// becomes the first inventory revision; an administrator corrects it
 		// with a later revision.
-		inner, _ := request.Enrollment.SigningBytes()
-		enrollmentDigest, _ := contracts.EnvelopeRequestSHA256V1(inner, request.Enrollment.Signature)
 		record := contracts.InventoryRecordV1{
 			SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: s.deploymentID, DeviceID: request.Enrollment.DeviceID,
 			Revision: 1, ObservedAt: now.Truncate(time.Microsecond), RecordedAt: now.Truncate(time.Microsecond),
@@ -264,12 +265,45 @@ func (s *PostgresRepository) AdmitEnrollment(ctx context.Context, token string, 
 		if err := insertInventoryRevision(ctx, tx, record, decodeRepositoryDigest(enrollmentDigest)); err != nil {
 			return result, err
 		}
+		first = &record
+	}
+	if authorization.Issuer == contracts.InstallerTokenIssuerV1 {
+		if err := s.joinInstallerGroup(ctx, tx, authorization.ID, request.Enrollment.DeviceID, now, first, decodeRepositoryDigest(enrollmentDigest)); err != nil {
+			return result, err
+		}
 	}
 	if err := repositoryCommit(tx); err != nil {
 		return result, err
 	}
 	s.admissionChanged()
 	return contracts.EnrollmentAcceptedV1{SchemaVersion: contracts.EnrollmentAcceptedV1Version, DeploymentID: s.deploymentID, DeviceID: request.Enrollment.DeviceID, SigningKeyID: request.Enrollment.SigningKeyID, NetworkPublicKey: request.NetworkPublicKey, LastSequence: contracts.EnrollmentSequenceV1}, nil
+}
+
+// joinInstallerGroup records the group of the installer that issued the
+// bootstrap token as its own revision after first, so the device's hardware
+// report stays attributed to the device and the group to the installer.
+func (s *PostgresRepository) joinInstallerGroup(ctx context.Context, tx *sql.Tx, bootstrapID, deviceID string, now time.Time, first *contracts.InventoryRecordV1, enrollmentDigest []byte) error {
+	var installerID, group string
+	err := tx.QueryRowContext(ctx, `SELECT i.id, COALESCE(i.group_id,'') FROM bootstrap_tokens t
+		JOIN enrollment_installers i ON i.deployment_id=t.deployment_id AND i.id=t.issued_by_subject
+		WHERE t.deployment_id=$1 AND t.id=$2`, s.deploymentID, bootstrapID).Scan(&installerID, &group)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && group == "" {
+		return nil
+	}
+	if err != nil {
+		return repositoryUnavailable(err)
+	}
+	record := contracts.InventoryRecordV1{
+		SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: s.deploymentID, DeviceID: deviceID,
+		Revision: 1, ObservedAt: now.Truncate(time.Microsecond), RecordedAt: now.Truncate(time.Microsecond),
+		SourceReference: contracts.GroupAssignmentInstallerSource, ActorIssuer: contracts.InstallerTokenIssuerV1,
+		ActorSubject: installerID, Inventory: contracts.InventoryV2{Components: []contracts.ComponentV2{}},
+	}
+	if first != nil {
+		record.Revision, record.Inventory = first.Revision+1, first.Inventory
+	}
+	record.Inventory.GroupID = group
+	return insertInventoryRevision(ctx, tx, record, enrollmentDigest)
 }
 
 type DeviceNetworkBinding struct {

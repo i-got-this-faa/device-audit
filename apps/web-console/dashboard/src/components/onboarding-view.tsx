@@ -19,12 +19,13 @@ import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
 import { acceptsInstallers, agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
 import { adminRequest } from "@/lib/admin-request";
+import { groupIDPattern } from "@/lib/format";
 import { isRecord, useConsoleData, type RequestState } from "@/lib/use-console-data";
 
 type Settings = { origins: string[]; ca_pem: string | null };
 type Installer = {
   id: string; label: string; device_prefix: string; max_uses: number; uses: number;
-  created_by: string; created_at: string; expires_at: string; revoked_at: string | null;
+  created_by: string; created_at: string; expires_at: string; revoked_at: string | null; group_id?: string;
 };
 type Issued = { installer: Installer; config: EnrollmentConfig };
 
@@ -39,7 +40,7 @@ function readSettings(raw: unknown): Settings | undefined {
 function isInstaller(value: unknown): value is Installer {
   return isRecord(value) && typeof value.id === "string" && typeof value.label === "string" && typeof value.device_prefix === "string" &&
     typeof value.max_uses === "number" && typeof value.uses === "number" && typeof value.expires_at === "string" &&
-    (value.revoked_at === null || typeof value.revoked_at === "string");
+    (value.revoked_at === null || typeof value.revoked_at === "string") && (value.group_id === undefined || typeof value.group_id === "string");
 }
 
 // readAt is when the list arrived; it classifies expiry for the cards and the
@@ -279,12 +280,14 @@ function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boole
     if (pending) return;
     const form = event.currentTarget;
     const data = new FormData(form);
+    const group = String(data.get("group_id") ?? "").trim();
     setPending(true);
     setProblem(undefined);
     const outcome = await adminRequest("/admin/enrollment-installers", "POST", csrf, {
       schema_version: "device-audit.enrollment-installer-request.v1",
       label: String(data.get("label") ?? "").trim(), device_prefix: String(data.get("device_prefix") ?? ""),
       max_uses: Number(data.get("max_uses")), lifetime_hours: Number(data.get("lifetime_hours")),
+      ...(group ? { group_id: group } : {}),
     }, sessionExpired);
     setPending(false);
     const issued = outcome.ok ? readIssued(outcome.raw) : undefined;
@@ -312,6 +315,12 @@ function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boole
           <Input id="installer-prefix" name="device_prefix" required maxLength={32} pattern="[a-z0-9][a-z0-9\-]*" defaultValue="device"
             autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />
           <p className="text-xs text-muted-foreground">Devices are named prefix-&lt;key fingerprint&gt;.</p>
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="installer-group">Group (optional)</Label>
+          <Input id="installer-group" name="group_id" maxLength={128} pattern={groupIDPattern} placeholder="crie.lab-1"
+            autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />
+          <p className="text-xs text-muted-foreground">The lab or area its devices join. Letters, digits, . _ : and -.</p>
         </div>
         <div className="grid gap-2">
           <Label htmlFor="installer-uses">Device limit</Label>
@@ -389,6 +398,8 @@ function InstallerTable({ installers, now, csrf, onChanged }: { installers: Inst
         cell: ({ row }) => <span className="font-medium">{row.original.label}</span> }),
       column.accessor("device_prefix", { header: "Prefix", sortFn: "alphanumeric",
         cell: ({ row }) => <span className="font-mono text-[13px]">{row.original.device_prefix}</span> }),
+      column.accessor((row) => row.group_id ?? "", { id: "group", header: "Group", sortFn: "alphanumeric",
+        cell: ({ row }) => row.original.group_id ? <span className="font-mono text-[13px]">{row.original.group_id}</span> : <span className="text-muted-foreground">None</span> }),
       column.accessor("uses", { header: "Used", cell: ({ row }) => <span className="tabular-nums">{formatCount(row.original.uses)} / {formatCount(row.original.max_uses)}</span> }),
       column.accessor("expires_at", { header: "Expires", sortFn: "alphanumeric",
         cell: ({ row }) => <span className="tabular-nums">{new Date(row.original.expires_at).toLocaleString()}</span> }),

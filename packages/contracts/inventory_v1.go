@@ -13,10 +13,27 @@ import (
 // the device's inventory says. Its actor subject is the device ID.
 const EndpointInventoryActorIssuer = "device-audit:endpoint"
 
+// Group assignment source references mark a revision that only moved a device
+// to another group (lab or area): by an administrator in the console, or by
+// the installer that admitted the device. Such a revision copies the previous
+// hardware, so it never asserts that hardware.
 const (
-	InventoryUpdateV1Version        = "device-audit.inventory-update.v1"
-	InventoryRecordV1Version        = "device-audit.inventory-record.v1"
-	MaxInventoryRevisionV1   uint64 = 9007199254740991
+	GroupAssignmentConsoleSource   = "group-assignment:console"
+	GroupAssignmentInstallerSource = "group-assignment:installer"
+)
+
+// AssertsHardware reports whether an administrator asserted this record's
+// hardware: it is neither the endpoint's own report nor a group move.
+func (r InventoryRecordV1) AssertsHardware() bool {
+	return r.ActorIssuer != EndpointInventoryActorIssuer && !strings.HasPrefix(r.SourceReference, "group-assignment:")
+}
+
+const (
+	DeviceGroupAssignmentV1Version        = "device-audit.device-group-assignment.v1"
+	MaxDeviceGroupAssignmentV1            = 1000
+	InventoryUpdateV1Version              = "device-audit.inventory-update.v1"
+	InventoryRecordV1Version              = "device-audit.inventory-record.v1"
+	MaxInventoryRevisionV1         uint64 = 9007199254740991
 )
 
 // InventoryUpdateV1 replaces the complete metadata snapshot. It is an
@@ -80,6 +97,37 @@ func (u InventoryUpdateV1) Validate() error {
 		seen[c.ID] = true
 	}
 	return nil
+}
+
+// DeviceGroupAssignmentV1 moves devices to one group, or out of every group
+// when GroupID is empty. Each device whose group changes gets one revision.
+type DeviceGroupAssignmentV1 struct {
+	SchemaVersion string   `json:"schema_version"`
+	GroupID       string   `json:"group_id"`
+	DeviceIDs     []string `json:"device_ids"`
+}
+
+func (a DeviceGroupAssignmentV1) Validate() error {
+	if a.SchemaVersion != DeviceGroupAssignmentV1Version || (a.GroupID != "" && !opaqueIDPattern.MatchString(a.GroupID)) ||
+		len(a.DeviceIDs) < 1 || len(a.DeviceIDs) > MaxDeviceGroupAssignmentV1 {
+		return fmt.Errorf("invalid group assignment version, group or device count")
+	}
+	seen := make(map[string]bool, len(a.DeviceIDs))
+	for _, id := range a.DeviceIDs {
+		if !opaqueIDPattern.MatchString(id) || seen[id] {
+			return fmt.Errorf("invalid or repeated device ID")
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+// DeviceGroupAssignmentResultV1 counts devices moved and devices already there.
+type DeviceGroupAssignmentResultV1 struct {
+	SchemaVersion string `json:"schema_version"`
+	GroupID       string `json:"group_id"`
+	Changed       int    `json:"changed"`
+	Unchanged     int    `json:"unchanged"`
 }
 
 func (r InventoryRecordV1) Validate() error {

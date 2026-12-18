@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
@@ -62,6 +63,66 @@ func (s *PostgresRepository) UpdateInventory(ctx context.Context, update contrac
 		return contracts.InventoryRecordV1{}, err
 	}
 	return record, nil
+}
+
+// AssignDeviceGroup appends one group-move revision per device whose group
+// changes, all in one transaction. The revision copies the latest hardware, so
+// endpoint reports keep updating it. Every device must be enrolled and active.
+func (s *PostgresRepository) AssignDeviceGroup(ctx context.Context, request contracts.DeviceGroupAssignmentV1, issuer, subject string) (contracts.DeviceGroupAssignmentResultV1, error) {
+	result := contracts.DeviceGroupAssignmentResultV1{SchemaVersion: contracts.DeviceGroupAssignmentV1Version, GroupID: request.GroupID}
+	if request.Validate() != nil || issuer == "" || subject == "" {
+		return result, ErrInventoryInvalid
+	}
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	// Lock in one order so concurrent assignments cannot deadlock.
+	devices := slices.Sorted(slices.Values(request.DeviceIDs))
+	now := s.now().UTC().Truncate(time.Microsecond)
+	for _, device := range devices {
+		var digest []byte
+		var revokedAt *time.Time
+		err := tx.QueryRowContext(ctx, `SELECT request_sha256, revoked_at FROM device_enrollments
+			WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, device).Scan(&digest, &revokedAt)
+		if err != nil {
+			return result, repositoryReadError(err)
+		}
+		if revokedAt != nil {
+			return result, ErrInventoryRevoked
+		}
+		latest, err := optionalInventoryRecord(tx.QueryRowContext(ctx, `SELECT `+inventoryRecordColumns+`
+			FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2
+			ORDER BY revision DESC LIMIT 1`, s.deploymentID, device))
+		if err != nil {
+			return result, err
+		}
+		record := contracts.InventoryRecordV1{
+			SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: s.deploymentID, DeviceID: device,
+			Revision: 1, ObservedAt: now, RecordedAt: now, SourceReference: contracts.GroupAssignmentConsoleSource,
+			ActorIssuer: issuer, ActorSubject: subject, Inventory: contracts.InventoryV2{Components: []contracts.ComponentV2{}},
+		}
+		if latest != nil {
+			if latest.Inventory.GroupID == request.GroupID {
+				result.Unchanged++
+				continue
+			}
+			record.Revision, record.Inventory = latest.Revision+1, latest.Inventory
+		} else if request.GroupID == "" {
+			result.Unchanged++
+			continue
+		}
+		record.Inventory.GroupID = request.GroupID
+		if err := insertInventoryRevision(ctx, tx, record, digest); err != nil {
+			return result, err
+		}
+		result.Changed++
+	}
+	if err := repositoryCommit(tx); err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
 // insertInventoryRevision appends a validated record. The caller holds the

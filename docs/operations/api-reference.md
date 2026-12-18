@@ -302,6 +302,7 @@ the reason. A stopped run reports a provider reason, `busy`,
 | GET | `/console/api/devices/{id}/forecast` | console | viewer | 200 | 400; 403; 404; 503 | executed: 200 401 |
 | GET | `/console/api/devices/{id}/inventory` | console | viewer | 200 inventory record; optional `revision` | 400; 403; 404; 503 | executed: 200 401 404 |
 | PUT | `/console/api/devices/{id}/inventory` | console | fresh admin | 201 record | 400; 404; 409 revision conflict or revoked device; 503 | executed: 400 401 403 |
+| POST | `/console/api/device-groups` | console | fresh admin | 200 changed and unchanged counts | 400; 404 unknown device; 409 revoked device; 503 | executed: 400 401 403 |
 | GET | `/console/api/devices/{id}/lifecycle-history` | console | viewer | 200 | 400; 404; 503 | executed: 200 401 404 |
 | GET | `/console/api/devices/{id}/forecast-diagnostics` | console | viewer | 200 trace | 400; 403; 404; 503 | executed: 200 401 |
 | GET | `/console/api/devices/{id}/diagnostics/assignments` | console | viewer | 200 page | 400; 403; 503 | executed: 200 401 |

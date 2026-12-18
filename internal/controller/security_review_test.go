@@ -109,6 +109,7 @@ var reviewedRoutes = map[string]string{
 	"GET /console/api/devices/{id}/forecast":                           classViewer,
 	"GET /console/api/devices/{id}/inventory":                          classViewer,
 	"PUT /console/api/devices/{id}/inventory":                          classFreshAdmin,
+	"POST /console/api/device-groups":                                  classFreshAdmin,
 	"POST /console/api/devices/{id}/revocation":                        classFreshAdmin,
 	"POST /console/api/devices/{id}/retirement":                        classFreshAdmin,
 	"POST /console/api/devices/{id}/removal":                           classFreshAdmin,

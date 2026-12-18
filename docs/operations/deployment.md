@@ -78,6 +78,13 @@ samples do not count. Issuance includes expired and revoked installers.
 Saved addresses and mesh configuration cannot establish reachability from a
 device. Test the pilot before distributing installers more widely.
 
+Give each lab or area its own installer and set its **Group**, such as
+`crie.lab-1`. Each device that installer enrolls joins that group, so the
+fleet, insights and budget views can be read per group. To move devices that
+are already enrolled, use **Move to group** on the Devices page. A group move
+only changes the group; later hardware reports from the device still update its
+inventory.
+
 Before starting the stack, the script runs the controller's configuration
 check. When the check finds a problem, setup stops and prints one fix per
 problem. Rerunning resumes from the step that stopped and never overwrites a

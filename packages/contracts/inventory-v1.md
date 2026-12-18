@@ -77,3 +77,24 @@ but a short identifier or personal name can otherwise resemble a catalog label.
 Earlier component model strings retain their original wire format when
 `manufacturer`, `manufacture_year`, and `part_number` are all absent. Adding
 any of those fields requires a canonical model if a model is supplied.
+
+## Group assignment
+
+A group is a lab or area, such as `crie.lab-1`. A device has at most one, in
+the inventory's `group_id`. Two sources set it, and neither asserts hardware:
+
+- An installer created with `group_id` moves each device it admits into that
+  group. After the device's own revision 1, the controller appends a revision
+  with source `group-assignment:installer`, actor issuer
+  `device-audit:installer` and the installer ID as subject.
+- An administrator sends `device-audit.device-group-assignment.v1`:
+  `{"schema_version", "group_id", "device_ids"}` with 1 to 1,000 distinct
+  device IDs. An empty `group_id` removes the devices from every group. Each
+  device whose group changes gets a revision with source
+  `group-assignment:console` and the administrator as actor. The reply,
+  `{"schema_version", "group_id", "changed", "unchanged"}`, counts the devices.
+
+A group move copies the previous revision's hardware and components. Endpoint
+reports after it still replace that hardware, as they would after the
+device's own revision. Only other administrator revisions are corrections that
+endpoint reports preserve.

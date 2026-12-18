@@ -746,6 +746,28 @@ try {
   await page.getByText(/^Survey opened/).waitFor();
   await refreshedDevices;
 
+  // Administrators move devices into a lab from the Devices page.
+  await page.goto(origin + "/console/devices");
+  await ready();
+  await page.getByRole("button", { name: "Move devices to a group", exact: true }).click();
+  const groupSheet = page.getByRole("dialog", { name: "Move devices to a group" });
+  await groupSheet.getByRole("checkbox", { name: /endpoint:browser-a/ }).check();
+  await groupSheet.getByLabel("Group", { exact: true }).fill("crie.lab-1");
+  const groupAPI = origin + "/console/api/device-groups";
+  await page.route(groupAPI, route => route.fulfill({ json: { schema_version: "device-audit.device-group-assignment.v1", group_id: "crie.lab-1", changed: 1, unchanged: 0 } }), { times: 1 });
+  const moved = page.waitForRequest(req => req.method() === "POST" && req.url() === groupAPI);
+  await groupSheet.getByRole("button", { name: "Move devices", exact: true }).click();
+  const moveRequest = await moved;
+  assert.deepEqual(moveRequest.postDataJSON(), { schema_version: "device-audit.device-group-assignment.v1", group_id: "crie.lab-1", device_ids: ["endpoint:browser-a"] });
+  assert.ok(moveRequest.headers()["x-csrf-token"], "group move must send the CSRF token");
+  await groupSheet.getByText("Moved 1 device to crie.lab-1.", { exact: true }).waitFor();
+  await page.route(groupAPI, route => route.fulfill({ status: 409, json: {} }), { times: 1 });
+  await groupSheet.getByRole("button", { name: "Move devices", exact: true }).click();
+  await groupSheet.getByText("One of these devices is revoked. Remove it and retry.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("PASS administrators move devices into a group");
+  await page.goto(surveyURL);
+
   const rows = Array.from({ length: 20 }, (_, i) => ({ ID: "endpoint:test-" + i }));
   await page.route(inventoryURL, route => route.fulfill({ json: { Inventory: {
     State: "ready", Rows: rows, NextURL: "/console/devices?after=last",

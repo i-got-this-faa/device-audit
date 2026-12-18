@@ -58,11 +58,12 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 	i := t.Inventory
 	if i.Manufacturer != "" || i.Model != "" || i.HardwareClass != "" || i.ManufactureYear != 0 {
 		administrator = latest
-		if latest != nil && latest.ActorIssuer == contracts.EndpointInventoryActorIssuer {
-			// An endpoint revision may carry values an administrator asserted
-			// earlier. Those still win over the report.
+		if latest != nil && !latest.AssertsHardware() {
+			// An endpoint revision or group move may carry values an
+			// administrator asserted earlier. Those still win over the report.
 			administrator, err = optionalInventoryRecord(tx.QueryRowContext(ctx, `SELECT `+inventoryRecordColumns+`
 			FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2 AND actor_issuer<>$3
+			AND source_reference NOT LIKE 'group-assignment:%'
 			ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID, contracts.EndpointInventoryActorIssuer))
 			if err != nil {
 				return err
@@ -112,7 +113,7 @@ func (s *PostgresRepository) componentChange(ctx context.Context, tx *sql.Tx, la
 		}
 	}
 	// Do not let delayed backfill undo an administrator's newer correction.
-	admin := latest != nil && latest.ActorIssuer != contracts.EndpointInventoryActorIssuer
+	admin := latest != nil && latest.AssertsHardware()
 	keep := admin && latest.RecordedAt.After(report.RecordedAt)
 	if admin && !keep && backfill && len(latest.Inventory.Components) > 0 {
 		// Before WP16 only administrators wrote components after enrollment.
