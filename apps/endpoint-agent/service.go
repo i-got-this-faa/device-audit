@@ -445,7 +445,7 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			collectedComponents, compErr = components.Current(ctx)
 			if compErr != nil && !componentsFailed {
 				componentsFailed = true
-				logf("hardware components not read (%s); samples are signed without them", compErr)
+				logf("hardware components not read (%s); samples keep the last components read, if any", compErr)
 			}
 		}
 		hardware = inventoryForSample(hardware, fresh, collectedComponents)

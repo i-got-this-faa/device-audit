@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -410,6 +411,30 @@ func TestEndpointTelemetryV2ComponentCapabilityGate(t *testing.T) {
 	second, err := reader.Current(context.Background())
 	if err != nil || len(second) != 2 || calls != 1 {
 		t.Fatalf("expected cached read, calls=%d, second=%+v, err=%v", calls, second, err)
+	}
+	// A failed read keeps the last good components, so the inventory does
+	// not switch to the base collector's disk-N IDs and back.
+	failing := false
+	reader.Read = func(context.Context) ([]contracts.ComponentV2, error) {
+		calls++
+		if failing {
+			return nil, errors.New("WMI unavailable")
+		}
+		return components, nil
+	}
+	failing = true
+	now = now.Add(2 * time.Minute)
+	kept, err := reader.Current(context.Background())
+	if err == nil || len(kept) != 2 || kept[0].ID != components[0].ID {
+		t.Fatalf("failed read = %+v, err=%v; want the last good components with the error", kept, err)
+	}
+	kept[0].ID = "mutated"
+	if again, _ := reader.Current(context.Background()); again[0].ID != components[0].ID {
+		t.Fatalf("the cached components were shared with a caller: %+v", again)
+	}
+	fresh := &ComponentReader{Read: reader.Read, Interval: time.Minute, Now: reader.Now}
+	if none, err := fresh.Current(context.Background()); err == nil || none != nil {
+		t.Fatalf("failed first read = %+v, err=%v; want nil and the error", none, err)
 	}
 }
 

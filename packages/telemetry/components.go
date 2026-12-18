@@ -846,8 +846,9 @@ func NewComponentReader() *ComponentReader {
 }
 
 // Current returns the cached component slice, or reads a fresh one when the
-// interval has passed. A failed or timed-out read returns nil and the error;
-// sampling continues without components.
+// interval has passed. A failed or timed-out read returns the error with the
+// last good slice (nil before the first success), so one bad read does not
+// swap the inventory to the base collector's IDs and back.
 func (r *ComponentReader) Current(ctx context.Context) ([]contracts.ComponentV2, error) {
 	if r == nil || r.Read == nil {
 		return nil, nil
@@ -885,9 +886,7 @@ func (r *ComponentReader) Current(ctx context.Context) ([]contracts.ComponentV2,
 		defer func() {
 			recover()
 			r.mu.Lock()
-			if out.err != nil {
-				r.last = nil
-			} else {
+			if out.err == nil {
 				r.last = append([]contracts.ComponentV2(nil), out.comps...)
 			}
 			r.inFlight = false
@@ -904,7 +903,13 @@ func (r *ComponentReader) Current(ctx context.Context) ([]contracts.ComponentV2,
 		out.err = ctx.Err()
 	}
 	if out.err != nil {
-		return nil, out.err
+		r.mu.Lock()
+		last := append([]contracts.ComponentV2(nil), r.last...)
+		r.mu.Unlock()
+		if len(last) == 0 {
+			last = nil
+		}
+		return last, out.err
 	}
 	return append([]contracts.ComponentV2(nil), out.comps...), nil
 }

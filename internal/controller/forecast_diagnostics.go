@@ -160,7 +160,7 @@ func (s *PostgresRepository) targetStorageComponentForForecast(ctx context.Conte
 			if requireMatch && (!ok || fv != featureVersion) {
 				continue
 			}
-			componentID := "storage:" + st.ID
+			componentID := contracts.ConditionComponentID(st.ID)
 			if _, parseErr := workflows.ParseStorageComponent(componentID); parseErr != nil {
 				continue
 			}
