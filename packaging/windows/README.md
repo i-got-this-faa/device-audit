@@ -129,7 +129,8 @@ match) sit next to the EXE, interactive Setup displays each choice's
 deployment, installer prefix and expiry and requires the administrator to pick
 one (or browse to another file), and silent installs refuse with a fix naming
 `/CONFIG="path"`. Setup skips a healthy running service,
-offers to install PowerShell 7 via `winget` when missing, surfaces the exact
+installs x64 PowerShell 7.6 LTS from its pinned, hash-checked MSI when no
+x64 PowerShell 7.4 or later is present (silent installs do this unprompted), surfaces the exact
 installer error if enrollment fails, and appends one short reminder line after
 success to delete the downloaded enrollment config copy (noting removable media
 when read from a filesystem without ACLs). If the release check or enrollment fails,

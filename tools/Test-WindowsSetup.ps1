@@ -727,8 +727,8 @@ Set-Content (Join-Path $Root 'policy') $Retention
         throw "Case 16 in DeviceAuditSetup.iss must explain the marker, local evidence purge, and concrete Uninstall-EndpointService.ps1 -PurgeState steps: $endedText"
     }
 
-    # 7. WP26-C: an old or x86 PowerShell is caught before install, a winget
-    # failure is named with its fix, and an interrupted upgrade is restored by
+    # 7. WP26-C: an old or x86 PowerShell is caught before install, a failed
+    # PowerShell install is named with its fix, and an interrupted upgrade is restored by
     # the bundled script instead of a script the admin does not have.
     $pwshMatch = [regex]::Match($iss, '(?s)function\s+PwshVersionOK\([^)]*\):\s*Boolean;.*?\r?\nend;')
     if (-not $pwshMatch.Success -or $pwshMatch.Value -notmatch 'GetVersionNumbers' -or
@@ -741,17 +741,19 @@ Set-Content (Join-Path $Root 'policy') $Retention
         $iss -notmatch "(?s)function\s+IsX64Exe.*?Ord\(Buf\[1\]\)\s*=\s*\`$64\).*?Ord\(Buf\[2\]\)\s*=\s*\`$86") {
         throw 'FindPwsh must version-check every candidate and read its PE header for x64.'
     }
-    # WinGet defaults to MSIX for PowerShell 7.6+, which does not install to
-    # Program Files\PowerShell\7; Setup must ask for the x64 MSI.
-    if ($iss -notmatch "WingetPwshArgs\s*=\s*'[^']*--installer-type wix[^']*--architecture x64'" -or
-        $iss -notmatch 'WingetArgs\s*\+\s*WingetPwshArgs') {
-        throw 'DeviceAuditSetup.iss must request the x64 MSI from winget.'
+    # WinGet offers only MSIX from PowerShell 7.7 and fails as SYSTEM, so Setup
+    # installs the pinned x64 MSI of 7.6 LTS itself, verified by SHA-256.
+    if ($iss -match '(?i)winget\.exe|FindWinget') {
+        throw 'DeviceAuditSetup.iss must not depend on winget for PowerShell.'
     }
-    if ($iss -notmatch 'ResultCode\s*<>\s*0' -or $iss -notmatch 'exited with code' -or
-        $iss -notmatch '"winget install''\s*\+\s*WingetPwshArgs' -or
-        $iss -notmatch 'https://learn\.microsoft\.com/powershell/scripting/install/installing-powershell-on-windows' -or
-        $iss -match 'PowerShell 7\.4 or later \(x64\) is required\. Install it, then run this setup again\.') {
-        throw 'DeviceAuditSetup.iss must report the winget result and give the exact PowerShell install command and download page.'
+    if ($iss -notmatch "PwshMsiUrl\s*=\s*'https://github\.com/PowerShell/PowerShell/releases/download/v7\.6\.\d+/PowerShell-7\.6\.\d+-win-x64\.msi'" -or
+        $iss -notmatch "PwshMsiSHA256\s*=\s*'[0-9a-f]{64}'" -or
+        $iss -notmatch 'DownloadTemporaryFile\(PwshMsiUrl,\s*''[^'']+'',\s*PwshMsiSHA256' -or
+        $iss -notmatch '/qn /norestart' -or
+        $iss -notmatch 'ResultCode\s*<>\s*3010' -or
+        $iss -notmatch 'exited with code' -or
+        $iss -notmatch "PwshHelp\s*=\s*'[^;]*'\s*\+\s*PwshMsiUrl") {
+        throw 'DeviceAuditSetup.iss must install the pinned, hash-checked PowerShell MSI silently and name its URL in the fix.'
     }
     if ($iss -notmatch 'Source:\s*"Update-DeviceAudit\.ps1";[^\r\n]*dontcopy' -or
         $iss -notmatch "ExtractTemporaryFile\('Update-DeviceAudit\.ps1'\)" -or

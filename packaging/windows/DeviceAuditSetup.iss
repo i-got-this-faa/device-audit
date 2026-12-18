@@ -85,11 +85,12 @@ const
   AlreadyInstalled = 'Device Audit is already installed on this machine. Nothing to change.';
   UpgradeInterrupted = 'An earlier Device Audit upgrade was interrupted. Rerun Setup to restore the previous version, or in elevated PowerShell 7 run ' +
     'Update-DeviceAudit.ps1 -Recover from the same release. Keep C:\Program Files\DeviceAudit\upgrade-pending.json until it succeeds.';
-  // WinGet installs the MSIX package by default from PowerShell 7.6; Setup
-  // needs the x64 MSI, which installs to Program Files\PowerShell\7.
-  WingetPwshArgs = ' --id Microsoft.PowerShell --exact --source winget --installer-type wix --architecture x64';
-  PwshHelp = 'Install x64 PowerShell 7.4 or later: in an elevated terminal run "winget install' + WingetPwshArgs + '", ' +
-    'or download the x64 MSI from https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows. Then run this setup again.';
+  // Setup installs the pinned x64 MSI of PowerShell 7.6 LTS itself. WinGet
+  // offers only MSIX from 7.7, which does not install to Program Files, and
+  // WinGet does not run as SYSTEM under Intune or SCCM.
+  PwshMsiUrl = 'https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi';
+  PwshMsiSHA256 = '630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87';
+  PwshHelp = 'Install x64 PowerShell 7.4 or later: download and run ' + PwshMsiUrl + ' (PowerShell 7.6 LTS), then run this setup again.';
 var
   Repair, Pending: Boolean;
   Report: String;
@@ -169,18 +170,24 @@ begin
   end;
 end;
 
-function FindWinget(): String;
+// InstallPwsh downloads the pinned PowerShell MSI, checks its SHA-256 and
+// installs it silently. It returns '' on success or the problem to report.
+function InstallPwsh(): String;
 var
-  Candidate: String;
+  ResultCode: Integer;
 begin
-  Result := FileSearch('winget.exe', GetEnv('PATH'));
-  if (Result <> '') and FileExists(Result) then
+  Result := '';
+  try
+    DownloadTemporaryFile(PwshMsiUrl, 'PowerShell-x64.msi', PwshMsiSHA256, nil);
+  except
+    Result := 'PowerShell could not be downloaded (' + GetExceptionMessage + '). Check that this machine can reach github.com over HTTPS.';
     Exit;
-  Candidate := ExpandConstant('{localappdata}\Microsoft\WindowsApps\winget.exe');
-  if FileExists(Candidate) then
-    Result := Candidate
-  else
-    Result := '';
+  end;
+  if not Exec(ExpandConstant('{sys}\msiexec.exe'), '/i "' + ExpandConstant('{tmp}\PowerShell-x64.msi') + '" /qn /norestart ADD_PATH=1',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := 'The PowerShell installer could not start: ' + SysErrorMessage(ResultCode) + '.'
+  else if (ResultCode <> 0) and (ResultCode <> 3010) then
+    Result := 'The PowerShell installer exited with code ' + IntToStr(ResultCode) + '.';
 end;
 
 function FindDefaultConfig(var ErrorMessage: String): Boolean;
@@ -290,33 +297,23 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  WingetPath, WingetArgs, WingetProblem, Prompt, Problem: String;
-  ResultCode: Integer;
+  PwshProblem, Prompt, Problem: String;
 begin
   Result := False;
-  WingetProblem := '';
+  PwshProblem := '';
   PwshPath := FindPwsh();
   if PwshPath = '' then begin
-    WingetPath := FindWinget();
-    if OldPwsh <> '' then begin
-      Prompt := 'Device Audit needs x64 PowerShell 7.4 or later, and ' + OldPwsh + ' is older or not x64. Upgrade PowerShell automatically with winget now?';
-      WingetArgs := 'upgrade';
-    end else begin
-      Prompt := 'PowerShell 7 is required to install Device Audit. Install it automatically with winget now?';
-      WingetArgs := 'install';
-    end;
-    if WingetPath = '' then
-      WingetProblem := 'winget is not available to this administrator account.'
-    else if WizardSilent or (MsgBox(Prompt, mbConfirmation, MB_YESNO) = IDYES) then begin
-      if not Exec(WingetPath, WingetArgs + WingetPwshArgs + ' --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-        WingetProblem := 'winget could not start: ' + SysErrorMessage(ResultCode)
-      else if ResultCode <> 0 then
-        WingetProblem := 'winget ' + WingetArgs + ' exited with code ' + IntToStr(ResultCode) + '.';
+    if OldPwsh <> '' then
+      Prompt := 'Device Audit needs x64 PowerShell 7.4 or later, and ' + OldPwsh + ' is older or not x64. Download PowerShell 7.6 LTS (x64) from Microsoft''s GitHub release and install it now?'
+    else
+      Prompt := 'PowerShell 7 is required to install Device Audit. Download PowerShell 7.6 LTS (x64) from Microsoft''s GitHub release and install it now?';
+    if WizardSilent or (MsgBox(Prompt, mbConfirmation, MB_YESNO) = IDYES) then begin
+      PwshProblem := InstallPwsh();
       PwshPath := FindPwsh();
     end;
   end;
   if PwshPath = '' then begin
-    SuppressibleMsgBox(Trim(WingetProblem + ' ' + PwshHelp), mbCriticalError, MB_OK, IDOK);
+    SuppressibleMsgBox(Trim(PwshProblem + ' ' + PwshHelp), mbCriticalError, MB_OK, IDOK);
     Exit;
   end;
   ExtractTemporaryFile('Distribution.ps1');
