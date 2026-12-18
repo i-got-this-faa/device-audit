@@ -10,9 +10,11 @@ import (
 // inventory, with the last stored lookup for one market, if any.
 type FleetPart struct {
 	PublicPart
-	Type    string
-	Devices int
-	Result  *SearchResult
+	Type           string
+	Devices        int
+	Quantity       int64
+	InventoryCount int64
+	Result         *SearchResult
 }
 
 // Lookuper is the catalogue lookup PriceFleetParts uses.
@@ -82,7 +84,8 @@ func PriceFleetParts(ctx context.Context, c Lookuper, parts []FleetPart, market 
 			if MakeBracket(result).TypicalMinor != nil {
 				priced++
 			}
-		case lookupErr == nil, errors.Is(lookupErr, ErrBusy):
+		case lookupErr == nil:
+			// A stale refresh fallback stops the batch without overwriting the error.
 			remaining++
 			stopped = true
 		case errors.Is(lookupErr, ErrInvalidPart):

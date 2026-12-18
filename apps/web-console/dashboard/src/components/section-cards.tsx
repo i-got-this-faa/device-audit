@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import Link from "next/link"
 import { cn } from "cn"
 import { Badge } from "@/components/ui/badge"
 
@@ -10,6 +11,7 @@ export type Metric = {
   badge?: ReactNode
   summary?: ReactNode
   meter?: { percent: number; tone?: MetricTone }
+  href?: string
   onClick?: () => void
   active?: boolean
 }
@@ -24,11 +26,15 @@ const meterFill: Record<MetricTone, string> = {
 // Unified architectural KPI rail: crisp hairline divisions, compact single-line
 // value + inline context, and optional progress meter.
 export function SectionCards({ items }: { items: Metric[] }) {
-  const cols = items.length === 3
-    ? "grid-cols-1 divide-y @xl/main:grid-cols-3 @xl/main:divide-y-0 @xl/main:divide-x"
+  const cols = items.length <= 1
+    ? "grid-cols-1"
     : items.length === 2
       ? "grid-cols-1 divide-y @xl/main:grid-cols-2 @xl/main:divide-y-0 @xl/main:divide-x"
-      : "grid-cols-1 divide-y @xl/main:grid-cols-2 @xl/main:divide-y-0 @xl/main:[&>*:nth-child(even)]:border-l @xl/main:[&>*:nth-child(n+3)]:border-t @4xl/main:grid-cols-4 @4xl/main:[&>*:nth-child(n+3)]:border-t-0 @4xl/main:[&>*:nth-child(n+2)]:border-l"
+      : items.length === 3
+        ? "grid-cols-1 divide-y @xl/main:grid-cols-3 @xl/main:divide-y-0 @xl/main:divide-x"
+        : items.length === 4
+          ? "grid-cols-1 divide-y @xl/main:grid-cols-2 @xl/main:divide-y-0 @xl/main:[&>*:nth-child(even)]:border-l @xl/main:[&>*:nth-child(n+3)]:border-t @4xl/main:grid-cols-4 @4xl/main:[&>*:nth-child(n+3)]:border-t-0 @4xl/main:[&>*:nth-child(n+2)]:border-l"
+          : "grid-cols-1 divide-y @xl/main:grid-cols-2 @xl/main:divide-y-0 @xl/main:[&>*:nth-child(even)]:border-l @xl/main:[&>*:nth-child(n+3)]:border-t @5xl/main:grid-cols-5 @5xl/main:[&>*:nth-child(n+3)]:border-t-0 @5xl/main:[&>*:nth-child(n+2)]:border-l"
 
   return (
     <div data-slot="section-cards" className="px-4 lg:px-6">
@@ -54,6 +60,18 @@ export function SectionCards({ items }: { items: Metric[] }) {
               )}
             </>
           )
+
+          if (item.href) {
+            return (
+              <Link
+                key={item.label}
+                href={item.href}
+                className="flex min-w-0 flex-col justify-center px-4 py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:z-10 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring lg:px-5"
+              >
+                {content}
+              </Link>
+            )
+          }
 
           if (item.onClick) {
             return (

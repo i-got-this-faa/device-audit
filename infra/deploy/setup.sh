@@ -11,6 +11,11 @@
 #   sh infra/deploy/setup.sh                       # guided
 #   sh infra/deploy/setup.sh --yes                 # take every answer from the environment
 #   sh infra/deploy/setup.sh --renew-certificate   # reissue the private-CA controller certificate
+#   sh infra/deploy/setup.sh --build-images        # build the images from this checkout
+#
+# A clean checkout of a release tag (git clone --branch vX.Y.Z ...) downloads
+# that release's images from ghcr.io; any other checkout builds them here,
+# which takes 10 to 20 minutes on a 2-CPU host.
 #
 # Environment (each has a prompt when unset, unless --yes):
 #   DEVICE_AUDIT_HOST             DNS name or IPv4 address admins and endpoints use
@@ -23,20 +28,21 @@
 #   DEVICE_AUDIT_TLS_CERT_FILE, DEVICE_AUDIT_TLS_KEY_FILE
 #                                 your controller certificate and key; omit both for a private CA
 #   DEVICE_AUDIT_PROJECT          Compose project name; default device-audit
-#   DEVICE_AUDIT_IMAGE_TAG        image tag; default local
+#   DEVICE_AUDIT_IMAGE_TAG        tag for images built here; default local
 #   DEVICE_AUDIT_GITHUB_ORG, DEVICE_AUDIT_GITHUB_ADMIN_TEAM,
 #   DEVICE_AUDIT_GITHUB_CLIENT_ID, DEVICE_AUDIT_GITHUB_CLIENT_SECRET
 #                                 console sign-in (GitHub OAuth app)
 set -eu
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-assume_yes=0 renew=0 pricing=0
+assume_yes=0 renew=0 pricing=0 build_images=0
 for arg in "$@"; do
 	case $arg in
 	--yes) assume_yes=1 ;;
 	--part-prices) pricing=1 ;;
 	--renew-certificate) renew=1 ;;
-	*) echo "unknown option $arg; use --yes, --part-prices or --renew-certificate" >&2; exit 2 ;;
+	--build-images) build_images=1 ;;
+	*) echo "unknown option $arg; use --yes, --part-prices, --renew-certificate or --build-images" >&2; exit 2 ;;
 	esac
 done
 
@@ -100,7 +106,7 @@ start_stack() {
 		tries=$((tries + 1))
 		echo 0 >"$log.code"
 		{
-			compose up -d --build 2>&1 || echo $? >"$log.code"
+			compose up -d ${build_flag:+"$build_flag"} 2>&1 || echo $? >"$log.code"
 		} | tee "$log"
 		if [ "$(cat "$log.code")" = 0 ]; then
 			rm -f "$log" "$log.code"
@@ -120,11 +126,70 @@ start_stack() {
 	fail "the containers could not be built or started (error above; saved in $log)" "check disk space and network access for the image build, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
 }
 
+# docker_install_fix [os-release]: the exact Docker install step for this
+# distribution. Stock Ubuntu names the Compose v2 package docker-compose-v2;
+# docker-compose-plugin exists only in Docker's own repository.
+docker_install_fix() {
+	os=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' "${1:-/etc/os-release}" 2>/dev/null | tr -d '"' | tr '\n' ' ')
+	case " $os " in
+	*" ubuntu "*) echo "run: sudo apt-get install -y docker.io docker-compose-v2, then rerun setup" ;;
+	*) echo "install Docker Engine with the Compose v2 plugin (https://docs.docker.com/engine/install/), then rerun setup" ;;
+	esac
+}
+
+# wait_ready CURL-ARGS...: poll /readyz for two minutes. The controller dials
+# the relay at this host's address, so a failing relay check names the
+# firewall rule rather than only pointing at the logs.
+wait_ready() {
+	deadline=$(($(date +%s) + 120))
+	while :; do
+		code=$(curl -sS -m 5 "$@" --resolve "$DEVICE_AUDIT_HOST:$controller_port:127.0.0.1" -o "$home/readyz.json" -w '%{http_code}' "$public_origin/readyz" 2>/dev/null) || code=
+		[ "$code" = 200 ] && break
+		if [ "$(date +%s)" -ge "$deadline" ]; then
+			if grep -q '"relay": *"failing"' "$home/readyz.json" 2>/dev/null; then
+				fail "the controller cannot reach its relay at $DEVICE_AUDIT_RELAY_IPV4:$relay_port" "allow TCP $relay_port to this host from your endpoints and from this host's own address $DEVICE_AUDIT_RELAY_IPV4 (cloud firewalls often block a host's own public address), then rerun sh infra/deploy/setup.sh"
+			fi
+			fail "the controller did not become ready within two minutes" "read the reason with: docker compose -p $project logs controller"
+		fi
+		sleep 2
+	done
+	rm -f "$home/readyz.json"
+}
+
+# The release workflow publishes x86-64 images built from each release tag's
+# commit, so they match a clean checkout of that tag.
+release_repo=ghcr.io/i-got-this-faa/device-audit- local_repo=device-audit/
+
+# release_tag: the release tag this checkout is, when no tracked file differs
+# from it; nothing otherwise.
+release_tag() {
+	command -v git >/dev/null 2>&1 || return 0
+	# Setup often runs as root on a checkout another user owns.
+	tag=$(git -c safe.directory="$repo" -C "$repo" describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null) || return 0
+	git -c safe.directory="$repo" -C "$repo" diff --quiet HEAD -- 2>/dev/null || return 0
+	! valid DEVICE_AUDIT_IMAGE_TAG "$tag" || echo "$tag"
+}
+
+# pull_release_images TAG: make each release image available, or print the
+# reason one could not be downloaded and return 1.
+pull_release_images() {
+	for target in controller console relay backup; do
+		image=$release_repo$target:$1
+		docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>"$home/pull.log" || {
+			sed -n '$p' "$home/pull.log"
+			rm -f "$home/pull.log"
+			return 1
+		}
+	done
+	rm -f "$home/pull.log"
+}
+
 step "Checking this host"
 for tool in docker openssl curl; do
-	command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed" "install $tool with your package manager, then rerun setup"
+	[ "$tool" = docker ] && fix=$(docker_install_fix) || fix="install $tool with your package manager, then rerun setup"
+	command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed" "$fix"
 done
-docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing" "install docker-compose-plugin (Compose v2), then rerun setup"
+docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing" "$(docker_install_fix)"
 docker info >/dev/null 2>&1 || fail "Docker is not running or this user cannot use it" "start Docker (systemctl start docker) or add this user to the docker group, then log in again"
 echo "docker, compose, openssl and curl are available"
 
@@ -162,7 +227,10 @@ valid() {
 	DEVICE_AUDIT_POSTGRES_PASSWORD) printf '%s' "$2" | grep -Eq '^[0-9a-f]{48}$' ;;
 	DEVICE_AUDIT_PROJECT) printf '%s' "$2" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' ;;
 	DEVICE_AUDIT_IMAGE_TAG) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$' ;;
-	DEVICE_AUDIT_PART_PRICES_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
+	DEVICE_AUDIT_IMAGE_REPO) [ "$2" = "$local_repo" ] || [ "$2" = "$release_repo" ] ;;
+	DEVICE_AUDIT_PART_PRICES_ENABLED | DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
+	DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET) case $2 in IN|US|GB|DE) return 0 ;; *) return 1 ;; esac ;;
+	DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET) printf '%s' "$2" | grep -Eq '^[1-9][0-9]{0,2}$' && [ "$2" -le 200 ] ;;
 	DEVICE_AUDIT_PART_PRICES_PROVIDER | DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER) case $2 in serpapi|firecrawl|ebay) return 0 ;; *) return 1 ;; esac ;;
 	DEVICE_AUDIT_PART_PRICES_API_KEY | DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.:-]{1,512}$' ;;
 	DEVICE_AUDIT_GITHUB_CLIENT_ID | DEVICE_AUDIT_GITHUB_CLIENT_SECRET) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_.]{1,100}$' ;;
@@ -184,15 +252,22 @@ load() {
 	done <"$1"
 }
 
-# A key from the environment replaces a saved one, so read it before the files.
+# A provider, key or build tag from the environment replaces a saved one, so read them before the files.
+requested_image_tag=${DEVICE_AUDIT_IMAGE_TAG:-}
+pricing_provider=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}
 pricing_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
+schedule_enabled=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED:-}
+schedule_market=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET:-}
+schedule_budget=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET:-}
 # A rerun reads the answers recorded by the first run.
 [ ! -f "$env_file" ] || load "$env_file"
 [ ! -f "$auth_file" ] || load "$auth_file"
 
 project=${DEVICE_AUDIT_PROJECT:-device-audit}
 valid DEVICE_AUDIT_PROJECT "$project" || fail "DEVICE_AUDIT_PROJECT '$project' is not a Compose project name" "use lowercase letters, digits, - and _"
-valid DEVICE_AUDIT_IMAGE_TAG "${DEVICE_AUDIT_IMAGE_TAG:-local}" || fail "DEVICE_AUDIT_IMAGE_TAG is not an image tag" "use letters, digits, ., - and _"
+for value in "${DEVICE_AUDIT_IMAGE_TAG:-local}" "${requested_image_tag:-local}"; do
+	valid DEVICE_AUDIT_IMAGE_TAG "$value" || fail "DEVICE_AUDIT_IMAGE_TAG is not an image tag" "use letters, digits, ., - and _"
+done
 relay_name=relay.device-audit.internal
 
 # controller_names sets the controller certificate's names and the CA
@@ -439,6 +514,34 @@ fi
 mv "$env_file.new" "$env_file"
 load "$env_file"
 
+step "Images"
+# A tag recorded with release images is the release's, not a build tag.
+build_tag=${DEVICE_AUDIT_IMAGE_TAG:-local}
+[ "${DEVICE_AUDIT_IMAGE_REPO:-$local_repo}" = "$local_repo" ] || build_tag=local
+build_tag=${requested_image_tag:-$build_tag}
+image_repo=$local_repo image_tag=$build_tag build_flag=--build
+release=
+[ "$build_images" = 1 ] || release=$(release_tag)
+build_note="building the images here; this takes 10 to 20 minutes on a 2-CPU host"
+if [ "$build_images" = 1 ]; then
+	echo "$build_note (--build-images)"
+elif [ -z "$release" ]; then
+	echo "this checkout is not a release tag, so setup is $build_note"
+elif [ "$(uname -m)" != x86_64 ]; then
+	echo "release images are x86-64 only, so setup is $build_note"
+elif reason=$(pull_release_images "$release"); then
+	image_repo=$release_repo image_tag=$release build_flag=
+	echo "using the $release release images from ghcr.io"
+else
+	echo "could not download the $release release images (${reason:-no reason given}), so setup is $build_note"
+fi
+rm -f "$env_file.new"
+sed '/^DEVICE_AUDIT_IMAGE_REPO=/d; /^DEVICE_AUDIT_IMAGE_TAG=/d' "$env_file" >"$env_file.new"
+printf 'DEVICE_AUDIT_IMAGE_REPO=%s\nDEVICE_AUDIT_IMAGE_TAG=%s\n' "$image_repo" "$image_tag" >>"$env_file.new"
+mv "$env_file.new" "$env_file"
+DEVICE_AUDIT_IMAGE_REPO=$image_repo DEVICE_AUDIT_IMAGE_TAG=$image_tag
+export DEVICE_AUDIT_IMAGE_REPO DEVICE_AUDIT_IMAGE_TAG
+
 step "Keys and mesh identity"
 # bootstrap.sh skips each key that exists, so an interrupted run resumes.
 # A running controller holds the mesh state lock; "Starting" restarts it.
@@ -483,42 +586,116 @@ else
 	echo "keeping the sign-in settings in $auth_file"
 fi
 
-# --part-prices also replaces a saved key, for example after the provider
-# rejected it. An empty answer keeps the saved key.
+# --part-prices also replaces a saved provider or key, for example after the
+# provider rejected a key or when switching providers. An empty answer keeps
+# the saved key only when the provider did not change.
 if [ "$pricing" = 1 ]; then
+	# Read the saved provider from the file: an older file has no provider line,
+	# and the environment value must not pass for the saved one.
+	saved_provider=$(sed -n 's/^DEVICE_AUDIT_PART_PRICES_PROVIDER=//p' "$auth_file" 2>/dev/null | tail -n 1)
+	saved_key=$(grep '^DEVICE_AUDIT_PART_PRICES_API_KEY=' "$auth_file" || true)
+	if [ -n "$saved_key" ] && [ -z "$saved_provider" ]; then
+		saved_provider=serpapi
+	fi
+	if [ -n "${pricing_provider:-}" ]; then
+		DEVICE_AUDIT_PART_PRICES_PROVIDER=$pricing_provider
+	fi
 	DEVICE_AUDIT_PART_PRICES_PROVIDER=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-serpapi}
 	valid DEVICE_AUDIT_PART_PRICES_PROVIDER "$DEVICE_AUDIT_PART_PRICES_PROVIDER" ||
-		fail "invalid part-price provider" "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay"
-	saved_key=$(grep '^DEVICE_AUDIT_PART_PRICES_API_KEY=' "$auth_file" || true)
+		fail "invalid part-price provider '$DEVICE_AUDIT_PART_PRICES_PROVIDER'" "set DEVICE_AUDIT_PART_PRICES_PROVIDER to serpapi, firecrawl or ebay, then rerun: DEVICE_AUDIT_PART_PRICES_PROVIDER=serpapi sh infra/deploy/setup.sh --part-prices"
+	same_provider=0
+	if [ -n "$saved_key" ] && [ "$DEVICE_AUDIT_PART_PRICES_PROVIDER" = "$saved_provider" ]; then
+		same_provider=1
+	fi
+	saved_price_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
 	DEVICE_AUDIT_PART_PRICES_API_KEY=$pricing_key
-	if [ -n "$saved_key" ]; then
+	if [ "$same_provider" = 1 ]; then
 		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "New $DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices (empty keeps the saved key)"
 	else
 		ask_secret DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_PROVIDER key for public part prices"
 	fi
-	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ -n "$saved_key" ]; then
-		echo "keeping the saved part-price key in $auth_file"
+	key_note="saved the $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key to $auth_file; the controller restarts with it (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
+	if [ -z "$DEVICE_AUDIT_PART_PRICES_API_KEY" ] && [ "$same_provider" = 1 ]; then
+		DEVICE_AUDIT_PART_PRICES_API_KEY=$saved_price_key
+		key_note="keeping the saved $DEVICE_AUDIT_PART_PRICES_PROVIDER part-price key in $auth_file (switch provider with DEVICE_AUDIT_PART_PRICES_PROVIDER=<serpapi|firecrawl|ebay> sh infra/deploy/setup.sh --part-prices)"
+	fi
+	valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
+		fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun: DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER sh infra/deploy/setup.sh --part-prices and enter the key at the hidden prompt"
+	if [ -n "${DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER:-}" ]; then
+		valid DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY "${DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY:-}" ||
+			fail "missing or invalid fallback key" "set DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY in $auth_file and rerun setup"
+	fi
+	check_ebay_key() {
+		[ "$1" = ebay ] || return 0
+		case $2 in
+		:*) ;;
+		*:*) [ -z "${2#*:}" ] || return 0 ;;
+		esac
+		fail "invalid $3 eBay key" "use client_id:client_secret for the $3 key and rerun sh infra/deploy/setup.sh --part-prices"
+	}
+	check_ebay_key "$DEVICE_AUDIT_PART_PRICES_PROVIDER" "$DEVICE_AUDIT_PART_PRICES_API_KEY" primary
+	check_ebay_key "${DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER:-}" "${DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY:-}" fallback
+	requested_enabled=${schedule_enabled:-}
+	schedule_enabled=${requested_enabled:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED:-}}
+	if [ -n "$schedule_enabled" ]; then
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED "$schedule_enabled" ||
+			fail "invalid schedule flag" "rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false sh infra/deploy/setup.sh --part-prices"
+	fi
+	# Scheduled pricing spends provider credits unattended, so it starts only
+	# when the admin names a daily budget and a market. A rerun without them
+	# keeps the saved schedule; SCHEDULE_ENABLED=false turns it off.
+	schedule_fix="rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=<1-200> DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=<IN|US|GB|DE> sh infra/deploy/setup.sh --part-prices"
+	if [ "$requested_enabled" = false ]; then
+		schedule_lines=DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false
+	elif [ -n "${schedule_budget:-}${schedule_market:-}" ] || [ "$schedule_enabled" = true ]; then
+		# Changing one setting keeps the other saved one.
+		schedule_budget=${schedule_budget:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET:-}}
+		schedule_market=${schedule_market:-${DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET:-}}
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET "$schedule_budget" ||
+			fail "scheduled part pricing needs a daily lookup budget from 1 to 200" "$schedule_fix"
+		valid DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET "$schedule_market" ||
+			fail "scheduled part pricing needs a market (IN, US, GB or DE)" "$schedule_fix"
+		schedule_enabled=true
+		schedule_lines="DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true
+DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=$schedule_market
+DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=$schedule_budget"
 	else
-		valid DEVICE_AUDIT_PART_PRICES_API_KEY "$DEVICE_AUDIT_PART_PRICES_API_KEY" ||
-			fail "missing or invalid $DEVICE_AUDIT_PART_PRICES_PROVIDER key" "rerun setup with --part-prices and enter the key at the hidden prompt"
-		# Fallback provider lines stay; the primary settings are replaced. grep
-		# exits 1 when it keeps no line; any other failure would drop sign-in
-		# settings, so it stops setup before the file is replaced.
-		rm -f "$auth_file.new"
-		if grep -Ev '^DEVICE_AUDIT_PART_PRICES_(ENABLED|PROVIDER|API_KEY)=' "$auth_file" >"$auth_file.new"; then :
-		elif [ $? -ne 1 ]; then
-			rm -f "$auth_file.new"
-			fail "could not read $auth_file" "check that the disk is healthy and the file is readable, then rerun setup with --part-prices"
+		schedule_lines=
+		if [ "$schedule_enabled" = false ]; then
+			schedule_lines=DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false
+		else
+			echo "to price parts automatically within a daily budget, $schedule_fix"
 		fi
-		cat >>"$auth_file.new" <<EOF
+	fi
+	# eBay has no India marketplace, and the controller refuses to start with
+	# a scheduled market its providers cannot search. This also catches a
+	# provider switch that leaves a saved IN schedule.
+	if [ "$schedule_enabled" = true ] && [ "${schedule_market:-}" = IN ] &&
+		[ "${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}" = ebay ] && [ "${DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER:-ebay}" = ebay ]; then
+		fail "eBay part prices cover US, GB and DE, not the scheduled market IN" "rerun: DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=US sh infra/deploy/setup.sh --part-prices, or choose serpapi or firecrawl with DEVICE_AUDIT_PART_PRICES_PROVIDER"
+	fi
+	# Commit the provider and schedule together after validating both.
+	rm -f "$auth_file.new"
+	if grep -Ev '^DEVICE_AUDIT_PART_PRICES_(ENABLED|PROVIDER|API_KEY|SCHEDULE_ENABLED|SCHEDULE_MARKET|SCHEDULE_DAILY_BUDGET)=' "$auth_file" >"$auth_file.new"; then :
+	elif [ $? -ne 1 ]; then
+		rm -f "$auth_file.new"
+		fail "could not read $auth_file" "check that the disk is healthy and the file is readable, then rerun setup with --part-prices"
+	fi
+	cat >>"$auth_file.new" <<EOF
 DEVICE_AUDIT_PART_PRICES_ENABLED=true
 DEVICE_AUDIT_PART_PRICES_PROVIDER=$DEVICE_AUDIT_PART_PRICES_PROVIDER
 DEVICE_AUDIT_PART_PRICES_API_KEY=$DEVICE_AUDIT_PART_PRICES_API_KEY
 EOF
-		mv "$auth_file.new" "$auth_file"
-		echo "saved the part-price key to $auth_file; the controller restarts with it"
+	if [ -n "$schedule_lines" ]; then
+		printf '%s\n' "$schedule_lines" >>"$auth_file.new"
 	fi
+	mv "$auth_file.new" "$auth_file"
 	load "$auth_file"
+	echo "$key_note"
+	case $schedule_lines in
+	*=false) echo "turned off scheduled part pricing in $auth_file" ;;
+	?*) echo "scheduled part pricing: up to $schedule_budget attempts a day for market $schedule_market, starting one hour after the controller starts" ;;
+	esac
 fi
 
 step "Checking the configuration"
@@ -544,14 +721,7 @@ docker network connect bridge "$project-controller-1" 2>/dev/null || true
 # Trust the private CA, or the system roots for an operator certificate.
 set -- --cacert "$ca/ca.pem"
 [ "$private_ca" = 1 ] || set --
-attempt=0
-until curl -fsS "$@" --resolve "$DEVICE_AUDIT_HOST:$controller_port:127.0.0.1" "$public_origin/readyz" >/dev/null 2>&1; do
-	attempt=$((attempt + 1))
-	if [ "$attempt" -ge 60 ]; then
-		fail "the controller did not become ready within two minutes" "read the reason with: docker compose -p $project logs controller"
-	fi
-	sleep 2
-done
+wait_ready "$@"
 rm -f "$home/relay-reissue.pending"
 
 cat <<EOF

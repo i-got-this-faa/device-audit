@@ -156,6 +156,7 @@ type LifecycleFormState struct {
 }
 
 type LifecycleEvidenceOption struct {
+	SHA256  string
 	ID      string
 	Label   string
 	Checked bool
@@ -701,8 +702,8 @@ func populateLifecycleView(v *LifecycleView, snap DeviceLifecycleSnapshot, form 
 		diagChecked[strings.TrimSpace(tok)] = true
 	}
 	for _, ev := range snap.AvailableEvidence {
-		label := fmt.Sprintf("%s (%s, %s)", ev.EvidenceID, formatConsoleTime(ev.StoredAt), shortSHA(ev.SHA256))
-		opt := LifecycleEvidenceOption{ID: ev.EvidenceID, Label: label}
+		label := fmt.Sprintf("%s (%s)", ev.EvidenceID, formatConsoleTime(ev.StoredAt))
+		opt := LifecycleEvidenceOption{ID: ev.EvidenceID, Label: label, SHA256: ev.SHA256}
 		switch ev.Kind {
 		case contracts.AuditEvidenceTelemetry:
 			opt.Checked = form.TelemetryEvidenceID == ev.EvidenceID

@@ -118,14 +118,19 @@ iscc /DPackageDir=C:\release\dist /DSignerSHA256=$releaseCertificatePin `
 Sign the EXE with the publisher's Authenticode certificate. To install, put
 `device-audit-enrollment.json` next to `DeviceAuditSetup.exe` and run it, pass
 `/CONFIG="path"`, or browse to the JSON file in the setup wizard. Setup
-auto-detects `device-audit-enrollment*.json` next to the EXE and picks the
-newest match by `LastWriteTime` (never letting an older exact-named copy shadow
-a newer browser download such as `device-audit-enrollment (1).json`). In an
-interactive install, Setup prefills the enrollment config page and shows the
-selected path on the Ready page so the administrator can verify or change it
-before installing. Silent installs keep `/CONFIG="path"` when supplied and
-otherwise use the newest matching file. Setup skips a healthy running service,
-offers to install PowerShell 7 via `winget` when missing, surfaces the exact
+inspects `device-audit-enrollment*.json` next to the EXE through
+`Distribution.ps1`. One candidate, or several identical copies of the same
+config, stays one click (picking the newest copy by `LastWriteTime`, never
+letting an older exact-named copy shadow a newer browser download such as
+`device-audit-enrollment (1).json`), prefills the enrollment config page, and
+shows its deployment, prefix, expiry and path on the Ready page. When multiple
+configs for different deployments or installers (or an unreadable/invalid
+match) sit next to the EXE, interactive Setup displays each choice's
+deployment, installer prefix and expiry and requires the administrator to pick
+one (or browse to another file), and silent installs refuse with a fix naming
+`/CONFIG="path"`. Setup skips a healthy running service,
+installs x64 PowerShell 7.6 LTS from its pinned, hash-checked MSI when no
+x64 PowerShell 7.4 or later is present (silent installs do this unprompted), surfaces the exact
 installer error if enrollment fails, and appends one short reminder line after
 success to delete the downloaded enrollment config copy (noting removable media
 when read from a filesystem without ACLs). If the release check or enrollment fails,
@@ -187,7 +192,13 @@ stays with the operator.
   `Update-DeviceAudit.ps1 -Recover`. Otherwise use the trusted
   `Uninstall-EndpointService.ps1 -Retention keep` in an elevated session
   before rerunning Setup. Restore missing configuration or assets from a
-  trusted backup. If admission ended, contact the controller operator.
+  trusted backup. If admission ended (`evidence\admission-ended.json`),
+  re-enrolling as a new device requires purging local keys, model and
+  undelivered local evidence: run
+  `& "C:\Program Files\DeviceAudit\Uninstall-EndpointService.ps1" -PurgeState`
+  in elevated PowerShell 7, verify no other files remain and remove the
+  leftover `C:\ProgramData\DeviceAudit` and `C:\Program Files\DeviceAudit`
+  directories, then rerun Setup with a new enrollment config from Onboarding.
   After a confirmed purge, remove empty DeviceAudit installation directories
   under Program Files and ProgramData before a fresh install.
 

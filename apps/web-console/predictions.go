@@ -87,17 +87,19 @@ type PredictionRecord struct {
 	RiskKnown                         bool
 	Risk, Horizon                     string
 	UnknownReason, UnknownExplanation string
-	Expired, StaleEvidence            bool
-	RuleReason, RulesVersion          string
-	ModelStatus, ModelError           string
-	Model                             *contracts.PredictionModelProvenanceV1
-	Evidence                          *PredictionEvidence
-	Features                          contracts.PredictionFeatureRefV1
-	FeatureExplanation                string
-	Fault                             contracts.PredictionFaultBaselineRefV1
-	FaultExplanation                  string
-	Coverage                          *SignalCoverageView
-	Forecasts                         []PredictionForecast
+	// UnknownWaiting marks an explanation that needs no admin action.
+	UnknownWaiting           bool
+	Expired, StaleEvidence   bool
+	RuleReason, RulesVersion string
+	ModelStatus, ModelError  string
+	Model                    *contracts.PredictionModelProvenanceV1
+	Evidence                 *PredictionEvidence
+	Features                 contracts.PredictionFeatureRefV1
+	FeatureExplanation       string
+	Fault                    contracts.PredictionFaultBaselineRefV1
+	FaultExplanation         string
+	Coverage                 *SignalCoverageView
+	Forecasts                []PredictionForecast
 }
 
 // PredictionCurrent is the controller-clock view of the newest record.
@@ -108,6 +110,7 @@ type PredictionCurrent struct {
 	Risk, Horizon       string
 	UnknownReason       string
 	UnknownExplanation  string
+	UnknownWaiting      bool
 	Expired             bool
 	Record              PredictionRecord
 }
@@ -543,7 +546,7 @@ var statusLabels = map[string]string{"healthy": "Healthy", "degraded": "Degraded
 
 var unknownReasons = map[string]string{
 	"insufficient_evidence": "Not enough evidence for an assessment. Check telemetry collection and wait for more samples.",
-	"model_unavailable":     "No approved prediction model was available. Check the approved model deployment.",
+	"model_unavailable":     "No prediction model available. Automatic hardware wear checks still run. To turn on forecasts, promote an approved model through the model registry API.",
 	"stale_evidence":        "The evidence was too old to assess current health. Check the agent for fresh telemetry.",
 }
 
@@ -573,25 +576,58 @@ func unknownLabel(reason string) string {
 	}
 }
 
-func unknownExplanation(reason, rule string) string {
+// unknownExplanation tells the admin why a record has no verdict and whether
+// to act. Missing days are split from missing readings, but a device that was
+// off cannot be told from a stopped agent, so both still ask for a check. The
+// two *_for_healthy rules are reached only after the model scored the device
+// healthy, so they say the device looks fine so far and need no action.
+// waiting is true when the text asks the admin only to wait.
+func unknownExplanation(reason string, r contracts.PredictionHistoryRecordV1) (text string, waiting bool) {
+	current, baseline := r.FaultBaseline.Current, r.FaultBaseline.Baseline
 	if reason == health.UnknownReasonInsufficientEvidence {
-		switch rule {
-		case "insufficient_current_fault_window", "insufficient_fault_baseline_for_healthy", "insufficient_fault_history_for_healthy":
-			return "Too few sampled fault days. Check error collection and allow more days to accumulate."
+		switch r.RuleReason {
+		case "insufficient_fault_baseline_for_healthy":
+			if more := daysToSufficient(baseline); more > 0 {
+				return fmt.Sprintf("The model sees low risk so far. A verdict also needs %d more sampled days of fault history (%d of %d baseline days so far). No action needed while the agent keeps reporting.",
+					more, baseline.SampledDays, baseline.Days), true
+			}
+			return "The model sees low risk so far. A verdict needs more days of fault history. No action needed while the agent keeps reporting.", true
+		case "insufficient_fault_history_for_healthy":
+			return "The model sees low risk so far. A recently seen fault needs more days to classify as one-off or recurring. No action needed while the agent keeps reporting.", true
+		case "insufficient_current_fault_window":
+			if current.Days > 0 {
+				return fmt.Sprintf("Only %d of the last %d days have samples. Keep the device on and reporting; if it was on, check that the agent service is running.",
+					current.SampledDays, current.Days), false
+			}
+			return "Too few sampled fault days. Check error collection and allow more days to accumulate.", false
 		case "incomplete_feature_vector":
-			return "Model inputs incomplete. Check storage telemetry and allow more samples."
+			switch {
+			case current.Days > 0 && current.SampledDays < current.Days:
+				return fmt.Sprintf("The forecast needs a storage reading on each of the last %d days, and the device reported on %d of them. If it was on those days, check that the agent service is running. Otherwise the forecast returns after %d days in a row with readings.",
+					current.Days, current.SampledDays, current.Days), false
+			case current.Days > 0:
+				return "The device reported every day, but the forecast has no complete storage readings. Check that the agent service can read SMART data. Drives without a forecast model, such as SATA SSDs, are graded by hardware wear only.", false
+			}
+			return "Model inputs incomplete. Check storage telemetry and allow more samples.", false
 		}
 	}
-	if reason == health.UnknownReasonModelUnavailable && rule == "model_inference_failed" {
-		return "Model scoring failed. Check the controller logs."
+	if reason == health.UnknownReasonModelUnavailable && r.RuleReason == "model_inference_failed" {
+		return "Model scoring failed. Check the controller logs.", false
 	}
 	if text, ok := unknownReasons[reason]; ok {
-		return text
+		return text, false
 	}
 	if reason == "" {
-		return ""
+		return "", false
 	}
-	return "Assessment unavailable (" + reason + "). Review the recorded evidence."
+	return "Assessment unavailable (" + reason + "). Review the recorded evidence.", false
+}
+
+// daysToSufficient is how many more sampled days a fault window needs to reach
+// the two-thirds coverage that health.CompareFaultHistory calls sufficient.
+func daysToSufficient(w contracts.PredictionFaultWindowRefV1) int {
+	need := (w.Days*2 + 2) / 3
+	return max(need-w.SampledDays, 0)
 }
 
 // Keep incomplete records out of both the current card and historical charts.
@@ -616,9 +652,10 @@ func predictionRecord(r contracts.PredictionHistoryRecordV1, now time.Time, devi
 	}
 	row := PredictionRecord{ID: r.ID, AsOf: utc(r.AsOf), RecordedAt: utc(r.RecordedAt), Status: r.Health.Status,
 		StatusLabel: statusLabels[r.Health.Status], UnknownReason: r.Health.UnknownReason,
-		UnknownExplanation: unknownExplanation(r.Health.UnknownReason, r.RuleReason), RuleReason: r.RuleReason, RulesVersion: r.RulesVersion,
+		RuleReason: r.RuleReason, RulesVersion: r.RulesVersion,
 		ModelStatus: r.ModelStatus, ModelError: r.ModelError, Model: r.ModelProvenance, Features: r.Features, Fault: r.FaultBaseline,
 		StaleEvidence: r.Health.UnknownReason == "stale_evidence"}
+	row.UnknownExplanation, row.UnknownWaiting = unknownExplanation(r.Health.UnknownReason, r)
 	if row.Status == health.HealthStatusUnknown {
 		row.StatusLabel = unknownLabel(row.UnknownReason)
 	}
@@ -690,7 +727,8 @@ func currentPrediction(latest contracts.LatestPredictionV1, deviceURL string) *P
 	if reason != "" {
 		current.RiskKnown, current.Risk, current.Horizon = false, "Unknown", "Unknown"
 		current.Status, current.StatusLabel = health.HealthStatusUnknown, unknownLabel(reason)
-		current.UnknownReason, current.UnknownExplanation = reason, unknownExplanation(reason, latest.Record.RuleReason)
+		current.UnknownReason = reason
+		current.UnknownExplanation, current.UnknownWaiting = unknownExplanation(reason, latest.Record)
 	}
 	return current
 }

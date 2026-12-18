@@ -306,7 +306,7 @@ func classifiedFiles(dir string, class func(string) (string, bool)) ([]string, e
 
 func identityClass(name string) (string, bool) {
 	switch name {
-	case keyFile, keyFile + ".tmp", "scope.json", receiptFile, receiptFile + ".tmp", sequenceFile, sequenceTempFile,
+	case keyFile, keyFile + ".tmp", "scope.json", admissionPendingFile, receiptFile, receiptFile + ".tmp", sequenceFile, sequenceTempFile,
 		rotationJournalFile, rotationJournalTemp, controllerCapabilitiesFile, controllerCapabilitiesTempFile:
 		// The rotation journal holds the next key seeds. Purge removes it with
 		// the keys so a later start cannot reinstall a purged identity. Keep

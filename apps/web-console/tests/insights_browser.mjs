@@ -32,6 +32,10 @@ try {
   await page.locator('[data-insights-console="true"]').waitFor();
   await page.screenshot({ path: resolve(artifacts, "insights-makers-1280.png"), fullPage: true });
 
+  assert.equal(await page.locator("#insights-class").isVisible(), false);
+  assert.equal(await page.locator("#insights-window").isVisible(), false);
+  assert.equal(await page.locator("#insights-year").isVisible(), false);
+  assert.equal(await page.getByRole("columnheader", { name: /same type/ }).count(), 0);
   // testdata/fleet-100.json over 90 days: Acer has the highest issue rate, Dell the lowest.
   assert.match(await cards(page).innerText(), /Most issues[\s\S]*Acer[\s\S]*Fewest issues[\s\S]*Dell/);
   const splitText = await page.locator('[data-device-split="true"]').innerText();
@@ -42,7 +46,10 @@ try {
   const firstTipsPage = await tipsSection.innerText();
   assert.match(firstTipsPage, /1–3 of \d+/);
   assert.match(firstTipsPage, /Acer batteries fail [\d.]+× more than other makers/);
+  const actions = await tipsSection.getByRole("button", { name: /^Inspect/ }).allTextContents();
   await tipsSection.getByRole("button", { name: "Next insights" }).click();
+  actions.push(...await tipsSection.getByRole("button", { name: /^Inspect/ }).allTextContents());
+  assert.equal(actions.length, new Set(actions).size);
   const secondTipsPage = await tipsSection.innerText();
   assert.notEqual(secondTipsPage, firstTipsPage);
   await tipsSection.getByRole("button", { name: "Previous insights" }).click();
@@ -79,6 +86,37 @@ try {
   assert.equal(await outlook.locator('[data-wear-gauge="storage_endurance_used"] [data-wear-median]').innerText(), "3.7 years");
   assert.match(await outlook.locator('[data-wear-gauge="battery_health"]').innerText(), /3 due now[\s\S]*1\.0% \/ mo[\s\S]*35 \/ 35/);
 
+  // Each hardware row links directly to the filtered Devices list instead of one example device.
+  assert.equal(await page.getByRole("link", { name: "Example device" }).count(), 0);
+  const hpDevicesLink = cohortRows(page).filter({ hasText: "HP" }).getByRole("link", { name: /^View \d+ devices?$/ });
+  await hpDevicesLink.click();
+  await page.waitForURL(/\/console\/devices\?manufacturer=hp$/);
+  await ready(page);
+  const makerChip = page.locator('[data-hardware-filter="true"]');
+  assert.match(await makerChip.innerText(), /Maker:\s*HP/);
+  const filteredRows = page.locator(".device-list tbody tr");
+  assert.equal(await filteredRows.count(), 1);
+  assert.match(await filteredRows.first().innerText(), /endpoint:browser-a[\s\S]*HP EliteBook 840 G8/);
+  // Removing the chip clears the hardware filter from the URL and shows the full fleet page.
+  await makerChip.getByRole("link", { name: /Remove maker filter HP/ }).click();
+  await page.waitForURL(/\/console\/devices$/);
+  await ready(page);
+  assert.equal(await page.locator('[data-hardware-filter="true"]').count(), 0);
+  assert.equal(await page.locator(".device-list tbody tr").count(), 3);
+  // A model filter URL shows the Model chip and matches the same normalized form.
+  await page.goto(origin + "/console/devices?manufacturer=hp&model=elitebook+840+g8");
+  await ready(page);
+  assert.match(await page.locator('[data-hardware-filter="true"]').innerText(), /Model:\s*HP EliteBook 840 G8/);
+  assert.equal(await page.locator(".device-list tbody tr").count(), 1);
+  // An unmatched hardware filter still shows the removable chip and a clear link.
+  await page.goto(origin + "/console/devices?manufacturer=acer");
+  await ready(page);
+  assert.match(await page.locator('[data-hardware-filter="true"]').innerText(), /Maker:\s*Acer/);
+  await page.getByRole("heading", { name: "No matching devices" }).waitFor();
+  await page.getByRole("link", { name: "Show all devices" }).waitFor();
+  await page.goto(origin + "/console/insights");
+  await ready(page);
+
   // Choosing a maker narrows the model list; comparing by model ranks Dell's lines.
   const models = page.getByLabel("Model", { exact: true });
   assert.equal(await models.isDisabled(), true);
@@ -104,6 +142,8 @@ try {
   await page.getByText("Needs two ranked groups").first().waitFor();
   await ready(page);
   assert.equal(await cohortRows(page).count(), 2);
+  const latitudeLink = cohortRows(page).filter({ hasText: "Latitude 5450" }).getByRole("link", { name: /^View \d+ devices?$/ });
+  assert.match((await latitudeLink.getAttribute("href")) ?? "", /^\/console\/devices\?manufacturer=dell&model=latitude(\+|%20)5450$/);
   assert.deepEqual(await page.getByLabel("Year of manufacture").locator("option").allTextContents(), ["All years"]);
   assert.equal(await page.locator('[data-replacement-outlook="true"] [data-wear-gauge="battery_health"] [data-wear-median]').innerText(), "21 months");
 
@@ -115,7 +155,13 @@ try {
   // The monthly trend draws one line per shown group.
   await page.goto(origin + "/console/insights?class=laptop&baseline=previous");
   await ready(page);
+  await page.getByText("More filters", { exact: true }).click();
+  assert.equal(await page.locator("#insights-class").isVisible(), true);
   assert.equal(await page.locator("#insights-class").inputValue(), "laptop");
+  // Devices cannot filter by device type, so a scoped row must not link to an
+  // unscoped list whose count would include desktops and servers.
+  await cohortRows(page).nth(1).waitFor();
+  assert.equal(await cohortRows(page).getByRole("link", { name: /^View \d+ devices?$/ }).count(), 0);
   assert.equal(await page.locator("#insights-baseline").getAttribute("data-state"), "checked");
   const trendLines = await page.locator('[data-insights-trends="true"] path.recharts-line-curve').count();
   assert.ok(trendLines > 0, "monthly trend chart has no lines");

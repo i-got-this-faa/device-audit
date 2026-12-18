@@ -200,7 +200,7 @@ func batchCohortReport(t *testing.T, options batchReportOptions) contracts.Compo
 		devices = append(devices, ComponentCohortDeviceInput{
 			DeviceID: "device:" + string(rune('0'+i)), HasInventory: true,
 			ObservedAt:        baselineStart,
-			Inventory:         contracts.InventoryV2{Components: []contracts.ComponentV2{{ID: "component:disk", Type: "storage", Model: "PM9A3"}}},
+			Inventory:         contracts.InventoryV2{Components: []contracts.ComponentV2{{ID: "storage:disk-0", Type: "storage", Model: "PM9A3"}}},
 			InventoryRevision: 1,
 		})
 	}
@@ -211,7 +211,7 @@ func batchCohortReport(t *testing.T, options batchReportOptions) contracts.Compo
 				observations = append(observations, ComponentFailureObservation{
 					DeviceID: "device:" + string(rune('0'+device)), Window: window, ObservedAt: start.AddDate(0, 0, day+1),
 					SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "assignment:fixture",
-					EvidenceSHA256: strings.Repeat(string(rune('a'+device+day)), 64), ComponentID: "component:disk",
+					EvidenceSHA256: strings.Repeat(string(rune('a'+device+day)), 64), ComponentID: "storage:disk-0",
 					ComponentType: "storage", AssignmentID: "assignment:fixture",
 				})
 			}

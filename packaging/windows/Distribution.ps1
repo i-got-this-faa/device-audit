@@ -404,6 +404,123 @@ function Format-EnrollmentCompletionReport([string]$Report, [bool]$RemovableMedi
     return "$Report$([Environment]::NewLine)$note"
 }
 
+# Inspect device-audit-enrollment*.json files next to Setup without leaking
+# installer_key. Identical copies of the same config collapse to the newest
+# file by LastWriteTimeUtc; different deployments, installers, altered fields
+# or unreadable/symlinked files stay distinct so Setup requires a choice
+# (interactive) or /CONFIG= (silent).
+function Find-EnrollmentConfigCandidates([string]$Directory) {
+    if ([string]::IsNullOrWhiteSpace($Directory) -or -not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        return @{ Status = 'none'; Candidates = @() }
+    }
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Force |
+        Where-Object { $_.Name -like 'device-audit-enrollment*.json' } |
+        Sort-Object @{ Expression = { $_.LastWriteTimeUtc }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $false })
+    if ($files.Count -eq 0) {
+        return @{ Status = 'none'; Candidates = @() }
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $distinct = [Collections.Generic.List[hashtable]]::new()
+    foreach ($item in $files) {
+        $safeName = ($item.Name -replace '[\r\n\t]', ' ')
+        $identityKey = "invalid:$($item.FullName)"
+        $candidate = @{
+            Path         = $item.FullName
+            Name         = $item.Name
+            Valid        = $false
+            DeploymentId = $null
+            InstallerId  = $null
+            DevicePrefix = $null
+            ExpiresAt    = $null
+            Label        = "invalid or unreadable enrollment config ($safeName)"
+        }
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+            try {
+                $stream = [IO.File]::Open($item.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                try {
+                    if ($stream.Length -lt 1 -or $stream.Length -gt $script:EnrollmentConfigMaxBytes) {
+                        throw 'size out of range'
+                    }
+                    $ms = [IO.MemoryStream]::new()
+                    try {
+                        $buffer = [byte[]]::new(4096)
+                        $total = 0L
+                        while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                            $total += $read
+                            if ($total -gt $script:EnrollmentConfigMaxBytes) { throw 'size out of range' }
+                            $ms.Write($buffer, 0, $read)
+                        }
+                        $bytes = $ms.ToArray()
+                    } finally { $ms.Dispose() }
+                } finally { $stream.Dispose() }
+                Assert-EnrollmentConfigBytes $bytes
+                $parseStream = [IO.MemoryStream]::new($bytes)
+                try { $doc = [Text.Json.JsonDocument]::Parse($parseStream) } finally { $parseStream.Dispose() }
+                try {
+                    $rootEl = $doc.RootElement
+                    $schemaVersion = $rootEl.GetProperty('schema_version').GetString()
+                    $deploymentId = $rootEl.GetProperty('deployment_id').GetString()
+                    $installerId = $rootEl.GetProperty('installer_id').GetString()
+                    $devicePrefix = $rootEl.GetProperty('device_prefix').GetString()
+                    $expiresAt = $rootEl.GetProperty('expires_at').GetString()
+                    $installerKey = $rootEl.GetProperty('installer_key').GetString()
+                    [string[]]$originsList = @($rootEl.GetProperty('origins').EnumerateArray() | ForEach-Object { $_.GetString() })
+                    $caValue = if ($rootEl.GetProperty('ca_pem').ValueKind -eq [Text.Json.JsonValueKind]::String) {
+                        $rootEl.GetProperty('ca_pem').GetString()
+                    } else {
+                        $null
+                    }
+                } finally { $doc.Dispose() }
+                $canonicalJson = ([ordered]@{
+                    schema_version = $schemaVersion
+                    deployment_id  = $deploymentId
+                    installer_id   = $installerId
+                    origins        = $originsList
+                    ca_pem         = $caValue
+                    device_prefix  = $devicePrefix
+                    installer_key  = $installerKey
+                    expires_at     = $expiresAt
+                } | ConvertTo-Json -Depth 4 -Compress)
+                $configHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonicalJson))).ToLowerInvariant()
+                $identityKey = "valid:$configHash"
+                $candidate = @{
+                    Path         = $item.FullName
+                    Name         = $item.Name
+                    Valid        = $true
+                    DeploymentId = $deploymentId
+                    InstallerId  = $installerId
+                    DevicePrefix = $devicePrefix
+                    ExpiresAt    = $expiresAt
+                    Label        = "deployment: $deploymentId, prefix: $devicePrefix, expires: $expiresAt ($safeName)"
+                }
+            } catch {
+                # Keep the safe invalid-config entry without exposing file contents.
+            }
+        }
+        if ($seen.Add($identityKey)) {
+            $distinct.Add($candidate)
+        }
+    }
+    $status = if ($distinct.Count -eq 0) { 'none' } elseif ($distinct.Count -eq 1) { 'single' } else { 'multiple' }
+    return @{
+        Status     = $status
+        Candidates = @($distinct.ToArray())
+    }
+}
+
+function Write-EnrollmentConfigCandidatesFile([string]$DirectoryFile, [string]$OutputFile) {
+    $directory = [IO.File]::ReadAllText($DirectoryFile, [Text.Encoding]::UTF8).Trim("`r", "`n")
+    $selection = Find-EnrollmentConfigCandidates $directory
+    $lines = [Collections.Generic.List[string]]::new()
+    $lines.Add($selection.Status)
+    foreach ($candidate in @($selection.Candidates)) {
+        $safePath = ($candidate.Path -replace '[\r\n\t]', '')
+        $safeLabel = ($candidate.Label -replace '[\r\n\t]', ' ')
+        $lines.Add("$safePath`t$safeLabel")
+    }
+    [IO.File]::WriteAllLines($OutputFile, $lines, [Text.UTF8Encoding]::new($true))
+}
+
 function New-PrivateDirectory([string]$Path) {
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm($privateDacl, 'Access')
@@ -539,15 +656,35 @@ function Read-VerifiedDistribution {
 # The parent state directory grants Administrators access, but the service's
 # private identity DACL can deny even a metadata query. Never interpret that
 # as an absent receipt or change the DACL to inspect it.
-function Test-EndpointAdmission([string]$Root) {
-    try {
-        $null = [IO.File]::GetAttributes((Join-Path $Root 'identity/admission.json'))
-        return $true
-    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
-        return $false
-    } catch [UnauthorizedAccessException] {
-        return $true
+function Test-EndpointAdmission([string]$Root, [switch]$IncludePending) {
+    foreach ($file in 'identity/admission.json', 'identity/admission.pending') {
+        try {
+            $null = [IO.File]::GetAttributes((Join-Path $Root $file))
+            return $true
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            if (-not $IncludePending) { return $false }
+        } catch [UnauthorizedAccessException] {
+            return $true
+        }
     }
+    return $false
+}
+
+function Get-RepairCredentialPath([string]$Root, [hashtable]$Settings) {
+    $credential = Join-Path $Root 'enrollment' 'installer.json'
+    if (-not (Test-EndpointAdmission $Root) -or $Settings['delivery'] -or
+        -not $Settings['enrollment'] -or $Settings['enrollment']['config_file'] -ne $credential -or
+        (Test-Path -LiteralPath $credential)) {
+        throw 'A replacement requires an admitted installer identity with no retained credential or explicit delivery. Rerun Setup without selecting a config.'
+    }
+    $missing = $false
+    foreach ($file in 'controller-mesh.pub', 'controller-ack.pub', 'derp-region.json', 'mesh-address') {
+        try { $null = [IO.File]::GetAttributes((Join-Path $Root "identity/$file")) }
+        catch [IO.FileNotFoundException] { $missing = $true }
+        catch [UnauthorizedAccessException] { continue } # Private metadata is not proof of absence.
+    }
+    if (-not $missing) { throw 'Mesh delivery is already provisioned. Rerun Setup without selecting a config.' }
+    return $credential
 }
 
 function Get-EndpointSetupState {
@@ -562,11 +699,11 @@ function Get-EndpointSetupState {
     if (Test-Path -LiteralPath (Join-Path $install 'upgrade-pending.json')) { return 'upgrade' }
     if (Test-Path -LiteralPath (Join-Path $root 'evidence/admission-ended.json')) { return 'ended' }
     # An admitted identity may keep its installer config until mesh delivery
-    # is fetched; Repair resumes that fetch. Without admission it is incomplete.
+    # is fetched; Repair resumes that fetch. A pending POST can recover its receipt.
     if (-not (Test-Path -LiteralPath $config -PathType Leaf) -or
         -not (Test-Path -LiteralPath $install -PathType Container) -or
         (Test-Path -LiteralPath (Join-Path $root 'enrollment/bootstrap.json')) -or
-        -not (Test-EndpointAdmission $root)) {
+        -not (Test-EndpointAdmission $root -IncludePending)) {
         return 'incomplete'
     }
     if (-not $service) { return 'retained' }
@@ -734,9 +871,9 @@ function Undo-EndpointInstall([switch]$Repair) {
         } finally { $service.Dispose() }
     }
     $uninstall = Join-Path $stage 'Uninstall-EndpointService.ps1'
-    if ($Repair -or (Test-EndpointAdmission $root)) {
+    if ($Repair -or (Test-EndpointAdmission $root -IncludePending)) {
         & $uninstall -Root $root -InstallDir $installDir -Retention keep | Out-Null
-        return 'This device is enrolled and its identity was kept. Resolve the error in evidence/service.log, then run DeviceAuditSetup.exe again to repair it without using another installer slot.'
+        return 'Setup kept the identity because admission may have completed. Resolve the error in evidence/service.log, then run DeviceAuditSetup.exe again to repair it without using another installer slot.'
     }
     & $uninstall -Root $root -InstallDir $installDir -PurgeState | Out-Null
     Remove-Item -LiteralPath $installDir -Recurse -Force

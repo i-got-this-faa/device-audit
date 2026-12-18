@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { acceptsInstallers, linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
 import { adminRejectionFix, adminRejectionFixes } from "../dashboard/src/lib/admin-request";
-import { partPriceReadinessFixes, readPartPriceStatus } from "../dashboard/src/lib/part-prices";
+import {
+  defaultMarketFor, formatPartPriceError, partPriceErrorFixes, partPriceReadinessFixes,
+  readPartPriceError, readPartPriceStatus,
+} from "../dashboard/src/lib/part-prices";
+import { formatHardwareLabel, formatHardwareName } from "../dashboard/src/lib/format";
 
 const config: EnrollmentConfig = {
   schema_version: "device-audit.enrollment-config.v1",
@@ -168,56 +172,55 @@ test("names a missing download tool instead of blaming the network", () => {
   });
 });
 
-test("maps machine-readable delivery failure codes to exact causes and fixes on Linux", () => {
-  const cases: Array<[string, string]> = [
-    ["relay_cert_pin_mismatch", "relay certificate changed"],
-    ["relay_tls_failed", "TLS verification failed"],
-    ["relay_unreachable", "relay.example:443"],
-    ["relay_admission_denied", "refused this device's network key"],
-    ["mesh_admission_denied", "Manage device"],
-    ["controller_unreachable", "controller did not answer"],
-    ["controller_unavailable", "HTTP 408/429/5xx"],
-    ["clock_skew_or_expired", "timedatectl"],
-    ["signature_rejected", "rerun onboarding with a new installer"],
-    ["device_revoked", "re-enroll"],
-    ["sequence_replay", "snapshot or cloned"],
-    ["enrollment_rejected", "Devices > Manage device"],
-    ["invalid_payload", "versions are compatible"],
-    ["ack_verification_failed", "acknowledgement key differs"],
-    ["unknown_future_code", "unknown_future_code"],
-  ];
-  for (const [code, expected] of cases) {
-    fixture((root, script, _archive, _sha, env) => {
-      const put = (name: string, content: string) =>
-        writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
-      put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
-      put("systemctl", [
-        'case "$1" in',
-        'restart) : > "$MOCK_ROOT/restarted";;',
-        'show) if [ ! -f "$MOCK_ROOT/restarted" ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; else echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; fi;;',
-        'esac',
-      ].join("\n"));
-      put("sleep", ":");
-      put("journalctl", [
-        'echo \'delivery relay "relay.example:443"\'',
-        `echo 'delivery failed reason=${code}: synthetic detail'`,
-      ].join("\n"));
-      mkdirSync(join(root, "systemd-running"));
-      mkdirSync(join(root, "units"));
-      const agent = join(root, "endpoint-agent");
-      const contents = readFileSync(agent, "utf8").replace('echo fixture > "$state/admission.json"',
-        'for f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done');
-      writeFileSync(agent, contents);
-      writeFileSync(script, readFileSync(script, "utf8")
-        .replaceAll("/run/systemd/system", join(root, "systemd-running"))
-        .replaceAll("/etc/systemd/system", join(root, "units")));
-      const result = Bun.spawnSync(["sh", script, agent], { env: { ...env, MOCK_ROOT: root } });
-      const stderr = result.stderr.toString();
-      expect(result.exitCode).not.toBe(0);
-      expect(stderr).toContain(`(${code})`);
-      expect(stderr).toContain(expected);
-    });
-  }
+// One test per code: each spawns the full installer, so a shared test would
+// exceed bun's per-test timeout on a loaded machine.
+test.each([
+  ["relay_cert_pin_mismatch", "relay certificate changed"],
+  ["relay_tls_failed", "TLS verification failed"],
+  ["relay_unreachable", "relay.example:443"],
+  ["relay_admission_denied", "refused this device's network key"],
+  ["mesh_admission_denied", "Manage device"],
+  ["controller_unreachable", "controller did not answer"],
+  ["controller_unavailable", "HTTP 408/429/5xx"],
+  ["clock_skew_or_expired", "timedatectl"],
+  ["signature_rejected", "rerun onboarding with a new installer"],
+  ["device_revoked", "re-enroll"],
+  ["sequence_replay", "snapshot or cloned"],
+  ["enrollment_rejected", "Devices > Manage device"],
+  ["invalid_payload", "versions are compatible"],
+  ["ack_verification_failed", "acknowledgement key differs"],
+  ["unknown_future_code", "unknown_future_code"],
+] satisfies Array<[string, string]>)("maps delivery failure code %s to its cause and fix on Linux", (code, expected) => {
+  fixture((root, script, _archive, _sha, env) => {
+    const put = (name: string, content: string) =>
+      writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
+    put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
+    put("systemctl", [
+      'case "$1" in',
+      'restart) : > "$MOCK_ROOT/restarted";;',
+      'show) if [ ! -f "$MOCK_ROOT/restarted" ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; else echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; fi;;',
+      'esac',
+    ].join("\n"));
+    put("sleep", ":");
+    put("journalctl", [
+      'echo \'delivery relay "relay.example:443"\'',
+      `echo 'delivery failed reason=${code}: synthetic detail'`,
+    ].join("\n"));
+    mkdirSync(join(root, "systemd-running"));
+    mkdirSync(join(root, "units"));
+    const agent = join(root, "endpoint-agent");
+    const contents = readFileSync(agent, "utf8").replace('echo fixture > "$state/admission.json"',
+      'for f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done');
+    writeFileSync(agent, contents);
+    writeFileSync(script, readFileSync(script, "utf8")
+      .replaceAll("/run/systemd/system", join(root, "systemd-running"))
+      .replaceAll("/etc/systemd/system", join(root, "units")));
+    const result = Bun.spawnSync(["sh", script, agent], { env: { ...env, MOCK_ROOT: root } });
+    const stderr = result.stderr.toString();
+    expect(result.exitCode).not.toBe(0);
+    expect(stderr).toContain(`(${code})`);
+    expect(stderr).toContain(expected);
+  });
 });
 
 test("Linux diagnose_delivery maps every deliveryReason constant from delivery_diagnostics.go without falling back", () => {
@@ -256,6 +259,42 @@ test("part price readiness maps every reason from packages/pricing and surfaces 
   expect(unknown?.message).toContain("provider_throttled");
   expect(unknown?.message).not.toContain("Last successful price lookup");
   expect(unknown?.message).not.toContain("Price provider configured");
+  const withMarkets = readPartPriceStatus({ enabled: true, supported_markets: ["US", "GB", "DE"] });
+  expect(withMarkets?.supportedMarkets).toEqual(["US", "GB", "DE"]);
+  expect(defaultMarketFor(withMarkets?.supportedMarkets)).toBe("US");
+  expect(defaultMarketFor(["IN", "US", "GB", "DE"])).toBe("IN");
+});
+
+test("part price error formatting maps every Go code with role-safe fixes", () => {
+  const pricingSource = readFileSync(join(import.meta.dir, "../../../packages/pricing/catalog.go"), "utf8");
+  const readiness = [...pricingSource.matchAll(/Readiness[A-Z]\w*\s*=\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  const errorCodes = [...pricingSource.matchAll(/Error[A-Z]\w*\s*=\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  expect(readiness.length).toBeGreaterThan(0);
+  expect(errorCodes.length).toBeGreaterThan(0);
+
+  for (const code of errorCodes) {
+    expect(partPriceErrorFixes[code]?.admin.trim().length).toBeGreaterThan(0);
+    expect(partPriceErrorFixes[code]?.viewer.trim().length).toBeGreaterThan(0);
+  }
+  for (const code of [...readiness, ...errorCodes]) {
+    const adminMsg = formatPartPriceError({ reason: code }, 502, "admin");
+    const viewerMsg = formatPartPriceError({ reason: code }, 502, "viewer");
+    expect(adminMsg.length).toBeGreaterThan(0);
+    expect(viewerMsg.length).toBeGreaterThan(0);
+    // Viewers never see host commands, env vars, or readiness internals.
+    expect(viewerMsg).not.toContain("setup.sh");
+    expect(viewerMsg).not.toContain("DEVICE_AUDIT_");
+    expect(viewerMsg).not.toContain("check-config");
+  }
+  expect(formatPartPriceError({ reason: "bad_key" }, 502, "admin")).toContain("sh infra/deploy/setup.sh --part-prices");
+  expect(formatPartPriceError({ reason: "disabled" }, 503, "admin")).toContain("sh infra/deploy/setup.sh --part-prices");
+  expect(formatPartPriceError({ reason: "bad_key" }, 502, "viewer")).toContain("Ask your Device Audit admin");
+  expect(formatPartPriceError({ reason: "disabled" }, 503, "viewer")).toContain("Ask your Device Audit admin");
+  expect(formatPartPriceError({ reason: "unavailable" }, 502, "viewer")).toContain("Ask your Device Audit admin");
+
+  const parsedMarket = readPartPriceError({ reason: "unsupported_market", supported_markets: ["US", "GB", "DE"] });
+  expect(formatPartPriceError(parsedMarket, 400, "viewer")).toContain("United States (US), United Kingdom (GB), Germany (DE)");
+  expect(formatPartPriceError(parsedMarket, 400, "admin")).toContain("United States (US), United Kingdom (GB), Germany (DE)");
 });
 
 test("adminRejectionFix returns named 16 KiB guidance for ca_pem_too_large and rejects unknown codes", () => {
@@ -267,4 +306,19 @@ test("adminRejectionFix returns named 16 KiB guidance for ca_pem_too_large and r
     expect(fix.trim().length).toBeGreaterThan(0);
   }
   expect(adminRejectionFix("unknown_mesh_code")).toBeUndefined();
+});
+
+test("formatHardwareLabel and formatHardwareName format canonical hardware labels consistently", () => {
+  expect(formatHardwareLabel("hp")).toBe("HP");
+  expect(formatHardwareLabel("asus")).toBe("ASUS");
+  expect(formatHardwareLabel("elitebook 840 g8")).toBe("EliteBook 840 G8");
+  expect(formatHardwareLabel("poweredge r760xa")).toBe("PowerEdge R760XA");
+  expect(formatHardwareLabel("optiplex 7020")).toBe("OptiPlex 7020");
+  expect(formatHardwareLabel("thinkpad t14 gen5")).toBe("ThinkPad T14 Gen5");
+  expect(formatHardwareLabel("nitro v 15 anv15-51")).toBe("Nitro V 15 ANV15-51");
+  expect(formatHardwareName("hp", "elitebook 840 g8")).toBe("HP EliteBook 840 G8");
+  expect(formatHardwareName("dell", "latitude 5450", 2024)).toBe("Dell Latitude 5450 (2024)");
+  expect(formatHardwareName("", "latitude 5450")).toBe("Latitude 5450");
+  expect(formatHardwareName("dell", "")).toBe("Dell");
+  expect(formatHardwareName(null, undefined)).toBe("");
 });

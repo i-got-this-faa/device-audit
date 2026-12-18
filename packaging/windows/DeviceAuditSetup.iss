@@ -2,9 +2,11 @@
 ;
 ; The EXE is generic and holds no secret. It wraps the signed release package
 ; and the reviewed Install-DeviceAudit.ps1, and enrolls with an installer
-; config (device-audit-enrollment*.json, newest by LastWriteTime) downloaded
-; from the console's Onboarding page. Put the config next to the EXE, pass
-; /CONFIG="path", or browse to it in the setup wizard.
+; config (device-audit-enrollment*.json) downloaded from the console's
+; Onboarding page. Put the config next to the EXE, pass /CONFIG="path", or
+; browse to it in the setup wizard. When multiple configs for different
+; deployments or installers sit next to the EXE, interactive Setup asks the
+; administrator to pick one and silent Setup requires /CONFIG="path".
 ; Building a per-download EXE would embed the installer key and void the
 ; Authenticode signature, so the key always travels in the separate file.
 ;
@@ -66,6 +68,8 @@ Source: "{#PackageDir}\provenance.json"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PackageDir}\provenance.p7s"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Reinstall-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "Install-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+; Restores an interrupted upgrade (state 15) without asking the admin to find the script.
+Source: "Update-DeviceAudit.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 #ifdef DERPRegionFile
 Source: "{#DERPRegionFile}"; DestDir: "{tmp}"; DestName: "derp-region.json"; Flags: dontcopy
 #endif
@@ -79,78 +83,173 @@ Source: "{#DiagnosticControllerKeyFile}"; DestDir: "{tmp}"; DestName: "diagnosti
 [Code]
 const
   AlreadyInstalled = 'Device Audit is already installed on this machine. Nothing to change.';
+  UpgradeInterrupted = 'An earlier Device Audit upgrade was interrupted. Rerun Setup to restore the previous version, or in elevated PowerShell 7 run ' +
+    'Update-DeviceAudit.ps1 -Recover from the same release. Keep C:\Program Files\DeviceAudit\upgrade-pending.json until it succeeds.';
+  // Setup installs the pinned x64 MSI of PowerShell 7.6 LTS itself. WinGet
+  // offers only MSIX from 7.7, which does not install to Program Files, and
+  // WinGet does not run as SYSTEM under Intune or SCCM.
+  PwshMsiUrl = 'https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi';
+  PwshMsiSHA256 = '630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87';
+  PwshHelp = 'Install x64 PowerShell 7.4 or later: download and run ' + PwshMsiUrl + ' (PowerShell 7.6 LTS), then run this setup again.';
 var
   Repair, Pending: Boolean;
   Report: String;
   ConfigPath: String;
-  PwshPath: String;
+  ConfigSummary: String;
+  CandidateStatus: String;
+  CandidatePaths: TArrayOfString;
+  CandidateLabels: TArrayOfString;
+  PwshPath, OldPwsh: String;
+  ChoicePage: TInputOptionWizardPage;
   ConfigPage: TInputFileWizardPage;
   Progress: TOutputProgressWizardPage;
 
+// PwshVersionOK reports whether Path is PowerShell 7.4 or later.
+// Install-DeviceAudit.ps1 requires it and would otherwise fail mid-install.
+function PwshVersionOK(Path: String): Boolean;
+var
+  MS, LS: Cardinal;
+begin
+  Result := GetVersionNumbers(Path, MS, LS) and
+    (((MS shr 16) > 7) or (((MS shr 16) = 7) and ((MS and $FFFF) >= 4)));
+end;
+
+// IsX64Exe reads the PE header: only an x64 pwsh.exe passes the install
+// script's architecture check, whatever folder it is in.
+function IsX64Exe(Path: String): Boolean;
+var
+  Stream: TFileStream;
+  Buf: AnsiString;
+  Offset: Integer;
+begin
+  Result := False;
+  try
+    Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+    try
+      SetLength(Buf, 4);
+      Stream.Seek($3C, soFromBeginning);
+      Stream.ReadBuffer(Buf, 4);
+      Offset := Ord(Buf[1]) + Ord(Buf[2]) * $100 + Ord(Buf[3]) * $10000 + Ord(Buf[4]) * $1000000;
+      Stream.Seek(Offset, soFromBeginning);
+      Stream.ReadBuffer(Buf, 4);
+      if Buf <> 'PE'#0#0 then
+        Exit;
+      SetLength(Buf, 2);
+      Stream.ReadBuffer(Buf, 2);
+      Result := (Ord(Buf[1]) = $64) and (Ord(Buf[2]) = $86);
+    finally
+      Stream.Free;
+    end;
+  except
+    Result := False;
+  end;
+end;
+
+// FindPwsh returns a usable x64 pwsh.exe, or '' and sets OldPwsh to an
+// installed copy that is too old (or x86) so Setup can offer an upgrade.
 function FindPwsh(): String;
 var
   Candidate: String;
 begin
   Result := '';
+  OldPwsh := '';
   Candidate := ExpandConstant('{commonpf64}\PowerShell\7\pwsh.exe');
   if FileExists(Candidate) then begin
-    Result := Candidate;
-    Exit;
+    if PwshVersionOK(Candidate) and IsX64Exe(Candidate) then begin
+      Result := Candidate;
+      Exit;
+    end;
+    OldPwsh := Candidate;
   end;
   Candidate := FileSearch('pwsh.exe', GetEnv('PATH'));
-  if (Candidate <> '') and FileExists(Candidate) then
-    Result := Candidate;
+  if (Candidate <> '') and FileExists(Candidate) then begin
+    if PwshVersionOK(Candidate) and IsX64Exe(Candidate) then
+      Result := Candidate
+    else if OldPwsh = '' then
+      OldPwsh := Candidate;
+  end;
 end;
 
-function FindWinget(): String;
+// InstallPwsh downloads the pinned PowerShell MSI, checks its SHA-256 and
+// installs it silently. It returns '' on success or the problem to report.
+function InstallPwsh(): String;
 var
-  Candidate: String;
+  ResultCode: Integer;
 begin
-  Result := FileSearch('winget.exe', GetEnv('PATH'));
-  if (Result <> '') and FileExists(Result) then
-    Exit;
-  Candidate := ExpandConstant('{localappdata}\Microsoft\WindowsApps\winget.exe');
-  if FileExists(Candidate) then
-    Result := Candidate
-  else
-    Result := '';
-end;
-
-function IsNewerFileTime(A, B: TFileTime): Boolean;
-begin
-  Result := (A.dwHighDateTime > B.dwHighDateTime) or
-    ((A.dwHighDateTime = B.dwHighDateTime) and (A.dwLowDateTime > B.dwLowDateTime));
-end;
-
-function FindDefaultConfig(): String;
-var
-  FindRec: TFindRec;
-  BestName: String;
-  BestTime: TFileTime;
-  Found: Boolean;
-begin
-  { Browsers append " (1)" on repeat downloads. Always pick the newest
-    matching file by LastWriteTime instead of short-circuiting on the
-    exact filename. }
   Result := '';
-  Found := False;
-  if FindFirst(ExpandConstant('{src}\device-audit-enrollment*.json'), FindRec) then begin
-    try
-      repeat
-        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then begin
-          if (not Found) or IsNewerFileTime(FindRec.LastWriteTime, BestTime) then begin
-            BestName := FindRec.Name;
-            BestTime := FindRec.LastWriteTime;
-            Found := True;
-          end;
-        end;
-      until not FindNext(FindRec);
-    finally
-      FindClose(FindRec);
+  try
+    DownloadTemporaryFile(PwshMsiUrl, 'PowerShell-x64.msi', PwshMsiSHA256, nil);
+  except
+    Result := 'PowerShell could not be downloaded (' + GetExceptionMessage + '). Check that this machine can reach github.com over HTTPS.';
+    Exit;
+  end;
+  if not Exec(ExpandConstant('{sys}\msiexec.exe'), '/i "' + ExpandConstant('{tmp}\PowerShell-x64.msi') + '" /qn /norestart ADD_PATH=1',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := 'The PowerShell installer could not start: ' + SysErrorMessage(ResultCode) + '.'
+  else if (ResultCode <> 0) and (ResultCode <> 3010) then
+    Result := 'The PowerShell installer exited with code ' + IntToStr(ResultCode) + '.';
+end;
+
+function FindDefaultConfig(var ErrorMessage: String): Boolean;
+var
+  DirFile, OutFile: String;
+  DirLines, Lines: TArrayOfString;
+  ResultCode, I, TabPos, Count: Integer;
+  Line: String;
+begin
+  { Inspect all device-audit-enrollment*.json files next to Setup through
+    Distribution.ps1 so copies of the same config collapse to the newest one,
+    while different deployments or installers surface their metadata. }
+  Result := False;
+  ErrorMessage := '';
+  CandidateStatus := 'none';
+  SetArrayLength(CandidatePaths, 0);
+  SetArrayLength(CandidateLabels, 0);
+  DirFile := ExpandConstant('{tmp}\config-dir.txt');
+  OutFile := ExpandConstant('{tmp}\config-candidates.txt');
+  DeleteFile(DirFile);
+  DeleteFile(OutFile);
+  SetArrayLength(DirLines, 1);
+  DirLines[0] := ExpandConstant('{src}');
+  if not SaveStringsToUTF8File(DirFile, DirLines, False) then begin
+    ErrorMessage := 'Setup could not prepare enrollment config discovery. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  if not Exec(PwshPath, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
+     '$ErrorActionPreference = ''Stop''; . .\Distribution.ps1; ' +
+     'Write-EnrollmentConfigCandidatesFile -DirectoryFile .\config-dir.txt -OutputFile .\config-candidates.txt"',
+     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
+    ErrorMessage := 'Setup could not inspect enrollment configs next to this setup program. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  if not LoadStringsFromFile(OutFile, Lines) or (GetArrayLength(Lines) = 0) then begin
+    ErrorMessage := 'Setup could not read enrollment config choices. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  CandidateStatus := Trim(Lines[0]);
+  Count := GetArrayLength(Lines) - 1;
+  if Count > 0 then begin
+    SetArrayLength(CandidatePaths, Count);
+    SetArrayLength(CandidateLabels, Count);
+    for I := 0 to Count - 1 do begin
+      Line := Lines[I + 1];
+      TabPos := Pos(#9, Line);
+      if TabPos > 1 then begin
+        CandidatePaths[I] := Copy(Line, 1, TabPos - 1);
+        CandidateLabels[I] := Copy(Line, TabPos + 1, Length(Line) - TabPos);
+      end else begin
+        CandidatePaths[I] := Line;
+        CandidateLabels[I] := ExtractFileName(Line);
+      end;
     end;
   end;
-  if Found then
-    Result := ExpandConstant('{src}\') + BestName;
+  if ((CandidateStatus <> 'none') and (CandidateStatus <> 'single') and (CandidateStatus <> 'multiple')) or
+     ((CandidateStatus = 'single') and (GetArrayLength(CandidatePaths) <> 1)) or
+     ((CandidateStatus = 'multiple') and (GetArrayLength(CandidatePaths) < 2)) then begin
+    ErrorMessage := 'Setup received invalid enrollment config choices. Pass /CONFIG="path" and rerun Setup.';
+    Exit;
+  end;
+  Result := True;
 end;
 
 function DetectInstallation(): String;
@@ -171,32 +270,56 @@ begin
     12: Result := AlreadyInstalled;
     13: Result := 'The Device Audit service needs repair. Check ProgramData\DeviceAudit\Endpoint\evidence\service.log. Run the trusted Uninstall-EndpointService.ps1 -Retention keep as administrator, then rerun Setup.';
     14: Result := 'Device Audit files are incomplete. Check C:\ProgramData\DeviceAudit and C:\Program Files\DeviceAudit. If the service remains, run .\Uninstall-EndpointService.ps1 -Retention keep in elevated PowerShell from a trusted release. Restore missing files from backup or remove only empty installation directories, then retry Setup.';
-    15: Result := 'An upgrade was interrupted. Run Update-DeviceAudit.ps1 -Recover as administrator before retrying Setup.';
-    16: Result := 'This admission has ended. Ask the controller administrator to arrange a new enrollment.';
+    15: Result := UpgradeInterrupted;
+    16: Result := 'This device''s previous admission was revoked or retired by the controller (evidence\admission-ended.json), so Setup will not reuse its identity.' + #13#10 + #13#10 +
+      'To enroll this machine as a new device (this purges the previous identity, local model, and any undelivered local evidence):' + #13#10 +
+      '1. In elevated PowerShell 7, run: & "C:\Program Files\DeviceAudit\Uninstall-EndpointService.ps1" -PurgeState' + #13#10 +
+      '2. After it succeeds, confirm no other files remain and remove the leftover C:\ProgramData\DeviceAudit and C:\Program Files\DeviceAudit folders.' + #13#10 +
+      '3. Rerun DeviceAuditSetup.exe with a new enrollment config from Onboarding.';
   end;
+end;
+
+// RecoverUpgrade runs the bundled Update-DeviceAudit.ps1 -Recover, which
+// restores the prior service image and keeps the live endpoint state.
+function RecoverUpgrade(): String;
+var
+  ResultCode: Integer;
+begin
+  Result := UpgradeInterrupted;
+  if not WizardSilent and
+     (MsgBox('An earlier Device Audit upgrade was interrupted. Restore the previous working version now? The device keeps its enrollment and collected evidence.', mbConfirmation, MB_YESNO) <> IDYES) then
+    Exit;
+  ExtractTemporaryFile('Update-DeviceAudit.ps1');
+  if Exec(PwshPath, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Update-DeviceAudit.ps1') + '" -Recover',
+       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    Result := DetectInstallation();
 end;
 
 function InitializeSetup(): Boolean;
 var
-  WingetPath, Problem: String;
-  ResultCode: Integer;
+  PwshProblem, Prompt, Problem: String;
 begin
   Result := False;
+  PwshProblem := '';
   PwshPath := FindPwsh();
   if PwshPath = '' then begin
-    WingetPath := FindWinget();
-    if (WingetPath <> '') and
-       (WizardSilent or (MsgBox('PowerShell 7 is required to install Device Audit. Install it automatically with winget now?', mbConfirmation, MB_YESNO) = IDYES)) then begin
-      Exec(WingetPath, 'install --id Microsoft.PowerShell --exact --silent --accept-package-agreements --accept-source-agreements', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if OldPwsh <> '' then
+      Prompt := 'Device Audit needs x64 PowerShell 7.4 or later, and ' + OldPwsh + ' is older or not x64. Download PowerShell 7.6 LTS (x64) from Microsoft''s GitHub release and install it now?'
+    else
+      Prompt := 'PowerShell 7 is required to install Device Audit. Download PowerShell 7.6 LTS (x64) from Microsoft''s GitHub release and install it now?';
+    if WizardSilent or (MsgBox(Prompt, mbConfirmation, MB_YESNO) = IDYES) then begin
+      PwshProblem := InstallPwsh();
       PwshPath := FindPwsh();
     end;
   end;
   if PwshPath = '' then begin
-    SuppressibleMsgBox('PowerShell 7.4 or later (x64) is required. Install it, then run this setup again.', mbCriticalError, MB_OK, IDOK);
+    SuppressibleMsgBox(Trim(PwshProblem + ' ' + PwshHelp), mbCriticalError, MB_OK, IDOK);
     Exit;
   end;
   ExtractTemporaryFile('Distribution.ps1');
   Problem := DetectInstallation();
+  if Problem = UpgradeInterrupted then
+    Problem := RecoverUpgrade();
   if Problem <> '' then begin
     if Problem = AlreadyInstalled then
       SuppressibleMsgBox(Problem, mbInformation, MB_OK, IDOK)
@@ -204,11 +327,11 @@ begin
       SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
     Exit;
   end;
-  if Repair then begin
-    Result := True;
-    Exit;
-  end;
   ConfigPath := ExpandConstant('{param:CONFIG|}');
+  ConfigSummary := '';
+  CandidateStatus := 'none';
+  SetArrayLength(CandidatePaths, 0);
+  SetArrayLength(CandidateLabels, 0);
   if ConfigPath <> '' then begin
     // PowerShell runs in {tmp}, so a relative /CONFIG must be resolved here.
     ConfigPath := ExpandFileName(ConfigPath);
@@ -216,9 +339,20 @@ begin
       SuppressibleMsgBox('No installer config was found at ' + ConfigPath + '. Pass /CONFIG="path" with an existing file.', mbCriticalError, MB_OK, IDOK);
       Exit;
     end;
-  end else begin
-    ConfigPath := FindDefaultConfig();
-    if (ConfigPath = '') and WizardSilent then begin
+  end else if not Repair then begin
+    if not FindDefaultConfig(Problem) then begin
+      SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
+      Exit;
+    end;
+    if CandidateStatus = 'single' then begin
+      ConfigPath := CandidatePaths[0];
+      ConfigSummary := CandidateLabels[0];
+    end else if CandidateStatus = 'multiple' then begin
+      if WizardSilent then begin
+        SuppressibleMsgBox('Multiple enrollment configs for different deployments or installers were found next to this setup program. Pass /CONFIG="path" to select one for silent installs.', mbCriticalError, MB_OK, IDOK);
+        Exit;
+      end;
+    end else if WizardSilent then begin
       SuppressibleMsgBox('No installer config was found next to this setup program. Pass /CONFIG="path" for silent installs.', mbCriticalError, MB_OK, IDOK);
       Exit;
     end;
@@ -230,13 +364,32 @@ end;
 procedure InitializeWizard();
 var
   SubCaption: String;
+  AfterID, I: Integer;
 begin
-  if not Repair and not WizardSilent then begin
-    if ConfigPath <> '' then
-      SubCaption := 'Confirm the preselected enrollment config file or browse to another one, then click Next.'
-    else
+  if not WizardSilent then begin
+    AfterID := wpWelcome;
+    if not Repair and (CandidateStatus = 'multiple') and (GetArrayLength(CandidatePaths) > 1) then begin
+      ChoicePage := CreateInputOptionPage(wpWelcome,
+        'Choose enrollment config',
+        'Multiple enrollment configs were found next to this setup program.',
+        'Select the deployment and installer for this machine, then click Next.',
+        True, True);
+      for I := 0 to GetArrayLength(CandidateLabels) - 1 do
+        ChoicePage.Add(CandidateLabels[I]);
+      ChoicePage.Add('Browse for another enrollment config file...');
+      ChoicePage.SelectedValueIndex := -1;
+      AfterID := ChoicePage.ID;
+    end;
+    if Repair then
+      SubCaption := 'Leave blank to resume with the retained identity. If the installer expired during mesh delivery, select a new config from the same deployment.'
+    else if ConfigPath <> '' then begin
+      if ConfigSummary <> '' then
+        SubCaption := 'Preselected: ' + ConfigSummary + #13#10 + 'Click Next to use this file, or browse to another one.'
+      else
+        SubCaption := 'Confirm the preselected enrollment config file or browse to another one, then click Next.';
+    end else
       SubCaption := 'Select the JSON file, then click Next to install and enroll this machine.';
-    ConfigPage := CreateInputFilePage(wpWelcome,
+    ConfigPage := CreateInputFilePage(AfterID,
       'Select enrollment config',
       'Choose the device-audit-enrollment.json file downloaded from the console''s Onboarding page.',
       SubCaption);
@@ -250,26 +403,74 @@ begin
     Progress := CreateOutputProgressPage('Installing Device Audit', 'Verifying the release, enrolling this device and starting the service.');
 end;
 
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (ChoicePage <> nil) and (ConfigPage <> nil) and (PageID = ConfigPage.ID) and
+     (ChoicePage.SelectedValueIndex >= 0) and (ChoicePage.SelectedValueIndex < GetArrayLength(CandidatePaths)) then
+    Result := True;
+end;
+
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
   Result := '';
-  if Repair then
-    Result := 'Action:' + NewLine + Space + 'Repair existing Device Audit service with retained identity'
-  else if ConfigPath <> '' then
-    Result := 'Enrollment config:' + NewLine + Space + ConfigPath;
+  if Repair then begin
+    Result := 'Action:' + NewLine + Space + 'Repair existing Device Audit service with retained identity';
+    if ConfigPath <> '' then
+      Result := Result + NewLine + 'Replacement config:' + NewLine + Space + ConfigPath;
+  end else if ConfigPath <> '' then begin
+    if ConfigSummary <> '' then
+      Result := 'Enrollment config:' + NewLine + Space + ConfigSummary + NewLine + Space + ConfigPath
+    else
+      Result := 'Enrollment config:' + NewLine + Space + ConfigPath;
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  SelectedPath: String;
 begin
   Result := True;
+  if (ChoicePage <> nil) and (CurPageID = ChoicePage.ID) then begin
+    if ChoicePage.SelectedValueIndex < 0 then begin
+      MsgBox('Select an enrollment config to continue.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if ChoicePage.SelectedValueIndex < GetArrayLength(CandidatePaths) then begin
+      SelectedPath := CandidatePaths[ChoicePage.SelectedValueIndex];
+      if not FileExists(SelectedPath) then begin
+        MsgBox('The selected enrollment config is no longer available. Choose another file or browse to it.', mbError, MB_OK);
+        Result := False;
+        Exit;
+      end;
+      ConfigPath := SelectedPath;
+      ConfigSummary := CandidateLabels[ChoicePage.SelectedValueIndex];
+      if ConfigPage <> nil then
+        ConfigPage.Values[0] := ConfigPath;
+    end else begin
+      ConfigPath := '';
+      ConfigSummary := '';
+      if ConfigPage <> nil then
+        ConfigPage.Values[0] := '';
+    end;
+    Exit;
+  end;
   if (ConfigPage <> nil) and (CurPageID = ConfigPage.ID) then begin
-    ConfigPath := Trim(ConfigPage.Values[0]);
-    if (ConfigPath = '') or not FileExists(ConfigPath) then begin
+    SelectedPath := Trim(ConfigPage.Values[0]);
+    if Repair and (SelectedPath = '') then begin
+      ConfigPath := '';
+      Exit;
+    end;
+    if (SelectedPath = '') or not FileExists(SelectedPath) then begin
       MsgBox('Select an existing device-audit-enrollment.json file to continue.', mbError, MB_OK);
       Result := False;
       Exit;
     end;
-    ConfigPath := ExpandFileName(ConfigPath);
+    SelectedPath := ExpandFileName(SelectedPath);
+    if CompareText(SelectedPath, ConfigPath) <> 0 then
+      ConfigSummary := '';
+    ConfigPath := SelectedPath;
   end;
 end;
 
@@ -324,9 +525,11 @@ begin
     ' -ModelPublisherSHA256 {#ModelPublisherSHA256}' +
 #endif
     ' -ErrorLog "' + ErrorLogPath + '" -ReportFile "' + ReportPath + '"';
-  if Repair then
-    Params := Params + ' -ConfirmReport'
-  else begin
+  if Repair then begin
+    Params := Params + ' -ConfirmReport';
+    if ConfigPath <> '' then
+      Params := Params + ' -EnrollmentConfig "' + ConfigPath + '"';
+  end else begin
     Params := Params +
 #ifdef MeshServerKey
     ' -MeshServerKey {#MeshServerKey}' +

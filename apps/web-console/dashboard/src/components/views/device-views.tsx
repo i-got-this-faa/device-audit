@@ -1,14 +1,18 @@
 "use client";
 
+import { DevicePartsEstimate } from "@/components/parts-estimate";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { X } from "lucide-react";
+import { cn } from "cn";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { DeviceLifecycle } from "@/components/device-lifecycle";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusText, type Tone } from "@/components/status-text";
-import { formatAge, formatCount } from "@/lib/format";
+import { formatAge, formatCount, formatHardwareName } from "@/lib/format";
 import {
   DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning, isIrrelevantSensor,
   measuredValue, secondsBetween, sensorDisplayValue, sensorUnit, utc, type Sensor,
@@ -82,6 +86,8 @@ export type DeviceInventory = {
   IsDetail: boolean;
   NextURL: string;
   Paged: boolean;
+  FilterManufacturer?: string;
+  FilterModel?: string;
 };
 
 type FixtureDevice = {
@@ -113,29 +119,24 @@ const labelOf = (device: EnrolledDevice) => device.RevokedAt ? "Revoked" : devic
 
 const componentColumn = columnsFor<ComponentRecord>();
 
-const priceReasons: Record<string, string> = {
-  no_model: "No model recorded, so no price can be looked up. Use a supplier quote.",
-  no_manufacturer: "No manufacturer recorded, so no price can be looked up. Use a supplier quote.",
-  model_not_part_number: "The recorded model is a description, not a part number.",
-};
-
-// Only the public manufacturer and model leave this page, never the
-// component ID or device ID.
-function PriceLink({ component }: { component: ComponentRecord }) {
-  const reason = component.price_reason ?? "";
-  if (reason === "model_not_part_number" && component.manufacturer) {
-    return <span className="block text-xs text-muted-foreground">{priceReasons[reason]}{" "}
-      <Link className="underline" href={"/console/part-prices?" + new URLSearchParams({ maker: component.manufacturer })}>Enter the part number from the label</Link></span>;
-  }
-  if (reason || !component.manufacturer || !component.model) {
-    return <span className="block text-xs text-muted-foreground">{priceReasons[reason] ?? priceReasons.no_manufacturer}</span>;
-  }
-  return <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
-    maker: component.manufacturer, model: component.model,
-  })}>Look up a replacement price</Link>;
+function componentSearchPart(part: ComponentRecord): string {
+  return (part.part_number?.trim() || part.model?.trim() || "");
 }
 
-function ComponentsTable({ components, missingModel, canPrice = false }: { components: ComponentRecord[]; missingModel: string; canPrice?: boolean }) {
+function componentPriceHref(part: ComponentRecord, deviceId: string | undefined): string | undefined {
+  if (!deviceId || part.price_reason || !part.manufacturer?.trim()) return undefined;
+  const partNumber = componentSearchPart(part);
+  if (!partNumber) return undefined;
+  return "/console/part-prices?" + new URLSearchParams({
+    maker: part.manufacturer.trim(),
+    model: partNumber,
+    device_id: deviceId,
+  }).toString();
+}
+
+function ComponentsTable({ components, missingModel, deviceId }: { components: ComponentRecord[]; missingModel: string; deviceId?: string }) {
+  const hasPartNumber = useMemo(() => components.some((part) => Boolean(part.part_number?.trim())), [components]);
+  const hasPriceLink = useMemo(() => Boolean(deviceId) && components.some((part) => Boolean(componentPriceHref(part, deviceId))), [components, deviceId]);
   const columns = useMemo(() => [
     componentColumn.accessor("id", {
       header: "Component", filterFn: "includesString", sortFn: "alphanumeric", sortDescFirst: false, enableHiding: false,
@@ -147,24 +148,57 @@ function ComponentsTable({ components, missingModel, canPrice = false }: { compo
     }),
     componentColumn.display({
       id: "model", header: "Model",
-      cell: ({ row: { original: part } }) => <div className="space-y-1">
-        {part.model && !part.missing_model ? <span className="whitespace-nowrap">{part.model}</span> :
-          <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>}
-        {canPrice && !part.part_number && <PriceLink component={part} />}
-        {canPrice && part.manufacturer && part.part_number && <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
-          maker: part.manufacturer, model: part.part_number,
-        })}>Look up {part.part_number}</Link>}
-      </div>,
+      cell: ({ row: { original: part } }) => part.model && !part.missing_model
+        ? <span className="whitespace-nowrap">{part.model}</span>
+        : <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>,
     }),
-  ], [canPrice, missingModel]);
+    ...(hasPartNumber ? [componentColumn.accessor((row) => row.part_number ?? "", {
+      id: "partNumber", header: "Part number", sortFn: "alphanumeric", sortDescFirst: false,
+      cell: ({ row: { original: part } }) => part.part_number?.trim()
+        ? <span className="font-mono text-[13px] whitespace-nowrap">{part.part_number}</span>
+        : <span className="text-muted-foreground">—</span>,
+    })] : []),
+    ...(hasPriceLink ? [componentColumn.display({
+      id: "partPrice", header: "Part price",
+      cell: ({ row: { original: part } }) => {
+        const href = componentPriceHref(part, deviceId);
+        return href
+          ? <Link className="text-xs font-medium whitespace-nowrap underline underline-offset-4" href={href}>Find price</Link>
+          : <span className="text-muted-foreground">—</span>;
+      },
+    })] : []),
+  ], [missingModel, hasPartNumber, hasPriceLink, deviceId]);
   return <DataTable label="Components" className="component-list" data={components} columns={columns} getRowId={(row) => row.id}
     search={components.length > 10 ? { column: "id", placeholder: "Search components" } : undefined} empty="No components." />;
 }
 
 // ---- measurements -------------------------------------------------------
 
-function Measurements({ sensors }: { sensors: Sensor[] | null }) {
-  const relevant = (sensors ?? []).filter((sensor) => !isIrrelevantSensor(sensor));
+function subsystemDisplayedSensors(sensors: Sensor[] | null, condition: ConditionSummary | null | undefined): Set<string> {
+  const displayed = new Set<string>();
+  const listSensors = sensors ?? [];
+  const find = (name: string) => listSensors.find((s) => s.Name === name);
+  const has = (name: string) => measuredValue(find(name)) !== undefined;
+
+  if (has("CPU utilization")) displayed.add("CPU utilization");
+  const throttleVal = measuredValue(find("CPU thermal throttle"));
+  const cpuStatus = condition?.Subsystems?.find((s) => s.Key === "cpu")?.Status;
+  if (throttleVal !== undefined && (cpuStatus === "critical" || cpuStatus === "degraded" || (cpuStatus === "healthy" && throttleVal === 0))) {
+    displayed.add("CPU thermal throttle");
+  }
+  if (has("Memory utilization")) displayed.add("Memory utilization");
+  if (has("Disk space used")) displayed.add("Disk space used");
+  if (!condition?.BatteryHealth && has("Battery charge")) displayed.add("Battery charge");
+  if (has("Temperature")) displayed.add("Temperature");
+  if (has("GPU utilization")) displayed.add("GPU utilization");
+  if (has("GPU temperature")) displayed.add("GPU temperature");
+  if (has("Network received")) displayed.add("Network received");
+  if (has("Network sent")) displayed.add("Network sent");
+  return displayed;
+}
+
+function Measurements({ sensors, exclude }: { sensors: Sensor[] | null; exclude?: ReadonlySet<string> }) {
+  const relevant = (sensors ?? []).filter((sensor) => !isIrrelevantSensor(sensor) && !exclude?.has(sensor.Name));
   if (relevant.length === 0) return null;
   return <Card className="gap-2 py-3.5">
     <CardHeader className="pb-0">
@@ -257,14 +291,27 @@ function DeviceSubsystems({ sensors, components, condition }: {
 
   const readings: Record<string, string[]> = {
     cpu: ["CPU utilization", "CPU thermal throttle"], memory: ["Memory utilization"],
-    disk: ["Disk space used"], battery: ["Battery charge"], thermal: ["Temperature"],
+    disk: ["Disk space used"], thermal: ["Temperature"],
     gpu: ["GPU utilization", "GPU temperature"], network: ["Network received", "Network sent"],
   };
-  const shown = items.filter((item) => item.value || item.status[1] !== "idle" ||
-    components.some((c) => c.type === item.key) || readings[item.key]?.some((name) => !isIrrelevantSensor(find(name))));
+  const shown = items.filter((item) => {
+    // Never render a battery tile for a device with no battery reading.
+    if (item.key === "battery") return Boolean(item.value) || item.status[1] !== "idle";
+    return Boolean(item.value) || item.status[1] !== "idle" ||
+      components.some((c) => c.type === item.key) || Boolean(readings[item.key]?.some((name) => !isIrrelevantSensor(find(name))));
+  });
   if (shown.length === 0) return null;
+  const cols =
+    shown.length >= 8 ? "grid-cols-2 @xl/main:grid-cols-4 @5xl/main:grid-cols-8"
+      : shown.length === 7 ? "grid-cols-2 @xl/main:grid-cols-4 @5xl/main:grid-cols-7"
+        : shown.length === 6 ? "grid-cols-2 @xl/main:grid-cols-3 @4xl/main:grid-cols-6"
+          : shown.length === 5 ? "grid-cols-2 @xl/main:grid-cols-3 @4xl/main:grid-cols-5"
+            : shown.length === 4 ? "grid-cols-2 @4xl/main:grid-cols-4"
+              : shown.length === 3 ? "grid-cols-1 @xl/main:grid-cols-3"
+                : shown.length === 2 ? "grid-cols-2"
+                  : "grid-cols-1";
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-2xs @xl/main:grid-cols-4 @5xl/main:grid-cols-8" data-device-subsystems="true">
+    <div className={cn("grid gap-px overflow-hidden rounded-xl border bg-border shadow-2xs", cols)} data-device-subsystems="true">
       {shown.map((item) => {
         const [status, tone] = item.status;
         return (
@@ -289,6 +336,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
   const lastSequence = device.LastSequence && device.LastSequence !== "0" ? device.LastSequence : null;
   const age = device.HasSample ? secondsBetween(evaluatedAt, device.ObservedAt) : undefined;
   const hasInventory = device.InventoryAware && device.HasInventory;
+  const displayedSensors = useMemo(() => subsystemDisplayedSensors(device.Sensors, device.Condition), [device.Sensors, device.Condition]);
   return <Page>
     <SectionCards items={[
       {
@@ -300,13 +348,6 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         label: "Last sample",
         value: device.HasSample ? (age === undefined ? <time>{utc(device.ObservedAt)}</time> : formatAge(age)) : "None",
         summary: device.HasSample ? <time className="font-mono">{utc(device.ObservedAt)}</time> : undefined,
-      },
-      {
-        label: "Sequence",
-        value: device.HasSample ? device.Sequence : lastSequence ?? "—",
-        summary: device.HasSample && lastSequence && String(lastSequence) !== String(device.Sequence)
-          ? `Last accepted ${lastSequence}`
-          : undefined,
       },
       {
         label: "Components",
@@ -325,8 +366,8 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Check that the endpoint agent is running.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} condition={device.Condition} />
-    <div><Link href={"/console/part-prices?device_id=" + encodeURIComponent(device.ID)} className="text-sm underline underline-offset-4">View replacement part prices for this device</Link></div>
-    <Measurements sensors={device.Sensors} />
+    {!device.RevokedAt && device.Source !== "fixture" && <DevicePartsEstimate device={device.ID} />}
+    <Measurements sensors={device.Sensors} exclude={displayedSensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h2 className="text-base font-medium">Component inventory</h2>
@@ -334,7 +375,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
           <span>Revision {device.InventoryRevision}, <time>{utc(device.InventoryObservedAt)}</time></span>
           <span>Hardware {device.Manufacturer
             ? <Link className="font-medium text-foreground hover:underline" href={device.InsightsURL} title="Compare issue rates for this hardware">
-              {[device.Manufacturer, device.HardwareModel, device.ManufactureYear ? `(${device.ManufactureYear})` : ""].filter(Boolean).join(" ")}
+              {formatHardwareName(device.Manufacturer, device.HardwareModel, device.ManufactureYear)}
             </Link>
             : "not recorded"}{device.HardwareClass && `, ${device.HardwareClass}`}</span>
           <span>Group {device.GroupID ? <Link className="font-medium text-foreground hover:underline" href={device.FleetGroupURL}>{device.GroupID}</Link> : "unassigned"}</span>
@@ -342,7 +383,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         </p>}
       </div>
       {hasInventory ? components.length > 0
-        ? <ComponentsTable components={components} canPrice missingModel="Missing model metadata" />
+        ? <ComponentsTable components={components} missingModel="Missing model metadata" deviceId={!device.RevokedAt && device.Source !== "fixture" ? device.ID : undefined} />
         : <p className="text-sm text-muted-foreground">Durable inventory contains zero component entries.</p>
         : <p className="text-sm text-muted-foreground">{device.InventoryError ? "Inventory could not be loaded; try again" : "No durable inventory revision recorded"}</p>}
     </div> : <p className="text-sm text-muted-foreground">Component inventory metadata is read through the inventory API and is not shown here.</p>}
@@ -350,6 +391,10 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       <FactGrid className="@xl/main:grid-cols-2">
         <Fact label="Enrolled"><time>{utc(device.EnrolledAt)}</time></Fact>
         {device.HasSample && <Fact label="Received"><time>{utc(device.ReceivedAt)}</time></Fact>}
+        <Fact label="Sequence">
+          {device.HasSample ? device.Sequence : lastSequence ?? "—"}
+          {device.HasSample && lastSequence && String(lastSequence) !== String(device.Sequence) && ` (last accepted ${lastSequence})`}
+        </Fact>
         <Fact label="Signing key" valueClass="font-mono text-[13px] break-all">{device.SigningKeyID}</Fact>
         {device.RequestSHA256 && <Fact label="Request SHA-256" valueClass="font-mono text-[13px] break-all">{device.RequestSHA256}</Fact>}
       </FactGrid>
@@ -372,6 +417,8 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
   const [view, setView] = useState("all");
   const data = useMemo<EnrolledRow[]>(() => rows.map((row) => ({ ...row, ageSeconds: row.HasSample ? secondsBetween(evaluatedAt, row.ObservedAt) : undefined })), [rows, evaluatedAt]);
   const shown = useMemo(() => view === "all" ? data : data.filter((row) => stateOf(row) === view), [data, view]);
+  const hasModel = useMemo(() => rows.some((row) => Boolean(row.Manufacturer || row.HardwareModel)), [rows]);
+  const hasGroup = useMemo(() => rows.some((row) => Boolean(row.GroupID)), [rows]);
   const columns = useMemo(() => {
     const present = readingColumns.filter(([, , name]) => rows.some((row) => measuredValue(row.Sensors?.find((sensor) => sensor.Name === name)) !== undefined));
     return [
@@ -386,6 +433,36 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
         id: "status", header: "Status", enableHiding: false,
         cell: ({ row }) => <DeviceStatus state={stateOf(row.original)}>{labelOf(row.original)}</DeviceStatus>,
       }),
+      rowColumn.display({
+        id: "condition", header: "Condition",
+        cell: ({ row }) => {
+          const d = row.original;
+          if (d.RevokedAt) return <span className="text-muted-foreground">—</span>;
+          if (d.Freshness !== "current") {
+            return <span className="text-muted-foreground">{d.Freshness === "no-sample" ? "Check agent" : "No current reading"}</span>;
+          }
+          const cond = d.Condition;
+          if (!cond || !cond.Reported) return <span className="text-muted-foreground">Not reported</span>;
+          const tone: Tone = cond.Status === "critical" ? "bad" : cond.Status === "degraded" ? "warn" : cond.Status === "healthy" ? "good" : "idle";
+          const label = cond.StatusLabel || (cond.Status === "healthy" ? "Within limits" : cond.Status);
+          return tone === "idle" ? <span className="text-muted-foreground">{label}</span> : <StatusText tone={tone}>{label}</StatusText>;
+        },
+      }),
+      ...(hasModel ? [rowColumn.accessor((row) => formatHardwareName(row.Manufacturer, row.HardwareModel), {
+        id: "model", header: "Model", sortFn: "alphanumeric", sortDescFirst: false,
+        cell: ({ row }) => {
+          const model = formatHardwareName(row.original.Manufacturer, row.original.HardwareModel);
+          return model ? <span className="block max-w-52 truncate" title={model}>{model}</span> : <span className="text-muted-foreground">—</span>;
+        },
+      })] : []),
+      ...(hasGroup ? [rowColumn.accessor((row) => row.GroupID ?? "", {
+        id: "group", header: "Group", sortFn: "alphanumeric", sortDescFirst: false,
+        cell: ({ row }) => row.original.GroupID
+          ? row.original.FleetGroupURL
+            ? <Link className="hover:underline" href={row.original.FleetGroupURL}>{row.original.GroupID}</Link>
+            : <span>{row.original.GroupID}</span>
+          : <span className="text-muted-foreground">—</span>,
+      })] : []),
       rowColumn.accessor((row) => row.ageSeconds, {
         id: "lastSample", header: "Last sample", sortFn: "basic", sortDescFirst: true, sortUndefined: "last", enableHiding: false,
         cell: ({ row }) => !row.original.HasSample ? <span className="text-muted-foreground">Never</span>
@@ -400,10 +477,15 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
         },
       })),
     ];
-  }, [rows]);
+  }, [rows, hasModel, hasGroup]);
   const count = (state: string) => data.filter((row) => stateOf(row) === state).length;
   const align = Object.fromEntries(readingColumns.map(([id]) => [id, "right" as const]));
-  const labels = Object.fromEntries(readingColumns.map(([id, header]) => [id, header]));
+  const labels = {
+    condition: "Condition",
+    model: "Model",
+    group: "Group",
+    ...Object.fromEntries(readingColumns.map(([id, header]) => [id, header])),
+  };
   return <DataTable label="Enrolled devices" className="device-list" data={shown} columns={columns} getRowId={(row) => row.ID}
     search={{ column: "id", placeholder: "Filter enrolled devices" }}
     views={[["all", "All"], ["current", "Current"], ["stale", "Stale"], ["offline", "Offline"], ["no-sample", "No sample"], ["revoked", "Revoked"]]
@@ -411,30 +493,98 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
     view={view} onViewChange={setView} align={align} columnLabels={labels} empty="No devices in this view." />;
 }
 
+function hardwareFilter(inventory: DeviceInventory): { prefix: string; name: string; firstPageHref: string } | null {
+  const name = formatHardwareName(inventory.FilterManufacturer, inventory.FilterModel);
+  if (!name) return null;
+  const params = new URLSearchParams();
+  if (inventory.FilterManufacturer) params.set("manufacturer", inventory.FilterManufacturer);
+  if (inventory.FilterModel) params.set("model", inventory.FilterModel);
+  return {
+    prefix: inventory.FilterModel ? "Model" : "Maker",
+    name,
+    firstPageHref: `/console/devices?${params.toString()}`,
+  };
+}
+
+function HardwareFilterChip({ inventory }: { inventory: DeviceInventory }) {
+  const active = hardwareFilter(inventory);
+  if (!active) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-hardware-filter="true">
+      <Badge variant="secondary" className="h-7 gap-1.5 rounded-full pr-1.5 pl-2.5 text-xs font-normal">
+        <span>
+          <span className="text-muted-foreground">{active.prefix}:</span>{" "}
+          <span className="font-medium text-foreground">{active.name}</span>
+        </span>
+        <Link
+          href="/console/devices"
+          aria-label={`Remove ${active.prefix.toLowerCase()} filter ${active.name}`}
+          className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted-foreground/20 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X aria-hidden="true" className="size-3" />
+        </Link>
+      </Badge>
+    </div>
+  );
+}
+
 export function InventorySummary({ inventory }: { inventory: DeviceInventory }) {
   const rows = inventory.Rows ?? [];
   const fixtures = rows.filter((row) => row.FixtureSource).length;
+  const filtered = Boolean(inventory.FilterManufacturer || inventory.FilterModel);
+  const [clock, setClock] = useState(() => ({ key: inventory.EvaluatedAt, fetchedAt: Date.now(), now: Date.now() }));
+  useEffect(() => {
+    const fetchedAt = Date.now();
+    setClock({ key: inventory.EvaluatedAt, fetchedAt, now: fetchedAt });
+    const timer = window.setInterval(() => {
+      setClock((current) => ({ ...current, now: Date.now() }));
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [inventory.EvaluatedAt]);
+  const elapsed = clock.key === inventory.EvaluatedAt ? Math.max(0, Math.floor((clock.now - clock.fetchedAt) / 1000)) : 0;
   return <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
     <span>
-      <strong className="font-medium text-foreground">{formatCount(rows.length)}</strong> enrolled {rows.length === 1 ? "device" : "devices"} on this page
+      <strong className="font-medium text-foreground">{formatCount(rows.length)}</strong> {filtered ? "matching" : "enrolled"} {rows.length === 1 ? "device" : "devices"} on this page
       {fixtures > 0 && <> · {formatCount(fixtures)} fixture source</>}
     </span>
-    <span>Evaluated <time className="font-mono">{utc(inventory.EvaluatedAt)}</time> UTC</span>
+    {inventory.EvaluatedAt && (
+      <span data-inventory-updated="true">
+        Last updated{" "}
+        <time dateTime={inventory.EvaluatedAt} title={`${utc(inventory.EvaluatedAt)} UTC`}>
+          {elapsed < 5 ? "just now" : formatAge(elapsed)}
+        </time>
+      </span>
+    )}
   </div>;
 }
 
 function InventoryList({ inventory }: { inventory: DeviceInventory }) {
   return <Page>
+    <HardwareFilterChip inventory={inventory} />
     <EnrolledTable rows={inventory.Rows ?? []} evaluatedAt={inventory.EvaluatedAt} />
     <NextPage href={inventory.NextURL} />
   </Page>;
 }
 
 export function DeviceInventoryView({ inventory }: { inventory: DeviceInventory }) {
+  const activeFilter = hardwareFilter(inventory);
   switch (inventory.State) {
     case "error": return <Page><DeviceEmpty title="Device data could not be loaded" role="alert" href={inventory.IsDetail ? "?" : "/console/devices"} link="Try again" /></Page>;
-    case "not-configured": return <Page><DeviceEmpty title="Enrolled device inventory is not configured" href="/console/devices?fixture=live" link="Open fixture examples">Configure a deployment to see its enrolled devices.</DeviceEmpty></Page>;
-    case "empty": return <Page><DeviceEmpty title={`No enrolled devices${inventory.Paged ? " after this point" : ""}`} href={inventory.Paged ? "/console/devices" : undefined} link="Return to the first page" /></Page>;
+    case "not-configured": return <Page><DeviceEmpty title="Enrolled device inventory is not configured">Configure a deployment to see its enrolled devices.</DeviceEmpty></Page>;
+    case "empty":
+      if (activeFilter) {
+        return <Page>
+          <HardwareFilterChip inventory={inventory} />
+          <DeviceEmpty
+            title={`No matching devices${inventory.Paged ? " after this point" : ""}`}
+            href={inventory.Paged ? activeFilter.firstPageHref : "/console/devices"}
+            link={inventory.Paged ? "Return to the first page" : "Show all devices"}
+          >
+            {!inventory.Paged && `No enrolled devices match ${activeFilter.name}.`}
+          </DeviceEmpty>
+        </Page>;
+      }
+      return <Page><DeviceEmpty title={`No enrolled devices${inventory.Paged ? " after this point" : ""}`} href={inventory.Paged ? "/console/devices" : undefined} link="Return to the first page" /></Page>;
     case "not-found": return <Page><DeviceNotFound /></Page>;
     case "invalid": return <Page><DeviceEmpty title="Device selection is not valid" href="/console/devices" link="Open enrolled devices">This device ID, page cursor or query parameter is not accepted.</DeviceEmpty></Page>;
     case "ready": return inventory.IsDetail ? inventory.Detail && <EnrolledDetail device={inventory.Detail} evaluatedAt={inventory.EvaluatedAt} /> : <InventoryList inventory={inventory} />;

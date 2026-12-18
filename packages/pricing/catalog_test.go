@@ -210,3 +210,97 @@ func TestPricingReadinessReasonsExportedAndMapped(t *testing.T) {
 		t.Errorf("part-prices.tsx must use readPartPriceStatus")
 	}
 }
+
+func TestPricingErrorReasonsExportedAndMapped(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "catalog.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse catalog.go: %v", err)
+	}
+	consts := map[string]string{}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Error") || i >= len(vs.Values) {
+					continue
+				}
+				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					val, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatalf("unquote %s: %v", name.Name, err)
+					}
+					consts[name.Name] = val
+				}
+			}
+		}
+	}
+	if len(consts) == 0 {
+		t.Fatal("no Error* constants found in catalog.go")
+	}
+	exported := map[string]bool{}
+	for _, r := range ErrorReasons {
+		if exported[r] {
+			t.Errorf("duplicate reason %q in ErrorReasons", r)
+		}
+		exported[r] = true
+	}
+	for name, val := range consts {
+		if !exported[val] {
+			t.Errorf("constant %s=%q missing from ErrorReasons", name, val)
+		}
+	}
+
+	libPath := filepath.Join("..", "..", "apps", "web-console", "dashboard", "src", "lib", "part-prices.ts")
+	libBytes, err := os.ReadFile(libPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", libPath, err)
+	}
+	lib := string(libBytes)
+	start := strings.Index(lib, "export const partPriceErrorFixes")
+	if start < 0 {
+		t.Fatalf("%s must export partPriceErrorFixes", libPath)
+	}
+	body := lib[start:]
+	end := strings.Index(body, "\n};")
+	if end < 0 {
+		t.Fatalf("unterminated partPriceErrorFixes in %s", libPath)
+	}
+	entryRe := regexp.MustCompile(`(?m)^\s{2}([a-z0-9_]+)\s*:\s*\{`)
+	mapped := map[string]bool{}
+	for _, m := range entryRe.FindAllStringSubmatch(body[:end], -1) {
+		mapped[m[1]] = true
+	}
+	for _, r := range ErrorReasons {
+		if !mapped[r] {
+			t.Errorf("partPriceErrorFixes missing fix for %q", r)
+		}
+	}
+	for r := range mapped {
+		if !exported[r] {
+			t.Errorf("partPriceErrorFixes has dead entry %q not in ErrorReasons", r)
+		}
+	}
+
+	for _, rel := range []string{"part-prices.tsx", "fleet-part-prices.tsx", "parts-estimate.tsx"} {
+		uiPath := filepath.Join("..", "..", "apps", "web-console", "dashboard", "src", "components", rel)
+		uiBytes, err := os.ReadFile(uiPath)
+		if err != nil {
+			t.Fatalf("read %s: %v", uiPath, err)
+		}
+		text := string(uiBytes)
+		if !strings.Contains(text, "formatPartPriceError") {
+			t.Errorf("%s must map errors with formatPartPriceError", rel)
+		}
+		if strings.Contains(text, "DEVICE_AUDIT_PART_PRICES_API_KEY") {
+			t.Errorf("%s must not hardcode DEVICE_AUDIT_PART_PRICES_API_KEY", rel)
+		}
+	}
+}

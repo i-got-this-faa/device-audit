@@ -222,6 +222,11 @@ type OverviewView struct {
 	Counts                     []OverviewCount
 	Reporting                  int
 	FixtureCount               int
+	LatestSampleAt             string
+	LatestSampleAgeSeconds     *int64
+	LatestSampleClockAhead     bool
+	ActiveDeviceIDs            []string
+	LiveActiveDeviceIDs        []string
 	AttentionCount             int
 	// OperationalCount is the reporting devices in the action queue only for
 	// disk space, memory or temperature: their hardware grade is not flagged.
@@ -340,6 +345,8 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 	}
 	signalTotals := map[string]*OverviewSignal{}
 	scanned := make([]scannedRow, 0, len(states))
+	var latestSample time.Time
+	hasLatestSample := false
 	for _, state := range states {
 		row := overviewRow(state, now)
 		counts[row.Freshness]++
@@ -351,6 +358,18 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 		if row.Revoked {
 			scanned = append(scanned, scannedRow{row: row})
 			continue
+		}
+		view.ActiveDeviceIDs = append(view.ActiveDeviceIDs, state.DeviceID)
+		if !row.FixtureSource {
+			view.LiveActiveDeviceIDs = append(view.LiveActiveDeviceIDs, state.DeviceID)
+		}
+		if state.Latest != nil && (!hasLatestSample || state.Latest.CollectedAt.After(latestSample)) {
+			latestSample = state.Latest.CollectedAt
+			hasLatestSample = true
+			age := row.AgeSeconds
+			view.LatestSampleAt = utc(latestSample)
+			view.LatestSampleAgeSeconds = &age
+			view.LatestSampleClockAhead = row.ClockAhead
 		}
 		for _, hit := range row.Condition.ActiveSignals {
 			agg, ok := signalTotals[hit.Signal]

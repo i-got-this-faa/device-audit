@@ -17,6 +17,8 @@ umask 077
 relay_port=${DEVICE_AUDIT_RELAY_PORT:-443}
 # DEVICE_AUDIT_IMAGE_TAG keeps a second deployment's images apart from the default ones.
 tag=${DEVICE_AUDIT_IMAGE_TAG:-local}
+# setup.sh sets the release registry here after it pulls a release's images.
+images=${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}
 here=$(cd "$(dirname "$0")" && pwd)
 secrets=$DEVICE_AUDIT_SECRETS_DIR
 config=$DEVICE_AUDIT_CONFIG_DIR
@@ -27,7 +29,7 @@ mkdir -p "$secrets" "$config" "$state" "$journal"
 
 # DEMO_NO_BUILD=1 uses images already tagged device-audit/{controller,relay}:local
 # (for example the published v1.0.1 GHCR images). The default still builds them.
-if [ "${DEMO_NO_BUILD:-}" != 1 ]; then
+if [ "$images" = device-audit/ ] && [ "${DEMO_NO_BUILD:-}" != 1 ]; then
 	for target in controller relay; do
 		docker build -q -f "$here/Dockerfile" --target "$target" -t "device-audit/$target:$tag" "$here/../.." >/dev/null
 	done
@@ -35,7 +37,7 @@ fi
 run() {
 	image=$1
 	shift
-	docker run --rm --user "$(id -u):$(id -g)" -v "$secrets:/secrets" -v "$config:/config" -v "$state:/state" "device-audit/$image:$tag" "$@"
+	docker run --rm --user "$(id -u):$(id -g)" -v "$secrets:/secrets" -v "$config:/config" -v "$state:/state" "$images$image:$tag" "$@"
 }
 
 # keep FILE: report whether FILE exists. New files are written to FILE.new

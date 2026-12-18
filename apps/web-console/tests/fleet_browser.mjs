@@ -137,7 +137,10 @@ try {
 
   await open(adminPage, "/console/devices/endpoint:browser-a");
   const detail = await adminPage.locator("#main").textContent();
-  for (const text of ["group:west", "seg:rack-a", "PM9A3", "Missing model metadata"]) assert.ok(detail.includes(text), text);
+  for (const text of ["HP EliteBook 840 G8", "group:west", "seg:rack-a", "PM9A3", "Missing model metadata"]) assert.ok(detail.includes(text), text);
+  assert.equal(await adminPage.locator('a[href^="/console/assistant"]').count(), 1, "device detail must show only one Assistant CTA");
+  assert.doesNotMatch(await adminPage.locator('[data-slot="section-cards"]').innerText(), /\bSequence\b/, "Sequence must not appear in top KPI rail");
+  assert.equal(await adminPage.locator(".component-list").getByText(/No model recorded, so no price|No manufacturer recorded, so no price/i).count(), 0, "component rows must not repeat pricing notices");
   const drive = adminPage.locator(".component-list tbody tr").filter({ hasText: "PM9A3" });
   assert.equal(await drive.evaluate((row) => {
     const id = row.querySelector("td:first-child").getBoundingClientRect();

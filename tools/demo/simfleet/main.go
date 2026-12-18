@@ -144,25 +144,31 @@ func (e *endpoint) next() contracts.TelemetryV2 {
 	e.cpu = walk(e.cpu, 12, 2, 98)
 	e.mem = walk(e.mem, 4, 15, 95)
 	e.disk = walk(e.disk, 0.05, 5, 99)
-	if e.charging {
-		e.battery = math.Min(100, e.battery+3)
-		e.charging = e.battery < 100
-	} else {
-		e.battery = math.Max(5, e.battery-0.8)
-		e.charging = e.battery <= 15
-	}
-	temp := 38 + e.cpu*0.45 + e.rng.Float64()*4
-	latency := 8 + e.rng.ExpFloat64()*20
 	metric := func(v float64, unit string) *contracts.MetricV2 {
 		v = math.Round(v*10) / 10
 		return &contracts.MetricV2{Value: &v, Unit: unit}
 	}
+	var batteryMetric *contracts.MetricV2
+	if e.profile == 2 {
+		batteryMetric = &contracts.MetricV2{Unit: "percent", MissingReason: "not_applicable"}
+	} else {
+		if e.charging {
+			e.battery = math.Min(100, e.battery+3)
+			e.charging = e.battery < 100
+		} else {
+			e.battery = math.Max(5, e.battery-0.8)
+			e.charging = e.battery <= 15
+		}
+		batteryMetric = metric(e.battery, "percent")
+	}
+	temp := 38 + e.cpu*0.45 + e.rng.Float64()*4
+	latency := 8 + e.rng.ExpFloat64()*20
 	return contracts.TelemetryV2{
 		SchemaVersion: contracts.TelemetryV2Version, DeviceID: e.deviceID,
 		CollectedAt: time.Now().UTC().Truncate(time.Second), Source: "fixture",
 		Metrics: contracts.MetricsV2{
 			CPUUtilization: metric(e.cpu, "percent"), MemoryPercent: metric(e.mem, "percent"),
-			DiskUsedPercent: metric(e.disk, "percent"), BatteryPercent: metric(e.battery, "percent"),
+			DiskUsedPercent: metric(e.disk, "percent"), BatteryPercent: batteryMetric,
 			TemperatureC: metric(temp, "celsius"), NetworkLatencyMS: metric(latency, "milliseconds"),
 		},
 		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{}},

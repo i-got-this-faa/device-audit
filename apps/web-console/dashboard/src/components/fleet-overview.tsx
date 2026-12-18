@@ -8,14 +8,32 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DeviceTable } from "@/components/device-table";
-import { SectionCards } from "@/components/section-cards";
+import { SectionCards, type Metric } from "@/components/section-cards";
 import { StatusText, type Tone } from "@/components/status-text";
-import type { DeviceRow, Freshness, SignalSummary, Snapshot, SubsystemSummary } from "@/lib/dashboard";
-import { formatCount } from "@/lib/format";
+import type { Freshness, SignalSummary, Snapshot, SubsystemSummary } from "@/lib/dashboard";
+import { formatAge, formatCount } from "@/lib/format";
 
 function utcClock(value: string) {
   const match = value.match(/T(\d{2}:\d{2}:\d{2})/);
   return match ? `${match[1]} UTC` : value.replace("T", " ").replace(/Z$/, "");
+}
+
+function formatMoney(currency: string, minor: number) {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      maximumFractionDigits: minor % 100 === 0 ? 0 : 2,
+    }).format(minor / 100);
+  } catch {
+    return `${currency} ${(minor / 100).toFixed(2)}`;
+  }
+}
+
+function formatBudgetRange(currency: string | undefined, low: number | undefined, high: number | undefined) {
+  if (!currency || low == null || high == null) return "—";
+  if (low === high) return formatMoney(currency, low);
+  return `${formatMoney(currency, low)} – ${formatMoney(currency, high)}`;
 }
 
 function subsystemStatus(sub: SubsystemSummary): [string, Tone] {
@@ -31,12 +49,6 @@ function subsystemStatus(sub: SubsystemSummary): [string, Tone] {
       return [sub.flagged > 0 ? `${n} flagged` : "Healthy", tone];
   }
 }
-
-const signalDisplayLabel: Record<string, string> = {
-  cpu_load: "High CPU utilization",
-  acpi_temperature_c: "High system temperature",
-  memory_pressure: "High memory utilization",
-};
 
 function SubsystemStrip({
   subsystems,
@@ -154,20 +166,12 @@ function ActiveSignalsCard({
                   type="button"
                   onClick={() => onSelectSignal(selected ? "" : sig.signal)}
                   aria-pressed={selected}
-                  title={`${sig.tier}-Tier signal · ${formatCount(sig.devices)} of ${formatCount(total)} devices (${detail})`}
+                  title={`${formatCount(sig.devices)} of ${formatCount(total)} devices (${detail})`}
                   className={cn(
                     "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
                     selected && "bg-muted ring-1 ring-border",
                   )}
                 >
-                  <span
-                    className={cn(
-                      "w-4 shrink-0 font-mono text-[11px] font-semibold",
-                      sig.tier === "S" ? "text-foreground" : "text-muted-foreground",
-                    )}
-                  >
-                    {sig.tier}
-                  </span>
                   <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                     {sig.label}
                   </span>
@@ -263,9 +267,12 @@ export function FleetOverview({
     (snapshot.filter?.freshness ?? "all") === view &&
     (snapshot.filter?.search ?? "") === expectedServerSearch;
   const count = (state: Freshness) => snapshot.counts.find((item) => item.state === state)?.count ?? 0;
+  const reporting = snapshot.reporting ?? count("current");
   const stale = count("stale");
   const offline = count("offline");
   const noSample = count("no-sample");
+  const revoked = count("revoked");
+  const active = snapshot.total - revoked;
   const { condition } = snapshot;
 
   const blindSpots = condition.unknown + condition.notReported;
@@ -286,34 +293,161 @@ export function FleetOverview({
     return { attentionCount: totalIssues, attentionParts: parts, attentionTone: tone };
   }, [snapshot, stale, offline, noSample, condition]);
 
-  // The attention card opens the most urgent freshness view that has devices.
+  const hasHardwareOrOpIssues = condition.critical > 0 || condition.degraded > 0 || (snapshot.operationalCount ?? 0) > 0;
+  // The attention card toggles the most urgent freshness view when freshness is
+  // the only issue, or focuses the ranked action queue when hardware faults lead.
   const attentionView = offline > 0 ? "offline" : stale > 0 ? "stale" : noSample > 0 ? "no-sample" : undefined;
   const subsystems = snapshot.subsystems ?? [];
+  const latestSampleText = snapshot.latestSampleAgeSeconds != null
+    ? (snapshot.latestSampleClockAhead ? "Clock ahead" : formatAge(snapshot.latestSampleAgeSeconds))
+    : "None";
+  const queueClear = attentionCount === 0 && blindSpots === 0 && !snapshot.partial && active > 0;
+  const allClear = queueClear && snapshot.predictions?.fullyScored && snapshot.predictions.open === 0;
+
+  const enrolledDetails = [
+    "reporting of enrolled",
+    attentionCount > 0 ? (snapshot.latestSampleAgeSeconds != null ? `last report ${latestSampleText.toLowerCase()}` : "no reports yet") : null,
+    revoked > 0 ? `${formatCount(revoked)} revoked` : null,
+    snapshot.fixtureCount > 0 ? `${formatCount(snapshot.fixtureCount)} ${snapshot.fixtureCount === 1 ? "sends" : "send"} fixture telemetry` : null,
+  ].filter(Boolean).join(" · ");
+
+  const enrolledMetric: Metric = {
+    label: "Enrolled devices",
+    value: `${formatCount(reporting)} / ${formatCount(snapshot.total)}`,
+    badge: snapshot.partial ? "Partial count" : undefined,
+    summary: allClear
+      ? <><StatusText tone="good">All clear</StatusText> · {enrolledDetails}</>
+      : queueClear
+        ? <>Queue clear · {enrolledDetails}</>
+        : enrolledDetails,
+    href: "/console/devices",
+  };
+
+  const metrics: Metric[] = [];
+  if (attentionCount > 0) {
+    metrics.push({
+      label: "Attention needed",
+      value: <StatusText tone={attentionTone}>{formatCount(attentionCount)}</StatusText>,
+      summary: attentionParts.join(" · "),
+      onClick: !hasHardwareOrOpIssues && attentionView
+        ? () => setView(view === attentionView ? "all" : attentionView)
+        : () => {
+            if (view !== "all" || activeSignal || activeSubsystem || trimmedSearch) {
+              clearFilter();
+            }
+            document.getElementById("dashboard-devices")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          },
+      active: !hasHardwareOrOpIssues && attentionView !== undefined && view === attentionView,
+    });
+    metrics.push(enrolledMetric);
+  } else {
+    metrics.push(enrolledMetric);
+    metrics.push({
+      label: "Last report",
+      value: latestSampleText,
+      summary: `Checked ${utcClock(snapshot.evaluatedAt)}`,
+      ...(reporting > 0
+        ? {
+            onClick: () => setView(view === "current" ? "all" : "current"),
+            active: view === "current",
+          }
+        : { href: "/console/devices" }),
+    });
+  }
+
+  if (blindSpots > 0) {
+    metrics.push({
+      label: "Not yet judged",
+      value: <StatusText tone="idle">{formatCount(blindSpots)}</StatusText>,
+      summary: "No hardware condition from these agents yet. Open a device to see why.",
+      href: "/console/devices",
+    });
+  }
+
+  if (snapshot.predictions?.state === "ready") {
+    const pred = snapshot.predictions;
+    const predTone: Tone = pred.critical > 0 ? "bad" : pred.degraded > 0 ? "warn" : pred.fullyScored ? "good" : "idle";
+    const noModel = pred.assessed === 0 && !!pred.modelUnavailable;
+    const predSummary = [
+      pred.critical > 0 ? `${formatCount(pred.critical)} critical` : null,
+      pred.degraded > 0 ? `${formatCount(pred.degraded)} degraded` : null,
+      pred.assessed && !pred.fullyScored ? `${formatCount(pred.assessed)} scored` : null,
+      pred.fullyScored && !pred.open ? `${formatCount(pred.assessed)} assessed` : null,
+      pred.insufficientEvidence ? `${formatCount(pred.insufficientEvidence)} building history` : null,
+      pred.modelUnavailable && !noModel ? `${formatCount(pred.modelUnavailable)} without a model` : null,
+      pred.otherUnknown ? `${formatCount(pred.otherUnknown)} unknown` : null,
+      pred.stale > 0 ? `${formatCount(pred.stale)} expired` : null,
+      noModel ? "Automatic hardware wear checks still run. To turn on forecasts, promote an approved model through the model registry API." : null,
+    ].filter(Boolean).join(" · ");
+    metrics.push({
+      label: pred.assessed ? "Open predictions" : "Predictions",
+      value: <StatusText tone={predTone}>{noModel ? "No prediction model available" : pred.assessed ? formatCount(pred.open) : "Unscored"}</StatusText>,
+      badge: pred.partial ? "Partial" : undefined,
+      summary: predSummary,
+      href: pred.href ?? "/console/insights",
+    });
+  }
+
+  if (snapshot.budget?.state === "ready") {
+    const budget = snapshot.budget;
+    const budgetBreakdown = [
+      budget.replace ? `${formatCount(budget.replace)} replace` : null,
+      budget.repair ? `${formatCount(budget.repair)} repair` : null,
+      budget.upgrade ? `${formatCount(budget.upgrade)} upgrade` : null,
+    ].filter(Boolean).join(" · ");
+    metrics.push({
+      label: "Replacement budget",
+      value: formatBudgetRange(budget.currency, budget.lowMinor, budget.highMinor),
+      badge: !budget.complete ? "Partial" : undefined,
+      summary: !budget.complete
+        ? `known subtotal · ${formatCount(budget.unpricedCount ?? 0)} unpriced`
+        : budgetBreakdown || "Evidence-led total",
+      href: budget.href ?? "/console/replacement-budget",
+    });
+  }
+
+  const sourceNotices: { source: string; message: string; fix?: string; href?: string; actionLabel?: string }[] = [];
+  if (snapshot.predictions && (snapshot.predictions.state !== "ready" || (snapshot.predictions.partial && snapshot.predictions.message))) {
+    sourceNotices.push({
+      source: "Predictions",
+      message: snapshot.predictions.message ?? "Predictions unavailable.",
+      fix: snapshot.predictions.fix,
+      href: snapshot.predictions.href,
+      actionLabel: snapshot.predictions.actionLabel,
+    });
+  }
+  if (snapshot.budget && (snapshot.budget.state !== "ready" || (!snapshot.budget.complete && snapshot.budget.message))) {
+    sourceNotices.push({
+      source: "Replacement budget",
+      message: snapshot.budget.message ?? "Replacement budget unavailable.",
+      fix: snapshot.budget.fix,
+      href: snapshot.budget.href,
+      actionLabel: snapshot.budget.actionLabel,
+    });
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-4 py-4 md:gap-5 md:py-5">
-      <SectionCards items={[
-        {
-          label: "Enrolled devices",
-          value: formatCount(snapshot.total),
-          badge: snapshot.partial ? "Partial count" : undefined,
-          summary: snapshot.fixtureCount > 0 ? `${formatCount(snapshot.fixtureCount)} reporting fixture telemetry` : `Checked ${utcClock(snapshot.evaluatedAt)}`,
-        },
-        {
-          label: "Attention needed",
-          value: attentionCount > 0
-            ? <StatusText tone={attentionTone}>{formatCount(attentionCount)}</StatusText>
-            : <StatusText tone="good">0</StatusText>,
-          summary: attentionParts.length > 0 ? attentionParts.join(" · ") : "No offline, stale, or degraded devices",
-          onClick: attentionView ? () => setView(view === attentionView ? "all" : attentionView) : undefined,
-          active: attentionView !== undefined && view === attentionView,
-        },
-        ...(blindSpots > 0 ? [{
-          label: "Not yet judged",
-          value: <StatusText tone="idle">{formatCount(blindSpots)}</StatusText>,
-          summary: "No hardware condition from these agents yet. Open a device to see why.",
-        }] : []),
-      ]} />
+      <SectionCards items={metrics} />
+
+      {sourceNotices.length > 0 && (
+        <div className="flex flex-col gap-1 px-4 lg:px-6" data-dashboard-source-notices="true">
+          {sourceNotices.map((notice) => (
+            <p key={notice.source} className="text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">{notice.source}:</span>{" "}
+              {notice.message}{notice.fix ? ` ${notice.fix}` : ""}
+              {notice.href && (
+                <>
+                  {" "}
+                  <Link href={notice.href} className="font-medium text-foreground underline underline-offset-4">
+                    {notice.actionLabel ?? "Open"}
+                  </Link>
+                </>
+              )}
+            </p>
+          ))}
+        </div>
+      )}
 
       <SubsystemStrip
         subsystems={subsystems.filter((sub) => sub.flagged > 0 || sub.key === activeSubsystem)}

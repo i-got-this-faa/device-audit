@@ -20,6 +20,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{40}\z')][string]$SourceCommit,
     [ValidatePattern('\A[0-9a-f]{64}\z')][string]$ModelPublisherSHA256,
     [switch]$ConfirmReport,
+    [string]$EnrollmentConfig,
     [string]$ErrorLog,
     [string]$ReportFile,
     [ValidateRange(15, 600)][int]$StartupTimeoutSeconds = 180
@@ -93,6 +94,12 @@ try {
         $out = & $sc @Arguments 2>&1
         if ($LASTEXITCODE -ne 0) { throw "sc.exe $($Arguments -join ' ') failed ($LASTEXITCODE): $out" }
     }
+    if ($EnrollmentConfig) {
+        $settings = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
+        $credential = Get-RepairCredentialPath $root $settings
+        # The service checks the private receipt before contacting any replacement origin.
+        $replacement = Copy-EnrollmentConfig $EnrollmentConfig $credential
+    }
     $startup = if ($ConfirmReport) { 'demand' } else { 'auto' }
     Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'LocalSystem', 'start=', $startup, 'DisplayName=', 'Device Audit endpoint collector')
     $registered = $true
@@ -108,6 +115,7 @@ try {
     if ($ConfirmReport) {
         Set-Service -Name $name -StartupType Automatic
         if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The repaired service stopped. Check evidence/service.log and rerun Setup.' }
+        if ($EnrollmentConfig) { $report = Format-EnrollmentCompletionReport $report $replacement.RemovableMedia }
         Write-SetupMessage $ReportFile $report
         Write-Host $report
     } else {

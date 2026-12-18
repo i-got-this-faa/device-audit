@@ -267,6 +267,10 @@ func newConsoleAssignmentID() string {
 	return "console:" + hex.EncodeToString(b[:])
 }
 
+// ErrDiagnosticDiskInvalid is a storage component ID the endpoint probe would
+// refuse; it is caught here so the admin is not sent a component_not_found later.
+var ErrDiagnosticDiskInvalid = fmt.Errorf("%w: storage component is not storage:disk-N", workflows.ErrAssignmentInvalid)
+
 // ParseDiagnosticForm turns the request form into an allowlisted assignment.
 // Only known fields with offered values are accepted; the budget and lifetime
 // are fixed by the console, never taken from the browser.
@@ -300,8 +304,8 @@ func ParseDiagnosticForm(form url.Values, deviceID string) (workflows.Assignment
 	switch request.ProbeID {
 	case contracts.DiagnosticProbeStorageHealthV1:
 		component := strings.TrimSpace(form.Get("component_id"))
-		if !deviceIDPattern.MatchString(component) {
-			return workflows.AssignmentRequest{}, invalid
+		if _, err := workflows.ParseStorageComponent(component); err != nil {
+			return workflows.AssignmentRequest{}, ErrDiagnosticDiskInvalid
 		}
 		request.Arguments.ComponentID = &component
 	case contracts.DiagnosticProbeSystemErrorsV1:
@@ -341,6 +345,8 @@ func diagnosticActionStatus(err error) (int, string) {
 	switch {
 	case errors.Is(err, contracts.ErrDiagnosticProbeNotAllowlisted):
 		return http.StatusBadRequest, "That diagnostic is not on the allowlist. Only the listed read-only probes can be requested."
+	case errors.Is(err, ErrDiagnosticDiskInvalid):
+		return http.StatusBadRequest, "Enter the disk as storage:disk-N, for example storage:disk-0. N is the Windows disk number (0 to 63) shown in Disk Management."
 	case errors.Is(err, workflows.ErrAssignmentInvalid), errors.Is(err, ErrDeviceQueryInvalid):
 		return http.StatusBadRequest, "The request was not valid. Choose a listed probe and its offered options."
 	case errors.Is(err, ErrDeviceNotFound), errors.Is(err, workflows.ErrAssignmentNotFound):

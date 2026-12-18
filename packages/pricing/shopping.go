@@ -147,22 +147,22 @@ func (s *Shopping) Lookup(ctx context.Context, part PublicPart, market string) (
 		} `json:"shopping_results"`
 	}
 	if json.Unmarshal(body, &payload) != nil {
-		return SearchResult{}, errShape
+		return SearchResult{}, ErrShape
 	}
 	if payload.Error != "" {
 		message := strings.ToLower(payload.Error)
 		switch {
 		case strings.Contains(message, "api key"):
-			return SearchResult{}, errKey
+			return SearchResult{}, ErrKey
 		case strings.Contains(message, "quota"), strings.Contains(message, "search limit"):
-			return SearchResult{}, errQuota
+			return SearchResult{}, ErrQuota
 		case strings.Contains(message, "hasn't returned any results"), strings.Contains(message, "no results"):
 			payload.Results = nil
 		default:
 			return SearchResult{}, ErrUnavailable
 		}
 	} else if payload.Results == nil {
-		return SearchResult{}, errShape
+		return SearchResult{}, ErrShape
 	}
 	result := SearchResult{Provider: "serpapi", Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
 	seen := map[string]bool{}
