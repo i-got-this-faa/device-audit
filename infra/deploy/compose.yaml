@@ -25,7 +25,7 @@ services:
       retries: 20
 
   controller:
-    image: device-audit/controller:${DEVICE_AUDIT_IMAGE_TAG:-local}
+    image: ${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}controller:${DEVICE_AUDIT_IMAGE_TAG:-local}
     build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: controller}
     restart: unless-stopped
     user: *run-as
@@ -96,14 +96,14 @@ services:
     networks: [backend, edge, console-ui]
 
   console:
-    image: device-audit/console:${DEVICE_AUDIT_IMAGE_TAG:-local}
+    image: ${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}console:${DEVICE_AUDIT_IMAGE_TAG:-local}
     build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: console}
     restart: unless-stopped
     user: *run-as
     networks: [console-ui]
 
   relay:
-    image: device-audit/relay:${DEVICE_AUDIT_IMAGE_TAG:-local}
+    image: ${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}relay:${DEVICE_AUDIT_IMAGE_TAG:-local}
     build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: relay}
     restart: unless-stopped
     user: *run-as
@@ -131,7 +131,7 @@ services:
   # See docs/operations/backup-restore.md.
   backup:
     profiles: ["backup"]
-    image: device-audit/backup:${DEVICE_AUDIT_IMAGE_TAG:-local}
+    image: ${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}backup:${DEVICE_AUDIT_IMAGE_TAG:-local}
     build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: backup}
     user: *run-as
     depends_on:
@@ -149,7 +149,7 @@ services:
 
   restore:
     profiles: ["backup"]
-    image: device-audit/backup:${DEVICE_AUDIT_IMAGE_TAG:-local}
+    image: ${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}backup:${DEVICE_AUDIT_IMAGE_TAG:-local}
     build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: backup}
     user: *run-as
     depends_on:

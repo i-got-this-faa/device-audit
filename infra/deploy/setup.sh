@@ -11,6 +11,11 @@
 #   sh infra/deploy/setup.sh                       # guided
 #   sh infra/deploy/setup.sh --yes                 # take every answer from the environment
 #   sh infra/deploy/setup.sh --renew-certificate   # reissue the private-CA controller certificate
+#   sh infra/deploy/setup.sh --build-images        # build the images from this checkout
+#
+# A clean checkout of a release tag (git clone --branch vX.Y.Z ...) downloads
+# that release's images from ghcr.io; any other checkout builds them here,
+# which takes 10 to 20 minutes on a 2-CPU host.
 #
 # Environment (each has a prompt when unset, unless --yes):
 #   DEVICE_AUDIT_HOST             DNS name or IPv4 address admins and endpoints use
@@ -23,20 +28,21 @@
 #   DEVICE_AUDIT_TLS_CERT_FILE, DEVICE_AUDIT_TLS_KEY_FILE
 #                                 your controller certificate and key; omit both for a private CA
 #   DEVICE_AUDIT_PROJECT          Compose project name; default device-audit
-#   DEVICE_AUDIT_IMAGE_TAG        image tag; default local
+#   DEVICE_AUDIT_IMAGE_TAG        tag for images built here; default local
 #   DEVICE_AUDIT_GITHUB_ORG, DEVICE_AUDIT_GITHUB_ADMIN_TEAM,
 #   DEVICE_AUDIT_GITHUB_CLIENT_ID, DEVICE_AUDIT_GITHUB_CLIENT_SECRET
 #                                 console sign-in (GitHub OAuth app)
 set -eu
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-assume_yes=0 renew=0 pricing=0
+assume_yes=0 renew=0 pricing=0 build_images=0
 for arg in "$@"; do
 	case $arg in
 	--yes) assume_yes=1 ;;
 	--part-prices) pricing=1 ;;
 	--renew-certificate) renew=1 ;;
-	*) echo "unknown option $arg; use --yes, --part-prices or --renew-certificate" >&2; exit 2 ;;
+	--build-images) build_images=1 ;;
+	*) echo "unknown option $arg; use --yes, --part-prices, --renew-certificate or --build-images" >&2; exit 2 ;;
 	esac
 done
 
@@ -100,7 +106,7 @@ start_stack() {
 		tries=$((tries + 1))
 		echo 0 >"$log.code"
 		{
-			compose up -d --build 2>&1 || echo $? >"$log.code"
+			compose up -d ${build_flag:+"$build_flag"} 2>&1 || echo $? >"$log.code"
 		} | tee "$log"
 		if [ "$(cat "$log.code")" = 0 ]; then
 			rm -f "$log" "$log.code"
@@ -150,6 +156,34 @@ wait_ready() {
 	rm -f "$home/readyz.json"
 }
 
+# The release workflow publishes x86-64 images built from each release tag's
+# commit, so they match a clean checkout of that tag.
+release_repo=ghcr.io/i-got-this-faa/device-audit- local_repo=device-audit/
+
+# release_tag: the release tag this checkout is, when no tracked file differs
+# from it; nothing otherwise.
+release_tag() {
+	command -v git >/dev/null 2>&1 || return 0
+	# Setup often runs as root on a checkout another user owns.
+	tag=$(git -c safe.directory="$repo" -C "$repo" describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null) || return 0
+	git -c safe.directory="$repo" -C "$repo" diff --quiet HEAD -- 2>/dev/null || return 0
+	! valid DEVICE_AUDIT_IMAGE_TAG "$tag" || echo "$tag"
+}
+
+# pull_release_images TAG: make each release image available, or print the
+# reason one could not be downloaded and return 1.
+pull_release_images() {
+	for target in controller console relay backup; do
+		image=$release_repo$target:$1
+		docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>"$home/pull.log" || {
+			sed -n '$p' "$home/pull.log"
+			rm -f "$home/pull.log"
+			return 1
+		}
+	done
+	rm -f "$home/pull.log"
+}
+
 step "Checking this host"
 for tool in docker openssl curl; do
 	[ "$tool" = docker ] && fix=$(docker_install_fix) || fix="install $tool with your package manager, then rerun setup"
@@ -193,6 +227,7 @@ valid() {
 	DEVICE_AUDIT_POSTGRES_PASSWORD) printf '%s' "$2" | grep -Eq '^[0-9a-f]{48}$' ;;
 	DEVICE_AUDIT_PROJECT) printf '%s' "$2" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,62}$' ;;
 	DEVICE_AUDIT_IMAGE_TAG) printf '%s' "$2" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$' ;;
+	DEVICE_AUDIT_IMAGE_REPO) [ "$2" = "$local_repo" ] || [ "$2" = "$release_repo" ] ;;
 	DEVICE_AUDIT_PART_PRICES_ENABLED | DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED) [ "$2" = true ] || [ "$2" = false ] ;;
 	DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET) case $2 in IN|US|GB|DE) return 0 ;; *) return 1 ;; esac ;;
 	DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET) printf '%s' "$2" | grep -Eq '^[1-9][0-9]{0,2}$' && [ "$2" -le 200 ] ;;
@@ -217,7 +252,8 @@ load() {
 	done <"$1"
 }
 
-# A provider or key from the environment replaces a saved one, so read both before the files.
+# A provider, key or build tag from the environment replaces a saved one, so read them before the files.
+requested_image_tag=${DEVICE_AUDIT_IMAGE_TAG:-}
 pricing_provider=${DEVICE_AUDIT_PART_PRICES_PROVIDER:-}
 pricing_key=${DEVICE_AUDIT_PART_PRICES_API_KEY:-}
 schedule_enabled=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED:-}
@@ -229,7 +265,9 @@ schedule_budget=${DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET:-}
 
 project=${DEVICE_AUDIT_PROJECT:-device-audit}
 valid DEVICE_AUDIT_PROJECT "$project" || fail "DEVICE_AUDIT_PROJECT '$project' is not a Compose project name" "use lowercase letters, digits, - and _"
-valid DEVICE_AUDIT_IMAGE_TAG "${DEVICE_AUDIT_IMAGE_TAG:-local}" || fail "DEVICE_AUDIT_IMAGE_TAG is not an image tag" "use letters, digits, ., - and _"
+for value in "${DEVICE_AUDIT_IMAGE_TAG:-local}" "${requested_image_tag:-local}"; do
+	valid DEVICE_AUDIT_IMAGE_TAG "$value" || fail "DEVICE_AUDIT_IMAGE_TAG is not an image tag" "use letters, digits, ., - and _"
+done
 relay_name=relay.device-audit.internal
 
 # controller_names sets the controller certificate's names and the CA
@@ -475,6 +513,34 @@ else
 fi
 mv "$env_file.new" "$env_file"
 load "$env_file"
+
+step "Images"
+# A tag recorded with release images is the release's, not a build tag.
+build_tag=${DEVICE_AUDIT_IMAGE_TAG:-local}
+[ "${DEVICE_AUDIT_IMAGE_REPO:-$local_repo}" = "$local_repo" ] || build_tag=local
+build_tag=${requested_image_tag:-$build_tag}
+image_repo=$local_repo image_tag=$build_tag build_flag=--build
+release=
+[ "$build_images" = 1 ] || release=$(release_tag)
+build_note="building the images here; this takes 10 to 20 minutes on a 2-CPU host"
+if [ "$build_images" = 1 ]; then
+	echo "$build_note (--build-images)"
+elif [ -z "$release" ]; then
+	echo "this checkout is not a release tag, so setup is $build_note"
+elif [ "$(uname -m)" != x86_64 ]; then
+	echo "release images are x86-64 only, so setup is $build_note"
+elif reason=$(pull_release_images "$release"); then
+	image_repo=$release_repo image_tag=$release build_flag=
+	echo "using the $release release images from ghcr.io"
+else
+	echo "could not download the $release release images (${reason:-no reason given}), so setup is $build_note"
+fi
+rm -f "$env_file.new"
+sed '/^DEVICE_AUDIT_IMAGE_REPO=/d; /^DEVICE_AUDIT_IMAGE_TAG=/d' "$env_file" >"$env_file.new"
+printf 'DEVICE_AUDIT_IMAGE_REPO=%s\nDEVICE_AUDIT_IMAGE_TAG=%s\n' "$image_repo" "$image_tag" >>"$env_file.new"
+mv "$env_file.new" "$env_file"
+DEVICE_AUDIT_IMAGE_REPO=$image_repo DEVICE_AUDIT_IMAGE_TAG=$image_tag
+export DEVICE_AUDIT_IMAGE_REPO DEVICE_AUDIT_IMAGE_TAG
 
 step "Keys and mesh identity"
 # bootstrap.sh skips each key that exists, so an interrupted run resumes.

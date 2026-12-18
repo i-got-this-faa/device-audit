@@ -29,6 +29,16 @@ On a Linux host with Docker, Compose, `openssl` and `curl`, run:
 sh infra/deploy/setup.sh
 ```
 
+Run it from a clean checkout of a release tag, such as
+`git clone --branch vX.Y.Z https://github.com/i-got-this-faa/device-audit`, and
+setup downloads that release's controller, console, relay and backup images
+from `ghcr.io/i-got-this-faa`. The release workflow builds them from the tag's
+commit. Any other checkout, a changed one, or a host that is not x86-64 builds
+the images on the host instead, which takes 10 to 20 minutes on a 2-CPU host.
+Setup also builds them when the download fails, and says why. To build from
+your own checkout anyway, run `sh infra/deploy/setup.sh --build-images`. The
+images are pulled by tag, so you trust the publisher of the tag either way.
+
 The script asks for the controller address and the GitHub organization and
 admin team, and shows the exact values to register for the GitHub OAuth app.
 It generates everything else: the deployment ID, database password, signing

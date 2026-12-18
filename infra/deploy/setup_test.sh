@@ -10,6 +10,7 @@ sed -n '/^fail() {/,/^step "Checking this host"/{ /^step "/!p; }
 . "$tmp/functions"
 sed -n '/^if \[ -z "\${DEVICE_AUDIT_RELAY_IPV4:-}"/,/^controller_port=/{ /^controller_port=/!p; }' "$setup" >"$tmp/address"
 sed -n '/^pricing_provider=/,/\[ ! -f "\$auth_file" \]/p' "$setup" >"$tmp/load_env"
+sed -n '/^step "Images"/,/^step "Keys and mesh identity"/{ /^step "/!p; }' "$setup" >"$tmp/images"
 sed -n '/^if \[ "\$pricing" = 1 /,/^fi$/p' "$setup" >"$tmp/prices"
 assume_yes=1
 getent() { echo '127.0.1.1 STREAM audit'; }
@@ -224,4 +225,76 @@ grep -q 'did not become ready within two minutes' "$tmp/out" || bad "generic rea
 ready_code=200 ready_body='{"status":"ready"}'
 ready_case >"$tmp/out" 2>&1 || bad "wait_ready refused a ready controller: $(cat "$tmp/out")"
 [ ! -e "$tmp/readyz.json" ] || bad "wait_ready kept its readiness file"
+# Only a clean checkout of a release tag counts as that release.
+valid DEVICE_AUDIT_IMAGE_REPO ghcr.io/i-got-this-faa/device-audit- && valid DEVICE_AUDIT_IMAGE_REPO device-audit/ || bad "image registry refused"
+valid DEVICE_AUDIT_IMAGE_REPO registry.example/device-audit- && bad "accepted another registry"
+(
+	export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+	repo=$tmp/repo
+	g() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@" >/dev/null; }
+	git init -q "$repo"
+	echo a >"$repo/file"
+	g add file
+	g commit -q -m one
+	[ -z "$(release_tag)" ] || bad "an untagged commit is a release"
+	g tag nightly
+	[ -z "$(release_tag)" ] || bad "a non-release tag is a release"
+	g tag -a v9.8.7 -m v9.8.7
+	[ "$(release_tag)" = v9.8.7 ] || bad "release tag not found: '$(release_tag)'"
+	echo b >"$repo/file"
+	[ -z "$(release_tag)" ] || bad "a changed checkout is a release"
+	exit "$failed"
+) || failed=1
+
+# Present release images are not downloaded again; a failed download says why.
+images_case() (
+	docker() {
+		case $1 in
+		image) [ -n "$present" ] ;;
+		pull) echo "pull $3" >>"$tmp/pulls"; [ -z "$pull_error" ] || { echo "$pull_error" >&2; return 1; } ;;
+		esac
+	}
+	pull_release_images v9.8.7
+)
+: >"$tmp/pulls"
+present=1 pull_error= images_case || bad "present images refused"
+[ ! -s "$tmp/pulls" ] || bad "present images downloaded again"
+present= pull_error= images_case || bad "downloaded images refused"
+[ "$(wc -l <"$tmp/pulls")" -eq 4 ] && grep -q 'pull ghcr.io/i-got-this-faa/device-audit-backup:v9.8.7' "$tmp/pulls" || bad "release images not downloaded: $(cat "$tmp/pulls")"
+: >"$tmp/pulls"
+reason=$(present= pull_error='Error response from daemon: manifest unknown' images_case) && bad "a failed download succeeded"
+[ "$reason" = 'Error response from daemon: manifest unknown' ] || bad "download failure reason: '$reason'"
+[ "$(wc -l <"$tmp/pulls")" -eq 1 ] || bad "kept downloading after a failure"
+[ ! -e "$home/pull.log" ] || bad "pull log kept"
+
+# The Images step records the images Compose and bootstrap.sh run.
+step_case() (
+	env_file=$tmp/images.env
+	release_tag() { echo "$tag_here"; }
+	uname() { echo "${arch:-x86_64}"; }
+	pull_release_images() { [ -z "$pull_error" ] || { echo "$pull_error"; return 1; }; }
+	. "$tmp/images"
+	echo "flag=$build_flag"
+)
+printf 'DEVICE_AUDIT_PROJECT=p\nDEVICE_AUDIT_IMAGE_TAG=mine\n' >"$tmp/images.env"
+unset DEVICE_AUDIT_IMAGE_REPO DEVICE_AUDIT_IMAGE_TAG
+build_images=0 tag_here=v9.8.7 pull_error= requested_image_tag=
+DEVICE_AUDIT_IMAGE_TAG=mine step_case >"$tmp/out" || bad "release step failed"
+grep -qx 'DEVICE_AUDIT_IMAGE_REPO=ghcr.io/i-got-this-faa/device-audit-' "$tmp/images.env" && grep -qx DEVICE_AUDIT_IMAGE_TAG=v9.8.7 "$tmp/images.env" &&
+	grep -qx DEVICE_AUDIT_PROJECT=p "$tmp/images.env" && grep -qx 'flag=' "$tmp/out" && grep -q 'using the v9.8.7 release images' "$tmp/out" || bad "release images not recorded: $(cat "$tmp/out" "$tmp/images.env")"
+[ "$(grep -c '^DEVICE_AUDIT_IMAGE_' "$tmp/images.env")" = 2 ] || bad "image lines repeated"
+# The next run cannot download: it builds under a build tag, not the release's.
+pull_error='Error response from daemon: manifest unknown'
+DEVICE_AUDIT_IMAGE_REPO=ghcr.io/i-got-this-faa/device-audit- DEVICE_AUDIT_IMAGE_TAG=v9.8.7 step_case >"$tmp/out" || bad "fallback step failed"
+grep -qx DEVICE_AUDIT_IMAGE_REPO=device-audit/ "$tmp/images.env" && grep -qx DEVICE_AUDIT_IMAGE_TAG=local "$tmp/images.env" && grep -qx 'flag=--build' "$tmp/out" &&
+	grep -q 'could not download the v9.8.7 release images (Error response from daemon: manifest unknown), so setup is building' "$tmp/out" || bad "download failure did not build: $(cat "$tmp/out" "$tmp/images.env")"
+arch=aarch64 pull_error= DEVICE_AUDIT_IMAGE_TAG=mine step_case >"$tmp/out"
+grep -q 'x86-64 only' "$tmp/out" && grep -qx DEVICE_AUDIT_IMAGE_TAG=mine "$tmp/images.env" || bad "arm host did not build: $(cat "$tmp/out")"
+# A build tag from the environment wins over the recorded release tag.
+requested_image_tag=second DEVICE_AUDIT_IMAGE_REPO=ghcr.io/i-got-this-faa/device-audit- DEVICE_AUDIT_IMAGE_TAG=v9.8.7 build_images=1 step_case >/dev/null
+grep -qx DEVICE_AUDIT_IMAGE_TAG=second "$tmp/images.env" || bad "requested build tag ignored: $(cat "$tmp/images.env")"
+build_images=1 step_case >"$tmp/out"
+grep -q -- '--build-images' "$tmp/out" && grep -qx 'flag=--build' "$tmp/out" || bad "--build-images did not build"
+build_images=0 tag_here= step_case >"$tmp/out"
+grep -q 'not a release tag' "$tmp/out" || bad "untagged checkout not explained"
 exit "$failed"
