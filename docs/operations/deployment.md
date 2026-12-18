@@ -85,6 +85,13 @@ are already enrolled, use **Move to group** on the Devices page. A group move
 only changes the group; later hardware reports from the device still update its
 inventory.
 
+**Needs action → Recommendations** lists what to replace, repair or watch on
+each device. Each action comes from the device's latest battery, drive, memory
+and cooling readings and its age. You can filter the list by lab or vendor.
+Set each device's acquisition year in its inventory so that the plan can count
+age. The rules are in
+[condition plan v1](../../packages/contracts/condition-plan-v1.md).
+
 Before starting the stack, the script runs the controller's configuration
 check. When the check finds a problem, setup stops and prints one fix per
 problem. Rerunning resumes from the step that stopped and never overwrites a

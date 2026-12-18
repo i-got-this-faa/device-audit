@@ -766,6 +766,35 @@ try {
   await groupSheet.getByText("One of these devices is revoked. Remove it and retry.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   console.log("PASS administrators move devices into a group");
+
+  // The fixture fleet reports no condition blocks, so the real route marks
+  // every device as needing condition data; a mocked plan checks a worn part.
+  await page.goto(origin + "/console/recommendations");
+  await page.getByText("3 devices · 3 needs condition data", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Recommendations", exact: true }).count() > 0, true);
+  const planURL = origin + "/console/api/condition-plan?group_id=crie.lab-1";
+  let planQuery = "";
+  await page.route(url => url.pathname === "/console/api/condition-plan", route => {
+    planQuery = new URL(route.request().url()).search;
+    return route.fulfill({ json: {
+      schema_version: "device-audit.condition-plan.v1", policy_version: "condition-policy.v1", generated_at: new Date().toISOString(),
+      partial: false, groups: ["crie.lab-1"], manufacturers: ["Dell Inc."], devices: [{
+        device_id: "endpoint:browser-a", group_id: "crie.lab-1", manufacturer: "Dell Inc.", model: "OptiPlex 7010",
+        age_months: 77, age_source: "acquisition_year", observed_at: new Date().toISOString(),
+        action: "replace", priority: "urgent", score: 72, reasons: ["part_critical", "age_limit_reached"],
+        parts: [{ component_id: "storage:disk-0", kind: "storage", action: "replace", status: "critical", signal: "percentage_used",
+          label: "Rated endurance used", value: 100, unit: "percent", rule: "Critical at 100%." }],
+      }],
+    } });
+  });
+  await page.reload();
+  await page.getByLabel("Lab or group", { exact: true }).selectOption("crie.lab-1");
+  await page.getByText("Replace storage:disk-0: Rated endurance used 100%", { exact: true }).waitFor();
+  assert.equal(origin + "/console/api/condition-plan" + planQuery, planURL);
+  await page.getByText("Urgent · Replace device", { exact: true }).waitFor();
+  await page.getByText("Dell Inc. OptiPlex 7010", { exact: false }).waitFor();
+  await page.unroute(url => url.pathname === "/console/api/condition-plan");
+  console.log("PASS recommendations rank worn devices and filter by lab");
   await page.goto(surveyURL);
 
   const rows = Array.from({ length: 20 }, (_, i) => ({ ID: "endpoint:test-" + i }));

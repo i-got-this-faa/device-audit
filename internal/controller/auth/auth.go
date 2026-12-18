@@ -255,6 +255,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("POST /console/api/part-prices", s.RequireRole(RoleViewer, http.HandlerFunc(s.partPrices)))
 	mux.Handle("GET /console/api/part-prices/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.fleetPartPrices)))
 	mux.Handle("POST /console/api/part-prices/fleet", s.RequireRole(RoleAdmin, http.HandlerFunc(s.priceFleetParts)))
+	mux.Handle("GET /console/api/condition-plan", s.RequireRole(RoleViewer, http.HandlerFunc(s.conditionPlan)))
 	mux.Handle("GET /console/api/replacement-budget", s.RequireRole(RoleAdmin, http.HandlerFunc(s.replacementBudget)))
 	mux.Handle("POST /console/api/replacement-budget", s.RequireRole(RoleAdmin, http.HandlerFunc(s.replacementBudget)))
 	mux.Handle("GET /console/api/peripheral-surveys", s.RequireRole(RoleAdmin, http.HandlerFunc(s.listPeripheralSurveys)))

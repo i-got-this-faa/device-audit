@@ -166,6 +166,8 @@ provenance alongside nullable risk/horizon states.
 [Forecast-driven diagnostics v1](forecast-diagnostics-v1.md) defines the decisions and trace that launch bounded diagnostics from evaluated, fresh forecasts (`FED06 #70`).
 [Lifecycle recommendations v1](lifecycle-recommendations-v1.md) wraps one lifecycle v2 recommendation with its deterministic rationale and the stored evidence digests it cites (`LIF01 #46`).
 
+[Condition plan v1](condition-plan-v1.md) gives each unrevoked device a provisional action and part actions from measured wear, cooling and age, without an approved prediction model; fixture samples and missing condition give `insufficient_evidence`.
+
 [Peripheral recommendations v1](peripheral-recommendations-v1.md) defines the survey submission versions, the administrator review request and the per-device monitor, keyboard and mouse view built from self-reports and reviews; an unreported peripheral is `unknown`, never healthy (`#379`).
 
 [Sustainability assessment v1](sustainability-v1.md) records methodology `device-sustainability.v1`: carbon and e-waste against replacement, with operator factors, explicit units, conservative bounds and `insufficient_evidence` for any missing factor or input (`LIF02 #121`).
