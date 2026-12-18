@@ -120,11 +120,42 @@ start_stack() {
 	fail "the containers could not be built or started (error above; saved in $log)" "check disk space and network access for the image build, then rerun sh infra/deploy/setup.sh; it keeps everything already created"
 }
 
+# docker_install_fix [os-release]: the exact Docker install step for this
+# distribution. Stock Ubuntu names the Compose v2 package docker-compose-v2;
+# docker-compose-plugin exists only in Docker's own repository.
+docker_install_fix() {
+	os=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' "${1:-/etc/os-release}" 2>/dev/null | tr -d '"' | tr '\n' ' ')
+	case " $os " in
+	*" ubuntu "*) echo "run: sudo apt-get install -y docker.io docker-compose-v2, then rerun setup" ;;
+	*) echo "install Docker Engine with the Compose v2 plugin (https://docs.docker.com/engine/install/), then rerun setup" ;;
+	esac
+}
+
+# wait_ready CURL-ARGS...: poll /readyz for two minutes. The controller dials
+# the relay at this host's address, so a failing relay check names the
+# firewall rule rather than only pointing at the logs.
+wait_ready() {
+	deadline=$(($(date +%s) + 120))
+	while :; do
+		code=$(curl -sS -m 5 "$@" --resolve "$DEVICE_AUDIT_HOST:$controller_port:127.0.0.1" -o "$home/readyz.json" -w '%{http_code}' "$public_origin/readyz" 2>/dev/null) || code=
+		[ "$code" = 200 ] && break
+		if [ "$(date +%s)" -ge "$deadline" ]; then
+			if grep -q '"relay": *"failing"' "$home/readyz.json" 2>/dev/null; then
+				fail "the controller cannot reach its relay at $DEVICE_AUDIT_RELAY_IPV4:$relay_port" "allow TCP $relay_port to this host from your endpoints and from this host's own address $DEVICE_AUDIT_RELAY_IPV4 (cloud firewalls often block a host's own public address), then rerun sh infra/deploy/setup.sh"
+			fi
+			fail "the controller did not become ready within two minutes" "read the reason with: docker compose -p $project logs controller"
+		fi
+		sleep 2
+	done
+	rm -f "$home/readyz.json"
+}
+
 step "Checking this host"
 for tool in docker openssl curl; do
-	command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed" "install $tool with your package manager, then rerun setup"
+	[ "$tool" = docker ] && fix=$(docker_install_fix) || fix="install $tool with your package manager, then rerun setup"
+	command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed" "$fix"
 done
-docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing" "install docker-compose-plugin (Compose v2), then rerun setup"
+docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing" "$(docker_install_fix)"
 docker info >/dev/null 2>&1 || fail "Docker is not running or this user cannot use it" "start Docker (systemctl start docker) or add this user to the docker group, then log in again"
 echo "docker, compose, openssl and curl are available"
 
@@ -624,14 +655,7 @@ docker network connect bridge "$project-controller-1" 2>/dev/null || true
 # Trust the private CA, or the system roots for an operator certificate.
 set -- --cacert "$ca/ca.pem"
 [ "$private_ca" = 1 ] || set --
-attempt=0
-until curl -fsS "$@" --resolve "$DEVICE_AUDIT_HOST:$controller_port:127.0.0.1" "$public_origin/readyz" >/dev/null 2>&1; do
-	attempt=$((attempt + 1))
-	if [ "$attempt" -ge 60 ]; then
-		fail "the controller did not become ready within two minutes" "read the reason with: docker compose -p $project logs controller"
-	fi
-	sleep 2
-done
+wait_ready "$@"
 rm -f "$home/relay-reissue.pending"
 
 cat <<EOF

@@ -189,4 +189,39 @@ compose() { n=$(cat "$tmp/ups"); echo $((n + 1)) >"$tmp/ups"; echo 'failed to so
 (start_stack) >"$tmp/out" 2>&1 && bad "start_stack accepted a build failure"
 [ "$(cat "$tmp/ups")" = 2 ] || bad "start_stack retried a non-port failure"
 grep -q 'fix: check disk space' "$tmp/out" || bad "build failure fix missing"
+
+# Docker install fixes name a package the distribution has.
+printf 'ID=ubuntu\nVERSION_ID="24.04"\n' >"$tmp/os-ubuntu"
+printf 'ID=linuxmint\nID_LIKE="ubuntu debian"\n' >"$tmp/os-mint"
+printf 'ID=fedora\n' >"$tmp/os-fedora"
+docker_install_fix "$tmp/os-ubuntu" | grep -q 'apt-get install -y docker.io docker-compose-v2' || bad "Ubuntu Docker fix"
+docker_install_fix "$tmp/os-mint" | grep -q 'docker-compose-v2' || bad "Ubuntu-like Docker fix"
+docker_install_fix "$tmp/os-fedora" | grep -q 'docs.docker.com/engine/install' || bad "generic Docker fix"
+docker_install_fix "$tmp/os-fedora" | grep -q 'docker-compose-plugin' && bad "Docker fix names a repository-only package"
+
+# wait_ready gives up after two minutes of clock time, and a failing relay
+# check names the firewall rule for this host's own address.
+ready_case() (
+	home=$tmp project=p public_origin=https://audit.example.org DEVICE_AUDIT_HOST=audit.example.org
+	controller_port=443 relay_port=8444 DEVICE_AUDIT_RELAY_IPV4=203.0.113.7
+	# $(date) runs in a subshell, so the stub clock lives in a file.
+	echo 1000 >"$tmp/clock"
+	date() { now=$(($(cat "$tmp/clock") + 30)); echo "$now" >"$tmp/clock"; echo "$now"; }
+	sleep() { :; }
+	curl() {
+		while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+		printf '%s\n' "$ready_body" >"$out"
+		printf '%s' "$ready_code"
+	}
+	wait_ready --cacert ca.pem
+)
+ready_code=503 ready_body='{"dependencies":{"database":"ok","relay":"failing"},"status":"not_ready"}'
+if ready_case >"$tmp/out" 2>&1; then bad "wait_ready accepted a failing relay"; fi
+grep -q 'cannot reach its relay at 203.0.113.7:8444' "$tmp/out" && grep -q "fix: allow TCP 8444 .*own address 203.0.113.7" "$tmp/out" || bad "relay failure without firewall fix: $(cat "$tmp/out")"
+ready_body='{"dependencies":{"database":"failing","relay":"ok"},"status":"not_ready"}'
+if ready_case >"$tmp/out" 2>&1; then bad "wait_ready accepted a failing database"; fi
+grep -q 'did not become ready within two minutes' "$tmp/out" || bad "generic readiness failure missing"
+ready_code=200 ready_body='{"status":"ready"}'
+ready_case >"$tmp/out" 2>&1 || bad "wait_ready refused a ready controller: $(cat "$tmp/out")"
+[ ! -e "$tmp/readyz.json" ] || bad "wait_ready kept its readiness file"
 exit "$failed"
