@@ -13,24 +13,45 @@ import (
 // replaceableParts are the kinds a critical wear finding replaces as a part.
 var replaceableParts = map[string]bool{"battery": true, "storage": true, "memory": true}
 
-// ConditionDevice is one unrevoked device's latest evidence. Either field may
-// be nil when the device never reported it.
+// ConditionDevice is one unrevoked device's latest evidence. Inventory and
+// Latest are nil when the device never reported them. Wear holds daily
+// readings by reliability gauge name, in any order.
 type ConditionDevice struct {
 	DeviceID  string
 	Inventory *c.InventoryV2
 	Latest    *c.LatestSampleV1
+	Wear      map[string][]WearPoint
+}
+
+// WearPoint is one UTC day's reading of a reliability wear gauge.
+type WearPoint struct {
+	Day   time.Time
+	Value float64
+}
+
+// wearGaugeParts maps each reliability gauge to the condition signal and part
+// kind it measures.
+var wearGaugeParts = map[string]struct{ kind, signal, label string }{
+	c.ReliabilityGaugeBatteryHealth:    {"battery", "battery_health", "Battery health"},
+	c.ReliabilityGaugeStorageEndurance: {"storage", "percentage_used", "Rated endurance used"},
 }
 
 // RecommendFromCondition applies condition-policy.v1 to one device. It reads
 // only the latest endpoint sample's hardware-wear findings, its thermal
 // throttle reading and the inventory age, so it works before any prediction
-// model is approved. Fixture samples and samples without a condition block
-// give insufficient_evidence.
-func RecommendFromCondition(d ConditionDevice, now time.Time) c.ConditionRecommendationV1 {
-	r := c.ConditionRecommendationV1{DeviceID: d.DeviceID, Reasons: []string{}, Parts: []c.ConditionPartActionV1{}}
+// model is approved. Daily battery and drive wear trends that cross their
+// critical threshold by the end of the horizon day plan a part replacement.
+// Fixture samples and samples without a condition block give
+// insufficient_evidence.
+func RecommendFromCondition(d ConditionDevice, now, horizon time.Time) c.ConditionRecommendationV1 {
+	r := c.ConditionRecommendationV1{DeviceID: d.DeviceID, Reasons: []string{}, Parts: []c.ConditionPartActionV1{},
+		Projections: []c.ConditionWearProjectionV1{}}
+	agedAtHorizon := false
 	if inv := d.Inventory; inv != nil {
 		r.GroupID, r.Manufacturer, r.Model = inv.GroupID, inv.Manufacturer, inv.Model
 		r.AgeMonths, r.AgeSource = ageMonths(*inv, now)
+		later, _ := ageMonths(*inv, horizon)
+		agedAtHorizon = later != nil && float64(*later) >= ServiceAgeLimitMonths
 	}
 	aged := r.AgeMonths != nil && float64(*r.AgeMonths) >= ServiceAgeLimitMonths
 	latest := d.Latest
@@ -53,7 +74,8 @@ func RecommendFromCondition(d ConditionDevice, now time.Time) c.ConditionRecomme
 	observed := latest.CollectedAt.UTC()
 	r.ObservedAt = &observed
 
-	for _, f := range health.AssessCondition(health.ConditionInput{Latest: latest.Condition}).Findings {
+	assessment := health.AssessCondition(health.ConditionInput{Latest: latest.Condition})
+	for _, f := range assessment.Findings {
 		if f.Domain != health.DomainHardwareWear || !replaceableParts[f.Kind] {
 			continue
 		}
@@ -80,14 +102,41 @@ func RecommendFromCondition(d ConditionDevice, now time.Time) c.ConditionRecomme
 		}
 	}
 
-	replace, repair, monitor := map[string]bool{}, false, map[string]bool{}
+	for _, gauge := range c.ReliabilityWearGauges() {
+		projection, ok := projectWear(gauge, d.Wear[gauge.Name], horizon)
+		if !ok {
+			continue
+		}
+		part := wearGaugeParts[gauge.Name]
+		projection.ComponentID = worstComponent(assessment, part.signal, gauge.Falling, part.kind)
+		r.Projections = append(r.Projections, projection)
+		if projection.CrossesOn == nil || slices.ContainsFunc(r.Parts, func(p c.ConditionPartActionV1) bool {
+			return p.Kind == part.kind && p.Action == c.ConditionPartReplace
+		}) {
+			continue
+		}
+		// The planned replacement supersedes watching the same part.
+		r.Parts = slices.DeleteFunc(r.Parts, func(p c.ConditionPartActionV1) bool {
+			return p.ComponentID == projection.ComponentID && p.Signal == part.signal && p.Action == c.ConditionPartMonitor
+		})
+		latest := projection.Latest
+		r.Parts = append(r.Parts, c.ConditionPartActionV1{ComponentID: projection.ComponentID, Kind: part.kind,
+			Action: c.ConditionPartReplace, Status: c.ConditionStatusProjected, Signal: part.signal, Label: part.label,
+			Value: &latest, Unit: projection.Unit, Rule: fmt.Sprintf(
+				"The daily trend of %+.2f %s a month over %d days reaches the critical %g%% on %s, by the plan horizon %s.",
+				projection.PerMonth, "points", projection.SpanDays, projection.Threshold, *projection.CrossesOn, horizon.UTC().Format(time.DateOnly))})
+	}
+
+	replace, projected, repair, monitor := map[string]bool{}, map[string]bool{}, false, map[string]bool{}
 	for _, p := range r.Parts {
-		switch p.Action {
-		case c.ConditionPartReplace:
+		switch {
+		case p.Action == c.ConditionPartReplace && p.Status == c.ConditionStatusProjected:
+			projected[p.ComponentID] = true
+		case p.Action == c.ConditionPartReplace:
 			replace[p.ComponentID] = true
-		case c.ConditionPartRepair:
+		case p.Action == c.ConditionPartRepair:
 			repair = true
-		case c.ConditionPartMonitor:
+		case p.Action == c.ConditionPartMonitor:
 			monitor[p.ComponentID] = true
 		}
 	}
@@ -98,6 +147,10 @@ func RecommendFromCondition(d ConditionDevice, now time.Time) c.ConditionRecomme
 		r.Action = c.ConditionActionUpgrade
 	case repair:
 		r.Action = c.ConditionActionRepair
+	case len(projected) > 0 && agedAtHorizon:
+		r.Action = c.ConditionActionReplace
+	case len(projected) > 0:
+		r.Action = c.ConditionActionUpgrade
 	default:
 		r.Action = c.ConditionActionRetain
 	}
@@ -106,6 +159,9 @@ func RecommendFromCondition(d ConditionDevice, now time.Time) c.ConditionRecomme
 	}
 	if repair {
 		r.Reasons = append(r.Reasons, c.ConditionReasonCoolingCritical)
+	}
+	if len(projected) > 0 {
+		r.Reasons = append(r.Reasons, c.ConditionReasonWearProjected)
 	}
 	if len(monitor) > 0 {
 		r.Reasons = append(r.Reasons, c.ConditionReasonPartDegraded)
@@ -119,6 +175,8 @@ func RecommendFromCondition(d ConditionDevice, now time.Time) c.ConditionRecomme
 	switch {
 	case len(replace) > 0 || repair:
 		r.Priority = c.ConditionPriorityUrgent
+	case len(projected) > 0:
+		r.Priority = c.ConditionPriorityPlanned
 	case len(monitor) > 0 || aged:
 		r.Priority = c.ConditionPriorityWatch
 	default:
@@ -128,19 +186,19 @@ func RecommendFromCondition(d ConditionDevice, now time.Time) c.ConditionRecomme
 	if repair {
 		critical++
 	}
-	r.Score = min(100, 30*critical+10*len(monitor)+ageScore(r.AgeMonths))
+	r.Score = min(100, 30*critical+20*len(projected)+10*len(monitor)+ageScore(r.AgeMonths))
 	return r
 }
 
 // ConditionPlan recommends each device, lists the groups and manufacturers
 // seen, keeps the devices that match the optional filters, and orders them
-// most urgent first, then by score, then by device ID.
-func ConditionPlan(devices []ConditionDevice, now time.Time, group, manufacturer string) c.ConditionPlanV1 {
+// most urgent first, then by score, then by device ID. horizon is a UTC date.
+func ConditionPlan(devices []ConditionDevice, now, horizon time.Time, group, manufacturer string) c.ConditionPlanV1 {
 	plan := c.ConditionPlanV1{SchemaVersion: c.ConditionPlanV1Version, PolicyVersion: c.ConditionPolicyV1,
-		GeneratedAt: now.UTC(), GroupID: group, Manufacturer: manufacturer,
+		GeneratedAt: now.UTC(), Horizon: horizon.UTC().Format(time.DateOnly), GroupID: group, Manufacturer: manufacturer,
 		Groups: []string{}, Manufacturers: []string{}, Devices: []c.ConditionRecommendationV1{}}
 	for _, d := range devices {
-		r := RecommendFromCondition(d, now)
+		r := RecommendFromCondition(d, now, horizon)
 		if r.GroupID != "" && !slices.Contains(plan.Groups, r.GroupID) {
 			plan.Groups = append(plan.Groups, r.GroupID)
 		}
@@ -153,11 +211,58 @@ func ConditionPlan(devices []ConditionDevice, now time.Time, group, manufacturer
 	}
 	slices.Sort(plan.Groups)
 	slices.Sort(plan.Manufacturers)
-	rank := map[string]int{c.ConditionPriorityUrgent: 0, c.ConditionPriorityWatch: 1, c.ConditionPriorityNone: 2}
+	rank := map[string]int{c.ConditionPriorityUrgent: 0, c.ConditionPriorityPlanned: 1, c.ConditionPriorityWatch: 2, c.ConditionPriorityNone: 3}
 	slices.SortFunc(plan.Devices, func(a, b c.ConditionRecommendationV1) int {
 		return cmp.Or(cmp.Compare(rank[a.Priority], rank[b.Priority]), cmp.Compare(b.Score, a.Score), cmp.Compare(a.DeviceID, b.DeviceID))
 	})
 	return plan
+}
+
+// projectWear fits a least-squares line through one gauge's daily readings,
+// like the fleet reliability wear projection, and needs two readings at least
+// ReliabilityWearMinSpanDays apart. The trend is read at the end of the
+// horizon day; a gauge already past its threshold gets no crossing date.
+func projectWear(gauge c.ReliabilityWearGauge, readings []WearPoint, horizon time.Time) (c.ConditionWearProjectionV1, bool) {
+	points := make([]reliabilityWearPoint, 0, len(readings))
+	for _, p := range readings {
+		points = append(points, reliabilityWearPoint{day: float64(p.Day.Unix()) / 86400, value: p.Value})
+	}
+	slices.SortFunc(points, func(a, b reliabilityWearPoint) int { return cmp.Compare(a.day, b.day) })
+	if len(points) < 2 || points[len(points)-1].day-points[0].day < c.ReliabilityWearMinSpanDays {
+		return c.ConditionWearProjectionV1{}, false
+	}
+	first, last := points[0], points[len(points)-1]
+	slope := leastSquaresSlope(points) // gauge points per day
+	end := float64(horizon.UTC().Truncate(24*time.Hour).AddDate(0, 0, 1).Unix()) / 86400
+	out := c.ConditionWearProjectionV1{Gauge: gauge.Name, Unit: "percent", Threshold: gauge.Threshold, Readings: len(points),
+		SpanDays: int(last.day - first.day), Latest: last.value, PerMonth: slope * c.ReliabilityDaysPerMonth,
+		AtHorizon: max(0, last.value+slope*(end-last.day))}
+	wear, headroom := slope, gauge.Threshold-last.value
+	if gauge.Falling {
+		wear, headroom = -wear, -headroom
+	}
+	if headroom > 0 && wear > 0 {
+		if crosses := last.day + headroom/wear; crosses < end {
+			date := time.Unix(int64(crosses*86400), 0).UTC().Format(time.DateOnly)
+			out.CrossesOn = &date
+		}
+	}
+	return out, true
+}
+
+// worstComponent names the part with the worst current reading of signal,
+// or the kind when the latest condition block does not report it.
+func worstComponent(a health.ConditionAssessment, signal string, falling bool, kind string) string {
+	id, worst := kind, 0.0
+	for _, f := range a.Findings {
+		if f.Signal != signal || f.Value == nil {
+			continue
+		}
+		if id == kind || (falling && *f.Value < worst) || (!falling && *f.Value > worst) {
+			id, worst = c.ConditionComponentID(f.Component), *f.Value
+		}
+	}
+	return id
 }
 
 func partAction(f health.ConditionFinding, action string) c.ConditionPartActionV1 {

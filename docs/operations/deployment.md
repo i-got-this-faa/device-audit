@@ -88,6 +88,9 @@ inventory.
 **Needs action → Recommendations** lists what to replace, repair or watch on
 each device. Each action comes from the device's latest battery, drive, memory
 and cooling readings and its age. You can filter the list by lab or vendor.
+**Plan through** picks a financial year. A battery or drive whose daily wear
+trend reaches its critical level before that year ends is planned for
+replacement, and the list shows the date it gets there.
 Set each device's acquisition year in its inventory so that the plan can count
 age. The rules are in
 [condition plan v1](../../packages/contracts/condition-plan-v1.md).

@@ -770,7 +770,8 @@ try {
   // The fixture fleet reports no condition blocks, so the real route marks
   // every device as needing condition data; a mocked plan checks a worn part.
   await page.goto(origin + "/console/recommendations");
-  await page.getByText("3 devices · 3 needs condition data", { exact: true }).waitFor();
+  await page.getByText(/^3 devices · 3 needs condition data · trends projected to /).waitFor();
+  await page.getByText("This controller has no daily wear history, so wear trends aren’t projected.", { exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Recommendations", exact: true }).count() > 0, true);
   const planURL = origin + "/console/api/condition-plan?group_id=crie.lab-1";
   let planQuery = "";
@@ -778,12 +779,14 @@ try {
     planQuery = new URL(route.request().url()).search;
     return route.fulfill({ json: {
       schema_version: "device-audit.condition-plan.v1", policy_version: "condition-policy.v1", generated_at: new Date().toISOString(),
-      partial: false, groups: ["crie.lab-1"], manufacturers: ["Dell Inc."], devices: [{
+      horizon: "2028-03-31", wear_history: true, partial: false, groups: ["crie.lab-1"], manufacturers: ["Dell Inc."], devices: [{
         device_id: "endpoint:browser-a", group_id: "crie.lab-1", manufacturer: "Dell Inc.", model: "OptiPlex 7010",
         age_months: 77, age_source: "acquisition_year", observed_at: new Date().toISOString(),
         action: "replace", priority: "urgent", score: 72, reasons: ["part_critical", "age_limit_reached"],
         parts: [{ component_id: "storage:disk-0", kind: "storage", action: "replace", status: "critical", signal: "percentage_used",
           label: "Rated endurance used", value: 100, unit: "percent", rule: "Critical at 100%." }],
+        projections: [{ gauge: "battery_health", component_id: "battery:0", unit: "percent", threshold: 60, readings: 60, span_days: 59,
+          latest: 74.15, per_month: -3.04, at_horizon: 27, crosses_on: "2027-05-07" }],
       }],
     } });
   });
@@ -791,6 +794,13 @@ try {
   await page.getByLabel("Lab or group", { exact: true }).selectOption("crie.lab-1");
   await page.getByText("Replace storage:disk-0: Rated endurance used 100%", { exact: true }).waitFor();
   assert.equal(origin + "/console/api/condition-plan" + planQuery, planURL);
+  await page.getByText(/^Battery health \(battery:0\): 74\.2% now, −3 points a month over 59 days → 27% by .*2028; reaches the critical 60% on .*2027$/).waitFor();
+  const years = await page.getByLabel("Plan through", { exact: true }).locator("option").evaluateAll(options => options.map(o => o.value));
+  assert.equal(years.length, 3);
+  await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).search === "?group_id=crie.lab-1&horizon=" + years[2]),
+    page.getByLabel("Plan through", { exact: true }).selectOption(years[2]),
+  ]);
   await page.getByText("Urgent · Replace device", { exact: true }).waitFor();
   await page.getByText("Dell Inc. OptiPlex 7010", { exact: false }).waitFor();
   await page.unroute(url => url.pathname === "/console/api/condition-plan");

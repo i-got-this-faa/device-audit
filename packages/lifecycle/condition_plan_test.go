@@ -8,7 +8,10 @@ import (
 	c "github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
-var planNow = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+var (
+	planNow     = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	planHorizon = time.Date(2028, 3, 31, 0, 0, 0, 0, time.UTC)
+)
 
 func planMetric(v float64, unit string) *c.MetricV2 { return &c.MetricV2{Value: &v, Unit: unit} }
 
@@ -86,7 +89,7 @@ func TestRecommendFromCondition(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.device.DeviceID = "endpoint:a"
-			got := RecommendFromCondition(tc.device, planNow)
+			got := RecommendFromCondition(tc.device, planNow, planHorizon)
 			if err := got.Validate(); err != nil {
 				t.Fatalf("Validate() = %v for %+v", err, got)
 			}
@@ -113,7 +116,7 @@ func TestConditionPlanFiltersAndOrders(t *testing.T) {
 		{DeviceID: "c-urgent", Inventory: planInventory("crie.lab-1", "Dell Inc.", 2020), Latest: planSample("endpoint", 55, 100, 0)},
 		{DeviceID: "d-other-lab", Inventory: planInventory("crie.lab-2", "Acer", 2020), Latest: planSample("endpoint", 55, 100, 0)},
 	}
-	plan := ConditionPlan(devices, planNow, "", "")
+	plan := ConditionPlan(devices, planNow, planHorizon, "", "")
 	if err := plan.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +130,81 @@ func TestConditionPlanFiltersAndOrders(t *testing.T) {
 	if !slices.Equal(plan.Groups, []string{"crie.lab-1", "crie.lab-2"}) || !slices.Equal(plan.Manufacturers, []string{"Acer", "Dell Inc."}) {
 		t.Fatalf("filter options = %v %v", plan.Groups, plan.Manufacturers)
 	}
-	scoped := ConditionPlan(devices, planNow, "crie.lab-1", "Dell Inc.")
+	scoped := ConditionPlan(devices, planNow, planHorizon, "crie.lab-1", "Dell Inc.")
 	if len(scoped.Devices) != 3 || scoped.Devices[0].DeviceID != "c-urgent" || len(scoped.Groups) != 2 {
 		t.Fatalf("scoped plan = %+v", scoped)
 	}
-	if none := ConditionPlan(devices, planNow, "crie.lab-2", "Dell Inc."); len(none.Devices) != 0 || none.Devices == nil {
+	if none := ConditionPlan(devices, planNow, planHorizon, "crie.lab-2", "Dell Inc."); len(none.Devices) != 0 || none.Devices == nil {
 		t.Fatalf("empty scope = %+v", none.Devices)
+	}
+}
+
+// dailyWear returns one reading a day for days days, ending the day before
+// planNow, moving by perDay from start.
+func dailyWear(start, perDay float64, days int) []WearPoint {
+	end := planNow.Truncate(24*time.Hour).AddDate(0, 0, -1)
+	out := make([]WearPoint, days)
+	for i := range out {
+		out[i] = WearPoint{Day: end.AddDate(0, 0, i-days+1), Value: start + perDay*float64(i)}
+	}
+	return out
+}
+
+func TestRecommendFromConditionProjectsWear(t *testing.T) {
+	battery := c.ReliabilityGaugeBatteryHealth
+	storage := c.ReliabilityGaugeStorageEndurance
+	// Battery falls 0.1 points a day from 80.05 to 74.15: 14.15 points above the
+	// critical 60% leaves 141.5 days (mid-day 2027-05-07), inside the horizon.
+	falling := dailyWear(80.05, -0.1, 60)
+	young := ConditionDevice{DeviceID: "young", Inventory: planInventory("crie.lab-1", "Acer", 2025),
+		Latest: planSample("endpoint", 74.15, 10, 0), Wear: map[string][]WearPoint{battery: falling, storage: dailyWear(10, 0.01, 60)}}
+	got := RecommendFromCondition(young, planNow, planHorizon)
+	if err := got.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got.Action != c.ConditionActionUpgrade || got.Priority != c.ConditionPriorityPlanned ||
+		!slices.Equal(got.Reasons, []string{c.ConditionReasonWearProjected}) || got.Score != 22 {
+		t.Fatalf("young device = %s %s %v %d", got.Action, got.Priority, got.Reasons, got.Score)
+	}
+	if parts := partActions(got); !slices.Equal(parts, []string{"battery:0/battery_health=replace"}) || got.Parts[0].Status != c.ConditionStatusProjected {
+		t.Fatalf("parts = %v %+v", parts, got.Parts)
+	}
+	if len(got.Projections) != 2 {
+		t.Fatalf("projections = %+v", got.Projections)
+	}
+	b, s := got.Projections[0], got.Projections[1]
+	if b.Gauge != battery || b.ComponentID != "battery:0" || b.Readings != 60 || b.SpanDays != 59 || b.CrossesOn == nil ||
+		*b.CrossesOn != "2027-05-07" || b.AtHorizon < 26.9 || b.AtHorizon > 27.1 || b.PerMonth > -3 || b.PerMonth < -3.1 {
+		t.Fatalf("battery projection = %+v crosses %v", b, b.CrossesOn)
+	}
+	if s.Gauge != storage || s.ComponentID != "storage:disk-0" || s.CrossesOn != nil || s.AtHorizon < 15.2 || s.AtHorizon > 15.4 {
+		t.Fatalf("slow drive projection = %+v", s)
+	}
+
+	// The same trend on a device that turns five before the horizon replaces it.
+	agedLater := young
+	agedLater.Inventory = planInventory("crie.lab-1", "Acer", 2022)
+	if got := RecommendFromCondition(agedLater, planNow, planHorizon); got.Action != c.ConditionActionReplace || got.Priority != c.ConditionPriorityPlanned {
+		t.Fatalf("aged at horizon = %s %s", got.Action, got.Priority)
+	}
+	// A nearer horizon leaves the crossing outside the plan.
+	near := time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC)
+	if got := RecommendFromCondition(young, planNow, near); got.Action != c.ConditionActionRetain || got.Projections[0].CrossesOn != nil ||
+		!slices.Equal(partActions(got), []string{"battery:0/battery_health=monitor"}) {
+		t.Fatalf("near horizon = %s %v %+v", got.Action, partActions(got), got.Projections[0])
+	}
+	// Less than two weeks of readings is not a trend.
+	short := young
+	short.Wear = map[string][]WearPoint{battery: falling[len(falling)-10:]}
+	if got := RecommendFromCondition(short, planNow, planHorizon); len(got.Projections) != 0 || got.Action != c.ConditionActionRetain {
+		t.Fatalf("short history = %+v", got)
+	}
+	// A part already past its threshold stays urgent and gets no planned duplicate.
+	worn := young
+	worn.Latest = planSample("endpoint", 55, 10, 0)
+	worn.Wear = map[string][]WearPoint{battery: dailyWear(62, -0.1, 60)}
+	if got := RecommendFromCondition(worn, planNow, planHorizon); got.Priority != c.ConditionPriorityUrgent ||
+		!slices.Equal(partActions(got), []string{"battery:0/battery_health=replace"}) || got.Parts[0].Status != "critical" {
+		t.Fatalf("worn = %s %v", got.Priority, got.Parts)
 	}
 }

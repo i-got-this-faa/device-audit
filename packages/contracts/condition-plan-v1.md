@@ -8,10 +8,14 @@ calibrated economics. Every action needs an administrator's review. Go types
 are in `condition_plan_v1.go`; the policy is `packages/lifecycle/condition_plan.go`.
 
 ```
-GET /console/api/condition-plan[?group_id=<group>][&manufacturer=<name>]   (viewer)
+GET /console/api/condition-plan[?group_id=<group>][&manufacturer=<name>][&horizon=YYYY-MM-DD]   (viewer)
 ```
 
-Each filter appears at most once and must not be empty. `group_id` uses the
+Each parameter appears at most once and must not be empty. `horizon` is the
+UTC date that wear is projected to. It must fall between today and five years
+ahead. The default is 31 March at the end of the next Indian financial year
+(1 April to 31 March). For example, in December 2026 the default is
+2028-03-31, the end of FY 2027–28. The answer echoes it as `horizon`. `group_id` uses the
 inventory group ID pattern. `manufacturer` matches the inventory value exactly.
 The answer lists every group and manufacturer in the scanned fleet, so a
 console can offer them as filters. The controller scans at most 20 pages of
@@ -28,6 +32,21 @@ console can offer them as filters. The controller scans at most 20 pages of
   degraded finding gives `monitor`.
 - The latest sample's thermal throttle gives part `cpu` action `repair` (the
   cooling) at 25% or more. It gives `monitor` at 1% or more.
+- Wear trends come from the daily wear gauges of the fleet reliability rollup.
+  `battery_health` is the lowest battery's full-charge share of its design
+  capacity. `storage_endurance_used` is the highest NVMe rated endurance used.
+  The rollup covers closed UTC days. The plan reads the last 180 days. A gauge
+  needs at least two readings 14 days apart. A least-squares line through the
+  readings gives `per_month` (signed, in percentage points) and `at_horizon`,
+  the value at the end of the horizon day (never below 0). `crosses_on` is the
+  UTC date that the line reaches `threshold` (60% battery health, 100% drive
+  endurance). It is set only when the gauge is not yet past the threshold and
+  the date falls on or before the horizon. `component_id` names the part with
+  the worst current reading. `wear_history` is `false` when the controller has
+  no rollup store. In that case no projection is attempted.
+- When a trend crosses by the horizon and the part has no critical finding, the
+  part gets action `replace` with `status: "projected"`. This replaces a
+  `monitor` entry for the same reading.
 - Age counts months from 1 July of the inventory acquisition year. If that is
   absent, it counts from the manufacture year. `age_source` names the year
   used. `age_months` is `null` when neither year is recorded.
@@ -42,19 +61,23 @@ console can offer them as filters. The controller scans at most 20 pages of
 | A part to replace and age at least 60 months | `replace` |
 | A part to replace | `upgrade` (replace the part) |
 | Cooling to repair | `repair` |
+| A projected part and age at least 60 months at the horizon | `replace` |
+| A projected part | `upgrade` |
 | Otherwise | `retain` |
 
 ## Priority and order
 
 - `urgent`: a part crossed a critical threshold (`replace` or `repair`).
+- `planned`: a part's wear trend crosses its threshold by the horizon.
 - `watch`: a part to monitor, or age at least 60 months.
 - `none`: otherwise.
 
 `score` (0 to 100) ranks devices within a priority. Each part to replace or
-repair adds 30 points. Each part to monitor adds 10. Each six months of age
+repair adds 30 points. Each projected part adds 20. Each part to monitor adds
+10. Each six months of age
 adds 1 point, at most 20. Devices are ordered by priority, then by score
 (highest first), then by device ID.
 
 `reasons` uses these codes: `condition_not_reported`, `fixture_telemetry`,
-`part_critical`, `cooling_critical`, `part_degraded`, `age_limit_reached`,
+`part_critical`, `cooling_critical`, `wear_projected`, `part_degraded`, `age_limit_reached`,
 `age_unknown`.
