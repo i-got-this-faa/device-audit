@@ -1,0 +1,149 @@
+{
+  "schema_version": "device-audit.signal-coverage-vectors.v1",
+  "vectors": [
+    {
+      "name": "valid_day_one_partial_coverage",
+      "valid": true,
+      "schema_valid": true,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": ["hardware_wear", "operational_pressure"],
+        "expected_groups": ["hardware_wear", "operational_pressure", "fault_history", "model_forecast"],
+        "missing_groups": [
+          {
+            "group": "fault_history",
+            "reason": "baseline_building",
+            "detail": "current 1/7d, baseline 0/21d"
+          },
+          {
+            "group": "model_forecast",
+            "reason": "feature_vector_incomplete"
+          }
+        ]
+      }
+    },
+    {
+      "name": "valid_full_coverage",
+      "valid": true,
+      "schema_valid": true,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": ["hardware_wear", "operational_pressure", "fault_history", "model_forecast"],
+        "expected_groups": ["hardware_wear", "operational_pressure", "fault_history", "model_forecast"],
+        "missing_groups": []
+      }
+    },
+    {
+      "name": "valid_zero_evaluated_stale",
+      "valid": true,
+      "schema_valid": true,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": [],
+        "expected_groups": ["hardware_wear", "operational_pressure", "fault_history", "model_forecast"],
+        "missing_groups": [
+          {"group": "hardware_wear", "reason": "stale_evidence"},
+          {"group": "operational_pressure", "reason": "stale_evidence"},
+          {"group": "fault_history", "reason": "stale_evidence"},
+          {"group": "model_forecast", "reason": "stale_evidence"}
+        ]
+      }
+    },
+    {
+      "name": "reject_empty_expected_groups",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": [],
+        "expected_groups": [],
+        "missing_groups": []
+      }
+    },
+    {
+      "name": "reject_unknown_signal_group",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": ["unknown_group"],
+        "expected_groups": ["unknown_group"],
+        "missing_groups": []
+      }
+    },
+    {
+      "name": "reject_unknown_missing_reason",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": [],
+        "expected_groups": ["hardware_wear"],
+        "missing_groups": [
+          {"group": "hardware_wear", "reason": "invented_reason"}
+        ]
+      }
+    },
+    {
+      "name": "reject_overlap_evaluated_and_missing",
+      "valid": false,
+      "schema_valid": true,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": ["hardware_wear"],
+        "expected_groups": ["hardware_wear"],
+        "missing_groups": [
+          {"group": "hardware_wear", "reason": "not_reported"}
+        ]
+      }
+    },
+    {
+      "name": "reject_unaccounted_expected_group",
+      "valid": false,
+      "schema_valid": true,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": ["hardware_wear"],
+        "expected_groups": ["hardware_wear", "fault_history"],
+        "missing_groups": []
+      }
+    },
+    {
+      "name": "reject_null_missing_groups",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": ["hardware_wear"],
+        "expected_groups": ["hardware_wear"],
+        "missing_groups": null
+      }
+    },
+    {
+      "name": "reject_control_char_in_detail",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": [],
+        "expected_groups": ["fault_history"],
+        "missing_groups": [
+          {"group": "fault_history", "reason": "baseline_building", "detail": "line1\nline2"}
+        ]
+      }
+    },
+    {
+      "name": "reject_empty_detail",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.signal-coverage.v1",
+        "evaluated_groups": [],
+        "expected_groups": ["fault_history"],
+        "missing_groups": [
+          {"group": "fault_history", "reason": "baseline_building", "detail": ""}
+        ]
+      }
+    }
+  ]
+}

@@ -109,6 +109,10 @@ func servePeripheralSurveyBridge(ctx context.Context, listener net.Listener, tra
 				// Keep interactive probes from monopolizing the service or
 				// producing more than one mesh request every two seconds.
 				if time.Now().Before(next) {
+					// Read the request first: on Windows, closing a socket
+					// with unread input resets it, and the helper would see
+					// a reset instead of this reply.
+					_, _ = readSurveyBridgeRequest(conn)
 					_ = json.NewEncoder(conn).Encode(surveyBridgeReply{Status: "retry"})
 				} else if in, ok := readSurveyBridgeRequest(conn); ok {
 					next = time.Now().Add(2 * time.Second)

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -17,8 +18,44 @@ import (
 // count the fleet. Beyond it the counts are reported as partial.
 const OverviewPageLimit = 20
 
-// OverviewRosterLimit is how many devices the workspace lists, worst first.
-const OverviewRosterLimit = 12
+// OverviewRosterLimit is how many devices needing action the workspace lists,
+// worst first. MoreRows counts the rest.
+const OverviewRosterLimit = 20
+
+// needsAttention reports whether a device belongs in the landing action
+// queue: it stopped reporting, never reported, or its hardware, disk space,
+// memory or temperature is flagged. A revoked device needs no action.
+// AttentionCount counts the same set.
+func needsAttention(row OverviewRow) bool {
+	switch row.Freshness {
+	case FreshnessRevoked:
+		return false
+	case FreshnessOffline, FreshnessStale, FreshnessNoSample:
+		return true
+	}
+	severity := conditionSeverity(row.Condition)
+	return severity == "critical" || severity == "degraded"
+}
+
+// conditionSeverity is the worse of the hardware grade and the active
+// operational signals, such as a full disk or a hot CPU. High utilization
+// alone is load, not a fault, so it does not raise the severity.
+func conditionSeverity(c ConditionSummary) string {
+	severity := ""
+	if c.Reported {
+		severity = c.Status
+	}
+	for _, hit := range c.ActiveSignals {
+		switch {
+		case hit.Signal == "cpu_load" || hit.Signal == "gpu_utilization":
+		case hit.Status == "critical":
+			severity = "critical"
+		case hit.Status == "degraded" && severity != "critical":
+			severity = "degraded"
+		}
+	}
+	return severity
+}
 
 // FreshnessRevoked is a workspace-only category: a revoked device is counted
 // apart from the freshness of its last sample.
@@ -118,6 +155,58 @@ type OverviewSubsystem struct {
 	Average   string
 }
 
+// OverviewFilter optionally restricts the returned roster rows across the full
+// scanned fleet without changing fleet-wide totals, counts, averages, signals,
+// or subsystem summaries.
+type OverviewFilter struct {
+	Signal    string
+	Subsystem string
+	Freshness Freshness
+	Search    string
+}
+
+func (f OverviewFilter) active() bool {
+	return f.Signal != "" || f.Subsystem != "" || f.Freshness != "" || strings.TrimSpace(f.Search) != ""
+}
+
+// ValidOverviewSearch reports whether q is a bounded single-line device ID search query.
+func ValidOverviewSearch(q string) bool {
+	trimmed := strings.TrimSpace(q)
+	if trimmed == "" || len(trimmed) > 128 {
+		return false
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidOverviewSignal reports whether signal names a known overview signal key.
+func ValidOverviewSignal(signal string) bool {
+	_, ok := hardwareSignalMeta[signal]
+	return ok
+}
+
+// ValidOverviewSubsystem reports whether key names a known overview subsystem.
+func ValidOverviewSubsystem(key string) bool {
+	switch key {
+	case "battery", "storage", "disk", "ram", "cpu", "thermal", "gpu":
+		return true
+	}
+	return false
+}
+
+// ValidOverviewFreshness reports whether state names a known overview freshness bucket.
+func ValidOverviewFreshness(state string) bool {
+	switch Freshness(state) {
+	case FreshnessCurrent, FreshnessStale, FreshnessOffline, FreshnessNoSample, FreshnessRevoked:
+		return true
+	}
+	return false
+}
+
 // OverviewView is the workspace dashboard. State is one of ready, empty,
 // not-configured or error.
 type OverviewView struct {
@@ -134,14 +223,18 @@ type OverviewView struct {
 	Reporting                  int
 	FixtureCount               int
 	AttentionCount             int
-	Averages                   []OverviewAverage
-	Signals                    []OverviewSignal
-	Subsystems                 []OverviewSubsystem
-	Headline                   string
-	Rows                       []OverviewRow
-	MoreRows                   int
-	Condition                  OverviewConditionCounts
-	CanAdmin                   bool
+	// OperationalCount is the reporting devices in the action queue only for
+	// disk space, memory or temperature: their hardware grade is not flagged.
+	OperationalCount int
+	Averages         []OverviewAverage
+	Signals          []OverviewSignal
+	Subsystems       []OverviewSubsystem
+	Headline         string
+	Rows             []OverviewRow
+	MoreRows         int
+	Filter           OverviewFilter
+	Condition        OverviewConditionCounts
+	CanAdmin         bool
 }
 
 // OverviewConditionCounts counts devices by their latest condition-rules.v1
@@ -162,8 +255,17 @@ var overviewLabels = map[Freshness]string{
 // A nil reader means no deployment is configured. A read failure returns the
 // error for logging and a view with no counts; nothing is guessed.
 func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Time) (*OverviewView, error) {
+	return OverviewFiltered(ctx, reader, admin, now, OverviewFilter{})
+}
+
+// OverviewFiltered reads the enrolled inventory, computes fleet-wide summaries,
+// ranks failing devices before freshness, and optionally filters the returned
+// roster rows against the full scanned fleet rather than only the default
+// OverviewRosterLimit slice.
+func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now time.Time, filter OverviewFilter) (*OverviewView, error) {
+	filter.Search = strings.TrimSpace(filter.Search)
 	view := &OverviewView{EvaluatedAt: utc(now), EvaluatedTime: now.UTC().Format("15:04:05"),
-		EvaluatedUnixMS: now.UnixMilli(), CanAdmin: admin,
+		EvaluatedUnixMS: now.UnixMilli(), CanAdmin: admin, Filter: filter,
 		StaleAfter: humanAge(StaleAfter), OfflineAfter: humanAge(OfflineAfter),
 		StaleSeconds: int64(StaleAfter / time.Second), OfflineSeconds: int64(OfflineAfter / time.Second),
 		StaleMarker: percent(rulerStalePercent), OfflineMarker: percent(rulerOfflinePercent)}
@@ -231,11 +333,25 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 	// averages GPU temperature instead; the two are never mixed.
 	var gpuTemperature readingAcc
 
+	type scannedRow struct {
+		row       OverviewRow
+		subFlag   map[string]string
+		subReport map[string]bool
+	}
 	signalTotals := map[string]*OverviewSignal{}
-	rows := make([]OverviewRow, 0, len(states))
+	scanned := make([]scannedRow, 0, len(states))
 	for _, state := range states {
 		row := overviewRow(state, now)
 		counts[row.Freshness]++
+		if row.FixtureSource {
+			view.FixtureCount++
+		}
+		// A revoked device's last sample is history, not fleet condition: it
+		// stays searchable but is left out of every condition total.
+		if row.Revoked {
+			scanned = append(scanned, scannedRow{row: row})
+			continue
+		}
 		for _, hit := range row.Condition.ActiveSignals {
 			agg, ok := signalTotals[hit.Signal]
 			if !ok {
@@ -249,8 +365,14 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 				agg.Degraded++
 			}
 		}
+		devSubFlag := map[string]string{}
+		devSubReport := map[string]bool{}
 		for _, sub := range row.Condition.Subsystems {
 			acc := subs[sub.Key]
+			devSubReport[sub.Key] = sub.Reported
+			if sub.Status == "critical" || sub.Status == "degraded" {
+				devSubFlag[sub.Key] = sub.Status
+			}
 			if sub.Reported {
 				acc.reporting++
 			}
@@ -290,9 +412,11 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 		default:
 			c.Unknown++
 		}
-		if row.Freshness == FreshnessOffline || row.Freshness == FreshnessStale ||
-			(row.Condition.Reported && (row.Condition.Status == "critical" || row.Condition.Status == "degraded")) {
+		if needsAttention(row) {
 			view.AttentionCount++
+			if row.Freshness == FreshnessCurrent && row.Condition.Status != "critical" && row.Condition.Status != "degraded" {
+				view.OperationalCount++
+			}
 		}
 		if state.Latest != nil {
 			for _, item := range []struct {
@@ -310,10 +434,7 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 				}
 			}
 		}
-		if row.FixtureSource {
-			view.FixtureCount++
-		}
-		rows = append(rows, row)
+		scanned = append(scanned, scannedRow{row: row, subFlag: devSubFlag, subReport: devSubReport})
 	}
 	for _, short := range avgOrder {
 		if acc := avgTotals[short]; acc.count > 0 {
@@ -324,16 +445,22 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 			})
 		}
 	}
-	if gpu := subs["gpu"]; gpu.avgCount == 0 && gpuTemperature.count > 0 {
-		gpu.unit, gpu.sum, gpu.avgCount = "°C", gpuTemperature.sum, gpuTemperature.count
-	}
 	for _, key := range SubsystemOrder {
 		acc := subs[key]
 		if acc.reporting == 0 {
 			continue
 		}
 		avgText := ""
-		if acc.avgCount > 0 {
+		if key == "gpu" {
+			var parts []string
+			if acc.avgCount > 0 {
+				parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(acc.sum/float64(acc.avgCount)))))
+			}
+			if gpuTemperature.count > 0 {
+				parts = append(parts, fmt.Sprintf("%d°C", int(math.Round(gpuTemperature.sum/float64(gpuTemperature.count)))))
+			}
+			avgText = strings.Join(parts, " · ")
+		} else if acc.avgCount > 0 {
 			avgText = fmt.Sprintf("%d%s", int(math.Round(acc.sum/float64(acc.avgCount))), acc.unit)
 		}
 		view.Subsystems = append(view.Subsystems, OverviewSubsystem{
@@ -376,9 +503,22 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 	for i, state := range overviewOrder {
 		rank[state] = i
 	}
+	severityRank := func(row OverviewRow) int {
+		if row.Revoked {
+			return 2
+		}
+		switch conditionSeverity(row.Condition) {
+		case "critical":
+			return 0
+		case "degraded":
+			return 1
+		default:
+			return 2
+		}
+	}
 	conditionRank := func(c ConditionSummary) int {
 		if !c.Reported {
-			return 4
+			return 3
 		}
 		switch c.Status {
 		case "critical":
@@ -388,29 +528,72 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 		case "unknown":
 			return 2
 		case "healthy":
-			return 3
-		default:
 			return 4
+		default:
+			return 3
 		}
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rank[rows[i].Freshness] != rank[rows[j].Freshness] {
-			return rank[rows[i].Freshness] < rank[rows[j].Freshness]
+	sort.SliceStable(scanned, func(i, j int) bool {
+		ri, rj := scanned[i].row, scanned[j].row
+		if si, sj := severityRank(ri), severityRank(rj); si != sj {
+			return si < sj
 		}
-		if ci, cj := conditionRank(rows[i].Condition), conditionRank(rows[j].Condition); ci != cj {
+		if rank[ri.Freshness] != rank[rj.Freshness] {
+			return rank[ri.Freshness] < rank[rj.Freshness]
+		}
+		if ci, cj := conditionRank(ri.Condition), conditionRank(rj.Condition); ci != cj {
 			return ci < cj
 		}
-		if rows[i].AgeSeconds != rows[j].AgeSeconds {
-			return rows[i].AgeSeconds > rows[j].AgeSeconds
+		if ri.AgeSeconds != rj.AgeSeconds {
+			return ri.AgeSeconds > rj.AgeSeconds
 		}
-		return rows[i].ID < rows[j].ID
+		return ri.ID < rj.ID
 	})
-	if len(rows) > OverviewRosterLimit {
-		view.MoreRows = len(rows) - OverviewRosterLimit
-		rows = rows[:OverviewRosterLimit]
+	rows := make([]OverviewRow, 0, len(scanned))
+	if filter.active() {
+		subOnlyFlagged := false
+		if filter.Subsystem != "" {
+			if acc, ok := subs[filter.Subsystem]; ok && acc.critical+acc.degraded > 0 {
+				subOnlyFlagged = true
+			}
+		}
+		searchNeedle := strings.ToLower(filter.Search)
+		for _, item := range scanned {
+			if filter.Freshness != "" && item.row.Freshness != filter.Freshness {
+				continue
+			}
+			if filter.Signal != "" && (item.row.Revoked || !hasActiveSignal(item.row.Condition.ActiveSignals, filter.Signal)) {
+				continue
+			}
+			if filter.Subsystem != "" {
+				if subOnlyFlagged {
+					if item.subFlag[filter.Subsystem] == "" {
+						continue
+					}
+				} else if !item.subReport[filter.Subsystem] && item.subFlag[filter.Subsystem] == "" {
+					continue
+				}
+			}
+			if searchNeedle != "" && !strings.Contains(strings.ToLower(item.row.ID), searchNeedle) {
+				continue
+			}
+			rows = append(rows, item.row)
+		}
+	} else {
+		// Without a query the roster is the action queue: healthy devices are
+		// one search or view away, not padding.
+		for _, item := range scanned {
+			if needsAttention(item.row) {
+				rows = append(rows, item.row)
+			}
+		}
+		if len(rows) > OverviewRosterLimit {
+			view.MoreRows = len(rows) - OverviewRosterLimit
+			rows = rows[:OverviewRosterLimit]
+		}
 	}
 	view.Rows = rows
-	view.Condition.Reported = view.Total - view.Condition.NotReported
+	view.Condition.Reported = view.Total - counts[FreshnessRevoked] - view.Condition.NotReported
 	view.Condition.UnknownTotal = view.Condition.Unknown + view.Condition.NotReported
 
 	offset := 0.0
@@ -424,6 +607,15 @@ func Overview(ctx context.Context, reader DeviceReader, admin bool, now time.Tim
 	view.Reporting = counts[FreshnessCurrent]
 	view.Headline = headline(view.Reporting, view.Total, view.Partial)
 	return view, nil
+}
+
+func hasActiveSignal(hits []ConditionSignalHit, signal string) bool {
+	for _, h := range hits {
+		if h.Signal == signal {
+			return true
+		}
+	}
+	return false
 }
 
 func headline(reporting, total int, partial bool) string {

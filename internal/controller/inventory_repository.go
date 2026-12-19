@@ -86,37 +86,6 @@ func insertInventoryRevision(ctx context.Context, tx *sql.Tx, record contracts.I
 	return nil
 }
 
-// recordEndpointInventory appends the hardware report of a newly accepted
-// sample when it changes the device's latest revision (see
-// endpointInventoryRevision). The caller holds the enrollment row in tx and
-// passes its request digest. A report that cannot form a valid record is
-// skipped; storage errors fail the caller's transaction.
-func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sql.Tx, sequence uint64, enrollmentDigest []byte, telemetry contracts.TelemetryV2, receivedAt time.Time) error {
-	latest, err := optionalInventoryRecord(tx.QueryRowContext(ctx, `SELECT `+inventoryRecordColumns+`
-		FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2
-		ORDER BY revision DESC LIMIT 1`, s.deploymentID, telemetry.DeviceID))
-	if err != nil {
-		return err
-	}
-	administrator := latest
-	if latest != nil && latest.ActorIssuer == contracts.EndpointInventoryActorIssuer {
-		// An endpoint revision may carry values an administrator asserted
-		// earlier. Those still win over the report.
-		administrator, err = optionalInventoryRecord(tx.QueryRowContext(ctx, `SELECT `+inventoryRecordColumns+`
-			FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2 AND actor_issuer<>$3
-			ORDER BY revision DESC LIMIT 1`, s.deploymentID, telemetry.DeviceID, contracts.EndpointInventoryActorIssuer))
-		if err != nil {
-			return err
-		}
-	}
-	report := endpointInventoryReport(s.deploymentID, sequence, enrollmentDigest, telemetry, receivedAt)
-	record, ok := endpointInventoryRevision(latest, administrator, report)
-	if !ok {
-		return nil
-	}
-	return insertInventoryRevision(ctx, tx, record, enrollmentDigest)
-}
-
 // Inventory returns the latest revision when revision is zero, or an exact
 // historical revision. It never returns candidate or fixture device metadata.
 func (s *PostgresRepository) Inventory(ctx context.Context, deviceID string, revision uint64) (contracts.InventoryRecordV1, error) {

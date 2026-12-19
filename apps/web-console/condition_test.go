@@ -255,3 +255,75 @@ func TestSummarizeConditionMapsThermalAndGPUSignals(t *testing.T) {
 		t.Fatalf("nil summary subsystems = %+v", nilSummary.Subsystems)
 	}
 }
+
+type fakeConditionReader struct {
+	fakeReader
+	assessment health.ConditionAssessment
+	called     bool
+}
+
+func (f *fakeConditionReader) DeviceConditionAssessment(context.Context, string, time.Time) (health.ConditionAssessment, error) {
+	f.called = true
+	return f.assessment, nil
+}
+
+func TestDeviceConditionIncludesStorageDeltasAndReusesControllerAssessment(t *testing.T) {
+	earlier := &contracts.ConditionV1{
+		SchemaVersion: contracts.ConditionV1Version,
+		Storage: []contracts.StorageConditionV1{{
+			ID:                   "disk-0",
+			MediaType:            "ssd",
+			BusType:              "nvme",
+			PercentageUsed:       cmetric(4, "percent"),
+			CriticalWarningFlags: cmetric(0, "bitmask"),
+			ErrorLogEntries:      cmetric(1, "count"),
+		}},
+	}
+	latest := &contracts.ConditionV1{
+		SchemaVersion: contracts.ConditionV1Version,
+		Storage: []contracts.StorageConditionV1{{
+			ID:                   "disk-0",
+			MediaType:            "ssd",
+			BusType:              "nvme",
+			PercentageUsed:       cmetric(4, "percent"),
+			CriticalWarningFlags: cmetric(0, "bitmask"),
+			ErrorLogEntries:      cmetric(5, "count"),
+		}},
+	}
+	state := contracts.DeviceStateV1{
+		DeviceID: "device:nvme-err",
+		Latest: &contracts.LatestSampleV1{
+			Sequence:    3,
+			Source:      "endpoint",
+			CollectedAt: evaluatedAt.Add(-time.Minute),
+			Condition:   latest,
+		},
+	}
+
+	// Fallback path using TelemetryHistory condition blocks must grade rising error_log_entries as degraded.
+	fallback := &fakeReader{
+		state: state,
+		history: contracts.TelemetryHistoryV1{Samples: []contracts.HistorySampleV1{
+			{Sequence: 2, CollectedAt: evaluatedAt.Add(-15 * time.Minute), Condition: earlier},
+			{Sequence: 3, CollectedAt: evaluatedAt.Add(-time.Minute), Condition: latest},
+		}},
+	}
+	view, err := DeviceCondition(context.Background(), fallback, "device:nvme-err", evaluatedAt)
+	if err != nil || view.Status != health.ConditionDegraded {
+		t.Fatalf("fallback storage delta status = %q err = %v, want degraded", view.Status, err)
+	}
+
+	// ConditionAssessmentReader path reuses the controller's exact assessment directly.
+	controllerAssessment := health.AssessCondition(health.ConditionInput{
+		Latest:       latest,
+		StorageDelta: health.StorageDeltasFrom([]*contracts.ConditionV1{earlier, latest}),
+	})
+	direct := &fakeConditionReader{
+		fakeReader: fakeReader{state: state},
+		assessment: controllerAssessment,
+	}
+	directView, err := DeviceCondition(context.Background(), direct, "device:nvme-err", evaluatedAt)
+	if err != nil || !direct.called || directView.Status != health.ConditionDegraded {
+		t.Fatalf("controller assessment reuse: called=%v status=%q err=%v", direct.called, directView.Status, err)
+	}
+}

@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { columnsFor, DataTable } from "@/components/data-table";
+import { DeviceLifecycle } from "@/components/device-lifecycle";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusText, type Tone } from "@/components/status-text";
 import { formatAge, formatCount } from "@/lib/format";
 import {
-  DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning,
+  DeviceDisclosure, DeviceEmpty, DeviceNotFound, DeviceStatus, Fact, FactGrid, NextPage, Page, SensorList, Warning, isIrrelevantSensor,
   measuredValue, secondsBetween, sensorDisplayValue, sensorUnit, utc, type Sensor,
 } from "./device-ui";
 
@@ -17,7 +18,7 @@ export { HistoryView, PredictionsView, type DeviceHistory, type DevicePrediction
 export { DiagnosticsView, type DeviceDiagnostics } from "./device-diagnostics";
 
 type InventoryState = "ready" | "empty" | "not-configured" | "not-found" | "invalid" | "error";
-type ComponentRecord = { id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean; price_reason?: string };
+type ComponentRecord = { part_number?: string; id: string; type: string; model?: string; manufacturer?: string; missing_model?: boolean; price_reason?: string };
 
 // The server's condition-rules.v1 summary of the latest sample (Go ConditionSummary).
 type ConditionSummary = {
@@ -146,10 +147,14 @@ function ComponentsTable({ components, missingModel, canPrice = false }: { compo
     }),
     componentColumn.display({
       id: "model", header: "Model",
-      cell: ({ row }) => row.original.model && !row.original.missing_model
-        ? <div className="space-y-1"><span className="whitespace-nowrap">{row.original.model}</span>
-          {canPrice && <PriceLink component={row.original} />}</div>
-        : <span className="whitespace-nowrap text-muted-foreground">{missingModel}{canPrice && <span className="block text-xs">{priceReasons.no_model}</span>}</span>,
+      cell: ({ row: { original: part } }) => <div className="space-y-1">
+        {part.model && !part.missing_model ? <span className="whitespace-nowrap">{part.model}</span> :
+          <span className="whitespace-nowrap text-muted-foreground">{missingModel}</span>}
+        {canPrice && !part.part_number && <PriceLink component={part} />}
+        {canPrice && part.manufacturer && part.part_number && <Link className="block text-xs underline" href={"/console/part-prices?" + new URLSearchParams({
+          maker: part.manufacturer, model: part.part_number,
+        })}>Look up {part.part_number}</Link>}
+      </div>,
     }),
   ], [canPrice, missingModel]);
   return <DataTable label="Components" className="component-list" data={components} columns={columns} getRowId={(row) => row.id}
@@ -159,11 +164,13 @@ function ComponentsTable({ components, missingModel, canPrice = false }: { compo
 // ---- measurements -------------------------------------------------------
 
 function Measurements({ sensors }: { sensors: Sensor[] | null }) {
+  const relevant = (sensors ?? []).filter((sensor) => !isIrrelevantSensor(sensor));
+  if (relevant.length === 0) return null;
   return <Card className="gap-2 py-3.5">
     <CardHeader className="pb-0">
       <CardTitle className="text-sm font-semibold"><h2>Measurements</h2></CardTitle>
     </CardHeader>
-    <CardContent><SensorList sensors={sensors} /></CardContent>
+    <CardContent><SensorList sensors={relevant} /></CardContent>
   </Card>;
 }
 
@@ -248,9 +255,17 @@ function DeviceSubsystems({ sensors, components, condition }: {
     },
   ];
 
+  const readings: Record<string, string[]> = {
+    cpu: ["CPU utilization", "CPU thermal throttle"], memory: ["Memory utilization"],
+    disk: ["Disk space used"], battery: ["Battery charge"], thermal: ["Temperature"],
+    gpu: ["GPU utilization", "GPU temperature"], network: ["Network received", "Network sent"],
+  };
+  const shown = items.filter((item) => item.value || item.status[1] !== "idle" ||
+    components.some((c) => c.type === item.key) || readings[item.key]?.some((name) => !isIrrelevantSensor(find(name))));
+  if (shown.length === 0) return null;
   return (
     <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-2xs @xl/main:grid-cols-4 @5xl/main:grid-cols-8" data-device-subsystems="true">
-      {items.map((item) => {
+      {shown.map((item) => {
         const [status, tone] = item.status;
         return (
           <div key={item.key} data-subsystem={item.key} className="flex min-w-0 flex-col justify-between gap-1 bg-card/95 px-3 py-2.5 backdrop-blur-[2px]">
@@ -304,13 +319,13 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       },
     ]} />
     {device.RevokedAt && <Warning>Revoked at <time>{device.RevokedAt}</time>. This device can no longer submit evidence; values below are historical.</Warning>}
-    {device.Freshness === "stale" && <Warning>Stale: no newer observation has been accepted. These values are historical; current device condition is unknown.</Warning>}
-    {device.Freshness === "offline" && <Warning>Offline: the endpoint has not reported recently. These values are historical; current device condition is unknown.</Warning>}
+    {device.Freshness === "stale" && <Warning>Stale: no newer observation has been accepted. These values are historical; current device condition is unknown. Check the agent connection.</Warning>}
+    {device.Freshness === "offline" && <Warning>Offline: the endpoint has not reported recently. These values are historical; current device condition is unknown. Check the agent connection.</Warning>}
     {device.Freshness === "no-sample" && <Warning>
-      {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Device condition is unknown.
+      {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Check that the endpoint agent is running.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} condition={device.Condition} />
-    <div><Link href="/console/part-prices" className="text-sm underline underline-offset-4">Look up a replacement part price</Link></div>
+    <div><Link href={"/console/part-prices?device_id=" + encodeURIComponent(device.ID)} className="text-sm underline underline-offset-4">View replacement part prices for this device</Link></div>
     <Measurements sensors={device.Sensors} />
     {device.InventoryAware ? <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
@@ -339,6 +354,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         {device.RequestSHA256 && <Fact label="Request SHA-256" valueClass="font-mono text-[13px] break-all">{device.RequestSHA256}</Fact>}
       </FactGrid>
     </DeviceDisclosure>
+    <DeviceLifecycle deviceId={device.ID} />
   </Page>;
 }
 
@@ -453,8 +469,8 @@ function FixtureDetail({ device, listURL }: { device: FixtureDevice; listURL: st
         summary: inventory?.network_segment_id || undefined,
       },
     ]} />
-    {device.State === "offline" && <Warning>Offline fixture. These are historical measurements; current device condition is unknown.</Warning>}
-    {device.State === "unknown" && <Warning>No telemetry has been received in this fixture. Connection state, device condition and inventory are unknown.</Warning>}
+    {device.State === "offline" && <Warning>Offline fixture. These are historical measurements; current device condition is unknown. Open the live fixture to see sample readings.</Warning>}
+    {device.State === "unknown" && <Warning>No telemetry has been received in this fixture. Open the live fixture to see sample readings.</Warning>}
     <Measurements sensors={device.Sensors} />
     <div className="flex flex-col gap-2.5">
       <h2 className="text-sm font-semibold">Component inventory</h2>

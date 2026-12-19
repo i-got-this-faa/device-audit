@@ -76,7 +76,7 @@ func (p *Firecrawl) Lookup(ctx context.Context, part PublicPart, market string) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return SearchResult{}, ErrUnavailable
+		return SearchResult{}, providerError(resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, firecrawlBodyLimit+1))
 	if err != nil || len(raw) > firecrawlBodyLimit {
@@ -87,7 +87,7 @@ func (p *Firecrawl) Lookup(ctx context.Context, part PublicPart, market string) 
 		Data    json.RawMessage `json:"data"`
 	}
 	if json.Unmarshal(raw, &payload) != nil || !payload.Success || len(payload.Data) == 0 {
-		return SearchResult{}, ErrUnavailable
+		return SearchResult{}, errShape
 	}
 	var data struct {
 		Web []firecrawlPage `json:"web"`
@@ -95,8 +95,11 @@ func (p *Firecrawl) Lookup(ctx context.Context, part PublicPart, market string) 
 	if json.Unmarshal(payload.Data, &data) != nil {
 		// The scrape-enabled search guide also documents a flat data array.
 		if json.Unmarshal(payload.Data, &data.Web) != nil {
-			return SearchResult{}, ErrUnavailable
+			return SearchResult{}, errShape
 		}
+	}
+	if data.Web == nil {
+		return SearchResult{}, errShape
 	}
 	result := SearchResult{Provider: "firecrawl", Market: market, Currency: spec.currency, CheckedAt: time.Now().UTC(), Leads: []Lead{}}
 	seen := map[string]bool{}

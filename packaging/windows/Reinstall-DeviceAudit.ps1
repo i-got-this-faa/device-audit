@@ -18,7 +18,11 @@ param(
     [Parameter(Mandatory)][string]$PackageDir,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{64}\z')][string]$SignerSHA256,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{40}\z')][string]$SourceCommit,
-    [ValidatePattern('\A[0-9a-f]{64}\z')][string]$ModelPublisherSHA256
+    [ValidatePattern('\A[0-9a-f]{64}\z')][string]$ModelPublisherSHA256,
+    [switch]$ConfirmReport,
+    [string]$ErrorLog,
+    [string]$ReportFile,
+    [ValidateRange(15, 600)][int]$StartupTimeoutSeconds = 180
 )
 
 Set-StrictMode -Version Latest
@@ -44,6 +48,7 @@ $trustedAccounts = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIden
 $lock = [Threading.Mutex]::new($false, 'Global\DeviceAuditEndpointReinstall')
 $locked = $false
 $stageOwned = $false
+$registered = $false
 try {
     try { $locked = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw 'Another reinstall is in progress.' }
@@ -51,7 +56,11 @@ try {
     New-PrivateDirectory $stage
     $stageOwned = $true
     $null = Read-Distribution
+    if ($ConfirmReport -and ((Get-EndpointSetupState) -ne 'retained')) {
+        throw 'Restore the retained service configuration and admission before running Setup again.'
+    }
     if (-not (Test-Path -LiteralPath $config)) {
+        if ($ConfirmReport) { throw 'Restore the missing service.json before retrying Setup.' }
         Write-Host 'No retained endpoint identity was found. Reinstall will not start a worker. Remove empty DeviceAudit directories and run Install-DeviceAudit.ps1 with a new bootstrap.'
         return
     }
@@ -62,6 +71,7 @@ try {
         throw "Unexpected reinstall plan: $($decision -join ' ')"
     }
     if ($decision[0] -eq 'enroll_new') {
+        if ($ConfirmReport) { throw 'Restore the missing identity from backup before retrying Setup.' }
         Write-Host 'Local identity was purged. Reinstall will not start a worker or enroll the previous device. Remove empty DeviceAudit directories and run Install-DeviceAudit.ps1 with a new bootstrap.'
         return
     }
@@ -83,14 +93,39 @@ try {
         $out = & $sc @Arguments 2>&1
         if ($LASTEXITCODE -ne 0) { throw "sc.exe $($Arguments -join ' ') failed ($LASTEXITCODE): $out" }
     }
-    Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'LocalSystem', 'start=', 'auto', 'DisplayName=', 'Device Audit endpoint collector')
+    $startup = if ($ConfirmReport) { 'demand' } else { 'auto' }
+    Invoke-Sc @('create', $name, 'binPath=', $binPath, 'obj=', 'LocalSystem', 'start=', $startup, 'DisplayName=', 'Device Audit endpoint collector')
+    $registered = $true
     Invoke-Sc @('description', $name, 'Samples endpoint telemetry and signs it with the admitted device identity.')
     Invoke-Sc @('sidtype', $name, 'unrestricted')
     Invoke-Sc @('privs', $name, 'SeChangeNotifyPrivilege')
+    if ($ConfirmReport) {
+        $settings = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
+        $report = Start-EndpointAndConfirm $name $root ($null -ne $settings['delivery']) $StartupTimeoutSeconds
+    }
     Invoke-Sc @('failure', $name, 'reset=', '86400', 'actions=', 'restart/60000/restart/60000/restart/60000')
     Invoke-Sc @('failureflag', $name, '1')
-    Start-Service -Name $name
+    if ($ConfirmReport) {
+        Set-Service -Name $name -StartupType Automatic
+        if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The repaired service stopped. Check evidence/service.log and rerun Setup.' }
+        Write-SetupMessage $ReportFile $report
+        Write-Host $report
+    } else {
+        Start-Service -Name $name
+    }
     Write-Host "Reinstalled $name with the retained local identity."
+} catch {
+    $message = $_.Exception.Message
+    if ($registered) {
+        try {
+            $null = Undo-EndpointInstall -Repair
+            $message += ' Resolve the service error in evidence/service.log, then run DeviceAuditSetup.exe again with the retained identity.'
+        } catch {
+            $message += " Run Uninstall-EndpointService.ps1 -Retention keep before retrying Setup. $($_.Exception.Message)"
+        }
+    }
+    Write-SetupMessage $ErrorLog $message
+    throw $message
 } finally {
     if ($stageOwned) {
         try { Remove-Item -LiteralPath $stage -Recurse -Force } catch {

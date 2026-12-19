@@ -266,6 +266,34 @@ func (s *PostgresRepository) insertDevicePrediction(ctx context.Context, tx *sql
 	if modelStatus == "" {
 		modelStatus = dh.Assessment.ModelStatus
 	}
+	var detStatus, detReason sql.NullString
+	if dh.Assessment.DeterministicStatus != "" || dh.Assessment.DeterministicReason != "" {
+		if dh.Assessment.DeterministicStatus == "" || dh.Assessment.DeterministicReason == "" {
+			return contracts.PredictionHistoryRecordV1{}, ErrPredictionInvalid
+		}
+		detStatus = sql.NullString{String: dh.Assessment.DeterministicStatus, Valid: true}
+		detReason = sql.NullString{String: dh.Assessment.DeterministicReason, Valid: true}
+	}
+	var signalCoverageCopy *contracts.SignalCoverageV1
+	var signalCoverageJSON any
+	if dh.Assessment.SignalCoverage.SchemaVersion != "" ||
+		len(dh.Assessment.SignalCoverage.ExpectedGroups) > 0 ||
+		len(dh.Assessment.SignalCoverage.EvaluatedGroups) > 0 ||
+		len(dh.Assessment.SignalCoverage.MissingGroups) > 0 {
+		if err := dh.Assessment.SignalCoverage.Validate(); err != nil {
+			return contracts.PredictionHistoryRecordV1{}, fmt.Errorf("%w: %v", ErrPredictionInvalid, err)
+		}
+		covCopy := dh.Assessment.SignalCoverage
+		covCopy.EvaluatedGroups = append([]string{}, dh.Assessment.SignalCoverage.EvaluatedGroups...)
+		covCopy.ExpectedGroups = append([]string{}, dh.Assessment.SignalCoverage.ExpectedGroups...)
+		covCopy.MissingGroups = append([]contracts.SignalCoverageMissingGroupV1{}, dh.Assessment.SignalCoverage.MissingGroups...)
+		rawCov, err := json.Marshal(covCopy)
+		if err != nil {
+			return contracts.PredictionHistoryRecordV1{}, err
+		}
+		signalCoverageCopy = &covCopy
+		signalCoverageJSON = string(rawCov)
+	}
 	recordedAt := s.now().UTC().Truncate(time.Microsecond)
 
 	var id uint64
@@ -281,7 +309,8 @@ func (s *PostgresRepository) insertDevicePrediction(ctx context.Context, tx *sql
 			fault_current_from, fault_current_to, fault_current_days, fault_current_sampled_days, fault_current_sufficient,
 			fault_baseline_from, fault_baseline_to, fault_baseline_days, fault_baseline_sampled_days, fault_baseline_sufficient,
 			fault_observation_note, fault_summary, fault_samples_read, fault_last_sequence,
-			prediction
+			prediction,
+			deterministic_status, deterministic_reason, signal_coverage
 		) VALUES (
 			$1,$2,$3,$4,$5,
 			$6,$7,
@@ -294,7 +323,8 @@ func (s *PostgresRepository) insertDevicePrediction(ctx context.Context, tx *sql
 			$35,$36,$37,$38,$39,
 			$40,$41,$42,$43,$44,
 			$45,$46,$47,$48,
-			$49
+			$49,
+			$50,$51,$52
 		) RETURNING id`,
 		s.deploymentID, dh.DeviceID, asOf, expiresAt, recordedAt,
 		dh.Assessment.RulesVersion, dh.Assessment.RuleReason,
@@ -308,6 +338,7 @@ func (s *PostgresRepository) insertDevicePrediction(ctx context.Context, tx *sql
 		baselineWin.From.UTC().Truncate(time.Microsecond), baselineWin.To.UTC().Truncate(time.Microsecond), baselineWin.Days, baselineWin.SampledDays, baselineWin.Sufficient,
 		dh.Assessment.FaultObservationNote, string(faultSummaryJSON), dh.FaultHistory.SamplesRead, int64(dh.FaultHistory.LastSequence),
 		predictionJSON,
+		detStatus, detReason, signalCoverageJSON,
 	).Scan(&id)
 	if err != nil {
 		return contracts.PredictionHistoryRecordV1{}, repositoryUnavailable(err)
@@ -363,8 +394,11 @@ func (s *PostgresRepository) insertDevicePrediction(ctx context.Context, tx *sql
 			SamplesRead:              dh.FaultHistory.SamplesRead,
 			LastSequence:             dh.FaultHistory.LastSequence,
 		},
-		Health:     dh.Assessment.Health,
-		Prediction: predCopy,
+		Health:              dh.Assessment.Health,
+		Prediction:          predCopy,
+		DeterministicStatus: dh.Assessment.DeterministicStatus,
+		DeterministicReason: dh.Assessment.DeterministicReason,
+		SignalCoverage:      signalCoverageCopy,
 	}
 	if err := rec.Validate(dh.DeviceID); err != nil {
 		return contracts.PredictionHistoryRecordV1{}, fmt.Errorf("%w: %v", ErrPredictionInvalid, err)
@@ -436,6 +470,7 @@ const predictionHistorySelect = `SELECT
 	p.fault_baseline_from, p.fault_baseline_to, p.fault_baseline_days, p.fault_baseline_sampled_days, p.fault_baseline_sufficient,
 	p.fault_observation_note, p.fault_summary, p.fault_samples_read, p.fault_last_sequence,
 	p.prediction,
+	p.deterministic_status, p.deterministic_reason, p.signal_coverage,
 	e.payload_bytes, e.request_sha256, e.collected_at, e.received_at,
 	a.artifact_sha256, a.evaluation_sha256, a.policy_version
 FROM device_predictions p
@@ -459,7 +494,8 @@ func (s *PostgresRepository) scanPredictionRecord(row predictionRowScanner, devi
 	var evCollected, evReceived sql.NullTime
 	var evPayloadDigest, evReqDigest []byte
 	var evSource, evSchema sql.NullString
-	var faultSummaryRaw, predictionRaw []byte
+	var faultSummaryRaw, predictionRaw, signalCoverageRaw []byte
+	var detStatus, detReason sql.NullString
 	var joinedPayload, joinedReqDigest []byte
 	var joinedCollected, joinedReceived sql.NullTime
 	var joinedArtifactDigest, joinedEvalDigest []byte
@@ -478,6 +514,7 @@ func (s *PostgresRepository) scanPredictionRecord(row predictionRowScanner, devi
 		&rec.FaultBaseline.Baseline.From, &rec.FaultBaseline.Baseline.To, &rec.FaultBaseline.Baseline.Days, &rec.FaultBaseline.Baseline.SampledDays, &rec.FaultBaseline.Baseline.Sufficient,
 		&rec.FaultBaseline.ObservationNote, &faultSummaryRaw, &rec.FaultBaseline.SamplesRead, &rec.FaultBaseline.LastSequence,
 		&predictionRaw,
+		&detStatus, &detReason, &signalCoverageRaw,
 		&joinedPayload, &joinedReqDigest, &joinedCollected, &joinedReceived,
 		&joinedArtifactDigest, &joinedEvalDigest, &joinedPolicy,
 	); err != nil {
@@ -579,6 +616,20 @@ func (s *PostgresRepository) scanPredictionRecord(row predictionRowScanner, devi
 			return contracts.PredictionHistoryRecordV1{}, ErrPredictionEvidenceBroken
 		}
 		rec.Prediction = &p
+	}
+	if detStatus.Valid != detReason.Valid {
+		return contracts.PredictionHistoryRecordV1{}, ErrPredictionEvidenceBroken
+	}
+	if detStatus.Valid {
+		rec.DeterministicStatus = detStatus.String
+		rec.DeterministicReason = detReason.String
+	}
+	if len(signalCoverageRaw) > 0 {
+		var cov contracts.SignalCoverageV1
+		if err := json.Unmarshal(signalCoverageRaw, &cov); err != nil {
+			return contracts.PredictionHistoryRecordV1{}, ErrPredictionEvidenceBroken
+		}
+		rec.SignalCoverage = &cov
 	}
 
 	if err := rec.Validate(deviceID); err != nil {

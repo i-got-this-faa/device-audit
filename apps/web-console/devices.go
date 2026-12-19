@@ -73,7 +73,14 @@ type Sensor struct {
 	// Display, when set, is the readable form of Value with its unit, as in
 	// "1.5 MB/s". Value stays the reported number in Unit.
 	Display string `json:",omitempty"`
+	// Missing is empty for a measured value, SensorUnreported when the sample
+	// has no such metric, and otherwise the telemetry missing_reason.
+	Missing string
 }
+
+// SensorUnreported marks a metric the endpoint's sample does not carry, such
+// as network latency, which no collector measures.
+const SensorUnreported = "unreported"
 
 type DeviceRow struct {
 	ID, Name, State, Status, URL, CollectedAt string

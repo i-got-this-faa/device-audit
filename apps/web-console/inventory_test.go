@@ -96,7 +96,8 @@ func TestEnrolledDevicesListFreshnessUnitsAndProvenance(t *testing.T) {
 	sensors := view.Rows[0].Sensors
 	if sensors[0].Value != "41.5" || sensors[0].Unit != "percent" || sensors[2].Value != "0" ||
 		sensors[4].Value != "Unknown" || !strings.Contains(sensors[4].Explanation, "Sensor unavailable") ||
-		sensors[5].Value != "Unknown" || sensors[5].Unit != "celsius" || sensors[5].Explanation != "Not reported in this sample." {
+		sensors[5].Value != "Unknown" || sensors[5].Unit != "celsius" || sensors[5].Explanation != "Not reported in this sample." ||
+		sensors[0].Missing != "" || sensors[4].Missing != "sensor_unavailable" || sensors[5].Missing != SensorUnreported {
 		t.Fatalf("sensor rendering: %+v", sensors)
 	}
 

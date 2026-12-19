@@ -41,6 +41,7 @@ type derpBridge struct {
 	cancel  context.CancelFunc
 	mu      sync.Mutex
 	conns   map[io.Closer]struct{}
+	dialErr error
 	closed  bool
 	closeWG sync.WaitGroup
 }
@@ -122,6 +123,18 @@ func (b *derpBridge) untrack(c io.Closer) {
 	b.mu.Unlock()
 }
 
+func (b *derpBridge) setDialErr(err error) {
+	b.mu.Lock()
+	b.dialErr = err
+	b.mu.Unlock()
+}
+
+func (b *derpBridge) lastDialErr() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.dialErr
+}
+
 func (b *derpBridge) Close() error {
 	b.cancel()
 	b.mu.Lock()
@@ -147,9 +160,11 @@ func (b *derpBridge) handleDERP(w http.ResponseWriter, r *http.Request) {
 	}
 	upConn, err := b.dialUpstream(r.Context(), b.orig.Nodes[0])
 	if err != nil {
+		b.setDialErr(err)
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	b.setDialErr(nil)
 	if !b.track(upConn) {
 		_ = upConn.Close()
 		http.Error(w, "bridge closed", http.StatusServiceUnavailable)
@@ -228,6 +243,14 @@ func upstreamTLSConfig(node *tailcfg.DERPNode) *tls.Config {
 	if node.CertName != "" {
 		if suf, ok := strings.CutPrefix(node.CertName, "sha256-raw:"); ok {
 			tlsdial.SetConfigExpectedCertHash(tlsConf, suf)
+			verify := tlsConf.VerifyConnection
+			tlsConf.VerifyConnection = func(cs tls.ConnectionState) error {
+				err := verify(cs)
+				if err == nil {
+					return nil
+				}
+				return classifyPinnedCertError(err)
+			}
 		} else {
 			tlsConf.ServerName = node.CertName
 			tlsdial.SetConfigExpectedCert(tlsConf, node.CertName)

@@ -291,6 +291,36 @@ func (s *PostgresRepository) latestDeviceEvidence(ctx context.Context, q dbQuery
 	}, &telemetry, nil
 }
 
+// DeviceConditionAssessment evaluates condition-rules.v1 for one enrolled
+// device at asOf using the exact same 24h operational and storage-delta query
+// used by EvaluateDeviceHealth.
+func (s *PostgresRepository) DeviceConditionAssessment(ctx context.Context, deviceID string, asOf time.Time) (health.ConditionAssessment, error) {
+	if !repositoryIDPattern.MatchString(deviceID) || asOf.IsZero() {
+		return health.ConditionAssessment{}, ErrDeviceStateInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return health.ConditionAssessment{}, repositoryUnavailable(err)
+	}
+	defer tx.Rollback()
+
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT true FROM device_enrollments WHERE deployment_id=$1 AND device_id=$2`,
+		s.deploymentID, deviceID).Scan(&exists); err != nil {
+		return health.ConditionAssessment{}, repositoryReadError(err)
+	}
+	asOf = asOf.UTC()
+	to := asOf.Truncate(time.Microsecond).Add(time.Microsecond)
+	latest, latestTelemetry, err := s.latestDeviceEvidence(ctx, tx, deviceID, to)
+	if err != nil {
+		return health.ConditionAssessment{}, err
+	}
+	if latest == nil || latestTelemetry == nil {
+		return health.AssessCondition(health.ConditionInput{}), nil
+	}
+	return s.deviceConditionAssessment(ctx, tx, deviceID, asOf, to, latestTelemetry)
+}
+
 func (s *PostgresRepository) deviceConditionAssessment(ctx context.Context, q dbQueryer, deviceID string, asOf, to time.Time, latest *contracts.TelemetryV2) (health.ConditionAssessment, error) {
 	from := asOf.Add(-conditionOperationalWindow)
 	rows, err := q.QueryContext(ctx, `SELECT payload_bytes

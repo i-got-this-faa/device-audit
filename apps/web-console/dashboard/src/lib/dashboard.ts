@@ -69,13 +69,21 @@ export type SubsystemSummary = {
   average?: string;
 };
 
+export type DashboardFilter = {
+  signal?: string;
+  subsystem?: string;
+  freshness?: Freshness;
+  search?: string;
+};
+
 export type Snapshot = {
   state: "ready" | "empty" | "not-configured";
   evaluatedAt: string;
   total: number;
   partial: boolean;
   fixtureCount: number;
-  attentionCount: number;
+  attentionCount?: number;
+  operationalCount?: number;
   averages?: ReadingAverage[];
   signals?: SignalSummary[];
   subsystems?: SubsystemSummary[];
@@ -85,6 +93,7 @@ export type Snapshot = {
   condition: { critical: number; degraded: number; healthy: number; unknown: number; notReported: number };
   rows: DeviceRow[];
   moreRows: number;
+  filter?: DashboardFilter;
 };
 
 export async function dashboardRequest(path: string, signal: AbortSignal, csrf?: string) {

@@ -24,17 +24,19 @@ import (
 
 // TestWindowsReleaseCleanInstall is opt-in on an elevated disposable machine.
 func TestWindowsReleaseCleanInstall(t *testing.T) {
-	testWindowsReleaseInstall(t, false)
+	t.Run("clean", func(t *testing.T) { testWindowsReleaseInstall(t, "clean") })
+	t.Run("repair after admission", func(t *testing.T) { testWindowsReleaseInstall(t, "repair") })
 }
 
 func TestWindowsReleaseUpgrade(t *testing.T) {
 	if os.Getenv("DEVICE_AUDIT_UPGRADE_TEST_PRIOR_PACKAGE") == "" {
 		t.Skip("no installer upgrade qualification packages requested")
 	}
-	testWindowsReleaseInstall(t, true)
+	testWindowsReleaseInstall(t, "upgrade")
 }
 
-func testWindowsReleaseInstall(t *testing.T, upgrade bool) {
+func testWindowsReleaseInstall(t *testing.T, mode string) {
+	upgrade := mode == "upgrade"
 	t.Helper()
 	pkg := os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_PACKAGE")
 	if pkg == "" {
@@ -106,11 +108,12 @@ $cpu = Get-CimInstance Win32_Processor
 	}
 	bootstrap := filepath.Join(private, "bootstrap.json")
 	sampling := *testServiceConfig(t, filepath.Join(temporary, "identity")).SamplingConfig
-	launch := func(directory, signer, source, publisher string) ([]byte, error) {
-		return exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-File", installer,
+	launch := func(directory, signer, source, publisher string, extra ...string) ([]byte, error) {
+		args := []string{"-NoProfile", "-NonInteractive", "-File", installer,
 			"-PackageDir", directory, "-SignerSHA256", signer, "-SourceCommit", source,
 			"-ModelPublisherSHA256", publisher, "-EnrollmentOrigin", server.URL, "-CAFile", ca,
-			"-BootstrapFile", bootstrap, "-SamplingConfig", sampling, "-StartupTimeoutSeconds", "35").CombinedOutput()
+			"-BootstrapFile", bootstrap, "-SamplingConfig", sampling, "-StartupTimeoutSeconds", "35"}
+		return exec.Command("pwsh", append(args, extra...)...).CombinedOutput()
 	}
 	refused := func(name, directory, signer, source, publisher, message string) {
 		t.Helper()
@@ -122,7 +125,7 @@ $cpu = Get-CimInstance Win32_Processor
 		requireClean()
 		t.Logf("refused %s and left no service or state", name)
 	}
-	if !upgrade {
+	if mode == "clean" {
 		writeJSON(t, bootstrap, testToken())
 		refused("wrong release signer", pkg, strings.Repeat("0", 64), commit, modelPin, "pinned certificate")
 		refused("wrong source commit", pkg, pin, strings.Repeat("0", 40), modelPin, "signed provenance")
@@ -163,10 +166,6 @@ $cpu = Get-CimInstance Win32_Processor
 		}
 	}
 	writeJSON(t, bootstrap, testToken())
-	out, err := launch(pkg, pin, commit, modelPin)
-	if err != nil {
-		t.Fatalf("clean install: %s (%v)", out, err)
-	}
 	uninstall, err := filepath.Abs("../../tools/service/Uninstall-EndpointService.ps1")
 	if err != nil {
 		t.Fatal(err)
@@ -195,6 +194,72 @@ $cpu = Get-CimInstance Win32_Processor
 		}
 		requireClean()
 	})
+	checkState := func(want string) {
+		t.Helper()
+		cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+			`$ErrorActionPreference = 'Stop'; . .\Distribution.ps1; Get-EndpointSetupState`)
+		cmd.Dir = filepath.Dir(installer)
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatalf("expected Setup state %q, got %s (%v)", want, out, err)
+		}
+	}
+	if mode == "repair" {
+		checkState("fresh")
+		// The bootstrap peer admits the device but provides no mesh address.
+		// Delivery initialization must fail after the admission is committed.
+		mesh := testMeshDelivery(t)
+		region, ack := filepath.Join(private, "region.json"), filepath.Join(private, "ack.pem")
+		writeJSON(t, region, mesh.DERPRegion)
+		if err := os.WriteFile(ack, []byte(mesh.ControllerAckKeyPEM), 0600); err != nil {
+			t.Fatal(err)
+		}
+		errorLog := filepath.Join(private, "install-error.txt")
+		out, err := launch(pkg, pin, commit, modelPin, "-ErrorLog", errorLog,
+			"-MeshServerKey", mesh.MeshServerKey, "-DERPRegionFile", region, "-ControllerAckKeyFile", ack)
+		detail, readErr := os.ReadFile(errorLog)
+		if err == nil || readErr != nil || !strings.HasPrefix(string(detail), "The endpoint ") ||
+			!strings.Contains(string(detail), "service.log") ||
+			!strings.Contains(string(detail), "DeviceAuditSetup.exe again to repair it without using another installer slot") {
+			t.Fatalf("missing post-admission repair guidance: %s %s (%v, %v)", out, detail, err, readErr)
+		}
+		checkState("retained")
+		config := filepath.Join(root, "service.json")
+		cfg, err := loadServiceConfig(config)
+		if err != nil || cfg.Delivery == nil || cfg.Inference == nil {
+			t.Fatalf("lost configuration during rollback: %v", err)
+		}
+		record, found, err := readLocalRetention(retentionPath(config))
+		if err != nil || !found || record.Policy != retentionKeep {
+			t.Fatalf("missing keep record: %v", err)
+		}
+		for _, path := range []string{cfg.Delivery.DERPRegionFile, cfg.Delivery.ControllerAckKeyFile,
+			cfg.Inference.ArtifactFile, filepath.Join(program, "Uninstall-EndpointService.ps1")} {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.Stat(cfg.Enrollment.BootstrapFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("provisioned credential remained after rollback: %v", err)
+		}
+		// Restore the fixture's intended offline configuration. Reinstall must
+		// not need another token or reuse a previous startup's log message.
+		cfg.Delivery = nil
+		writeJSON(t, config, cfg)
+		reinstall := filepath.Join(filepath.Dir(installer), "Reinstall-DeviceAudit.ps1")
+		out, err = exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-File", reinstall, "-ConfirmReport",
+			"-PackageDir", pkg, "-SignerSHA256", pin, "-SourceCommit", commit,
+			"-ModelPublisherSHA256", modelPin, "-StartupTimeoutSeconds", "35").CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte("queued locally")) {
+			t.Fatalf("repair: %s (%v)", out, err)
+		}
+		checkState("healthy")
+		if out, err := exec.Command("pwsh", "-NoProfile", "-Command", "Stop-Service DeviceAuditEndpoint").CombinedOutput(); err != nil {
+			t.Fatalf("stop repaired service: %s (%v)", out, err)
+		}
+		checkState("damaged")
+	} else if out, err := launch(pkg, pin, commit, modelPin); err != nil {
+		t.Fatalf("clean install: %s (%v)", out, err)
+	}
 	if requests.Load() != 2 {
 		t.Fatalf("enrollment requests = %d", requests.Load())
 	}
@@ -279,4 +344,148 @@ func logQualificationPackage(t *testing.T, pkg, pin, commit string) {
 	}
 	t.Logf("verified package: source=%s archive_sha256=%s signer_sha256=%s toolchain=%s model_included=%t",
 		commit, manifest.ArchiveSHA256, pin, manifest.Toolchain, manifest.ModelIncluded)
+}
+
+// TestWindowsCopyEnrollmentConfigACL exercises real Windows NTFS ACLs through
+// Distribution.ps1's Copy-EnrollmentConfig and Copy-Input -Secret helpers on a
+// Windows runner.
+func TestWindowsCopyEnrollmentConfigACL(t *testing.T) {
+	if _, err := exec.LookPath("pwsh"); err != nil {
+		t.Skip("pwsh is not available on PATH")
+	}
+	dist, err := filepath.Abs("../../packaging/windows/Distribution.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentSid := user.User.Sid.String()
+	baseDacl := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + currentSid + ")"
+
+	// The runner's TEMP is an 8.3 short path (RUNNER~1); PowerShell reports the
+	// long path, so compare against that.
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := contracts.EnrollmentConfigV1{
+		SchemaVersion: contracts.EnrollmentConfigV1Version,
+		DeploymentID:  "deployment:win-acl-test",
+		InstallerID:   strings.Repeat("a", 32),
+		Origins:       []string{"https://controller.example"},
+		CAPEM:         nil,
+		DevicePrefix:  "win-acl",
+		InstallerKey:  strings.Repeat("b", 64),
+		ExpiresAt:     "2027-06-01T12:00:00Z",
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("fixture enrollment config invalid: %v", err)
+	}
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(tmp, "device-audit-enrollment.json")
+	if err := os.WriteFile(cfgPath, cfgBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { setTestACL(t, cfgPath, baseDacl) })
+
+	runDist := func(script, inPath, outPath string) ([]byte, error) {
+		cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+			"$ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest; "+
+				"$trustedAccounts = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value); "+
+				". $env:TEST_DIST; "+
+				// Print the raw message: the default error view wraps long
+				// lines, which splits the icacls command the tests look for.
+				"try { "+script+" } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }")
+		cmd.Env = append(os.Environ(),
+			"TEST_DIST="+dist,
+			"TEST_IN="+inPath,
+			"TEST_OUT="+outPath,
+		)
+		return cmd.CombinedOutput()
+	}
+
+	t.Run("accepts broad read ACL", func(t *testing.T) {
+		setTestACL(t, cfgPath, baseDacl+"(A;;FR;;;BU)(A;;FR;;;AU)")
+		outPath := filepath.Join(tmp, "staged-read.json")
+		out, err := runDist("$r = Copy-EnrollmentConfig $env:TEST_IN $env:TEST_OUT; Write-Output $r.RemovableMedia", cfgPath, outPath)
+		if err != nil {
+			t.Fatalf("Copy-EnrollmentConfig refused broad read ACL: %s (%v)", out, err)
+		}
+		if strings.TrimSpace(string(out)) != "False" {
+			t.Fatalf("expected RemovableMedia=False on NTFS, got %q", strings.TrimSpace(string(out)))
+		}
+		got, err := os.ReadFile(outPath)
+		if err != nil || !bytes.Equal(got, cfgBytes) {
+			t.Fatalf("staged config mismatch: %v", err)
+		}
+	})
+
+	broadWriteCases := []struct {
+		name string
+		ace  string
+	}{
+		{name: "Everyone write", ace: "(A;;FW;;;WD)"},
+		{name: "Users modify", ace: "(A;;0x1301bf;;;BU)"},
+		{name: "Users WriteDAC", ace: "(A;;WD;;;BU)"},
+		{name: "Users WriteOwner", ace: "(A;;WO;;;BU)"},
+	}
+	for _, tc := range broadWriteCases {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			setTestACL(t, cfgPath, baseDacl+tc.ace)
+			outPath := filepath.Join(tmp, "staged-bad-"+strings.ReplaceAll(tc.name, " ", "-")+".json")
+			out, err := runDist("$null = Copy-EnrollmentConfig $env:TEST_IN $env:TEST_OUT", cfgPath, outPath)
+			if err == nil {
+				t.Fatalf("Copy-EnrollmentConfig accepted %s", tc.name)
+			}
+			text := string(out)
+			if !strings.Contains(text, "icacls") || strings.Contains(text, cfg.InstallerKey) {
+				t.Fatalf("unexpected refusal for %s: %s", tc.name, text)
+			}
+			if _, statErr := os.Stat(outPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("staged file remained after refusal: %v", statErr)
+			}
+		})
+	}
+
+	t.Run("refuses reparse point", func(t *testing.T) {
+		setTestACL(t, cfgPath, baseDacl)
+		linkPath := filepath.Join(tmp, "link-enrollment.json")
+		if err := os.Symlink(cfgPath, linkPath); err != nil {
+			t.Skipf("symlink creation unavailable in this Windows session: %v", err)
+		}
+		outPath := filepath.Join(tmp, "staged-link.json")
+		if out, err := runDist("$null = Copy-EnrollmentConfig $env:TEST_IN $env:TEST_OUT", linkPath, outPath); err == nil {
+			t.Fatalf("Copy-EnrollmentConfig accepted reparse point: %s", out)
+		}
+		if _, statErr := os.Stat(outPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("staged file remained after reparse point refusal: %v", statErr)
+		}
+	})
+
+	t.Run("keeps strict -Secret refusal with exact icacls fix", func(t *testing.T) {
+		bootstrapPath := filepath.Join(tmp, "bootstrap.json")
+		if err := os.WriteFile(bootstrapPath, []byte(`{"token":"fixture"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { setTestACL(t, bootstrapPath, baseDacl) })
+		setTestACL(t, bootstrapPath, baseDacl+"(A;;FR;;;BU)")
+		outPath := filepath.Join(tmp, "staged-bootstrap.json")
+		out, err := runDist("Copy-Input $env:TEST_IN $env:TEST_OUT 16KB -Secret", bootstrapPath, outPath)
+		if err == nil {
+			t.Fatalf("Copy-Input -Secret accepted broad read ACL")
+		}
+		text := string(out)
+		wantFix := fmt.Sprintf(`icacls "%s" /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"`, bootstrapPath)
+		if !strings.Contains(text, "Restrict the enrollment credential file") || !strings.Contains(text, wantFix) {
+			t.Fatalf("Copy-Input -Secret refusal missing expected icacls fix %q:\n%s", wantFix, text)
+		}
+		if _, statErr := os.Stat(outPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("staged bootstrap remained after refusal: %v", statErr)
+		}
+	})
 }

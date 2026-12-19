@@ -2,10 +2,12 @@ package contracts
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -27,17 +29,27 @@ const (
 	EnrollmentInstallerListV1Version    = "device-audit.enrollment-installer-list.v1"
 	EnrollmentInstallerIssuedV1Version  = "device-audit.enrollment-installer-issued.v1"
 	EnrollmentConfigV1Version           = "device-audit.enrollment-config.v1"
-	InstallerTokenRequestV1Version      = "device-audit.installer-token-request.v1"
+	// Discovery advertises signed v2 support via CapabilityInstallerTokenRequestV2
+	// in ControllerCapabilitiesHeader because the original enrollment-discovery.v1
+	// reader rejects additional JSON fields.
+	InstallerTokenRequestV1Version = "device-audit.installer-token-request.v1"
+	InstallerTokenRequestV2Version = "device-audit.installer-token-request.v2"
 
 	// InstallerTokenIssuerV1 is the issued_by_issuer of a bootstrap token minted
 	// from an installer key. Its subject is the installer ID.
-	InstallerTokenIssuerV1 = "device-audit:installer"
+	InstallerTokenIssuerV1                = "device-audit:installer"
+	EnrollmentRejectionInstallerRevoked   = "installer_revoked"
+	EnrollmentRejectionInstallerExpired   = "installer_expired"
+	EnrollmentRejectionInstallerExhausted = "installer_exhausted"
 	// EnrollmentRejectionSettingsRequired answers an installer request made
 	// before an administrator saved the controller origins.
 	EnrollmentRejectionSettingsRequired = "enrollment_settings_required"
 	// EnrollmentRejectionMeshDeliveryUnavailable answers a mesh delivery
 	// request to a controller that runs without a mesh server.
 	EnrollmentRejectionMeshDeliveryUnavailable = "mesh_delivery_unavailable"
+	// EnrollmentRejectionCAPEMTooLarge answers settings or installer requests
+	// whose CA certificate bundle exceeds MaxEnrollmentCAPEMBytesV1.
+	EnrollmentRejectionCAPEMTooLarge = "ca_pem_too_large"
 
 	MaxEnrollmentOriginsV1      = 8
 	MaxEnrollmentCAPEMBytesV1   = 16 << 10
@@ -49,7 +61,11 @@ const (
 	InstallerDeviceSuffixHexV1 = 20
 )
 
-var installerPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+var (
+	installerPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	// ErrEnrollmentCAPEMTooLarge is returned when a CA PEM bundle exceeds MaxEnrollmentCAPEMBytesV1.
+	ErrEnrollmentCAPEMTooLarge = errors.New("CA PEM exceeds 16 KiB size limit")
+)
 
 // EnrollmentDiscoveryV1 answers GET /v1/enrollment/discovery. An endpoint uses
 // it to find a live controller of its own deployment before sending a key.
@@ -67,7 +83,7 @@ func DeploymentDigestV1(deploymentID string) string {
 
 // EnrollmentSettingsV1 is the ordered list of controller origins written into
 // new installers. The first origin is tried first. CAPEM, when set, is the
-// only trust anchor the endpoint uses for every origin.
+// first trust store tried before system roots on unknown authority.
 type EnrollmentSettingsV1 struct {
 	SchemaVersion string   `json:"schema_version"`
 	Origins       []string `json:"origins"`
@@ -83,7 +99,7 @@ type EnrollmentInstallerRequestV1 struct {
 }
 
 // EnrollmentInstallerV1 describes an installer without its key. Uses counts
-// issued bootstrap tokens, not confirmed admissions.
+// reserved signing keys, including those still awaiting admission.
 type EnrollmentInstallerV1 struct {
 	SchemaVersion string  `json:"schema_version"`
 	ID            string  `json:"id"`
@@ -123,11 +139,35 @@ type EnrollmentConfigV1 struct {
 	ExpiresAt     string   `json:"expires_at"`
 }
 
-// InstallerTokenRequestV1 is sent with the installer key as a bearer token to
-// POST /v1/enrollment/installer-tokens. The reply is a BootstrapTokenV1.
+// InstallerTokenRequestV1 spends a use on every successful exchange.
+// Deprecated: use InstallerTokenRequestV2 to recover interrupted requests.
 type InstallerTokenRequestV1 struct {
 	SchemaVersion string `json:"schema_version"`
 	DeviceID      string `json:"device_id"`
+}
+
+func (v *InstallerTokenRequestV1) UnmarshalJSON(data []byte) error {
+	type wire InstallerTokenRequestV1
+	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "device_id"})
+}
+
+func (v InstallerTokenRequestV1) Validate() error {
+	if v.SchemaVersion != InstallerTokenRequestV1Version || !opaqueIDPattern.MatchString(v.DeviceID) {
+		return fmt.Errorf("invalid installer token request")
+	}
+	return nil
+}
+
+// InstallerTokenRequestV2 is sent with the installer key as a bearer token to
+// POST /v1/enrollment/installer-tokens. A committed retry returns EnrollmentAcceptedV1.
+type InstallerTokenRequestV2 struct {
+	SchemaVersion    string `json:"schema_version"`
+	DeploymentID     string `json:"deployment_id"`
+	InstallerID      string `json:"installer_id"`
+	DeviceID         string `json:"device_id"`
+	PublicKey        string `json:"public_key"`
+	NetworkPublicKey string `json:"network_public_key"`
+	Signature        string `json:"signature"`
 }
 
 func (v *EnrollmentDiscoveryV1) UnmarshalJSON(data []byte) error {
@@ -158,9 +198,9 @@ func (v *EnrollmentConfigV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentConfigV1
 	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "deployment_id", "installer_id", "origins", "ca_pem", "device_prefix", "installer_key", "expires_at"}, "ca_pem")
 }
-func (v *InstallerTokenRequestV1) UnmarshalJSON(data []byte) error {
-	type wire InstallerTokenRequestV1
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "device_id"})
+func (v *InstallerTokenRequestV2) UnmarshalJSON(data []byte) error {
+	type wire InstallerTokenRequestV2
+	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "deployment_id", "installer_id", "device_id", "public_key", "network_public_key", "signature"})
 }
 
 // CanonicalEnrollmentOriginV1 reports whether value is exactly
@@ -199,8 +239,11 @@ func ValidEnrollmentCAPEMV1(value string) error {
 // settings use this form, so padding cannot push an installer config past
 // MaxEnrollmentConfigBytesV1.
 func CanonicalEnrollmentCAPEMV1(value string) (string, error) {
-	if value == "" || len(value) > MaxEnrollmentCAPEMBytesV1 {
+	if value == "" {
 		return "", fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
+	}
+	if len(value) > MaxEnrollmentCAPEMBytesV1 {
+		return "", fmt.Errorf("%w (%d bytes max)", ErrEnrollmentCAPEMTooLarge, MaxEnrollmentCAPEMBytesV1)
 	}
 	var canonical []byte
 	begin := []byte("-----BEGIN ")
@@ -232,7 +275,7 @@ func CanonicalEnrollmentCAPEMV1(value string) (string, error) {
 	}
 	// Re-encoding can lengthen unusually long input lines.
 	if len(canonical) > MaxEnrollmentCAPEMBytesV1 {
-		return "", fmt.Errorf("CA PEM must be 1 to %d bytes", MaxEnrollmentCAPEMBytesV1)
+		return "", fmt.Errorf("%w (%d bytes max)", ErrEnrollmentCAPEMTooLarge, MaxEnrollmentCAPEMBytesV1)
 	}
 	return string(canonical), nil
 }
@@ -359,9 +402,44 @@ func (v EnrollmentConfigV1) Validate() error {
 	return err
 }
 
-func (v InstallerTokenRequestV1) Validate() error {
-	if v.SchemaVersion != InstallerTokenRequestV1Version || !opaqueIDPattern.MatchString(v.DeviceID) {
-		return fmt.Errorf("invalid installer token request")
+func NewInstallerTokenRequestV2(start EnrollmentStartV1, installerID string, signing ed25519.PrivateKey) (InstallerTokenRequestV2, error) {
+	v := InstallerTokenRequestV2{SchemaVersion: InstallerTokenRequestV2Version, DeploymentID: start.DeploymentID, InstallerID: installerID, DeviceID: start.DeviceID, PublicKey: start.PublicKey, NetworkPublicKey: start.NetworkPublicKey}
+	message, err := v.SigningBytes()
+	if err != nil || len(signing) != ed25519.PrivateKeySize || hex.EncodeToString(signing.Public().(ed25519.PublicKey)) != start.PublicKey {
+		return InstallerTokenRequestV2{}, fmt.Errorf("cannot sign installer request, verify the installer config and identity keys")
+	}
+	v.Signature = hex.EncodeToString(ed25519.Sign(signing, message))
+	return v, nil
+}
+
+func (v InstallerTokenRequestV2) SigningBytes() ([]byte, error) {
+	start := EnrollmentStartV1{SchemaVersion: EnrollmentStartV1Version, DeploymentID: v.DeploymentID, DeviceID: v.DeviceID, PublicKey: v.PublicKey, NetworkPublicKey: v.NetworkPublicKey}
+	if v.SchemaVersion != InstallerTokenRequestV2Version || !fixedEnvelopeHex(v.InstallerID, 16) || start.Validate() != nil {
+		return nil, fmt.Errorf("invalid installer request, rebuild it from the enrollment config and both endpoint keys")
+	}
+	return canonicalEnvelopeFields([]string{v.SchemaVersion, v.DeploymentID, v.InstallerID, v.DeviceID, v.PublicKey, v.NetworkPublicKey}), nil
+}
+
+func (v InstallerTokenRequestV2) Validate() error {
+	if _, err := v.SigningBytes(); err != nil {
+		return err
+	}
+	if validateEnvelopeSignature(v.Signature) != nil {
+		return fmt.Errorf("invalid installer signature encoding, sign the request with the endpoint Ed25519 key")
 	}
 	return nil
+}
+
+// VerifiedSigningKeyID returns the complete fingerprint only after proof of possession.
+func (v InstallerTokenRequestV2) VerifiedSigningKeyID() (string, error) {
+	message, err := v.SigningBytes()
+	if err != nil {
+		return "", err
+	}
+	public, _ := hex.DecodeString(v.PublicKey)
+	signature, _ := hex.DecodeString(v.Signature)
+	if !fixedEnvelopeHex(v.Signature, ed25519.SignatureSize) || !ed25519.Verify(public, message, signature) {
+		return "", fmt.Errorf("installer signature failed, sign the request with the matching endpoint key")
+	}
+	return SigningKeyIDV1(public)
 }

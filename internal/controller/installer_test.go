@@ -3,12 +3,18 @@ package controller
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -73,14 +79,24 @@ func (b *enrollmentTestBed) createInstaller(t *testing.T, prefix string, uses, h
 	return issued
 }
 
-// redeem exchanges the installer key and returns the status and, on 201, the token.
-func (b *enrollmentTestBed) redeem(t *testing.T, key, device string) (int, c.BootstrapTokenV1) {
+func installerRequest(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys, device string) c.InstallerTokenRequestV2 {
 	t.Helper()
-	status, data := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV1Version, DeviceID: device}, map[string]string{"Authorization": "Bearer " + key})
+	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(keys.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(keys.networkPublic[:])}
+	request, err := c.NewInstallerTokenRequestV2(start, cfg.InstallerID, keys.signing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request
+}
+
+func (b *enrollmentTestBed) redeem(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys) (int, c.BootstrapTokenV1) {
+	t.Helper()
+	request := installerRequest(t, cfg, keys, installerDevice(t, cfg.DevicePrefix, keys))
+	status, data := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + cfg.InstallerKey})
 	var token c.BootstrapTokenV1
 	if status == http.StatusCreated {
 		if err := json.Unmarshal(data, &token); err != nil || token.Validate() != nil {
-			t.Fatalf("invalid redeemed token %s: %v", data, err)
+			t.Fatal("invalid redeemed token")
 		}
 	} else {
 		var rejection c.EnrollmentErrorV1
@@ -114,7 +130,8 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 		t.Fatalf("discovery status=%d body=%s", status, data)
 	}
 
-	// An installer needs saved settings first.
+	// An invalid public origin leaves settings required.
+	b.service.SetDefaultOrigin("http://audit.example.org")
 	if status, _ := b.do(t, http.MethodGet, "/admin/enrollment-settings", nil, b.adminHeaders()); status != http.StatusNotFound {
 		t.Fatalf("unsaved settings status=%d", status)
 	}
@@ -131,7 +148,7 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 
 	issued := b.createInstaller(t, "lab-a", 2, 24)
 	if strings.Join(issued.Config.Origins, " ") != strings.Join(settings.Origins, " ") || issued.Config.DeploymentID != "deployment:enrollment-test" {
-		t.Fatalf("installer config does not carry the saved settings: %+v", issued.Config)
+		t.Fatal("installer config does not carry the saved settings")
 	}
 	var stored []byte
 	if err := b.db.QueryRow(`SELECT key_sha256 FROM enrollment_installers WHERE id=$1`, issued.Installer.ID).Scan(&stored); err != nil || bytes.Contains(stored, []byte(issued.Config.InstallerKey)) || len(stored) != 32 {
@@ -141,9 +158,9 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 	// An endpoint derives its device ID from its own key and enrolls.
 	keys := newEnrollmentKeys(t)
 	device := installerDevice(t, "lab-a", keys)
-	status, token := b.redeem(t, issued.Config.InstallerKey, device)
+	status, token := b.redeem(t, issued.Config, keys)
 	if status != http.StatusCreated || token.DeviceID != device || token.DeploymentID != issued.Config.DeploymentID {
-		t.Fatalf("redeem status=%d token=%+v", status, token)
+		t.Fatalf("redeem status=%d", status)
 	}
 	challenge := b.challenge(t, token, keys)
 	b.submit(t, token, admissionForChallenge(t, b.clock, challenge, keys), http.StatusCreated)
@@ -152,16 +169,23 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 		t.Fatalf("token provenance issuer=%q subject=%q err=%v", issuer, subject, err)
 	}
 
-	// The admitted device cannot be redeemed again.
-	if status, _ := b.redeem(t, issued.Config.InstallerKey, device); status != http.StatusConflict {
-		t.Fatalf("re-redeem of an enrolled device status=%d", status)
+	// A lost admission response recovers the original receipt, never a second token.
+	request := installerRequest(t, issued.Config, keys, device)
+	status, data = b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + issued.Config.InstallerKey})
+	var recovered c.EnrollmentAcceptedV1
+	if status != http.StatusOK || json.Unmarshal(data, &recovered) != nil || recovered.Validate() != nil || recovered.SigningKeyID != challenge.SigningKeyID || recovered.NetworkPublicKey != challenge.NetworkPublicKey {
+		t.Fatalf("admission recovery status=%d", status)
+	}
+	if _, err := b.db.Exec(`UPDATE device_enrollments SET last_sequence=2 WHERE device_id=$1`, device); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := b.redeem(t, issued.Config, keys); status != http.StatusConflict {
+		t.Fatalf("recovered stale sequence status=%d", status)
 	}
 
-	// A token for a device ID that does not match the presented key is refused
-	// at challenge time, so a leaked key cannot pick a device ID.
+	// A bootstrap token is pinned to the requesting key pair.
 	other := newEnrollmentKeys(t)
-	victim := installerDevice(t, "lab-a", newEnrollmentKeys(t))
-	status, token = b.redeem(t, issued.Config.InstallerKey, victim)
+	status, token = b.redeem(t, issued.Config, newEnrollmentKeys(t))
 	if status != http.StatusCreated {
 		t.Fatalf("second redeem status=%d", status)
 	}
@@ -171,7 +195,7 @@ func TestInstallerOnboardingEndToEnd(t *testing.T) {
 	}
 
 	// Two uses are spent; the cap holds.
-	if status, _ := b.redeem(t, issued.Config.InstallerKey, installerDevice(t, "lab-a", newEnrollmentKeys(t))); status != http.StatusForbidden {
+	if status, _ := b.redeem(t, issued.Config, newEnrollmentKeys(t)); status != http.StatusForbidden {
 		t.Fatalf("exhausted installer status=%d", status)
 	}
 	status, data = b.do(t, http.MethodGet, "/admin/enrollment-installers", nil, b.adminHeaders())
@@ -200,15 +224,15 @@ func TestInstallerRefusals(t *testing.T) {
 		"unknown key":      {strings.Repeat("ab", 32), device(), http.StatusForbidden},
 		"short key":        {"abcd", device(), http.StatusForbidden},
 	} {
-		if status, _ := b.redeem(t, test.key, test.device); status != test.want {
+		request := installerRequest(t, issued.Config, newEnrollmentKeys(t), test.device)
+		if status, _ := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + test.key}); status != test.want {
 			t.Errorf("%s: status=%d want=%d", name, status, test.want)
 		}
 	}
 
 	// Revocation stops the key and the tokens it issued but nobody redeemed.
 	keys := newEnrollmentKeys(t)
-	pending := installerDevice(t, "lab", keys)
-	status, token := b.redeem(t, key, pending)
+	status, token := b.redeem(t, issued.Config, keys)
 	if status != http.StatusCreated {
 		t.Fatalf("redeem status=%d", status)
 	}
@@ -218,8 +242,9 @@ func TestInstallerRefusals(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(data, &revoked) != nil || revoked.Validate() != nil || revoked.RevokedAt == nil {
 		t.Fatalf("revoke status=%d body=%s", status, data)
 	}
-	if status, _ := b.redeem(t, key, device()); status != http.StatusForbidden {
-		t.Fatalf("revoked installer status=%d", status)
+	request := installerRequest(t, issued.Config, keys, token.DeviceID)
+	if status, body := b.do(t, http.MethodPost, "/v1/enrollment/installer-tokens", request, map[string]string{"Authorization": "Bearer " + key}); status != http.StatusForbidden || !bytes.Contains(body, []byte(c.EnrollmentRejectionInstallerRevoked)) || bytes.Contains(body, []byte(key)) || bytes.Contains(body, []byte(token.Token)) {
+		t.Fatalf("incorrect or unsafe revoked installer response, status=%d", status)
 	}
 	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: token.DeploymentID, DeviceID: token.DeviceID, PublicKey: hex.EncodeToString(keys.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(keys.networkPublic[:])}
 	if status, _ := b.do(t, http.MethodPost, "/v1/enrollment/challenges", start, map[string]string{"Authorization": "Bearer " + token.Token}); status != http.StatusForbidden {
@@ -232,12 +257,12 @@ func TestInstallerRefusals(t *testing.T) {
 	// Expiry: a token never outlives its installer, and an expired key is refused.
 	short := b.createInstaller(t, "short", 5, 1)
 	b.clock.Advance(59*time.Minute + 55*time.Second)
-	status, token = b.redeem(t, short.Config.InstallerKey, installerDevice(t, "short", newEnrollmentKeys(t)))
+	status, token = b.redeem(t, short.Config, newEnrollmentKeys(t))
 	if status != http.StatusCreated || token.ExpiresAt != short.Installer.ExpiresAt {
 		t.Fatalf("near-expiry redeem status=%d expires=%s installer=%s", status, token.ExpiresAt, short.Installer.ExpiresAt)
 	}
 	b.clock.Advance(5 * time.Second)
-	if status, _ := b.redeem(t, short.Config.InstallerKey, installerDevice(t, "short", newEnrollmentKeys(t))); status != http.StatusForbidden {
+	if status, _ := b.redeem(t, short.Config, newEnrollmentKeys(t)); status != http.StatusForbidden {
 		t.Fatalf("expired installer status=%d", status)
 	}
 }
@@ -300,5 +325,287 @@ func TestInstallerConfigFitsTheEndpointLimit(t *testing.T) {
 	encoded, err := json.MarshalIndent(issued.Config, "", "  ")
 	if err != nil || len(encoded) > c.MaxEnrollmentConfigBytesV1 {
 		t.Fatalf("installer config is %d bytes, over the endpoint limit %d", len(encoded), c.MaxEnrollmentConfigBytesV1)
+	}
+}
+
+func TestInstallerReservationConcurrentRetries(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	b.saveSettings(t, "https://audit.example.org")
+	cfg := b.createInstaller(t, "lab", 1, 1).Config
+	keys := newEnrollmentKeys(t)
+	device := installerDevice(t, cfg.DevicePrefix, keys)
+	request := installerRequest(t, cfg, keys, device)
+	reject := func(req c.InstallerTokenRequestV2, reason string) {
+		t.Helper()
+		_, err := b.repo.RedeemInstaller(t.Context(), cfg.InstallerKey, req)
+		var rejected *RepositoryRejection
+		if !errors.As(err, &rejected) || rejected.Reason != reason {
+			t.Fatalf("want %s, got %v", reason, err)
+		}
+	}
+	wrong := cfg
+	wrong.DeploymentID = "other"
+	reject(installerRequest(t, wrong, keys, device), c.EnvelopeRejectionDeploymentMismatch)
+	wrong = cfg
+	wrong.InstallerID = strings.Repeat("aa", 16)
+	reject(installerRequest(t, wrong, keys, device), c.EnvelopeRejectionBootstrapInvalid)
+	forged := request
+	forged.DeviceID = "another"
+	reject(forged, c.EnvelopeRejectionInvalidSignature)
+	const count = 12
+	type reply struct {
+		result InstallerRedemption
+		err    error
+	}
+	replies := make(chan reply, count)
+	start := make(chan struct{})
+	for range count {
+		go func() {
+			<-start
+			result, err := b.repo.RedeemInstaller(t.Context(), cfg.InstallerKey, request)
+			replies <- reply{result, err}
+		}()
+	}
+	close(start)
+	var first c.BootstrapTokenV1
+	for i := range count {
+		got := <-replies
+		if got.err != nil || got.result.Token.Validate() != nil {
+			t.Fatalf("concurrent redeem: %v", got.err)
+		}
+		if i == 0 {
+			first = got.result.Token
+		} else if first != got.result.Token {
+			t.Fatal("concurrent retries changed token or expiry")
+		}
+	}
+	var digest []byte
+	var signingID string
+	var uses, rows int
+	if err := b.db.QueryRow(`SELECT uses,(SELECT count(*) FROM bootstrap_tokens),token_sha256,installer_signing_key_id FROM enrollment_installers CROSS JOIN bootstrap_tokens`).Scan(&uses, &rows, &digest, &signingID); err != nil {
+		t.Fatal(err)
+	}
+	expected := sha256.Sum256([]byte(first.Token))
+	full, _ := request.VerifiedSigningKeyID()
+	if uses != 1 || rows != 1 || !bytes.Equal(digest, expected[:]) || signingID != full {
+		t.Fatal("reservation accounting, fingerprint or digest mismatch")
+	}
+	other := newEnrollmentKeys(t)
+	reject(installerRequest(t, cfg, other, installerDevice(t, "lab", other)), c.EnrollmentRejectionInstallerExhausted)
+	changed := keys
+	changed.networkPublic = other.networkPublic
+	reject(installerRequest(t, cfg, changed, device), c.EnvelopeRejectionEnrollmentConflict)
+	if _, err := b.repo.StartEnrollment(t.Context(), first.Token, c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: request.PublicKey, NetworkPublicKey: hex.EncodeToString(other.networkPublic[:])}); err == nil {
+		t.Fatal("accepted substituted network key")
+	}
+	b.challenge(t, first, keys)
+	b.clock.Advance(10 * time.Minute)
+	renewed, err := b.repo.RedeemInstaller(t.Context(), cfg.InstallerKey, request)
+	if err != nil || renewed.Token.Token == first.Token {
+		t.Fatalf("refresh expired token at use cap: %v", err)
+	}
+	if err := b.db.QueryRow(`SELECT uses,(SELECT count(*) FROM bootstrap_tokens WHERE NOT superseded) FROM enrollment_installers`).Scan(&uses, &rows); err != nil || uses != 1 || rows != 1 {
+		t.Fatalf("invalid refresh uses=%d current=%d err=%v", uses, rows, err)
+	}
+	b.challenge(t, renewed.Token, keys)
+	b.clock.Advance(50 * time.Minute)
+	reject(request, c.EnrollmentRejectionInstallerExpired)
+}
+
+func TestInstallerLegacyUpgrade(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	resp, err := b.server.Client().Get(b.server.URL + "/v1/enrollment/discovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var discovery c.EnrollmentDiscoveryV1
+	dec := json.NewDecoder(resp.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&discovery); err != nil || discovery.Validate() != nil {
+		t.Fatalf("strict discovery v1 decode failed for old agent: err=%v discovery=%+v", err, discovery)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("Device-Audit-Installer-Token-Request"); got != "" {
+		t.Fatalf("deprecated discovery header still sent: %q", got)
+	}
+	capsHeader := resp.Header.Get(c.ControllerCapabilitiesHeader)
+	if !c.HasCapabilityHeader(capsHeader, c.CapabilityInstallerTokenRequestV2) || !c.HasCapabilityHeader(capsHeader, c.CapabilityComponentPartNumber) {
+		t.Fatalf("discovery missing unified capabilities: %q", capsHeader)
+	}
+	b.saveSettings(t, "https://audit.example.org")
+	cfg := b.createInstaller(t, "legacy-lab", 3, 1).Config
+	headers := map[string]string{"Authorization": "Bearer " + cfg.InstallerKey}
+	keys := newEnrollmentKeys(t)
+	device := installerDevice(t, cfg.DevicePrefix, keys)
+	request := c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV1Version, DeviceID: device}
+	const path = "/v1/enrollment/installer-tokens"
+	before := deprecatedInstallerRedemptions.Load()
+	for _, invalid := range []any{
+		c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV2Version, DeviceID: device},
+		c.InstallerTokenRequestV1{SchemaVersion: c.InstallerTokenRequestV1Version, DeviceID: "bad-prefix"},
+		map[string]string{"schema_version": c.InstallerTokenRequestV1Version, "device_id": device, "signature": "invalid"},
+	} {
+		if status, _ := b.do(t, http.MethodPost, path, invalid, headers); status != http.StatusBadRequest {
+			t.Fatalf("invalid request reached legacy path, status=%d", status)
+		}
+	}
+	var token c.BootstrapTokenV1
+	for range 2 {
+		previous := token.Token
+		status, data := b.do(t, http.MethodPost, path, request, headers)
+		if status != http.StatusCreated || json.Unmarshal(data, &token) != nil || token.Validate() != nil || token.Token == previous {
+			t.Fatalf("expected a fresh legacy token, status=%d", status)
+		}
+	}
+	var uses, unbound int
+	if err := b.db.QueryRow(`SELECT uses,(SELECT count(*) FROM bootstrap_tokens WHERE installer_signing_key_id IS NULL AND installer_network_key IS NULL) FROM enrollment_installers`).Scan(&uses, &unbound); err != nil || uses != 2 || unbound != 2 || deprecatedInstallerRedemptions.Load() != before+2 {
+		t.Fatalf("legacy accounting uses=%d unbound=%d err=%v", uses, unbound, err)
+	}
+	// Upgrade to a v2-only controller with v1 tokens still in flight.
+	service, err := NewEnrollmentService(b.repo, b.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.RefuseLegacyInstallerTokens()
+	mux := http.NewServeMux()
+	service.Register(mux)
+	b.server = httptest.NewTLSServer(mux)
+	t.Cleanup(b.server.Close)
+	optOutDisc, err := b.server.Client().Get(b.server.URL + "/v1/enrollment/discovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	optOutDisc.Body.Close()
+	if !c.HasCapabilityHeader(optOutDisc.Header.Get(c.ControllerCapabilitiesHeader), c.CapabilityInstallerTokenRequestV2) {
+		t.Fatalf("v2-only discovery must still advertise %s: %q", c.CapabilityInstallerTokenRequestV2, optOutDisc.Header.Get(c.ControllerCapabilitiesHeader))
+	}
+	if status, _ := b.do(t, http.MethodPost, path, request, headers); status != http.StatusBadRequest {
+		t.Fatalf("legacy exchange after opt-out status=%d", status)
+	}
+	other := newEnrollmentKeys(t)
+	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(other.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(other.networkPublic[:])}
+	if status, _ := b.do(t, http.MethodPost, "/v1/enrollment/challenges", start, map[string]string{"Authorization": "Bearer " + token.Token}); status != http.StatusForbidden {
+		t.Fatal("legacy challenge accepted a mismatched signing key")
+	}
+	challenge := b.challenge(t, token, keys)
+	b.submit(t, token, admissionForChallenge(t, b.clock, challenge, keys), http.StatusCreated)
+	if status, _ := b.redeem(t, cfg, other); status != http.StatusCreated {
+		t.Fatalf("legacy opt-out affected v2, status=%d", status)
+	}
+	if status, _ := b.redeem(t, cfg, newEnrollmentKeys(t)); status != http.StatusForbidden {
+		t.Fatalf("legacy and signed redemptions must share a limit, status=%d", status)
+	}
+}
+
+func TestInstallerBootstrapTokenScope(t *testing.T) {
+	request := c.InstallerTokenRequestV2{DeploymentID: "deployment", InstallerID: "installer", NetworkPublicKey: "network"}
+	token := func(r c.InstallerTokenRequestV2, signing, row string) string {
+		return installerBootstrapToken(r, []byte("test"), signing, row, time.Unix(0, 0)).Token
+	}
+	base := token(request, "signing", "row")
+	changed := request
+	changed.DeploymentID += "2"
+	deployment := token(changed, "signing", "row")
+	changed = request
+	changed.InstallerID += "2"
+	installer := token(changed, "signing", "row")
+	changed = request
+	changed.NetworkPublicKey += "2"
+	for _, got := range []string{deployment, installer, token(changed, "signing", "row"), token(request, "signing2", "row"), token(request, "signing", "row2")} {
+		if got == base {
+			t.Fatal("token derivation ignored a scope field")
+		}
+	}
+}
+
+func TestInstallerDeploymentCA(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	b.service.SetDefaultOrigin("https://audit.example.org")
+	checkOrigin := func(want string) {
+		t.Helper()
+		status, data := b.do(t, http.MethodGet, "/admin/enrollment-settings", nil, b.adminHeaders())
+		var settings c.EnrollmentSettingsV1
+		if status != http.StatusOK || json.Unmarshal(data, &settings) != nil || settings.Validate() != nil || strings.Join(settings.Origins, " ") != want || settings.CAPEM != nil {
+			t.Errorf("unexpected settings for %s: status %d", want, status)
+		}
+	}
+	checkOrigin("https://audit.example.org")
+	if b.createInstaller(t, "public", 1, 1).Config.CAPEM != nil {
+		t.Fatal("unexpected deployment CA")
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if err := b.service.SetDeploymentCA(root); err != nil {
+		t.Fatal(err)
+	}
+	check := func(prefix, origin, want string) {
+		t.Helper()
+		cfg := b.createInstaller(t, prefix, 1, 1).Config
+		if strings.Join(cfg.Origins, " ") != origin {
+			t.Errorf("%s installer has wrong origin", prefix)
+		}
+		got := cfg.CAPEM
+		if got == nil || *got != want {
+			t.Errorf("%s installer has wrong CA bundle", prefix)
+		}
+	}
+	check("private", "https://audit.example.org", root)
+	extra := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b.server.Certificate().Raw}))
+	bundle := extra + root + extra
+	status, _ := b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: []string{"https://audit.example.org"}, CAPEM: &bundle}, b.adminHeaders())
+	if status != http.StatusOK {
+		t.Fatalf("save status %d", status)
+	}
+	check("combined", "https://audit.example.org", root+extra)
+	b.saveSettings(t, "https://other.example.org")
+	checkOrigin("https://other.example.org")
+	check("edited", "https://other.example.org", root)
+	// Each certificate fits on its own, but the two together exceed the wire limit.
+	template.DNSNames = []string{strings.Repeat("a", c.MaxEnrollmentCAPEMBytesV1*3/4-550)}
+	der, err = x509.CreateCertificate(rand.Reader, template, template, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if _, err := c.CanonicalEnrollmentCAPEMV1(large); err != nil || len(large)+len(root) <= c.MaxEnrollmentCAPEMBytesV1 {
+		t.Fatal("expected a valid CA just below the size limit")
+	}
+	if _, err := b.service.installerCA(&large); err == nil {
+		t.Fatal("accepted oversized combined CA")
+	}
+	status, body := b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: []string{"https://audit.example.org"}, CAPEM: &large}, b.adminHeaders())
+	var rejection c.EnrollmentErrorV1
+	if status != http.StatusBadRequest || json.Unmarshal(body, &rejection) != nil || rejection.Reason != c.EnrollmentRejectionCAPEMTooLarge {
+		t.Fatalf("combined oversized CA: status=%d body=%s", status, body)
+	}
+	oversized := large + large
+	status, body = b.do(t, http.MethodPut, "/admin/enrollment-settings", c.EnrollmentSettingsV1{SchemaVersion: c.EnrollmentSettingsV1Version, Origins: []string{"https://audit.example.org"}, CAPEM: &oversized}, b.adminHeaders())
+	rejection = c.EnrollmentErrorV1{}
+	if status != http.StatusBadRequest || json.Unmarshal(body, &rejection) != nil || rejection.Reason != c.EnrollmentRejectionCAPEMTooLarge {
+		t.Fatalf("single oversized CA: status=%d body=%s", status, body)
+	}
+}
+
+// The admin opens the Windows setup download as a plain link, so a missing
+// file must answer with the remedy rather than a bare 404.
+func TestWindowsSetupDownloadExplainsMissingFile(t *testing.T) {
+	s := &EnrollmentService{}
+	for _, path := range []string{t.TempDir() + "/DeviceAuditSetup.exe", t.TempDir()} {
+		if err := s.SetWindowsSetup(path, ""); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		s.downloadWindowsSetup(rec, httptest.NewRequest(http.MethodGet, "/admin/enrollment-setup/windows", nil))
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "--windows-setup-file") || !strings.Contains(rec.Body.String(), "--check-config") {
+			t.Fatalf("%s: %d %q", path, rec.Code, rec.Body.String())
+		}
 	}
 }

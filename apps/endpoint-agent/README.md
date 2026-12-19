@@ -47,8 +47,11 @@ endpoint-agent --enroll --state-dir /private/parent/endpoint-identity \
 `--enrollment-config` replaces `--enrollment-origin`, `--ca-file` and the token
 on standard input. The agent probes each origin's discovery route for up to 5
 seconds, in order. It uses the first controller that passes TLS verification
-and serves the configured deployment. Then it exchanges the installer key for
-a one-use bootstrap token and enrolls as `<prefix>-<key fingerprint>`. It pins
+and serves the configured deployment with signed v2 redemption. If discovery
+lacks `installer_token_request_v2` in `X-Device-Audit-Capabilities`, upgrade
+the controller or configure the proxy to forward that header. The endpoint never falls back to a
+legacy exchange that could spend another use. It signs the deployment, installer,
+device and both public keys to obtain a one-use bootstrap token. It pins
 its keys and device ID before it uses the network, so rerunning after an
 outage or after success is safe. A rerun after success prints the stored
 receipt and spends no installer use. The Linux script from the console runs
@@ -104,12 +107,23 @@ this deliberately blocks retries rather than replacing identity. Restart reuses
 the same key bundle and receipt. A pending enrollment may retry its existing
 tuple; an admitted installation returns its saved receipt without redemption.
 
-A dropped admission response is uncertain. A consumed-token rejection cannot
-establish whether a previous request committed. Keep the entire state directory,
-stop retrying, and reconcile with an authorized operator. Do not delete keys,
-reset permissions or issue a replacement identity as an automatic recovery step.
-Receipt reconciliation after a lost enrollment response, revocation,
-backup/restore and deletion remain separate work. Signing and network rotation
+After a lost installer response, rerun with the same installer and protected
+state directory. The controller can return the live token, refresh an expired
+unused token within the same reservation, or recover a matching admission
+receipt while the installer is live and the sequence is still 1. The endpoint
+checks the receipt against both retained keys. If admission rejects a token
+and redemption returns a replacement, the agent retries admission once.
+A consumed-token rejection
+alone cannot confirm admission. For a standalone administrator-issued token
+or a conflicting binding, keep all state and have the operator reconcile the
+keys with the controller before retrying.
+
+Each request gets at most three attempts. Transient failures use 100 ms
+and 200 ms backoff unless the server specifies Retry-After. A delay over
+five seconds or beyond the request deadline ends the run. A verified server
+Date more than five minutes off stops that origin before further exchanges.
+
+Signing and network rotation
 are local to this process and are recorded in
 [identity-rotation-130](../../docs/validation/identity-rotation-130.md). Local
 rollback of the public receipt is not remote de-admission.
@@ -387,8 +401,8 @@ Start-Service DeviceAuditEndpoint
 With an installer config, pass `-EnrollmentConfig installer.json` instead of
 `-EnrollmentOrigin`, `-CAFile` and `-BootstrapFile`. The service config then
 names `enrollment.config_file`. The service deletes that file once admission is
-confirmed, or at once when it is invalid or expired. After a failure such as an
-unreachable controller, it keeps the file for the SCM restart.
+confirmed, if the file is invalid, or when redemption confirms expiry or
+revocation. It keeps the file for an SCM restart after an outage or clock error.
 
 `--service --service-config <file>` runs only under the service control
 manager. The installer creates `DeviceAuditEndpoint` as
@@ -828,3 +842,31 @@ For provenance verification and a clean Windows install, see the
 [Windows package runbook](../../packaging/windows/README.md).
 `--check-service-config --service-config <path>` performs the install-time
 configuration and bundled model validation without starting the service.
+
+## Component part numbers and compatibility gate
+
+Because strict `ComponentV2` decoders reject unknown JSON fields, rollout of
+`ComponentV2.part_number` is controller-first. Upgraded controllers advertise
+`component_part_number` in `X-Device-Audit-Capabilities` on enrollment discovery
+(`GET /v1/enrollment/discovery`), admission (`POST /v1/enrollment`), and
+accepted mesh evidence responses (`POST /v1/evidence`). The endpoint agent
+keeps controller capabilities strictly in memory (never trusting persisted
+capability state across restarts): on startup it re-learns capabilities from
+TLS-verified discovery when an enrollment origin is configured, and otherwise
+starts disabled until a signature-verified accepted mesh acknowledgement
+advertises `component_part_number`. Absence of the header drops the capability.
+
+If a controller is downgraded after evidence containing `part_number` has
+already been signed and queued, a controller-signed `invalid_payload`
+acknowledgement disables `component_part_number` in memory and triggers a
+bounded one-time recovery: each unexpired incompatible head is re-signed under
+a fresh monotonic sequence with `inventory.components: []` (preserving the
+sample's `collected_at` and original `expires_at`), committed to the spool
+before removing the rejected head, and drained without wedging delivery.
+
+The service and daemon emit collected hardware components (with `part_number`
+populated strictly from SMBIOS type 17 `PartNumber` for RAM and storage
+`ProductId`/model for disks) only when `component_part_number` is advertised.
+Against an older controller that does not send the header, or in standalone
+offline modes (`--collect-telemetry`, `--sample`), the agent emits
+`inventory.components: []` exactly as before.

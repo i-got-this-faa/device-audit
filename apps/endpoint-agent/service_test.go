@@ -120,6 +120,21 @@ func waitFor(t *testing.T, what string, timeout time.Duration, ok func() bool) {
 	}
 }
 
+func TestFirstSampleMessageForSetup(t *testing.T) {
+	store, state := testStore(t)
+	cfg := testServiceConfig(t, state)
+	if got := cfg.firstSampleMessage(42); got != "first endpoint telemetry snapshot signed and queued" {
+		t.Fatalf("offline startup message = %q", got)
+	}
+	if err := store.saveMeshDelivery(testMeshDelivery(t)); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Delivery = loadProvisionedDelivery(state)
+	if got := cfg.firstSampleMessage(42); got != "first endpoint telemetry snapshot queued for controller delivery sequence 42" {
+		t.Fatalf("setup cannot identify the first report awaiting acceptance: %q", got)
+	}
+}
+
 // The pipeline signs every snapshot with the admitted identity, keeps
 // sampling through a collector failure, stops cleanly on cancellation and
 // continues the same identity and sequence after a restart.

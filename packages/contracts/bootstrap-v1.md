@@ -70,8 +70,9 @@ promoted to network admission. No external mesh operation occurs in this transac
 Only after commit, HTTP 201 returns `enrollment-accepted.v1` with deployment,
 device, signing key ID, network public key and `last_sequence: 1`. This TLS
 response is not an acknowledgement-v1 signed receipt. A lost commit response is
-uncertain; a retry must not fabricate success. Receipt reconciliation remains
-separate work.
+uncertain; a retry must not fabricate success. Standalone tokens require operator
+reconciliation. [Installer onboarding](enrollment-installer-v1.md) supports a
+scoped receipt lookup for a committed reservation.
 
 Errors use `enrollment-error.v1` with `reason`. Malformed requests are 400,
 authorization/proof/expiry failures 403, consumed challenges or conflicting

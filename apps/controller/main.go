@@ -30,6 +30,7 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/health"
 	"github.com/i-got-this-faa/device-audit/packages/pricing"
 	"tailscale.com/tailcfg"
 )
@@ -58,6 +59,8 @@ type environment struct {
 	ChainIndependentRPCURL string
 	WindowsSetupFile       string
 	WindowsSetupURL        string
+	// CheckConfig lets `docker compose run` reuse the service's flags for --check-config.
+	CheckConfig bool
 }
 
 func main() {
@@ -89,6 +92,7 @@ func environmentFromOS() environment {
 		ChainIndependentRPCURL: os.Getenv("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL"),
 		WindowsSetupFile:       os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_FILE"),
 		WindowsSetupURL:        os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_URL"),
+		CheckConfig:            os.Getenv("DEVICE_AUDIT_CHECK_CONFIG") == "true",
 	}
 	return env
 }
@@ -103,6 +107,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	transport := flags.String("transport", "loopback", "loopback or mesh")
 	meshState := flags.String("mesh-state-dir", "", "private persisted controller mesh state")
 	meshInit := flags.Bool("mesh-init", false, "exclusively provision controller mesh identity and exit")
+	meshPublicKey := flags.Bool("mesh-public-key", false, "print the existing controller mesh public key and exit")
 	regionFile := flags.String("derp-region-file", "", "local explicit self-hosted DERP region JSON")
 	ackKeyFile := flags.String("ack-key-file", "", "PKCS#8 PEM Ed25519 key that signs mesh evidence acknowledgements")
 	databaseURL := flags.String("database-url", "", "PostgreSQL URL; empty keeps development samples in memory")
@@ -116,15 +121,19 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	githubRequire2FA := flags.Bool("github-require-2fa", defaults.GitHubRequire2FA, "deny sign-in when the GitHub account has no two-factor authentication")
 	publicOrigin := flags.String("public-origin", defaults.PublicOrigin, "public HTTPS origin used for cookies and Origin checks")
 	deploymentID := flags.String("deployment-id", defaults.DeploymentID, "enable durable bootstrap enrollment for this configured deployment")
+	deploymentCAFile := flags.String("enrollment-ca-file", "", "public deployment CA PEM included in enrollment installers")
 	tlsCertFile := flags.String("tls-cert-file", defaults.TLSCertFile, "TLS certificate PEM file for the controller listener")
 	tlsKeyFile := flags.String("tls-key-file", defaults.TLSKeyFile, "TLS private-key PEM file for the controller listener")
 	publisherKeyFile := flags.String("model-publisher-key-file", "", "PKIX PEM Ed25519 public key that model manifests must verify against; enables the model registry")
 	auditKeyFile := flags.String("audit-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs off-chain audit manifests; enables audit manifests")
 	sustainabilityFactorsFile := flags.String("sustainability-factors-file", "", "LIF02 sustainability factor set JSON (device-audit.sustainability-factors.v1); without it, sustainability assessments are insufficient_evidence")
 	chainDescriptorFile := flags.String("chain-descriptor-file", defaults.ChainDescriptorFile, "enabled CHAIN01 descriptor JSON; enables durable audit anchoring with DEVICE_AUDIT_CHAIN_RPC_URL and DEVICE_AUDIT_CHAIN_SIGNER_URL")
+	refuseLegacyInstallerTokens := flags.Bool("refuse-legacy-installer-tokens", false, "reject deprecated unsigned installer-token-request.v1 exchanges")
 	windowsSetupFile := flags.String("windows-setup-file", defaults.WindowsSetupFile, "optional local DeviceAuditSetup.exe file served at /admin/enrollment-setup/windows")
 	windowsSetupURL := flags.String("windows-setup-url", defaults.WindowsSetupURL, "optional HTTPS URL redirected from /admin/enrollment-setup/windows when no local file is set")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
+	predictionMinInterval := flags.Duration("prediction-min-interval", controller.DefaultPredictionMinInterval, "minimum interval between recorded health predictions per device (positive, at most 1h)")
+	predictionSweepInterval := flags.Duration("prediction-sweep-interval", controller.DefaultPredictionSweepInterval, "how often the controller sweeps enrolled active devices for due health predictions (positive, at most 1h)")
 	journalDir := flags.String("revocation-journal-dir", "", "directory of the append-only revocation journal kept outside the database; every revocation, retirement, removal and console role change is written and fsynced there before it commits. A restore re-applies it. Needs --ack-key-file and --deployment-id (SEC12 #311)")
 	journalCheckpoint := flags.Duration("revocation-journal-checkpoint", 15*time.Minute, "how often the journal gets a checkpoint entry, which bounds how stale it can look to the DR drill")
 	relayAdmissionFile := flags.String("relay-admission-file", "", "relay admission JSON this controller writes: its own mesh key plus every enrolled device network key that is not revoked or retired, republished after each enrollment, rotation, revocation, retirement and removal. The relay reads it and nothing else (SEC13 #312). Needs --deployment-id and --mesh-state-dir")
@@ -141,6 +150,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	queryQueue := flags.Int("query-max-queue", admissionDefaults[controller.AdmissionQuery].MaxQueue, "console read requests allowed to wait for a slot")
 	admissionWait := flags.Duration("admission-max-wait", admissionDefaults[controller.AdmissionEvidence].MaxWait, "longest a queued request waits for a slot before it is refused")
 	diagnosticKeyFile := flags.String("diagnostic-signing-key-file", "", "PKCS#8 PEM Ed25519 private key that signs controller diagnostic assignments; enables diagnostics")
+	checkConfig := flags.Bool("check-config", defaults.CheckConfig, "check every startup requirement, print one fix per problem and exit without listening or migrating")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -155,12 +165,38 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	if !provided["github-client-secret"] {
 		*githubClientSecret = defaults.GitHubClientSecret
 	}
-	if *meshInit {
+	if *checkConfig {
+		return runDoctor(ctx, doctorConfig{
+			databaseURL: *databaseURL, deploymentID: *deploymentID, transport: *transport, meshState: *meshState,
+			tlsCertFile: *tlsCertFile, tlsKeyFile: *tlsKeyFile, ackKeyFile: *ackKeyFile, auditKeyFile: *auditKeyFile,
+			diagnosticKey: *diagnosticKeyFile, publisherKey: *publisherKeyFile, relayAdmission: *relayAdmissionFile,
+			regionFile:              *regionFile,
+			journalDir:              *journalDir,
+			enrollmentCAFile:        *deploymentCAFile,
+			sustainabilityFactors:   *sustainabilityFactorsFile,
+			chainDescriptor:         *chainDescriptorFile,
+			chainRPCURL:             defaults.ChainRPCURL,
+			chainSignerURL:          defaults.ChainSignerURL,
+			chainIndependentRPCURL:  defaults.ChainIndependentRPCURL,
+			metricsTokenFile:        *metricsTokenFile,
+			windowsSetupFile:        *windowsSetupFile,
+			windowsSetupURL:         *windowsSetupURL,
+			predictionMinInterval:   *predictionMinInterval,
+			predictionMinSet:        provided["prediction-min-interval"],
+			predictionSweepInterval: *predictionSweepInterval,
+			predictionSweepSet:      provided["prediction-sweep-interval"],
+			auth: authFlags{clientID: *githubClientID, clientSecret: *githubClientSecret, org: *githubOrg,
+				adminTeam: *githubAdminTeam, redirectURL: *githubRedirectURL, publicOrigin: *publicOrigin},
+		}, time.Now(), os.Stdout)
+	}
+	if *meshInit || *meshPublicKey {
 		if *meshState == "" {
 			return errors.New("mesh initialization requires --mesh-state-dir")
 		}
-		if err := mesh.InitializeServer(*meshState); err != nil {
-			return err
+		if *meshInit {
+			if err := mesh.InitializeServer(*meshState); err != nil {
+				return err
+			}
 		}
 		public, err := mesh.ServerPublicKey(*meshState)
 		if err != nil {
@@ -171,6 +207,19 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	if *transport != "loopback" && *transport != "mesh" {
 		return errors.New("transport must be loopback or mesh")
+	}
+	if err := controller.ValidatePredictionInterval("--prediction-min-interval", *predictionMinInterval, health.MaxEvidenceAge); err != nil {
+		return err
+	}
+	if err := controller.ValidatePredictionInterval("--prediction-sweep-interval", *predictionSweepInterval, health.MaxEvidenceAge); err != nil {
+		return err
+	}
+	var deploymentCA string
+	if *deploymentCAFile != "" {
+		var err error
+		if deploymentCA, err = loadEnrollmentCA(*deploymentCAFile); err != nil {
+			return err
+		}
 	}
 	var tlsConfig *tls.Config
 	if *tlsCertFile != "" || *tlsKeyFile != "" {
@@ -306,13 +355,15 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	var deviceState *controller.DeviceStateService
 	var revocation *controller.RevocationService
 	var modelRegistry *controller.ModelRegistryService
+	var publisherKey ed25519.PublicKey
 	var diagnostics *controller.DiagnosticService
 	var diagnosticKeyID string
 	if *publisherKeyFile != "" {
 		if repository == nil || consoleAuth == nil {
 			return errors.New("the model registry requires --deployment-id, a durable database and administrator authentication")
 		}
-		publisherKey, err := loadPublisherKey(*publisherKeyFile)
+		var err error
+		publisherKey, err = loadPublisherKey(*publisherKeyFile)
 		if err != nil {
 			return err
 		}
@@ -381,6 +432,15 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		if err != nil {
 			return err
 		}
+		enrollment.SetDefaultOrigin(*publicOrigin)
+		if deploymentCA != "" {
+			if err := enrollment.SetDeploymentCA(deploymentCA); err != nil {
+				return err
+			}
+		}
+		if *refuseLegacyInstallerTokens {
+			enrollment.RefuseLegacyInstallerTokens()
+		}
 		if err := enrollment.SetWindowsSetup(*windowsSetupFile, *windowsSetupURL); err != nil {
 			return err
 		}
@@ -414,6 +474,28 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			return err
 		}
 	}
+	var predictionRecorder *controller.PredictionRecorder
+	if repository != nil {
+		var err error
+		predictionRecorder, err = controller.NewPredictionRecorder(repository, controller.PredictionRecorderConfig{
+			Health: controller.HealthConfig{
+				PublisherKey:      publisherKey,
+				EvaluationReports: repository,
+			},
+			MinInterval:   *predictionMinInterval,
+			SweepInterval: *predictionSweepInterval,
+		})
+		if err != nil {
+			return fmt.Errorf("prediction recorder startup failed: %w", err)
+		}
+	}
+	// Establish the pre-upgrade endpoint baseline before a live report can
+	// supersede a correction or pricing can read an incomplete inventory.
+	if repository != nil {
+		if err := repository.BackfillEndpointInventory(ctx); err != nil {
+			return fmt.Errorf("endpoint inventory backfill failed: %w", err)
+		}
+	}
 	listener, err := listenController(*address, *transport, tlsConfig != nil, repository != nil)
 	if err != nil {
 		return fmt.Errorf("listen failed: %w", err)
@@ -423,11 +505,10 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	if repository != nil {
 		metricsToken := ""
 		if *metricsTokenFile != "" {
-			data, err := os.ReadFile(*metricsTokenFile)
-			if err != nil {
-				return errors.New("read --metrics-token-file")
+			var err error
+			if metricsToken, err = loadMetricsToken(*metricsTokenFile); err != nil {
+				return err
 			}
-			metricsToken = string(data)
 		}
 		var err error
 		if ops, err = controller.NewOpsHealthService(repository, consoleAuth, metricsToken, controller.OpsThresholds{}); err != nil {
@@ -491,6 +572,18 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		rollupCtx, stopRollup := context.WithCancel(ctx)
 		defer stopRollup()
 		go repository.RunFleetReliability(rollupCtx)
+	}
+	if predictionRecorder != nil {
+		predCtx, stopPredictions := context.WithCancel(ctx)
+		predDone := make(chan struct{})
+		go func() {
+			defer close(predDone)
+			predictionRecorder.Run(predCtx)
+		}()
+		defer func() {
+			stopPredictions()
+			<-predDone
+		}()
 	}
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	if *transport == "mesh" {
@@ -725,12 +818,18 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		}
 		authConfig.Assistant = assistant.NewOpenAI(key, model)
 	}
-	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") == "true" {
-		provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
-		if err != nil {
-			return nil, err
+	prices, err := partPriceProvider()
+	if err != nil {
+		return nil, err
+	}
+	if prices != nil {
+		// Assign only a non-nil store: a typed nil would look configured.
+		var store pricing.Store
+		if repository != nil {
+			store = repository.PartPriceStore()
+			authConfig.FleetParts = repository
 		}
-		authConfig.Pricing = pricing.NewCatalogue(provider)
+		authConfig.Pricing = pricing.NewCatalogue(prices, store)
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"
@@ -742,6 +841,28 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		authConfig.Federated = repository.ConsoleFederated()
 	}
 	return auth.NewService(authConfig)
+}
+
+// partPriceProvider returns the configured online price provider, or nil
+// when online part pricing is off. --check-config uses the same rules.
+func partPriceProvider() (pricing.Provider, error) {
+	if os.Getenv("DEVICE_AUDIT_PART_PRICES_ENABLED") != "true" {
+		return nil, nil
+	}
+	provider, err := pricing.NewProvider(os.Getenv("DEVICE_AUDIT_PART_PRICES_PROVIDER"), os.Getenv("DEVICE_AUDIT_PART_PRICES_API_KEY"))
+	if err != nil {
+		return nil, err
+	}
+	// An optional second provider fills in when the first is down or
+	// returns fewer than three listings.
+	if name := os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_PROVIDER"); name != "" {
+		fallback, err := pricing.NewProvider(name, os.Getenv("DEVICE_AUDIT_PART_PRICES_FALLBACK_API_KEY"))
+		if err != nil {
+			return nil, fmt.Errorf("fallback part-price provider: %w", err)
+		}
+		provider = pricing.Fallback{Primary: provider, Secondary: fallback}
+	}
+	return provider, nil
 }
 
 // relayProbe reports whether the self-hosted DERP relay accepts a TCP

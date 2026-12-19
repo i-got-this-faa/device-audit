@@ -3,8 +3,11 @@ package mesh
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go4.org/mem"
@@ -15,8 +18,18 @@ import (
 	"tailscale.com/types/key"
 )
 
-// ErrRelayUnavailable wraps every CheckRelay failure so callers can report it.
-var ErrRelayUnavailable = errors.New("self-hosted DERP relay unavailable")
+var (
+	// ErrRelayUnavailable wraps every CheckRelay failure so callers can report it.
+	ErrRelayUnavailable = errors.New("self-hosted DERP relay unavailable")
+	// ErrRelayCertPinMismatch reports a sha256-raw relay certificate pin mismatch.
+	ErrRelayCertPinMismatch = errors.New("relay certificate pin mismatch")
+	// ErrRelayTLS reports a non-pin TLS verification or handshake failure against the relay.
+	ErrRelayTLS = errors.New("relay TLS verification failed")
+	// ErrRelayUnreachable reports a TCP, DNS, timeout, or DERP upgrade failure reaching the relay.
+	ErrRelayUnreachable = errors.New("relay unreachable")
+	// ErrRelayAdmissionDenied reports that the relay closed the session after receiving the client's network key.
+	ErrRelayAdmissionDenied = errors.New("relay closed session after handshake")
+)
 
 // Tailcat discovers the controller through the configured relay, so a cold
 // mesh session needs it even when the data path later goes direct.
@@ -69,14 +82,15 @@ func checkRelay(ctx context.Context, cfg DERPConfig, nodeKey key.NodePrivate) er
 	c := derphttp.NewRegionClient(nodeKey, discardLog, netmon.NewStatic(), func() *tailcfg.DERPRegion { return bridge.region() })
 	defer c.Close()
 	if err := c.Connect(ctx); err != nil {
-		return fmt.Errorf("%w: %s: connect: %v", ErrRelayUnavailable, where, err)
+		cause := classifyRelayDialError(bridge.lastDialErr())
+		return fmt.Errorf("%w: %w: %s: connect: %v", ErrRelayUnavailable, cause, where, err)
 	}
 	var ping [8]byte
 	if _, err := rand.Read(ping[:]); err != nil {
 		return errors.New("generate relay ping")
 	}
 	if err := c.SendPing(ping); err != nil {
-		return fmt.Errorf("%w: %s: ping: %v", ErrRelayUnavailable, where, err)
+		return fmt.Errorf("%w: %w: %s: ping: %v", ErrRelayUnavailable, ErrRelayAdmissionDenied, where, err)
 	}
 	result := make(chan error, 1)
 	go func() {
@@ -95,11 +109,54 @@ func checkRelay(ctx context.Context, cfg DERPConfig, nodeKey key.NodePrivate) er
 	select {
 	case err := <-result:
 		if err != nil {
-			return fmt.Errorf("%w: %s: %v", ErrRelayUnavailable, where, err)
+			return fmt.Errorf("%w: %w: %s: %v", ErrRelayUnavailable, ErrRelayAdmissionDenied, where, err)
 		}
 		return nil
 	case <-ctx.Done():
 		c.Close()
-		return fmt.Errorf("%w: %s: no ping reply before deadline", ErrRelayUnavailable, where)
+		return fmt.Errorf("%w: %w: %s: no ping reply before deadline", ErrRelayUnavailable, ErrRelayUnreachable, where)
 	}
+}
+
+func classifyPinnedCertError(err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "cert hash does not match expected cert hash") ||
+		strings.Contains(msg, "expected cert not presented") ||
+		strings.Contains(msg, "unexpected multiple certs presented") {
+		return fmt.Errorf("%w: %w", ErrRelayCertPinMismatch, err)
+	}
+	return fmt.Errorf("%w: %w", ErrRelayTLS, err)
+}
+
+func classifyRelayDialError(err error) error {
+	if err == nil {
+		return ErrRelayUnreachable
+	}
+	if errors.Is(err, ErrRelayCertPinMismatch) {
+		return ErrRelayCertPinMismatch
+	}
+	if errors.Is(err, ErrRelayTLS) {
+		return ErrRelayTLS
+	}
+	if isRelayTLSError(err) {
+		return ErrRelayTLS
+	}
+	return ErrRelayUnreachable
+}
+
+func isRelayTLSError(err error) bool {
+	var certVerify *tls.CertificateVerificationError
+	var unknownAuth x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var certInvalid x509.CertificateInvalidError
+	var sysRoots x509.SystemRootsError
+	var recordHdr tls.RecordHeaderError
+	var alertErr tls.AlertError
+	if errors.As(err, &certVerify) || errors.As(err, &unknownAuth) || errors.As(err, &hostnameErr) ||
+		errors.As(err, &certInvalid) || errors.As(err, &sysRoots) || errors.As(err, &recordHdr) ||
+		errors.As(err, &alertErr) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "tls:") || strings.Contains(msg, "x509:")
 }

@@ -476,3 +476,50 @@ func (s *evidenceSpool) archiveExpired(now time.Time) (string, error) {
 	s.failed = false
 	return name, nil
 }
+
+// replaceIncompatibleHead durably enqueues a freshly signed downgrade
+// replacement at the tail of the spool and removes the incompatible head that
+// was rejected by a downgraded controller. Committing the replacement before
+// removing the old head keeps crash recovery monotonic and lossless.
+func (s *evidenceSpool) replaceIncompatibleHead(rejectedSeq uint64, replacement contracts.EvidenceEnvelopeV1) error {
+	raw, err := json.Marshal(replacement)
+	if err != nil {
+		return errors.New("encode replacement spool record")
+	}
+	if _, err := s.verify(raw); err != nil {
+		return err
+	}
+	data := append(raw, '\n')
+	if len(data) > maxSpoolRecordBytes {
+		return errors.New("replacement envelope exceeds spool record bound")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed || s.legacyMore || len(s.queue) == 0 || s.queue[0].sequence != rejectedSeq {
+		return errors.New("incompatible spool head is unavailable for replacement")
+	}
+	if replacement.Sequence <= s.lastSequence() {
+		return errors.New("replacement sequence did not increase")
+	}
+	newSize := s.size - s.queue[0].size + int64(len(data))
+	if newSize > s.maxBytes {
+		return errEvidenceFull
+	}
+	s.failed = true
+	if err := s.stageRecord(data); err != nil {
+		return err
+	}
+	if err := commitSpoolRename(s.root, spoolPending, recordName(replacement.Sequence)); err != nil {
+		return fmt.Errorf("commit replacement spool record: %w", err)
+	}
+	if err := s.root.Remove(recordName(rejectedSeq)); err != nil {
+		return fmt.Errorf("remove incompatible spool head: %w", err)
+	}
+	if err := syncDirectory(s.root); err != nil {
+		return fmt.Errorf("sync spool directory after head replacement: %w", err)
+	}
+	s.size = newSize
+	s.queue = append(s.queue[1:], spoolRecord{replacement.Sequence, int64(len(data))})
+	s.failed = false
+	return nil
+}

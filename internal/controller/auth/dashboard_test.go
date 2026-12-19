@@ -37,18 +37,60 @@ func TestDashboardOverviewAuthorizationAndData(t *testing.T) {
 	call("GET", path, "", jsonHeaders, http.StatusUnauthorized)
 	call("GET", path+"?fixture=live", viewer, jsonHeaders, http.StatusBadRequest)
 	call("GET", path+"?deployment_id=deployment:dashboard", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?signal=not_a_signal", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?subsystem=not_a_subsystem", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?freshness=not_a_freshness", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?signal=", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?search=", viewer, jsonHeaders, http.StatusBadRequest)
+	call("GET", path+"?search=%0a", viewer, jsonHeaders, http.StatusBadRequest)
+
+	filteredBody := call("GET", path+"?subsystem=cpu", viewer, jsonHeaders, http.StatusOK)
+	var filtered webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(filteredBody), &filtered); err != nil {
+		t.Fatal(err)
+	}
+	if filtered.Filter == nil || filtered.Filter.Subsystem != "cpu" || filtered.Total != 3 || len(filtered.Rows) != 3 {
+		t.Fatalf("unexpected filtered dashboard snapshot: %s", filteredBody)
+	}
+
+	signalBody := call("GET", path+"?signal=battery_health", viewer, jsonHeaders, http.StatusOK)
+	var bySignal webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(signalBody), &bySignal); err != nil {
+		t.Fatal(err)
+	}
+	if bySignal.Filter == nil || bySignal.Filter.Signal != "battery_health" || bySignal.Total != 3 || len(bySignal.Rows) != 0 {
+		t.Fatalf("unexpected signal-filtered dashboard snapshot: %s", signalBody)
+	}
+
+	searchBody := call("GET", path+"?search=browser-b", viewer, jsonHeaders, http.StatusOK)
+	var bySearch webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(searchBody), &bySearch); err != nil {
+		t.Fatal(err)
+	}
+	if bySearch.Filter == nil || bySearch.Filter.Search != "browser-b" || bySearch.Total != 3 || len(bySearch.Rows) != 1 || bySearch.Rows[0].ID != "endpoint:browser-b" {
+		t.Fatalf("unexpected search-filtered dashboard snapshot: %s", searchBody)
+	}
 	body := call("GET", path, viewer, jsonHeaders, http.StatusOK)
 	var data webconsole.DashboardSnapshot
 	if err := json.Unmarshal([]byte(body), &data); err != nil {
 		t.Fatal(err)
 	}
-	if data.State != "ready" || data.Total != 3 || data.FixtureCount != 1 || len(data.Rows) != 3 || data.Condition.NotReported != 3 {
+	// All three devices are current, so the default action queue is empty.
+	if data.State != "ready" || data.Total != 3 || data.FixtureCount != 1 || len(data.Rows) != 0 || data.AttentionCount != 0 || data.Condition.NotReported != 3 {
 		t.Fatalf("unexpected dashboard snapshot: %s", body)
 	}
-	for _, row := range data.Rows {
+	currentBody := call("GET", path+"?freshness=current", viewer, jsonHeaders, http.StatusOK)
+	var current webconsole.DashboardSnapshot
+	if err := json.Unmarshal([]byte(currentBody), &current); err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Rows) != 3 {
+		t.Fatalf("unexpected current-view dashboard snapshot: %s", currentBody)
+	}
+	for _, row := range current.Rows {
 		cpu, memory := row.Readings[0], row.Readings[1]
 		if cpu.Value == nil || *cpu.Value != "0" || cpu.Unit != "%" || memory.Value != nil || row.Condition != "not-reported" {
-			t.Fatalf("dashboard merged zero with missing data: %s", body)
+			t.Fatalf("dashboard merged zero with missing data: %s", currentBody)
 		}
 	}
 	devices := s.devices.(*browserDevices)

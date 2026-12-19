@@ -17,8 +17,9 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
-import { agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
-import { isRecord, useConsoleData } from "@/lib/use-console-data";
+import { acceptsInstallers, agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
+import { adminRequest } from "@/lib/admin-request";
+import { isRecord, useConsoleData, type RequestState } from "@/lib/use-console-data";
 
 type Settings = { origins: string[]; ca_pem: string | null };
 type Installer = {
@@ -63,34 +64,6 @@ function canonicalOrigin(value: string) {
     return url.origin;
   } catch {
     return undefined;
-  }
-}
-
-type Outcome = { ok: true; raw: unknown } | { ok: false; message: string };
-
-// adminRequest sends one administrator change and maps refusals to guidance.
-async function adminRequest(url: string, method: string, csrf: string, body: unknown, sessionExpired: () => void): Promise<Outcome> {
-  try {
-    const response = await fetch(url, {
-      method, credentials: "same-origin", cache: "no-store",
-      headers: { Accept: "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const raw: unknown = await response.json().catch(() => undefined);
-    if (response.ok) return { ok: true, raw };
-    if (response.status === 401) sessionExpired();
-    const reason = isRecord(raw) ? raw.reason : undefined;
-    return {
-      ok: false, message:
-        response.status === 401 ? "Your session has ended. Sign in again." :
-        reason === "tls_required" ? "Onboarding needs HTTPS." :
-        reason === "enrollment_settings_required" ? "Save the controller addresses first." :
-        response.status === 403 ? "Administrator changes need a sign-in from the last five minutes. Sign in again, then retry." :
-        response.status === 400 ? "The controller rejected these values. Check each field." :
-        `The change could not be saved (HTTP ${response.status}).`,
-    };
-  } catch {
-    return { ok: false, message: "The controller could not confirm the change. Reload to check its current state." };
   }
 }
 
@@ -146,7 +119,7 @@ function snapshot(origins: string[], ca: string) {
   return JSON.stringify([origins.map((o) => canonicalOrigin(o) ?? o), ca.trim()]);
 }
 
-function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; saved: boolean; csrf: string; onSaved: () => void }) {
+function SettingsForm({ initial, deploymentCA, saved, csrf, onSaved }: { initial: Settings; deploymentCA: boolean; saved: boolean; csrf: string; onSaved: () => void }) {
   const { sessionExpired } = useConsoleWorkspace();
   const [draft] = useState(loadDraft);
   const [origins, setOrigins] = useState(draft ? draft.origins : initial.origins);
@@ -229,7 +202,12 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
     if (currentOrigin && canonical.includes(currentOrigin)) {
       try {
         const res = await fetch("/v1/enrollment/discovery", { cache: "no-store", headers: { Accept: "application/json" } });
-        if (res.ok) {
+        const capabilities = res.headers.get("X-Device-Audit-Capabilities");
+        if (res.ok && !capabilities?.trim()) {
+          setCheckNote(`Discovery on ${currentOrigin} answered without the X-Device-Audit-Capabilities header, so endpoints will refuse to enroll. Configure the proxy in front of the controller to pass that response header through, then check again.`);
+        } else if (res.ok && !acceptsInstallers(capabilities)) {
+          setCheckNote(`The controller on ${currentOrigin} does not support installer enrollment, so endpoints will refuse to enroll. Upgrade the controller to the release that matches this console, then check again.`);
+        } else if (res.ok) {
           setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins. Discovery on ${currentOrigin} answered OK.`);
         } else {
           setCheckNote(`All ${canonical.length} address(es) are valid HTTPS origins, but discovery on ${currentOrigin} returned HTTP ${res.status}.`);
@@ -264,10 +242,12 @@ function SettingsForm({ initial, saved, csrf, onSaved }: { initial: Settings; sa
         </ol>
         <Button type="button" variant="outline" size="sm" className="w-fit" disabled={origins.length >= maxOrigins} onClick={() => setOrigins((list) => [...list, ""])}>Add address</Button>
         <div className="grid gap-2">
-          <Label htmlFor="onboarding-ca">Controller CA certificate (optional)</Label>
+          <Label htmlFor="onboarding-ca">{deploymentCA ? "Additional CA certificate" : "Controller CA certificate"}</Label>
           <Textarea id="onboarding-ca" value={ca} onChange={(event) => setCA(event.target.value)} rows={4} spellCheck={false}
             className="font-mono text-xs" placeholder="-----BEGIN CERTIFICATE-----" />
-          <p className="text-xs text-muted-foreground">Optional CA for private or self-signed LAN/localhost addresses. Endpoints trust this CA in addition to system roots, so public domains and tunnels still work.</p>
+          <p className="text-xs text-muted-foreground">{deploymentCA
+            ? "This controller’s certificate authority is included automatically."
+            : "Add a CA if your controller uses a certificate outside the system trust store."}</p>
         </div>
         {stale && <Alert role="status">
           <AlertTitle>Saved addresses changed</AlertTitle>
@@ -430,8 +410,49 @@ function InstallerTable({ installers, now, csrf, onChanged }: { installers: Inst
   </div>;
 }
 
+function readProgress(raw: unknown) {
+  if (!isRecord(raw) || typeof raw.mesh_configured !== "boolean" || typeof raw.endpoint_reported !== "boolean") return;
+  return { mesh: raw.mesh_configured, reported: raw.endpoint_reported, deploymentCA: raw.deployment_ca_included === true };
+}
+
+function SetupChecklist({ state, saved, issued }: { state: RequestState<NonNullable<ReturnType<typeof readProgress>>>; saved: boolean; issued: boolean }) {
+  const { requestRefresh } = useConsoleWorkspace();
+  if (state.kind === "loading") return null;
+  if (state.kind === "error") return <div className="px-4 lg:px-6">
+    <Alert><AlertDescription>Setup status unavailable.
+      <Button variant="link" onClick={requestRefresh}>Try again</Button>
+    </AlertDescription></Alert>
+  </div>;
+
+  const steps = [
+    { done: saved, label: "Controller addresses ready", action: <a className="underline" href="#onboarding-addresses-title">Save the controller addresses</a> },
+    { done: state.value.mesh, label: "Mesh delivery configured", action: <>Start the controller with <code>--transport=mesh</code> (setup.sh does this). If it already runs with mesh, its log says why delivery is not configured: look for <code>mesh delivery for enrollment is not configured</code>.</> },
+    // A revoked or expired installer cannot enroll anything, unless a device already reported.
+    { done: issued || state.value.reported, label: "Installer issued", action: <a className="underline" href="#onboarding-create-title">Create an installer</a> },
+    { done: state.value.reported, label: "Endpoint telemetry received", action: "Run the installer on one Windows or Linux device to send its first report." },
+  ];
+  const remaining = steps.filter(step => !step.done);
+  const done = steps.filter(step => step.done);
+  // A finished checklist has nothing left to say.
+  if (remaining.length === 0) return null;
+
+  return <section aria-label="First device setup" className="mx-4 rounded-xl border bg-card p-4 text-sm lg:mx-6">
+    <div className="flex flex-wrap justify-between gap-2">
+      <h2 className="font-medium">First device setup</h2>
+      {done.length > 0 && <details key={done.length} className="text-muted-foreground">
+        <summary className="cursor-pointer">{done.length} of {steps.length} complete</summary>
+        <ul className="mt-2 list-disc pl-5">{done.map(step => <li key={step.label}>{step.label}</li>)}</ul>
+      </details>}
+    </div>
+    <ol className="mt-2 list-decimal space-y-1 pl-5">
+      {remaining.map(step => <li key={step.label}>{step.action}</li>)}
+    </ol>
+  </section>;
+}
+
 export function OnboardingView() {
   const { session, requestRefresh } = useConsoleWorkspace();
+  const progress = useConsoleData("/admin/enrollment-progress", readProgress);
   const settings = useConsoleData("/admin/enrollment-settings", readSettings);
   const installers = useConsoleData("/admin/enrollment-installers", readInstallers);
   const [issued, setIssued] = useState<Issued>();
@@ -450,6 +471,7 @@ export function OnboardingView() {
 
   return <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6" aria-busy={settings.pending || installers.pending}>
     {header}
+    {list && (saved || missing) && <SetupChecklist state={progress.state} saved={saved} issued={list.installers.some((i) => installerState(i, list.readAt).active)} />}
     {list && <SectionCards items={[
       { label: "Active installers", value: formatCount(list.installers.filter((i) => installerState(i, list.readAt).active).length) },
       { label: "Enrollment tokens issued", value: formatCount(list.installers.reduce((sum, i) => sum + i.uses, 0)) },
@@ -463,7 +485,7 @@ export function OnboardingView() {
       </AlertDescription>
     </Alert></div> : settings.state.kind === "loading" && !missing ? <div className="px-4 lg:px-6"><Skeleton className="h-72 w-full rounded-xl" /></div> :
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 @3xl/main:grid-cols-2">
-        <SettingsForm initial={initial} saved={saved} csrf={session.csrf_token} onSaved={requestRefresh} />
+        <SettingsForm deploymentCA={progress.state.kind === "data" && progress.state.value.deploymentCA} initial={initial} saved={saved} csrf={session.csrf_token} onSaved={requestRefresh} />
         <div className="grid content-start gap-4">
           <CreateInstaller csrf={session.csrf_token} ready={saved} onIssued={(value) => { setIssued(value); requestRefresh(); }} />
           {issued && <IssuedInstaller issued={issued} onDone={() => setIssued(undefined)} />}

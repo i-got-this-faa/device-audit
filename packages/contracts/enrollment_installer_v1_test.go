@@ -2,10 +2,12 @@ package contracts
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
@@ -170,4 +172,40 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestInstallerProofBindsScopeAndKeys(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, 32))
+	pub := key.Public().(ed25519.PublicKey)
+	start := EnrollmentStartV1{SchemaVersion: EnrollmentStartV1Version, DeploymentID: "deployment:test", DeviceID: "device:test", PublicKey: hex.EncodeToString(pub), NetworkPublicKey: "09" + strings.Repeat("00", 31)}
+	v, err := NewInstallerTokenRequestV2(start, strings.Repeat("ab", 16), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := SigningKeyIDV1(pub)
+	if got, err := v.VerifiedSigningKeyID(); err != nil || got != want {
+		t.Fatal("wrong installer proof fingerprint")
+	}
+	wire := mustJSON(t, v)
+	for _, field := range []string{"deployment_id", "installer_id", "device_id", "public_key", "network_public_key", "signature"} {
+		var fields map[string]string
+		if err := json.Unmarshal([]byte(wire), &fields); err != nil {
+			t.Fatal(err)
+		}
+		fields[field] = "a" + fields[field][1:]
+		if field == "installer_id" {
+			fields[field] = strings.Repeat("cd", 16)
+		}
+		var request InstallerTokenRequestV2
+		if err := json.Unmarshal([]byte(mustJSON(t, fields)), &request); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := request.VerifiedSigningKeyID(); err == nil {
+			t.Errorf("tampered %s accepted", field)
+		}
+		delete(fields, field)
+		if json.Unmarshal([]byte(mustJSON(t, fields)), &request) == nil {
+			t.Errorf("missing %s accepted", field)
+		}
+	}
 }

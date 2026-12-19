@@ -57,7 +57,7 @@ binding does not start a mesh connection or grant a telemetry submission.
    device, deployment, signing key and network key against the pending request.
    A lost response is uncertain. Retrying a consumed token is rejection and
    cannot establish that the earlier request committed. Authenticated receipt
-   lookup and recovery remain separate work.
+   lookup for standalone administrator-issued tokens remains separate work.
 
 Starting the same token/key tuple again returns its existing challenge.
 Another key tuple cannot replace it. Neither a challenge nor an isolated
@@ -109,6 +109,27 @@ Migration 028 adds `enrollment_settings` and `enrollment_installers`. Tokens
 issued from an installer appear in `bootstrap_tokens` with issuer
 `device-audit:installer` and the installer ID as subject.
 
+Migration 031 adds a unique current reservation per deployment, installer and
+full signing key ID. Upgrade the controller first. Preserve the
+`X-Device-Audit-Capabilities` response header on discovery, admission, and
+evidence responses through any proxy. New agents require
+`installer_token_request_v2` in that header before exchanging installer
+credentials. Earlier uses stay counted. Existing installer configs and admitted
+devices need no replacement.
+
+During rollout, legacy v1 agents spend one use per successful exchange,
+including retries. Each successful exchange logs a deprecation warning and
+increments `device_audit_deprecated_installer_redemptions_total` on the
+authenticated metrics endpoint. Once the fleet has upgraded, start the
+controller with `--refuse-legacy-installer-tokens`. Live tokens issued before
+the switch or migration can still complete admission until expiry or revocation.
+
+After an interrupted v2 installation, keep the keys and scope. Rerun with the
+same live installer. A retry spends no extra use even at the device limit.
+For a lost admission reply the controller verifies the committed challenge,
+both keys and sequence 1 before returning a receipt. A 409 needs operator
+reconciliation of the retained state against the existing device record.
+
 ## Inspect retained state
 
 Migration 004 adds `bootstrap_tokens`, `enrollment_network_challenges` and
@@ -129,7 +150,7 @@ administrator revocation route; see the [repository guide](../../internal/contro
 
 Expiry does not delete rows. Cleanup, early bootstrap-token revocation,
 rate limits, endpoint service qualification, key rotation/recovery,
-authenticated receipt reconciliation and off-host backup restore remain open.
+standalone token reconciliation and off-host backup restore remain open.
 Keep storage and proxy access restricted. All records remain off-chain.
 
 ## Reproduce the evidence

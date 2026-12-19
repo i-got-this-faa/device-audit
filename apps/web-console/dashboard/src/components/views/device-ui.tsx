@@ -21,7 +21,14 @@ export type Sensor = {
   Measured: boolean;
   // Readable value with its unit, such as "1.5 MB/s"; set for byte rates.
   Display?: string;
+  Missing?: string;
 };
+
+// A metric the sample does not carry, or that does not apply to this
+// hardware, tells the admin nothing; a denied or failed reading does.
+export function isIrrelevantSensor(sensor: Sensor | undefined) {
+  return !sensor || sensor.Missing === "unreported" || sensor.Missing === "not_applicable";
+}
 
 export type TimeWindow = {
   From: string;
