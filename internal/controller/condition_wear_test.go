@@ -10,7 +10,8 @@ import (
 )
 
 // ConditionWear reads only this deployment's requested devices from the from
-// date, keeps known gauges, and orders each gauge's readings by day.
+// date, skips days queued for a rebuild, keeps known gauges, and orders each
+// gauge's readings by day.
 func TestConditionWearReadsDailyGauges(t *testing.T) {
 	b := newEnrollmentTestBed(t)
 	ctx := context.Background()
@@ -28,6 +29,11 @@ func TestConditionWearReadsDailyGauges(t *testing.T) {
 	insert(deployment, "2026-10-01", "lab:a", `{"battery_health": 90}`) // before from
 	insert(deployment, "2026-11-01", "lab:b", `{}`)
 	insert(deployment, "2026-11-01", "lab:c", `{"battery_health": 50}`) // not requested
+	insert(deployment, "2026-11-03", "lab:a", `{"battery_health": 99}`) // queued for a rebuild
+	if _, err := b.db.ExecContext(ctx, `INSERT INTO fleet_reliability_dirty_days (deployment_id, day, device_id)
+		VALUES ($1, '2026-11-03', 'lab:a')`, deployment); err != nil {
+		t.Fatal(err)
+	}
 	insert("deployment:other", "2026-11-01", "lab:a", `{"battery_health": 10}`)
 
 	// The console reader the controller hands to the auth service must expose
