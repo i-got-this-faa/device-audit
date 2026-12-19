@@ -246,25 +246,42 @@ valid DEVICE_AUDIT_IMAGE_REPO registry.example/device-audit- && bad "accepted an
 	exit "$failed"
 ) || failed=1
 
-# Present release images are not downloaded again; a failed download says why.
+# Only images signed for the tag's commit are used, by the verified digest,
+# whatever a local image of that name holds; a refused image says why.
+digest=sha256:$(printf '%064d' 7)
 images_case() (
+	repo=$tmp
+	git() { [ -z "$no_commit" ] && echo c0ffee; }
 	docker() {
+		echo "$*" >>"$tmp/docker"
 		case $1 in
-		image) [ -n "$present" ] ;;
-		pull) echo "pull $3" >>"$tmp/pulls"; [ -z "$pull_error" ] || { echo "$pull_error" >&2; return 1; } ;;
+		run)
+			signed=
+			for arg; do case $arg in commit=c0ffee) signed=1 ;; esac; done
+			[ -n "$signed" ] && [ -z "$unsigned" ] && echo "[{\"critical\":{\"image\":{\"docker-manifest-digest\":\"$digest\"}},\"optional\":{\"commit\":\"c0ffee\"}}]" ||
+				echo 'error during command execution: no signatures found' >&2
+			[ -z "$unsigned" ] ;;
+		pull) [ -z "$pull_error" ] || { echo "$pull_error" >&2; return 1; } ;;
 		esac
 	}
 	pull_release_images v9.8.7
 )
-: >"$tmp/pulls"
-present=1 pull_error= images_case || bad "present images refused"
-[ ! -s "$tmp/pulls" ] || bad "present images downloaded again"
-present= pull_error= images_case || bad "downloaded images refused"
-[ "$(wc -l <"$tmp/pulls")" -eq 4 ] && grep -q 'pull ghcr.io/i-got-this-faa/device-audit-backup:v9.8.7' "$tmp/pulls" || bad "release images not downloaded: $(cat "$tmp/pulls")"
-: >"$tmp/pulls"
-reason=$(present= pull_error='Error response from daemon: manifest unknown' images_case) && bad "a failed download succeeded"
+: >"$tmp/docker"
+no_commit= unsigned= pull_error= images_case || bad "signed images refused"
+[ "$(grep -c '^run --rm ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:[0-9a-f]\{64\} verify .*release\\\.yml.* -a commit=c0ffee ghcr.io/i-got-this-faa/device-audit-[a-z]*:v9.8.7$' "$tmp/docker")" -eq 4 ] &&
+	grep -qx "pull -q ghcr.io/i-got-this-faa/device-audit-backup@$digest" "$tmp/docker" &&
+	grep -qx "tag ghcr.io/i-got-this-faa/device-audit-backup@$digest ghcr.io/i-got-this-faa/device-audit-backup:v9.8.7" "$tmp/docker" &&
+	! grep -q '^image\|^pull .*:v9.8.7' "$tmp/docker" || bad "release images not verified by digest: $(cat "$tmp/docker")"
+: >"$tmp/docker"
+reason=$(no_commit= unsigned=1 pull_error= images_case) && bad "an unsigned image was used"
+[ "$reason" = 'the controller image has no release signature for commit c0ffee: no signatures found' ] || bad "unsigned image reason: '$reason'"
+! grep -q '^pull\|^tag' "$tmp/docker" || bad "an unsigned image was downloaded: $(cat "$tmp/docker")"
+: >"$tmp/docker"
+reason=$(no_commit= unsigned= pull_error='Error response from daemon: manifest unknown' images_case) && bad "a failed download succeeded"
 [ "$reason" = 'Error response from daemon: manifest unknown' ] || bad "download failure reason: '$reason'"
-[ "$(wc -l <"$tmp/pulls")" -eq 1 ] || bad "kept downloading after a failure"
+[ "$(grep -c '^pull' "$tmp/docker")" -eq 1 ] || bad "kept downloading after a failure"
+reason=$(no_commit=1 images_case) && bad "a tag without a commit was used"
+[ "$reason" = 'the v9.8.7 tag has no commit here' ] || bad "missing commit reason: '$reason'"
 [ ! -e "$home/pull.log" ] || bad "pull log kept"
 
 # The Images step records the images Compose and bootstrap.sh run.

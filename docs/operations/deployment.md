@@ -33,11 +33,15 @@ Run it from a clean checkout of a release tag, such as
 `git clone --branch vX.Y.Z https://github.com/i-got-this-faa/device-audit`, and
 setup downloads that release's controller, console, relay and backup images
 from `ghcr.io/i-got-this-faa`. The release workflow builds them from the tag's
-commit. Any other checkout, a changed one, or a host that is not x86-64 builds
-the images on the host instead, which takes 10 to 20 minutes on a 2-CPU host.
-Setup also builds them when the download fails, and says why. To build from
-your own checkout anyway, run `sh infra/deploy/setup.sh --build-images`. The
-images are pulled by tag, so you trust the publisher of the tag either way.
+commit and signs each one with cosign, keyless, naming that commit. Setup runs
+a pinned cosign container to check each signature, the signing workflow and
+the commit against your checkout. It then downloads the verified digest, not
+the tag, so an image pushed later under the same tag is never run. Any other
+checkout, a changed one, or a host that is not x86-64 builds the images on the
+host instead, which takes 10 to 20 minutes on a 2-CPU host. Setup also builds
+them when a download or signature check fails, and says why. Releases up to
+v1.0.3 have no signed images, so setup builds those. To build from your own
+checkout anyway, run `sh infra/deploy/setup.sh --build-images`.
 
 The script asks for the controller address and the GitHub organization and
 admin team, and shows the exact values to register for the GitHub OAuth app.

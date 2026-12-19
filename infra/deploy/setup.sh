@@ -14,8 +14,9 @@
 #   sh infra/deploy/setup.sh --build-images        # build the images from this checkout
 #
 # A clean checkout of a release tag (git clone --branch vX.Y.Z ...) downloads
-# that release's images from ghcr.io; any other checkout builds them here,
-# which takes 10 to 20 minutes on a 2-CPU host.
+# that release's signed images from ghcr.io; any other checkout, or a release
+# without signed images, builds them here, which takes 10 to 20 minutes on a
+# 2-CPU host.
 #
 # Environment (each has a prompt when unset, unless --yes):
 #   DEVICE_AUDIT_HOST             DNS name or IPv4 address admins and endpoints use
@@ -157,8 +158,12 @@ wait_ready() {
 }
 
 # The release workflow publishes x86-64 images built from each release tag's
-# commit, so they match a clean checkout of that tag.
+# commit and signs each one, keyless, with that commit as an annotation.
 release_repo=ghcr.io/i-got-this-faa/device-audit- local_repo=device-audit/
+# cosign checks those signatures. Its image is pinned by digest, so a moved
+# tag cannot swap the verifier.
+cosign_image=ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
+release_signer='^https://github\.com/i-got-this-faa/device-audit/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9][A-Za-z0-9_.-]*)$'
 
 # release_tag: the release tag this checkout is, when no tracked file differs
 # from it; nothing otherwise.
@@ -170,16 +175,31 @@ release_tag() {
 	! valid DEVICE_AUDIT_IMAGE_TAG "$tag" || echo "$tag"
 }
 
-# pull_release_images TAG: make each release image available, or print the
-# reason one could not be downloaded and return 1.
+# pull_release_images TAG: download each image the release workflow signed for
+# TAG's commit and name it TAG here, or print why one could not be used and
+# return 1. The registry tag only finds the signature: the verified digest is
+# downloaded, and replaces any local image with that name.
 pull_release_images() {
+	commit=$(git -c safe.directory="$repo" -C "$repo" rev-parse --verify -q "refs/tags/$1^{commit}") || {
+		echo "the $1 tag has no commit here"
+		return 1
+	}
 	for target in controller console relay backup; do
-		image=$release_repo$target:$1
-		docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null 2>"$home/pull.log" || {
+		image=$release_repo$target
+		digest=$(docker run --rm "$cosign_image" verify \
+			--certificate-oidc-issuer https://token.actions.githubusercontent.com \
+			--certificate-identity-regexp "$release_signer" \
+			-a commit="$commit" "$image:$1" 2>"$home/pull.log" |
+			grep -o '"docker-manifest-digest":"sha256:[0-9a-f]\{64\}"' | sed -n '1s/.*"\(sha256:[0-9a-f]*\)"$/\1/p')
+		if [ -z "$digest" ]; then
+			echo "the $target image has no release signature for commit $commit: $(sed -n 's/^error during command execution: //; $p' "$home/pull.log")"
+		elif docker pull -q "$image@$digest" >/dev/null 2>"$home/pull.log" && docker tag "$image@$digest" "$image:$1" 2>"$home/pull.log"; then
+			continue
+		else
 			sed -n '$p' "$home/pull.log"
-			rm -f "$home/pull.log"
-			return 1
-		}
+		fi
+		rm -f "$home/pull.log"
+		return 1
 	done
 	rm -f "$home/pull.log"
 }
