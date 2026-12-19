@@ -60,7 +60,7 @@ function MoveForm() {
   }
 
   return <form className="grid gap-4 px-4 pb-4" onSubmit={submit}>
-    <DevicePicker choices={choices} id="group-devices" label="Devices" />
+    <DevicePicker choices={choices} id="group-devices" label="Devices" max={1000} />
     <div className="grid gap-2">
       <Label htmlFor="group-id">Group</Label>
       <Input id="group-id" name="group_id" maxLength={128} pattern={groupIDPattern} placeholder="crie.lab-1"

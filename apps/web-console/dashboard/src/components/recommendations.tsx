@@ -36,7 +36,8 @@ type Recommendation = {
   projections: Projection[]; cost?: Cost;
 };
 type Plan = {
-  generated_at: string; horizon: string; wear_history: boolean; partial: boolean;
+  generated_at: string; horizon: string; wear_history: boolean; partial: boolean; inventory_unreadable: number;
+  group_id?: string; manufacturer?: string;
   groups: string[]; manufacturers: string[]; devices: Recommendation[]; budget?: Budget;
 };
 
@@ -75,7 +76,7 @@ const unpricedLabels: Record<string, string> = {
 function readPlan(raw: unknown): Plan | undefined {
   if (isRecord(raw) && raw.schema_version === "device-audit.condition-plan.v1" && Array.isArray(raw.devices) &&
       Array.isArray(raw.groups) && Array.isArray(raw.manufacturers) && typeof raw.partial === "boolean" &&
-      typeof raw.horizon === "string" && typeof raw.wear_history === "boolean") return raw as Plan;
+      typeof raw.horizon === "string" && typeof raw.wear_history === "boolean" && typeof raw.inventory_unreadable === "number") return raw as Plan;
 }
 
 const day = (date: string) => new Date(date + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -136,13 +137,15 @@ export function Recommendations() {
   if (horizon !== years[1].value) query.set("horizon", horizon);
   const url = api + "?" + query.toString();
   const read = useCallback(readPlan, []);
-  const { state, refresh } = useConsoleData(url, read, true);
+  const { state, refresh, pending } = useConsoleData(url, read, true);
   const plan = state.kind === "data" ? state.value : undefined;
+  // The previous filters' plan stays visible, marked, until the new one loads.
+  const stale = plan !== undefined && pending;
   const budget = plan?.budget;
   const counts = new Map<Action, number>();
   for (const d of plan?.devices ?? []) counts.set(d.action, (counts.get(d.action) ?? 0) + 1);
 
-  return <div className="mx-auto w-full max-w-5xl space-y-4 p-4 md:p-6">
+  return <div className="mx-auto w-full max-w-5xl space-y-4 p-4 md:p-6" aria-busy={state.kind === "loading" || pending}>
     <Card><CardHeader>
       <CardTitle>What to replace, repair or watch</CardTitle>
       <CardDescription>From each device’s latest battery, drive, memory and cooling readings, its daily wear trend and its age. Review each action before you order parts.</CardDescription>
@@ -167,15 +170,20 @@ export function Recommendations() {
       </div>
       {state.kind === "loading" && <p role="status">Reading device condition…</p>}
       {state.kind === "error" && <p role="alert">Recommendations couldn’t load. <Button variant="link" className="h-auto p-0" onClick={refresh}>Retry</Button></p>}
-      {plan && <p role="status" className="text-sm">
+      {stale && <p role="status" className="text-sm">Updating the plan… The figures below are from the last load.</p>}
+      {plan && <p role="status" className={"text-sm" + (stale ? " opacity-60" : "")}>
         {plan.devices.length} device{plan.devices.length === 1 ? "" : "s"}
         {(["replace", "upgrade", "repair", "retain", "insufficient_evidence"] as const).filter(a => counts.get(a)).map(a => " · " + counts.get(a) + " " + actionLabels[a].toLowerCase()).join("")}
         {plan.partial && " · the first 2,000 devices only"}
         {" · trends projected to " + day(plan.horizon)}
       </p>}
       {plan && !plan.wear_history && <p className="text-sm text-muted-foreground">This controller has no daily wear history, so wear trends aren’t projected.</p>}
+      {plan && plan.inventory_unreadable > 0 && <p role="alert" className="text-sm">
+        {plan.inventory_unreadable} device{plan.inventory_unreadable === 1 ? "’s" : "s’"} stored inventory couldn’t be read, so {plan.inventory_unreadable === 1 ? "its" : "their"} lab and vendor are unknown.
+        {(plan.group_id || plan.manufacturer) ? " This filtered plan and its budget may leave " + (plan.inventory_unreadable === 1 ? "it" : "them") + " out." : ""}
+      </p>}
     </CardContent></Card>
-    {budget && budget.total.devices > 0 && <Card><CardHeader>
+    {budget && budget.total.devices > 0 && <Card className={stale ? "opacity-60" : undefined}><CardHeader>
       <CardTitle>Budget through {day(plan.horizon)}</CardTitle>
       <CardDescription>
         {budget.total.unpriced_lines > 0 ? "Known subtotal " : "Estimated "}{amount(budget.total.low_minor, budget.total.high_minor, budget.currency)} for {budget.total.devices} device{budget.total.devices === 1 ? "" : "s"}
@@ -191,7 +199,7 @@ export function Recommendations() {
       <BudgetTable title="By lab or group" rows={budget.by_group} currency={budget.currency} label={k => k || "No group"} />
       <BudgetTable title="By vendor" rows={budget.by_manufacturer} currency={budget.currency} label={k => k || "Unknown vendor"} />
     </CardContent></Card>}
-    {plan && plan.devices.length > 0 && <Card><CardContent className="pt-6">
+    {plan && plan.devices.length > 0 && <Card className={stale ? "opacity-60" : undefined}><CardContent className="pt-6">
       <ul className="divide-y" aria-label="Device recommendations">{plan.devices.map(d => <li key={d.device_id} className="grid gap-1 py-3 text-sm sm:grid-cols-[2fr_3fr] [overflow-wrap:anywhere]">
         <span>
           <Link href={"/console/devices/" + encodeURIComponent(d.device_id)} className="font-medium underline">{d.device_id}</Link>

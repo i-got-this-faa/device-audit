@@ -136,3 +136,46 @@ func TestPriceConditionPlan(t *testing.T) {
 		t.Fatalf("filtered budget = %+v", b)
 	}
 }
+
+// Work beside the device's action is priced too: an upgrade's cooling repair
+// and a repair's projected battery replacement each get a line, so neither
+// drops out of a budget that would otherwise look complete.
+func TestPriceConditionPlanCoversAllPlannedWork(t *testing.T) {
+	checked := planNow.Add(-48 * time.Hour)
+	devices := []ConditionDevice{
+		{DeviceID: "upgrade-hot", Inventory: planInventory("crie.lab-1", "Dell Inc.", 2024), Latest: planSample("endpoint", 55, 10, 30)},
+		{DeviceID: "repair-planned", Inventory: planInventory("crie.lab-1", "Acer", 2025), Latest: planSample("endpoint", 74.15, 10, 30),
+			Wear: map[string][]WearPoint{c.ReliabilityGaugeBatteryHealth: dailyWear(80.05, -0.1, 60)}},
+	}
+	battery := map[string]ConditionPartPrice{"battery:0": {PartNumber: "BAT", Range: &BudgetRange{Low: 300_000, High: 400_000}, CheckedAt: checked}}
+	costs := map[string]ConditionCosts{
+		"upgrade-hot":    {Repair: &BudgetRange{Low: 150_000, High: 150_000}, Parts: battery},
+		"repair-planned": {Parts: battery},
+	}
+	plan := ConditionPlan(devices, planNow, planHorizon, "", "")
+	PriceConditionPlan(&plan, "INR", true, costs)
+	if err := plan.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct {
+		action    string
+		lines     []string
+		low, high int64
+		complete  bool
+	}{
+		"upgrade-hot": {c.ConditionActionUpgrade, []string{"battery:battery:0=" + c.ConditionCostStoredPartPrice, "cpu:cpu=" + c.ConditionCostSavedRepair},
+			450_000, 550_000, true},
+		"repair-planned": {c.ConditionActionRepair, []string{"battery:battery:0=" + c.ConditionCostStoredPartPrice, "cpu:cpu=" + c.ConditionUnpricedNoSavedCost},
+			300_000, 400_000, false},
+	}
+	for _, d := range plan.Devices {
+		w := want[d.DeviceID]
+		if d.Action != w.action || d.Cost == nil || !slices.Equal(costLines(d.Cost), w.lines) ||
+			d.Cost.LowMinor != w.low || d.Cost.HighMinor != w.high || d.Cost.Complete != w.complete {
+			t.Errorf("%s (%s) cost = %+v lines %v", d.DeviceID, d.Action, d.Cost, costLines(d.Cost))
+		}
+	}
+	if total := plan.Budget.Total; total.Devices != 2 || total.LowMinor != 750_000 || total.HighMinor != 950_000 || total.UnpricedLines != 1 {
+		t.Errorf("total = %+v", total)
+	}
+}

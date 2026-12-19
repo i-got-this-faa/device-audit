@@ -17,15 +17,23 @@ const EndpointInventoryActorIssuer = "device-audit:endpoint"
 // to another group (lab or area): by an administrator in the console, or by
 // the installer that admitted the device. Such a revision copies the previous
 // hardware, so it never asserts that hardware.
+// Only the controller writes this namespace: an administrator's inventory
+// update may not use it, or its hardware would stop counting as asserted.
 const (
-	GroupAssignmentConsoleSource   = "group-assignment:console"
-	GroupAssignmentInstallerSource = "group-assignment:installer"
+	GroupAssignmentSourcePrefix    = "group-assignment:"
+	GroupAssignmentConsoleSource   = GroupAssignmentSourcePrefix + "console"
+	GroupAssignmentInstallerSource = GroupAssignmentSourcePrefix + "installer"
 )
 
 // AssertsHardware reports whether an administrator asserted this record's
 // hardware: it is neither the endpoint's own report nor a group move.
 func (r InventoryRecordV1) AssertsHardware() bool {
-	return r.ActorIssuer != EndpointInventoryActorIssuer && !strings.HasPrefix(r.SourceReference, "group-assignment:")
+	return r.ActorIssuer != EndpointInventoryActorIssuer && !IsGroupAssignmentSource(r.SourceReference)
+}
+
+// IsGroupAssignmentSource reports whether a source reference names a group move.
+func IsGroupAssignmentSource(reference string) bool {
+	return strings.HasPrefix(reference, GroupAssignmentSourcePrefix)
 }
 
 const (

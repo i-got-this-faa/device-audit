@@ -84,17 +84,28 @@ A group is a lab or area, such as `crie.lab-1`. A device has at most one, in
 the inventory's `group_id`. Two sources set it, and neither asserts hardware:
 
 - An installer created with `group_id` moves each device it admits into that
-  group. After the device's own revision 1, the controller appends a revision
-  with source `group-assignment:installer`, actor issuer
-  `device-audit:installer` and the installer ID as subject.
+  group with a revision whose source is `group-assignment:installer`, actor
+  issuer `device-audit:installer` and the installer ID as subject. When
+  admission reports hardware, that is revision 2, after the device's own
+  revision 1. Otherwise the group revision is revision 1.
 - An administrator sends `device-audit.device-group-assignment.v1`:
   `{"schema_version", "group_id", "device_ids"}` with 1 to 1,000 distinct
-  device IDs. An empty `group_id` removes the devices from every group. Each
+  device IDs. `group_id` is required; an explicit empty `group_id` removes the
+  devices from every group, and an omitted or `null` one is refused. Each
   device whose group changes gets a revision with source
   `group-assignment:console` and the administrator as actor. The reply,
   `{"schema_version", "group_id", "changed", "unchanged"}`, counts the devices.
 
-A group move copies the previous revision's hardware and components. Endpoint
-reports after it still replace that hardware, as they would after the
-device's own revision. Only other administrator revisions are corrections that
-endpoint reports preserve.
+A group move copies the previous revision's hardware, components and
+`observed_at`: it observes no hardware, so an endpoint report collected before
+the move but received after it still applies, and point-in-time views place
+the device in the new group from that observation. Endpoint reports after a
+move replace the hardware, as they would after the device's own revision.
+Only other administrator revisions are corrections that endpoint reports
+preserve. The `group-assignment:` source namespace is the controller's: an
+inventory update that uses it is refused.
+
+Rolling the controller back past group assignment needs a database restore
+from before the first group move. An older controller reads a group move as an
+administrator hardware correction and would keep its copied hardware over
+later endpoint reports.

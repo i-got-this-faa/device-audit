@@ -50,11 +50,18 @@ func (s *InventoryService) assignGroup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	var request contracts.DeviceGroupAssignmentV1
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+	// group_id must be present: only an explicit "" clears membership, so a
+	// request that omits it cannot silently take devices out of their labs.
+	var wire struct {
+		SchemaVersion string   `json:"schema_version"`
+		GroupID       *string  `json:"group_id"`
+		DeviceIDs     []string `json:"device_ids"`
+	}
+	if err := decoder.Decode(&wire); err != nil || decoder.Decode(&struct{}{}) != io.EOF || wire.GroupID == nil {
 		inventoryError(w, ErrInventoryInvalid)
 		return
 	}
+	request := contracts.DeviceGroupAssignmentV1{SchemaVersion: wire.SchemaVersion, GroupID: *wire.GroupID, DeviceIDs: wire.DeviceIDs}
 	issuer, subject, ok := auth.SessionIdentity(r.Context())
 	if !ok {
 		http.Error(w, "forbidden", http.StatusForbidden)

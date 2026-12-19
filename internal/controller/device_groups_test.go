@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestAssignDeviceGroup(t *testing.T) {
 	enrollTestDevice(t, b, silent)
 	disk := c.ComponentV2{ID: "storage:disk-0", Type: "storage", Manufacturer: "kingston", PartNumber: "SA400S37/240G"}
 	acceptTelemetrySampleWithCondition(t, b, reporting, keys, 2, b.clock.Now(), nil, nil, disk)
-	b.clock.Advance(time.Minute)
+	b.clock.Advance(time.Second)
 
 	assign := func(group string, devices ...string) (int, c.DeviceGroupAssignmentResultV1) {
 		t.Helper()
@@ -96,7 +97,7 @@ func TestAssignDeviceGroup(t *testing.T) {
 
 	// A group move is not a hardware correction: a replaced disk still updates
 	// the components, and the group stays.
-	b.clock.Advance(time.Minute)
+	b.clock.Advance(time.Second)
 	disk.PartNumber = "MZ-V8V1T0"
 	acceptTelemetrySampleWithCondition(t, b, reporting, keys, 3, b.clock.Now(), nil, nil, disk)
 	r, err = b.repo.Inventory(ctx, reporting, 0)
@@ -106,21 +107,43 @@ func TestAssignDeviceGroup(t *testing.T) {
 
 	// A hardware report after a group move replaces the hardware too: the move
 	// copied the endpoint's values and is not an administrator correction.
-	b.clock.Advance(time.Minute)
+	b.clock.Advance(time.Second)
 	acceptTelemetryInventory(t, b, reporting, keys, 4, b.clock.Now(), nil, nil,
 		c.InventoryV2{Manufacturer: "dell", Model: "optiplex 7010", ManufactureYear: 2022, HardwareClass: "desktop", Components: []c.ComponentV2{disk}})
-	b.clock.Advance(time.Minute)
+	b.clock.Advance(time.Second)
 	if status, _ := assign("crie.lab-2", reporting); status != http.StatusOK {
 		t.Fatal("second move failed")
 	}
-	b.clock.Advance(time.Minute)
+	b.clock.Advance(time.Second)
 	acceptTelemetryInventory(t, b, reporting, keys, 5, b.clock.Now(), nil, nil,
 		c.InventoryV2{Manufacturer: "dell", Model: "optiplex 7020", ManufactureYear: 2024, HardwareClass: "desktop", Components: []c.ComponentV2{disk}})
 	r, err = b.repo.Inventory(ctx, reporting, 0)
 	if err != nil || r.Inventory.Model != "optiplex 7020" || r.Inventory.ManufactureYear != 2024 || r.Inventory.GroupID != "crie.lab-2" {
 		t.Fatalf("hardware after move = %+v, %v", r.Inventory, err)
 	}
+
+	// A move observes no hardware: a report collected before the move but
+	// received after it still updates the hardware, and the group stays.
+	collected := b.clock.Now()
+	b.clock.Advance(time.Second)
+	if status, result := assign("crie.lab-4", reporting); status != http.StatusOK {
+		t.Fatalf("third move failed: %d %+v", status, result)
+	}
+	b.clock.Advance(time.Second)
+	acceptTelemetryInventory(t, b, reporting, keys, 6, collected, nil, nil,
+		c.InventoryV2{Manufacturer: "dell", Model: "optiplex 7030", ManufactureYear: 2024, HardwareClass: "desktop", Components: []c.ComponentV2{disk}})
+	r, err = b.repo.Inventory(ctx, reporting, 0)
+	if err != nil || r.Inventory.Model != "optiplex 7030" || r.Inventory.GroupID != "crie.lab-4" {
+		t.Fatalf("report collected before the move = %+v, %v", r.Inventory, err)
+	}
 	head := r.Revision
+
+	// The group-move source namespace is the controller's alone.
+	update := inventoryUpdate(reporting, b.clock.Now())
+	update.ExpectedRevision, update.SourceReference = head, c.GroupAssignmentConsoleSource
+	if _, err := b.repo.UpdateInventory(ctx, update, "test:issuer", "test:actor"); !errors.Is(err, ErrInventoryInvalid) {
+		t.Fatalf("an administrator update used the group-move source: %v", err)
+	}
 
 	// One revoked or unknown device refuses the whole request.
 	if _, _, err := b.repo.RevokeDevice(ctx, revocationRequest(silent, "reason:retired"), "https://id.example.test", "admin:groups"); err != nil {
@@ -132,7 +155,7 @@ func TestAssignDeviceGroup(t *testing.T) {
 	if status, _ := assign("crie.lab-3", reporting, "device:missing"); status != http.StatusNotFound {
 		t.Fatalf("unknown status=%d", status)
 	}
-	if r, _ := b.repo.Inventory(ctx, reporting, 0); r.Revision != head || r.Inventory.GroupID != "crie.lab-2" {
+	if r, _ := b.repo.Inventory(ctx, reporting, 0); r.Revision != head || r.Inventory.GroupID != "crie.lab-4" {
 		t.Fatalf("refused request changed %+v", r)
 	}
 	for _, bad := range []c.DeviceGroupAssignmentV1{
@@ -142,6 +165,15 @@ func TestAssignDeviceGroup(t *testing.T) {
 	} {
 		if status, _ := b.do(t, http.MethodPost, "/console/api/device-groups", bad, b.adminHeaders()); status != http.StatusBadRequest {
 			t.Errorf("%+v status=%d", bad, status)
+		}
+	}
+	// Only an explicit "" clears membership; an omitted or null group is refused.
+	for _, bad := range []map[string]any{
+		{"schema_version": c.DeviceGroupAssignmentV1Version, "device_ids": []string{reporting}},
+		{"schema_version": c.DeviceGroupAssignmentV1Version, "group_id": nil, "device_ids": []string{reporting}},
+	} {
+		if status, _ := b.do(t, http.MethodPost, "/console/api/device-groups", bad, b.adminHeaders()); status != http.StatusBadRequest {
+			t.Errorf("%v status=%d", bad, status)
 		}
 	}
 	if status, _ := assign("", reporting); status != http.StatusOK {

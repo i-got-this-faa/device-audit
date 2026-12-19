@@ -34,8 +34,9 @@ type lifecycleCostReader interface {
 }
 
 // conditionCosts gathers the price evidence for the listed devices' work:
-// saved lifecycle costs in currency, and for part upgrades the stored market
-// price of each part's public part number. It never calls a price provider.
+// saved lifecycle costs in currency, and for part replacements short of a
+// whole device the stored market price of each part's public part number. It
+// never calls a price provider.
 func (s *Service) conditionCosts(ctx context.Context, listed []contracts.ConditionRecommendationV1, devices []lifecycle.ConditionDevice,
 	currency string, now time.Time) (map[string]lifecycle.ConditionCosts, error) {
 	reader, ok := s.lifecycle.(lifecycleCostReader)
@@ -63,7 +64,10 @@ func (s *Service) conditionCosts(ctx context.Context, listed []contracts.Conditi
 		if in, found := saved[r.DeviceID]; found && in.Currency == currency {
 			costs.Replacement, costs.Repair, costs.Upgrade = minorBudget(in.ReplacementCostMajor), minorBudget(in.RepairCostMajor), minorBudget(in.UpgradeCostMajor)
 		}
-		if inv := inventories[r.DeviceID]; r.Action == contracts.ConditionActionUpgrade && inv != nil && s.pricing != nil && s.fleetParts != nil {
+		replacesParts := r.Action != contracts.ConditionActionReplace && slices.ContainsFunc(r.Parts, func(p contracts.ConditionPartActionV1) bool {
+			return p.Action == contracts.ConditionPartReplace
+		})
+		if inv := inventories[r.DeviceID]; replacesParts && inv != nil && s.pricing != nil && s.fleetParts != nil {
 			stored, _, err := s.fleetParts.PartsForDevice(ctx, market, r.DeviceID)
 			if err != nil {
 				return nil, err
@@ -151,7 +155,7 @@ func (s *Service) conditionPlan(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	var devices []lifecycle.ConditionDevice
-	after, partial := "", false
+	after, partial, unreadableInventories := "", false, 0
 	for page := range webconsole.OverviewPageLimit {
 		states, err := s.devices.DeviceStates(ctx, after, contracts.DeviceStatePageMaxV1)
 		if err != nil {
@@ -176,13 +180,16 @@ func (s *Service) conditionPlan(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(ids) > 0 {
 			records, err = inventories.LatestDeviceInventories(ctx, ids)
-			// Unreadable inventories plan without an age; any other error fails.
+			// Unreadable inventories plan without an age, group or vendor, and
+			// are counted so the console can say a filter may miss them; any
+			// other error fails.
 			var unreadable webconsole.InventoryLookupErrors
 			if err != nil && !errors.As(err, &unreadable) {
 				s.logger.Error("condition plan inventory read failed", "error", err)
 				http.Error(w, "inventory unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			unreadableInventories += len(unreadable)
 		}
 		for _, state := range states.Devices {
 			if state.RevokedAt != nil {
@@ -201,7 +208,7 @@ func (s *Service) conditionPlan(w http.ResponseWriter, r *http.Request) {
 		partial = page == webconsole.OverviewPageLimit-1
 	}
 	plan := lifecycle.ConditionPlan(devices, now, horizon, group, manufacturer)
-	plan.Partial, plan.WearHistory = partial, hasWear
+	plan.Partial, plan.WearHistory, plan.InventoryUnreadable = partial, hasWear, unreadableInventories
 	if currency != "" {
 		costs, err := s.conditionCosts(ctx, plan.Devices, devices, currency, now)
 		if err != nil {

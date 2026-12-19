@@ -17,8 +17,20 @@ import (
 // wearDevices adds daily wear readings to the browser fleet.
 type wearDevices struct {
 	*browserDevices
-	wear map[string]map[string][]lifecycle.WearPoint
-	from time.Time
+	wear       map[string]map[string][]lifecycle.WearPoint
+	from       time.Time
+	unreadable string
+}
+
+// LatestDeviceInventories fails one device's stored inventory when unreadable
+// names it, as a corrupt record does.
+func (d *wearDevices) LatestDeviceInventories(ctx context.Context, ids []string) (map[string]contracts.InventoryRecordV1, error) {
+	out, err := d.browserDevices.LatestDeviceInventories(ctx, ids)
+	if err != nil || d.unreadable == "" || !slices.Contains(ids, d.unreadable) {
+		return out, err
+	}
+	delete(out, d.unreadable)
+	return out, webconsole.InventoryLookupErrors{d.unreadable: errors.New("synthetic corrupt inventory")}
 }
 
 func (d *wearDevices) ConditionWear(_ context.Context, _ []string, from time.Time) (map[string]map[string][]lifecycle.WearPoint, error) {
@@ -92,9 +104,17 @@ func TestConditionPlanRoute(t *testing.T) {
 	if !slices.Equal(plan.Groups, []string{"group:west"}) || !slices.Equal(plan.Manufacturers, []string{"hp"}) {
 		t.Fatalf("filter options = %v %v", plan.Groups, plan.Manufacturers)
 	}
-	if scoped := call(viewer, "?group_id=group:west&manufacturer=hp", 200); len(scoped.Devices) != 1 || scoped.GroupID != "group:west" {
+	if scoped := call(viewer, "?group_id=group:west&manufacturer=hp", 200); len(scoped.Devices) != 1 || scoped.GroupID != "group:west" ||
+		scoped.InventoryUnreadable != 0 {
 		t.Fatalf("scoped plan = %+v", scoped)
 	}
+	// A device whose inventory cannot be read has no known lab, so a lab's
+	// plan cannot include it; the plan says how many devices that is.
+	wear.unreadable = "endpoint:browser-a"
+	if scoped := call(viewer, "?group_id=group:west", 200); len(scoped.Devices) != 1 || scoped.Devices[0].DeviceID != "endpoint:browser-b" || scoped.InventoryUnreadable != 1 {
+		t.Fatalf("plan with an unreadable inventory = %+v", scoped)
+	}
+	wear.unreadable = ""
 
 	if plan.Budget != nil || plan.Devices[0].Cost != nil {
 		t.Fatalf("a plan without a currency has costs: %+v", plan.Budget)

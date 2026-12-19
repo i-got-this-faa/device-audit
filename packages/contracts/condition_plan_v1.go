@@ -183,24 +183,28 @@ type ConditionBudgetV1 struct {
 // the UTC date wear is projected to; WearHistory is false when the controller
 // has no daily wear store, so no projection was attempted.
 type ConditionPlanV1 struct {
-	SchemaVersion string                      `json:"schema_version"`
-	PolicyVersion string                      `json:"policy_version"`
-	GeneratedAt   time.Time                   `json:"generated_at"`
-	GroupID       string                      `json:"group_id,omitempty"`
-	Manufacturer  string                      `json:"manufacturer,omitempty"`
-	Horizon       string                      `json:"horizon"`
-	WearHistory   bool                        `json:"wear_history"`
-	Partial       bool                        `json:"partial"`
-	Groups        []string                    `json:"groups"`
-	Manufacturers []string                    `json:"manufacturers"`
-	Devices       []ConditionRecommendationV1 `json:"devices"`
+	SchemaVersion string    `json:"schema_version"`
+	PolicyVersion string    `json:"policy_version"`
+	GeneratedAt   time.Time `json:"generated_at"`
+	GroupID       string    `json:"group_id,omitempty"`
+	Manufacturer  string    `json:"manufacturer,omitempty"`
+	Horizon       string    `json:"horizon"`
+	WearHistory   bool      `json:"wear_history"`
+	Partial       bool      `json:"partial"`
+	// InventoryUnreadable counts scanned devices whose stored inventory could
+	// not be read: their group and vendor are unknown, so a filtered plan may
+	// leave them out.
+	InventoryUnreadable int                         `json:"inventory_unreadable"`
+	Groups              []string                    `json:"groups"`
+	Manufacturers       []string                    `json:"manufacturers"`
+	Devices             []ConditionRecommendationV1 `json:"devices"`
 	// Budget is set only when the plan was priced in a currency.
 	Budget *ConditionBudgetV1 `json:"budget,omitempty"`
 }
 
 func (p ConditionPlanV1) Validate() error {
 	if p.SchemaVersion != ConditionPlanV1Version || p.PolicyVersion != ConditionPolicyV1 || p.GeneratedAt.IsZero() ||
-		p.Devices == nil || p.Groups == nil || p.Manufacturers == nil {
+		p.Devices == nil || p.Groups == nil || p.Manufacturers == nil || p.InventoryUnreadable < 0 {
 		return fmt.Errorf("invalid condition plan")
 	}
 	if _, err := time.Parse(time.DateOnly, p.Horizon); err != nil {

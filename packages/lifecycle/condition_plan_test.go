@@ -207,4 +207,45 @@ func TestRecommendFromConditionProjectsWear(t *testing.T) {
 		!slices.Equal(partActions(got), []string{"battery:0/battery_health=replace"}) || got.Parts[0].Status != "critical" {
 		t.Fatalf("worn = %s %v", got.Priority, got.Parts)
 	}
+	// A battery exactly at 60% is only degraded, but a falling trend crosses
+	// the threshold now, so its replacement is planned instead of watched.
+	atThreshold := young
+	atThreshold.Latest = planSample("endpoint", 60, 10, 0)
+	atThreshold.Wear = map[string][]WearPoint{battery: dailyWear(74.75, -0.25, 60)}
+	got = RecommendFromCondition(atThreshold, planNow, planHorizon)
+	if got.Action != c.ConditionActionUpgrade || got.Priority != c.ConditionPriorityPlanned ||
+		!slices.Equal(partActions(got), []string{"battery:0/battery_health=replace"}) || got.Parts[0].Status != c.ConditionStatusProjected ||
+		got.Projections[0].CrossesOn == nil || *got.Projections[0].CrossesOn != planNow.Truncate(24*time.Hour).AddDate(0, 0, -1).Format(time.DateOnly) {
+		t.Fatalf("battery at 60%% = %s %s %v %+v", got.Action, got.Priority, partActions(got), got.Projections)
+	}
+	// A drive at its 100% threshold is already critical: no crossing date.
+	drive := young
+	drive.Latest = planSample("endpoint", 95, 100, 0)
+	drive.Wear = map[string][]WearPoint{storage: dailyWear(85.25, 0.25, 60)}
+	if got := RecommendFromCondition(drive, planNow, planHorizon); got.Projections[0].CrossesOn != nil ||
+		!slices.Equal(partActions(got), []string{"storage:disk-0/percentage_used=replace"}) || got.Parts[0].Status != "critical" {
+		t.Fatalf("drive at 100%% = %v %+v", partActions(got), got.Projections)
+	}
+}
+
+// A condition block that measures nothing is not evidence of health: the
+// device is not retained on it.
+func TestRecommendFromConditionNeedsAMeasuredValue(t *testing.T) {
+	empty := &c.LatestSampleV1{Source: "endpoint", CollectedAt: planNow.Add(-time.Hour), Condition: &c.ConditionV1{
+		SchemaVersion: c.ConditionV1Version, Batteries: []c.BatteryConditionV1{}, Storage: []c.StorageConditionV1{}}}
+	d := ConditionDevice{DeviceID: "blank", Inventory: planInventory("crie.lab-1", "Acer", 2024), Latest: empty}
+	got := RecommendFromCondition(d, planNow, planHorizon)
+	if err := got.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got.Action != c.ConditionActionInsufficient || got.Priority != c.ConditionPriorityNone || got.ObservedAt != nil ||
+		!slices.Equal(got.Reasons, []string{c.ConditionReasonNotReported}) {
+		t.Fatalf("empty condition = %s %s %v", got.Action, got.Priority, got.Reasons)
+	}
+	// One measured value is enough: a cool CPU alone keeps the device.
+	cool := 0.0
+	empty.Metrics.ThermalThrottlePercent = &c.MetricV2{Value: &cool, Unit: "percent"}
+	if got := RecommendFromCondition(d, planNow, planHorizon); got.Action != c.ConditionActionRetain {
+		t.Fatalf("measured throttle = %s %v", got.Action, got.Reasons)
+	}
 }

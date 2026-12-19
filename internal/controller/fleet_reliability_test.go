@@ -480,3 +480,61 @@ func TestFleetReliabilityBreakdownCausesAndWearProjection(t *testing.T) {
 		t.Fatalf("cohort breakdown differs from the single-device fleet: %+v", report.Cohorts)
 	}
 }
+
+// Wear readings feed replacement projections, so a fixture sample's condition
+// never becomes one: a fixture-only day has none, and a mixed day keeps the
+// endpoint's reading even when the fixture sample is later.
+func TestFleetReliabilityWearReadingsComeFromEndpointSamples(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	const device = "device:synthetic-fixture-wear"
+	enrollTestDevice(t, b, device)
+	start := reliabilityUTCDate(b.clock.Now())
+	writeReliabilityInventory(t, b.repo, device, start, 0, "synthetic fixture wear")
+	insert := func(sequence int, collected time.Time, source string, wear float64) {
+		t.Helper()
+		used := 50.0
+		sample := contracts.TelemetryV2{
+			SchemaVersion: contracts.TelemetryV2Version, DeviceID: device, CollectedAt: collected, Source: source,
+			Metrics:   contracts.MetricsV2{DiskUsedPercent: &contracts.MetricV2{Value: &used, Unit: "percent"}},
+			Inventory: contracts.InventoryV2{Components: []contracts.ComponentV2{}}, LogReferences: []contracts.LogReferenceV2{},
+			Condition: reliabilityTestCondition(wear),
+		}
+		payload, err := json.Marshal(sample)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.db.Exec(`INSERT INTO device_evidence
+			(deployment_id, device_id, sequence, envelope, payload_bytes, request_sha256, collected_at, received_at)
+			VALUES ($1,$2,$3,'{}',$4,sha256($4),$5,$5)`, b.repo.deploymentID, device, sequence, payload, collected); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(100, start.Add(time.Hour), "endpoint", 40)
+	insert(101, start.Add(2*time.Hour), "fixture", 99)
+	insert(102, start.AddDate(0, 0, 1).Add(time.Hour), "fixture", 99)
+	b.clock.Advance(start.AddDate(0, 0, 30).Add(time.Hour).Sub(b.clock.Now()))
+	finishReliabilityRollups(t, b.repo)
+
+	rows, err := b.db.Query(`SELECT day, wear_readings::text FROM fleet_reliability_days
+		WHERE deployment_id=$1 AND device_id=$2 ORDER BY day`, b.repo.deploymentID, device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var day time.Time
+		var wear string
+		if err := rows.Scan(&day, &wear); err != nil {
+			t.Fatal(err)
+		}
+		got[day.UTC().Format(time.DateOnly)] = wear
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	first, second := start.Format(time.DateOnly), start.AddDate(0, 0, 1).Format(time.DateOnly)
+	if got[first] != `{"storage_endurance_used": 40}` || got[second] != "{}" {
+		t.Fatalf("wear readings by day: %v", got)
+	}
+}

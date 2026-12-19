@@ -88,19 +88,16 @@ func conditionCostLines(r c.ConditionRecommendationV1, costs ConditionCosts, par
 		l.Source, l.LowMinor, l.HighMinor = source, &amount.Low, &amount.High
 		return l
 	}
-	switch r.Action {
-	case c.ConditionActionReplace:
+	// A whole replacement covers every part. Otherwise each planned part
+	// replacement and the cooling repair are priced, so no work drops out.
+	if r.Action == c.ConditionActionReplace {
 		return []c.ConditionCostLineV1{saved("", "device", c.ConditionCostSavedReplacement, costs.Replacement)}
-	case c.ConditionActionRepair:
-		return []c.ConditionCostLineV1{saved("cpu", "cpu", c.ConditionCostSavedRepair, costs.Repair)}
-	case c.ConditionActionUpgrade:
-	default:
-		return []c.ConditionCostLineV1{}
 	}
 	lines := []c.ConditionCostLineV1{}
 	var checks []time.Time
-	complete := true
+	complete, repair := true, false
 	for _, p := range r.Parts {
+		repair = repair || p.Action == c.ConditionPartRepair
 		if p.Action != c.ConditionPartReplace || slices.ContainsFunc(lines, func(l c.ConditionCostLineV1) bool { return l.ComponentID == p.ComponentID }) {
 			continue
 		}
@@ -124,7 +121,10 @@ func conditionCostLines(r c.ConditionRecommendationV1, costs ConditionCosts, par
 		lines = append(lines, l)
 	}
 	if !complete && costs.Upgrade != nil {
-		return []c.ConditionCostLineV1{saved("", "upgrade", c.ConditionCostSavedUpgrade, costs.Upgrade)}
+		lines, checks = []c.ConditionCostLineV1{saved("", "upgrade", c.ConditionCostSavedUpgrade, costs.Upgrade)}, nil
+	}
+	if repair {
+		lines = append(lines, saved("cpu", "cpu", c.ConditionCostSavedRepair, costs.Repair))
 	}
 	for _, t := range checks {
 		if *oldest == nil || t.Before(**oldest) {

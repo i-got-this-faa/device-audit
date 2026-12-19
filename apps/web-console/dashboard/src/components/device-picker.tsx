@@ -60,8 +60,9 @@ export function useDeviceChoices() {
 
 type Choices = ReturnType<typeof useDeviceChoices>;
 
-export function DevicePicker({ choices, id, label, componentId }: {
-  choices: Choices; id: string; label: string; componentId?: string;
+// max caps a multiple selection; the bulk field fits max 128-character IDs.
+export function DevicePicker({ choices, id, label, componentId, max = 100 }: {
+  choices: Choices; id: string; label: string; componentId?: string; max?: number;
 }) {
   const [search, setSearch] = useState("");
   const [value, setValue] = useState("");
@@ -78,7 +79,7 @@ export function DevicePicker({ choices, id, label, componentId }: {
   const single = componentId !== undefined;
   return <>
     <fieldset className="min-w-0 space-y-2 text-sm">
-      <legend className="font-medium">{label}{!single && selected.length > 0 && " · " + selected.length + " of 100 selected"}</legend>
+      <legend className="font-medium">{label}{!single && selected.length > 0 && " · " + selected.length + " of " + max.toLocaleString("en") + " selected"}</legend>
       {devices === undefined ? <p role="status">Loading devices…</p> :
         devices === null ? <p role="alert">Couldn’t load devices. <button type="button" className="underline" onClick={reload}>Retry loading devices</button></p> :
         !devices.length && !partial ? <p>No enrolled devices yet. <Link className="underline" href="/console/onboarding">Open Onboarding</Link></p> :
@@ -93,7 +94,7 @@ export function DevicePicker({ choices, id, label, componentId }: {
               const checked = selected.includes(d.id);
               return <label key={d.id} className="flex items-center gap-2 py-1 [overflow-wrap:anywhere]">
                 <input type={single ? "radio" : "checkbox"} name={single ? id + "-choice" : undefined}
-                  checked={checked} disabled={!single && !checked && selected.length >= 100}
+                  checked={checked} disabled={!single && !checked && selected.length >= max}
                   onChange={() => setValue(single ? d.id : (checked ? selected.filter(v => v !== d.id) : [...selected, d.id]).join("\n"))} />
                 {d.label}
               </label>;
@@ -105,7 +106,7 @@ export function DevicePicker({ choices, id, label, componentId }: {
         {value && !shown.some(d => d.id === value) && <p>Selected: {value}</p>}
       </> : <details>
         <summary className="cursor-pointer underline">Review selection or paste IDs in bulk</summary>
-        <Textarea aria-label="Bulk device IDs" name="devices" maxLength={14500} rows={3} value={value}
+        <Textarea aria-label="Bulk device IDs" name="devices" maxLength={Math.max(14500, max * 129)} rows={3} value={value}
           placeholder="Separate IDs with commas or new lines" onChange={e => setValue(e.target.value)} />
       </details>}
     </fieldset>

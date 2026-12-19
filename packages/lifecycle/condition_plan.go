@@ -54,22 +54,21 @@ func RecommendFromCondition(d ConditionDevice, now, horizon time.Time) c.Conditi
 		agedAtHorizon = later != nil && float64(*later) >= ServiceAgeLimitMonths
 	}
 	aged := r.AgeMonths != nil && float64(*r.AgeMonths) >= ServiceAgeLimitMonths
-	latest := d.Latest
-	switch {
-	case latest == nil || latest.Condition == nil:
-		r.Action = c.ConditionActionInsufficient
-		r.Reasons = append(r.Reasons, c.ConditionReasonNotReported)
-	case latest.Source != "endpoint":
-		r.Action = c.ConditionActionInsufficient
-		r.Reasons = append(r.Reasons, c.ConditionReasonFixture)
-	}
-	if r.Action == c.ConditionActionInsufficient {
-		r.Priority = c.ConditionPriorityNone
+	insufficient := func(reason string) c.ConditionRecommendationV1 {
+		r.Action, r.Priority, r.Reasons = c.ConditionActionInsufficient, c.ConditionPriorityNone, append(r.Reasons, reason)
+		r.ObservedAt, r.Parts, r.Projections = nil, []c.ConditionPartActionV1{}, []c.ConditionWearProjectionV1{}
 		if aged {
 			r.Priority, r.Reasons = c.ConditionPriorityWatch, append(r.Reasons, c.ConditionReasonAgeLimit)
 		}
 		r.Score = ageScore(r.AgeMonths)
 		return r
+	}
+	latest := d.Latest
+	switch {
+	case latest == nil || latest.Condition == nil:
+		return insufficient(c.ConditionReasonNotReported)
+	case latest.Source != "endpoint":
+		return insufficient(c.ConditionReasonFixture)
 	}
 	observed := latest.CollectedAt.UTC()
 	r.ObservedAt = &observed
@@ -127,6 +126,15 @@ func RecommendFromCondition(d ConditionDevice, now, horizon time.Time) c.Conditi
 				projection.PerMonth, "points", projection.SpanDays, projection.Threshold, *projection.CrossesOn, horizon.UTC().Format(time.DateOnly))})
 	}
 
+	// A condition block with no measured wear, throttle or trend is no
+	// evidence of health, so the device is not retained on it.
+	measured := len(r.Projections) > 0 || latest.Metrics.ThermalThrottlePercent != nil && latest.Metrics.ThermalThrottlePercent.Value != nil
+	for _, f := range assessment.Findings {
+		measured = measured || f.Value != nil
+	}
+	if !measured {
+		return insufficient(c.ConditionReasonNotReported)
+	}
 	replace, projected, repair, monitor := map[string]bool{}, map[string]bool{}, false, map[string]bool{}
 	for _, p := range r.Parts {
 		switch {
@@ -241,7 +249,9 @@ func projectWear(gauge c.ReliabilityWearGauge, readings []WearPoint, horizon tim
 	if gauge.Falling {
 		wear, headroom = -wear, -headroom
 	}
-	if headroom > 0 && wear > 0 {
+	// Battery health is critical only below its threshold, so a falling
+	// reading exactly at it crosses now; drive endurance is critical at it.
+	if (headroom > 0 || gauge.Falling && headroom == 0) && wear > 0 {
 		if crosses := last.day + headroom/wear; crosses < end {
 			date := time.Unix(int64(crosses*86400), 0).UTC().Format(time.DateOnly)
 			out.CrossesOn = &date

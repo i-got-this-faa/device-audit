@@ -20,7 +20,8 @@ var ErrInventoryRevoked = errors.New("device is revoked")
 // UpdateInventory requires caller authorization. The actor must come from that
 // authenticated session; inventory metadata is not signed endpoint evidence.
 func (s *PostgresRepository) UpdateInventory(ctx context.Context, update contracts.InventoryUpdateV1, issuer, subject string) (contracts.InventoryRecordV1, error) {
-	if err := update.Validate(); err != nil {
+	// The group-move namespace is the controller's; see AssertsHardware.
+	if err := update.Validate(); err != nil || contracts.IsGroupAssignmentSource(update.SourceReference) {
 		return contracts.InventoryRecordV1{}, ErrInventoryInvalid
 	}
 	tx, err := s.beginWrite(ctx)
@@ -66,8 +67,9 @@ func (s *PostgresRepository) UpdateInventory(ctx context.Context, update contrac
 }
 
 // AssignDeviceGroup appends one group-move revision per device whose group
-// changes, all in one transaction. The revision copies the latest hardware, so
-// endpoint reports keep updating it. Every device must be enrolled and active.
+// changes, all in one transaction. The revision copies the latest hardware and
+// its observation time, so endpoint reports keep updating it. Every device must
+// be enrolled and active.
 func (s *PostgresRepository) AssignDeviceGroup(ctx context.Context, request contracts.DeviceGroupAssignmentV1, issuer, subject string) (contracts.DeviceGroupAssignmentResultV1, error) {
 	result := contracts.DeviceGroupAssignmentResultV1{SchemaVersion: contracts.DeviceGroupAssignmentV1Version, GroupID: request.GroupID}
 	if request.Validate() != nil || issuer == "" || subject == "" {
@@ -108,7 +110,9 @@ func (s *PostgresRepository) AssignDeviceGroup(ctx context.Context, request cont
 				result.Unchanged++
 				continue
 			}
-			record.Revision, record.Inventory = latest.Revision+1, latest.Inventory
+			// A move observes no hardware, so it keeps the hardware's observation
+			// time: an endpoint report collected before the move still applies.
+			record.Revision, record.Inventory, record.ObservedAt = latest.Revision+1, latest.Inventory, latest.ObservedAt
 		} else if request.GroupID == "" {
 			result.Unchanged++
 			continue

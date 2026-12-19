@@ -20,7 +20,7 @@ func TestPostgresStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 37 {
+	if version != 38 {
 		t.Fatalf("schema version=%d want 37", version)
 	}
 	store := NewPostgresStore(db)

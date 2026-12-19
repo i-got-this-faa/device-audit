@@ -20,13 +20,18 @@ inventory group ID pattern. `manufacturer` matches the inventory value exactly.
 The answer lists every group and manufacturer in the scanned fleet, so a
 console can offer them as filters. The controller scans at most 20 pages of
 100 devices. `partial` is `true` when the fleet is larger.
+`inventory_unreadable` counts scanned devices whose stored inventory could not
+be read. Their group, vendor and age are unknown, so a plan filtered by group
+or manufacturer, and its budget, may leave them out.
 
 ## Evidence
 
 - Condition comes from the device's latest retained sample. A sample without a
-  condition block gives `insufficient_evidence` with `condition_not_reported`.
+  condition block, or with one that measures no wear or throttle value and has
+  no wear trend, gives `insufficient_evidence` with `condition_not_reported`.
   A fixture sample gives `insufficient_evidence` with `fixture_telemetry`.
-  Fixture data is never evidence.
+  Fixture data is never evidence, and daily wear trends use only endpoint
+  samples.
 - Part findings are condition-rules.v1 hardware-wear findings for batteries,
   storage and memory. A critical finding gives part action `replace`. A
   degraded finding gives `monitor`.
@@ -89,13 +94,17 @@ plan gets a `budget`. Without a currency, neither field is present. The
 controller prices only from data it already stores. It never calls a price
 provider. Amounts are integer minor units (paise, cents) of the currency.
 
-| Device action | Cost line |
+A `replace` device gets one `device` line, the saved replacement cost, which
+covers all of its work. Every other device gets a line for each piece of
+planned work, whatever its action, so a repair does not hide a part
+replacement and an upgrade does not hide a repair:
+
+| Planned work | Cost line |
 | --- | --- |
-| `replace` | `device`: the saved replacement cost |
-| `repair` | `cpu`: the saved repair cost |
-| `upgrade` | One line per part to replace (critical or projected): the stored market price of the component's public part number |
-| `upgrade`, a part unpriced, saved upgrade cost present | `upgrade`: the saved upgrade cost, instead of the part lines |
-| `retain`, `insufficient_evidence` | none |
+| Each part to replace (critical or projected) | The part's kind (`battery`, `storage`, `memory`): the stored market price of the component's public part number |
+| Part replacements with one unpriced, saved upgrade cost present | `upgrade`: the saved upgrade cost, instead of the part lines |
+| Cooling repair | `cpu`: the saved repair cost |
+| No part to replace or repair (`retain`, `insufficient_evidence`) | none |
 
 - Saved costs are the device's lifecycle inputs, used only when they were saved
   in the requested currency. They include whatever labour and tax the operator
