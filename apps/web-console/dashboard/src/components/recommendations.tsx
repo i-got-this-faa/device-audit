@@ -19,15 +19,25 @@ type Projection = {
   gauge: string; component_id: string; unit: string; threshold: number; readings: number; span_days: number;
   latest: number; per_month: number; at_horizon: number; crosses_on: string | null;
 };
+type CostLine = {
+  component_id?: string; kind: string; source?: string; part_number?: string;
+  low_minor: number | null; high_minor: number | null; unpriced?: string;
+};
+type Cost = { low_minor: number; high_minor: number; complete: boolean; lines: CostLine[] };
+type Total = { key: string; devices: number; low_minor: number; high_minor: number; unpriced_lines: number };
+type Budget = {
+  currency: string; part_prices: boolean; total: Total; unassessed: number; oldest_price_check: string | null;
+  by_priority: Total[]; by_group: Total[]; by_manufacturer: Total[]; by_kind: Total[];
+};
 type Recommendation = {
   device_id: string; group_id?: string; manufacturer?: string; model?: string;
   age_months: number | null; age_source?: string; observed_at: string | null;
   action: Action; priority: "urgent" | "planned" | "watch" | "none"; score: number; reasons: string[]; parts: Part[];
-  projections: Projection[];
+  projections: Projection[]; cost?: Cost;
 };
 type Plan = {
   generated_at: string; horizon: string; wear_history: boolean; partial: boolean;
-  groups: string[]; manufacturers: string[]; devices: Recommendation[];
+  groups: string[]; manufacturers: string[]; devices: Recommendation[]; budget?: Budget;
 };
 
 const actionLabels: Record<Action, string> = {
@@ -46,6 +56,21 @@ const reasonLabels: Record<string, string> = {
 const gaugeLabels: Record<string, string> = { battery_health: "Battery health", storage_endurance_used: "Drive endurance used" };
 const priorityLabels = { urgent: "Urgent · ", planned: "Planned · ", watch: "Watch · ", none: "" } as const;
 const partLabels = { replace: "Replace", repair: "Repair", monitor: "Watch" } as const;
+const currencies = ["INR", "USD", "GBP", "EUR"];
+const kindLabels: Record<string, string> = {
+  device: "Whole devices", upgrade: "Upgrades (saved cost)", battery: "Batteries", storage: "Drives", memory: "Memory", cpu: "Cooling repairs",
+};
+const sourceLabels: Record<string, string> = {
+  saved_replacement_cost: "saved replacement cost", saved_repair_cost: "saved repair cost",
+  saved_upgrade_cost: "saved upgrade cost", stored_part_price: "stored market price, parts only",
+};
+const unpricedLabels: Record<string, string> = {
+  no_saved_cost: "no saved cost: enter it under the device’s lifecycle costs",
+  no_part_number: "the inventory has no part number for it",
+  no_part_price: "no stored price: look it up in Part prices",
+  outdated_part_price: "its stored price is over 30 days old: refresh it in Part prices",
+  part_prices_off: "Part prices are off",
+};
 
 function readPlan(raw: unknown): Plan | undefined {
   if (isRecord(raw) && raw.schema_version === "device-audit.condition-plan.v1" && Array.isArray(raw.devices) &&
@@ -69,6 +94,29 @@ function trend(p: Projection, horizon: string) {
     (p.crosses_on ? `; reaches the critical ${p.threshold}% on ${day(p.crosses_on)}` : "");
 }
 
+function amount(low: number, high: number, currency: string) {
+  const money = (minor: number) => new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(minor / 100);
+  return low === high ? money(low) : money(low) + "–" + money(high);
+}
+
+function costLine(l: CostLine, currency: string) {
+  const what = l.kind === "device" ? "Whole device" : l.kind === "upgrade" ? "Parts upgrade" : (kindLabels[l.kind] ?? l.kind) + " " + (l.component_id ?? "") + (l.part_number ? " (" + l.part_number + ")" : "");
+  return l.low_minor !== null && l.high_minor !== null
+    ? `${what}: ${amount(l.low_minor, l.high_minor, currency)}, ${sourceLabels[l.source ?? ""] ?? l.source}`
+    : `${what}: not priced, ${unpricedLabels[l.unpriced ?? ""] ?? l.unpriced}`;
+}
+
+// One slice of the plan budget, largest first, with unpriced work called out.
+function BudgetTable({ title, rows, label, currency }: { title: string; rows: Total[]; label: (key: string) => string; currency: string }) {
+  if (rows.length === 0) return null;
+  return <div><h3 className="text-sm font-medium">{title}</h3>
+    <table className="mt-1 w-full text-sm"><tbody>{rows.map(t => <tr key={t.key} className="border-t">
+      <th scope="row" className="py-1 pr-2 text-left font-normal">{label(t.key)}</th>
+      <td className="py-1 pr-2 text-right tabular-nums">{t.devices} device{t.devices === 1 ? "" : "s"}</td>
+      <td className="py-1 text-right tabular-nums">{amount(t.low_minor, t.high_minor, currency)}{t.unpriced_lines > 0 && <span className="block text-xs text-muted-foreground">+ {t.unpriced_lines} unpriced</span>}</td>
+    </tr>)}</tbody></table></div>;
+}
+
 function reading(p: Part) {
   if (p.value === null) return "";
   return " " + p.value + (p.unit === "percent" ? "%" : " " + p.unit);
@@ -81,14 +129,16 @@ export function Recommendations() {
   const [vendor, setVendor] = useState("");
   const years = financialYears();
   const [horizon, setHorizon] = useState(years[1].value);
-  const query = new URLSearchParams();
+  const [currency, setCurrency] = useState("INR");
+  const query = new URLSearchParams({ currency });
   if (group) query.set("group_id", group);
   if (vendor) query.set("manufacturer", vendor);
   if (horizon !== years[1].value) query.set("horizon", horizon);
-  const url = api + (query.size ? "?" + query.toString() : "");
+  const url = api + "?" + query.toString();
   const read = useCallback(readPlan, []);
   const { state, refresh } = useConsoleData(url, read, true);
   const plan = state.kind === "data" ? state.value : undefined;
+  const budget = plan?.budget;
   const counts = new Map<Action, number>();
   for (const d of plan?.devices ?? []) counts.set(d.action, (counts.get(d.action) ?? 0) + 1);
 
@@ -97,7 +147,7 @@ export function Recommendations() {
       <CardTitle>What to replace, repair or watch</CardTitle>
       <CardDescription>From each device’s latest battery, drive, memory and cooling readings, its daily wear trend and its age. Review each action before you order parts.</CardDescription>
     </CardHeader><CardContent className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-4">
         <div className="space-y-2"><Label htmlFor="plan-horizon">Plan through</Label>
           <NativeSelect id="plan-horizon" value={horizon} onChange={e => setHorizon(e.target.value)}>
             {years.map(y => <option key={y.value} value={y.value}>{y.label}</option>)}
@@ -110,6 +160,10 @@ export function Recommendations() {
           <NativeSelect id="plan-vendor" value={vendor} onChange={e => setVendor(e.target.value)}>
             <option value="">All vendors</option>{plan?.manufacturers.map(m => <option key={m}>{m}</option>)}
           </NativeSelect></div>
+        <div className="space-y-2"><Label htmlFor="plan-currency">Currency</Label>
+          <NativeSelect id="plan-currency" value={currency} onChange={e => setCurrency(e.target.value)}>
+            {currencies.map(c => <option key={c}>{c}</option>)}
+          </NativeSelect></div>
       </div>
       {state.kind === "loading" && <p role="status">Reading device condition…</p>}
       {state.kind === "error" && <p role="alert">Recommendations couldn’t load. <Button variant="link" className="h-auto p-0" onClick={refresh}>Retry</Button></p>}
@@ -121,6 +175,22 @@ export function Recommendations() {
       </p>}
       {plan && !plan.wear_history && <p className="text-sm text-muted-foreground">This controller has no daily wear history, so wear trends aren’t projected.</p>}
     </CardContent></Card>
+    {budget && budget.total.devices > 0 && <Card><CardHeader>
+      <CardTitle>Budget through {day(plan.horizon)}</CardTitle>
+      <CardDescription>
+        {budget.total.unpriced_lines > 0 ? "Known subtotal " : "Estimated "}{amount(budget.total.low_minor, budget.total.high_minor, budget.currency)} for {budget.total.devices} device{budget.total.devices === 1 ? "" : "s"}
+        {budget.total.unpriced_lines > 0 && `, plus ${budget.total.unpriced_lines} unpriced item${budget.total.unpriced_lines === 1 ? "" : "s"}`}.
+        {" "}Saved costs are your lifecycle inputs; market prices are retail parts only, without labour, tax or shipping
+        {budget.oldest_price_check && ", checked from " + new Date(budget.oldest_price_check).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}.
+        {budget.unassessed > 0 && ` ${budget.unassessed} device${budget.unassessed === 1 ? " has" : "s have"} no condition data and ${budget.unassessed === 1 ? "isn’t" : "aren’t"} budgeted.`}
+        {!budget.part_prices && " Part prices are off, so parts are priced only from saved upgrade costs."}
+      </CardDescription>
+    </CardHeader><CardContent className="grid gap-4 sm:grid-cols-2" aria-label="Plan budget">
+      <BudgetTable title="By priority" rows={budget.by_priority} currency={budget.currency} label={k => k === "urgent" ? "Urgent" : k === "planned" ? "Planned" : k} />
+      <BudgetTable title="By component" rows={budget.by_kind} currency={budget.currency} label={k => kindLabels[k] ?? k} />
+      <BudgetTable title="By lab or group" rows={budget.by_group} currency={budget.currency} label={k => k || "No group"} />
+      <BudgetTable title="By vendor" rows={budget.by_manufacturer} currency={budget.currency} label={k => k || "Unknown vendor"} />
+    </CardContent></Card>}
     {plan && plan.devices.length > 0 && <Card><CardContent className="pt-6">
       <ul className="divide-y" aria-label="Device recommendations">{plan.devices.map(d => <li key={d.device_id} className="grid gap-1 py-3 text-sm sm:grid-cols-[2fr_3fr] [overflow-wrap:anywhere]">
         <span>
@@ -137,6 +207,9 @@ export function Recommendations() {
           </li>)}</ul>}
           {d.projections.length > 0 && <ul className="mt-1 space-y-0.5 text-muted-foreground" aria-label={"Wear trends for " + d.device_id}>
             {d.projections.map(p => <li key={p.gauge}>{trend(p, plan.horizon)}</li>)}
+          </ul>}
+          {d.cost && d.cost.lines.length > 0 && <ul className="mt-1 space-y-0.5" aria-label={"Cost for " + d.device_id}>
+            {d.cost.lines.map(l => <li key={l.kind + (l.component_id ?? "")}>{costLine(l, plan.budget?.currency ?? currency)}</li>)}
           </ul>}
         </span>
       </li>)}</ul>

@@ -8,7 +8,7 @@ calibrated economics. Every action needs an administrator's review. Go types
 are in `condition_plan_v1.go`; the policy is `packages/lifecycle/condition_plan.go`.
 
 ```
-GET /console/api/condition-plan[?group_id=<group>][&manufacturer=<name>][&horizon=YYYY-MM-DD]   (viewer)
+GET /console/api/condition-plan[?group_id=<group>][&manufacturer=<name>][&horizon=YYYY-MM-DD][&currency=INR|USD|GBP|EUR]   (viewer)
 ```
 
 Each parameter appears at most once and must not be empty. `horizon` is the
@@ -81,3 +81,48 @@ adds 1 point, at most 20. Devices are ordered by priority, then by score
 `reasons` uses these codes: `condition_not_reported`, `fixture_telemetry`,
 `part_critical`, `cooling_critical`, `wear_projected`, `part_degraded`, `age_limit_reached`,
 `age_unknown`.
+
+## Budget
+
+When the request names a `currency`, each listed device gets a `cost` and the
+plan gets a `budget`. Without a currency, neither field is present. The
+controller prices only from data it already stores. It never calls a price
+provider. Amounts are integer minor units (paise, cents) of the currency.
+
+| Device action | Cost line |
+| --- | --- |
+| `replace` | `device`: the saved replacement cost |
+| `repair` | `cpu`: the saved repair cost |
+| `upgrade` | One line per part to replace (critical or projected): the stored market price of the component's public part number |
+| `upgrade`, a part unpriced, saved upgrade cost present | `upgrade`: the saved upgrade cost, instead of the part lines |
+| `retain`, `insufficient_evidence` | none |
+
+- Saved costs are the device's lifecycle inputs, used only when they were saved
+  in the requested currency. They include whatever labour and tax the operator
+  chose.
+- A stored market price is the low-to-high bracket from Part prices for the
+  component's manufacturer and part number in the currency's market. It is used
+  only when it is in that currency, has a range, is not stale, and was checked
+  within the last 30 days. It covers the retail part only: no labour, tax or
+  shipping.
+- A line without a price has `low_minor` and `high_minor` set to `null` and an
+  `unpriced` reason: `no_saved_cost`, `no_part_number`, `no_part_price`,
+  `outdated_part_price` or `part_prices_off`.
+- A device's `cost` sums its priced lines. `complete` is `false` when any line
+  is unpriced, so the sum is then a known subtotal.
+
+`budget` totals the listed devices, after the group and manufacturer filters:
+
+- `total` and the slices `by_priority`, `by_group`, `by_manufacturer` and
+  `by_kind` each give `devices` (with at least one cost line), `low_minor`,
+  `high_minor` and `unpriced_lines`. A device counts once in each slice it has
+  lines in. An empty `key` in `by_group` or `by_manufacturer` means the
+  inventory does not name one. Priorities are in priority order; other slices
+  are largest first.
+- `unassessed` counts listed devices with `insufficient_evidence`. They are
+  not budgeted.
+- `part_prices` is `false` when Part prices are off.
+- `oldest_price_check` is the oldest stored market price used, or `null`.
+
+Reviewed installed-cost quotes are entered on the replacement budget page and
+are not stored, so this budget does not use them.

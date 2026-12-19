@@ -3,12 +3,15 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/lifecycle"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
 // wearDevices adds daily wear readings to the browser fleet.
@@ -93,6 +96,81 @@ func TestConditionPlanRoute(t *testing.T) {
 		t.Fatalf("scoped plan = %+v", scoped)
 	}
 
+	if plan.Budget != nil || plan.Devices[0].Cost != nil {
+		t.Fatalf("a plan without a currency has costs: %+v", plan.Budget)
+	}
+	call(viewer, "?currency=JPY", 400)
+	// Pricing needs the saved lifecycle costs.
+	call(viewer, "?currency=INR", 503)
+
+	upgrade := 1500.0
+	saved := &savedCostsLifecycle{costs: map[string]contracts.CostAgeInputsV2{
+		"endpoint:browser-b": {Currency: "INR", UpgradeCostMajor: &upgrade},
+	}}
+	s.UseLifecycle(saved)
+	s.pricing = &stubPartPricing{markets: []string{"IN", "US"}}
+	checked := clock.Now().Add(-48 * time.Hour)
+	s.fleetParts = &scopedFleetParts{byDevice: map[string][]pricing.FleetPart{"endpoint:browser-a": {{
+		PublicPart: pricing.PublicPart{Manufacturer: "DELL", PartNumber: "ABC-123"}, Type: "storage", Devices: 1, Quantity: 1,
+		Result: &pricing.SearchResult{Provider: "ebay", Market: "IN", Currency: "INR", CheckedAt: checked, Leads: []pricing.Lead{
+			{Condition: "new", Title: "PM9A3 960GB", Currency: "INR", PriceMinor: 400_000},
+			{Condition: "new", Title: "PM9A3 960GB NVMe", Currency: "INR", PriceMinor: 600_000},
+		}},
+	}}}}
+	priced := call(viewer, "?currency=INR", 200)
+	if !slices.Equal(saved.asked, []string{"endpoint:browser-a", "endpoint:browser-b"}) {
+		t.Fatalf("saved costs asked for %v", saved.asked)
+	}
+	lines := map[string]string{}
+	for _, d := range priced.Devices {
+		for _, l := range d.Cost.Lines {
+			lines[d.DeviceID] += l.Kind + ":" + l.PartNumber + "=" + l.Source + l.Unpriced + " "
+		}
+	}
+	// browser-a's drive has a stored price; browser-b's has no part number,
+	// so its saved upgrade cost stands in.
+	if lines["endpoint:browser-a"] != "storage:ABC-123=stored_part_price " || lines["endpoint:browser-b"] != "upgrade:=saved_upgrade_cost " ||
+		lines["endpoint:browser-fixture"] != "" {
+		t.Fatalf("cost lines = %q", lines)
+	}
+	b := priced.Budget
+	if b == nil || b.Currency != "INR" || !b.PartPrices || b.Unassessed != 1 || b.OldestPriceCheck == nil || !b.OldestPriceCheck.Equal(checked) ||
+		b.Total != (contracts.ConditionBudgetTotalV1{Key: "all", Devices: 2, LowMinor: 550_000, HighMinor: 750_000}) ||
+		len(b.ByPriority) != 2 || len(b.ByGroup) != 1 || b.ByGroup[0].Key != "group:west" || len(b.ByKind) != 2 {
+		t.Fatalf("budget = %+v", b)
+	}
+	// In another currency the INR price and the INR saved cost are not used.
+	other := call(viewer, "?currency=USD", 200)
+	lines = map[string]string{}
+	for _, d := range other.Devices {
+		for _, l := range d.Cost.Lines {
+			lines[d.DeviceID] += l.Kind + "=" + l.Source + l.Unpriced + " "
+		}
+	}
+	if lines["endpoint:browser-a"] != "storage=no_part_price " || lines["endpoint:browser-b"] != "storage=no_part_number " ||
+		other.Budget.Total.LowMinor != 0 || other.Budget.Total.UnpricedLines != 2 {
+		t.Fatalf("USD cost lines = %q total %+v", lines, other.Budget.Total)
+	}
+	s.pricing, s.fleetParts = nil, nil
+	if off := call(viewer, "?currency=INR", 200); off.Budget.PartPrices || off.Devices[0].Cost.Lines[0].Unpriced != contracts.ConditionUnpricedPricesOff {
+		t.Fatalf("part prices off = %+v", off.Devices[0].Cost)
+	}
+	saved.err = errors.New("synthetic lifecycle outage")
+	call(viewer, "?currency=INR", 503)
+
 	devices.fail = true
 	call(viewer, "", 503)
+}
+
+// savedCostsLifecycle serves saved lifecycle costs for the plan budget.
+type savedCostsLifecycle struct {
+	webconsole.LifecycleConsole
+	costs map[string]contracts.CostAgeInputsV2
+	asked []string
+	err   error
+}
+
+func (l *savedCostsLifecycle) SavedLifecycleCosts(_ context.Context, ids []string) (map[string]contracts.CostAgeInputsV2, error) {
+	l.asked = ids
+	return l.costs, l.err
 }

@@ -441,6 +441,11 @@ type browserBudgetLifecycle struct {
 	fail  bool
 }
 
+// SavedLifecycleCosts reports no saved costs; the browser check mocks a priced plan.
+func (b *browserBudgetLifecycle) SavedLifecycleCosts(context.Context, []string) (map[string]contracts.CostAgeInputsV2, error) {
+	return map[string]contracts.CostAgeInputsV2{}, nil
+}
+
 func (b *browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {
 	b.mu.Lock()
 	empty, fail := b.empty, b.fail
