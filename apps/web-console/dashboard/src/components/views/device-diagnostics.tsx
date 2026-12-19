@@ -92,7 +92,7 @@ function RequestForm({ diagnostics, onSubmit }: { diagnostics: DeviceDiagnostics
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="grid content-start gap-1.5">
             <Label htmlFor="diagnostic-component">Disk component ID (storage health)</Label>
-            <Input id="diagnostic-component" name="component_id" defaultValue="disk:0" autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />
+            <Input id="diagnostic-component" name="component_id" defaultValue="storage:disk-0" pattern="storage:disk-([0-9]|[1-5][0-9]|6[0-3])" title="storage:disk-N, where N is the Windows disk number from 0 to 63" autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />
           </div>
           <div className="grid content-start gap-1.5">
             <Label htmlFor="diagnostic-lookback">Error window (system errors)</Label>

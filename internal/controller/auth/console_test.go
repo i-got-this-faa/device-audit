@@ -119,6 +119,9 @@ type browserDevices struct {
 	observed           map[string]time.Duration
 	fail               bool
 	denied             bool
+	predictionsFail    bool
+	predictionsEmpty   bool
+	predictionScenario string
 	precisePercentages bool
 	// healthyCondition attaches a healthy storage verdict to every sample.
 	healthyCondition bool
@@ -145,8 +148,11 @@ func (d *browserDevices) state(id string, now time.Time) contracts.DeviceStateV1
 	observed := now.Add(-d.observed[id]).Truncate(time.Second)
 	latest := &contracts.LatestSampleV1{Sequence: 9, Source: source, CollectedAt: observed, ReceivedAt: observed,
 		RequestSHA256: strings.Repeat("0f", 32), Metrics: metrics, Sensors: contracts.SensorStates(metrics)}
-	if d.healthyCondition {
+	if d.healthyCondition || d.predictionScenario == "baseline-wear" {
 		wear := 5.0
+		if d.predictionScenario == "baseline-wear" && id == "endpoint:browser-a" {
+			wear = 100
+		}
 		latest.Condition = &contracts.ConditionV1{SchemaVersion: contracts.ConditionV1Version,
 			Storage: []contracts.StorageConditionV1{{ID: "disk-0", MediaType: "ssd", BusType: "nvme",
 				PercentageUsed: &contracts.MetricV2{Value: &wear, Unit: "percent"}}}}
@@ -174,6 +180,41 @@ func (d *browserDevices) DeviceStates(_ context.Context, after string, _ int) (c
 	if d.partial && after == "" {
 		next := "page:1"
 		page.NextAfter = &next
+	}
+	return page, nil
+}
+
+func (d *browserDevices) FilteredDeviceStates(_ context.Context, filter webconsole.DeviceHardwareFilter, after string, limit int) (contracts.DeviceStatePageV1, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	page := contracts.DeviceStatePageV1{Devices: []contracts.DeviceStateV1{}}
+	if d.fail {
+		return page, errors.New("synthetic inventory outage")
+	}
+	if limit <= 0 || limit > contracts.DeviceStatePageMaxV1 {
+		limit = contracts.DeviceStatePageDefaultV1
+	}
+	now := time.Now()
+	for _, id := range browserDeviceIDs {
+		if id <= after {
+			continue
+		}
+		inv, ok := browserInventories[id]
+		if !ok {
+			continue
+		}
+		if filter.Manufacturer != "" && inv.Manufacturer != filter.Manufacturer {
+			continue
+		}
+		if filter.Model != "" && inv.Model != filter.Model {
+			continue
+		}
+		if len(page.Devices) == limit {
+			next := page.Devices[len(page.Devices)-1].DeviceID
+			page.NextAfter = &next
+			break
+		}
+		page.Devices = append(page.Devices, d.state(id, now))
 	}
 	return page, nil
 }
@@ -253,11 +294,23 @@ func browserPrediction(id uint64, deviceID string, asOf time.Time, known bool) c
 	return rec
 }
 
+// browserBaselinePrediction is a record the model scored healthy while the
+// fault baseline still builds: no verdict, and nothing for the admin to do.
+func browserBaselinePrediction(id uint64, deviceID string, asOf time.Time) contracts.PredictionHistoryRecordV1 {
+	rec := browserPrediction(id, deviceID, asOf, true)
+	rec.RuleReason, rec.Prediction = "insufficient_fault_baseline_for_healthy", nil
+	rec.Health = contracts.HealthV2{Status: "unknown", ProbabilityUnit: "probability", UnknownReason: "insufficient_evidence"}
+	rec.FaultBaseline.Current = contracts.PredictionFaultWindowRefV1{Days: 7, SampledDays: 7, Sufficient: true}
+	rec.FaultBaseline.Baseline = contracts.PredictionFaultWindowRefV1{Days: 21, SampledDays: 5}
+	return rec
+}
+
 func (d *browserDevices) predictionRecords(id string, now time.Time) []contracts.PredictionHistoryRecordV1 {
 	now = now.UTC().Truncate(time.Second)
 	switch id {
 	case "endpoint:browser-a":
-		return []contracts.PredictionHistoryRecordV1{browserPrediction(1, id, now.Add(-2*time.Hour), false), browserPrediction(2, id, now.Add(-10*time.Minute), true)}
+		return []contracts.PredictionHistoryRecordV1{browserPrediction(1, id, now.Add(-2*time.Hour), false),
+			browserBaselinePrediction(4, id, now.Add(-time.Hour)), browserPrediction(2, id, now.Add(-10*time.Minute), true)}
 	case "endpoint:browser-b":
 		return []contracts.PredictionHistoryRecordV1{browserPrediction(3, id, now.Add(-3*time.Hour), true)}
 	}
@@ -289,12 +342,44 @@ func (d *browserDevices) PredictionHistory(_ context.Context, id string, from, t
 func (d *browserDevices) LatestPrediction(_ context.Context, id string) (contracts.LatestPredictionV1, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.fail || d.predictionsFail {
+		return contracts.LatestPredictionV1{}, errors.New("synthetic prediction outage")
+	}
+	if d.denied {
+		return contracts.LatestPredictionV1{}, webconsole.ErrPredictionEvidenceDenied
+	}
+	if d.predictionsEmpty {
+		return contracts.LatestPredictionV1{}, webconsole.ErrDeviceNotFound
+	}
 	now := time.Now().UTC()
 	records := d.predictionRecords(id, now)
 	if len(records) == 0 {
 		return contracts.LatestPredictionV1{}, webconsole.ErrDeviceNotFound
 	}
 	rec := records[len(records)-1]
+	scenario := d.predictionScenario
+	if scenario == "mixed" {
+		scenario = "insufficient_evidence"
+		if id == "endpoint:browser-a" {
+			scenario = "healthy"
+		}
+	}
+	switch scenario {
+	case "healthy":
+		rec = browserPrediction(rec.ID, id, now.Add(-time.Minute), true)
+		prob := 0.02
+		rec.Health.Status, rec.Health.Probability = "healthy", &prob
+		rec.Prediction.Health = rec.Health
+	case "insufficient_evidence", "baseline-wear":
+		rec = browserBaselinePrediction(rec.ID, id, now.Add(-time.Minute))
+	case "model_unavailable", "other":
+		if scenario == "other" {
+			rec.ExpiresAt = nil
+		}
+		rec.ModelStatus, rec.ModelProvenance, rec.Prediction = "unavailable", nil, nil
+		rec.RuleReason = scenario
+		rec.Health = contracts.HealthV2{Status: "unknown", UnknownReason: scenario, ProbabilityUnit: "probability"}
+	}
 	latest := contracts.LatestPredictionV1{EvaluatedAt: now, Record: rec, CurrentHealth: rec.Health}
 	if rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt) {
 		latest.Stale = true
@@ -349,9 +434,23 @@ func (browserPartPrices) Lookup(_ context.Context, part pricing.PublicPart, mark
 		Leads: leads, Estimate: pricing.Summarize(leads, "INR")}, nil
 }
 
-type browserBudgetLifecycle struct{ *browserLifecycleFixture }
+type browserBudgetLifecycle struct {
+	*browserLifecycleFixture
+	mu    sync.Mutex
+	empty bool
+	fail  bool
+}
 
-func (browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {
+func (b *browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {
+	b.mu.Lock()
+	empty, fail := b.empty, b.fail
+	b.mu.Unlock()
+	if fail {
+		return webconsole.SavedLifecycleInputs{}, "", nil, errors.New("synthetic budget outage")
+	}
+	if empty {
+		return webconsole.SavedLifecycleInputs{DeviceID: id}, "insufficient_evidence", []string{contracts.RationaleCostAgeMissing}, nil
+	}
 	return (testBudgetLifecycle{}).ReplacementBudgetDevice(ctx, id)
 }
 
@@ -389,7 +488,8 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.devices = devices
 	diagnostics := &browserDiagnostics{now: time.Now}
 	s.UseDiagnostics(diagnostics)
-	s.UseLifecycle(browserBudgetLifecycle{newBrowserLifecycleFixture(t, s.now)})
+	budgetLifecycle := &browserBudgetLifecycle{browserLifecycleFixture: newBrowserLifecycleFixture(t, s.now)}
+	s.UseLifecycle(budgetLifecycle)
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
 	s.UseInsights(browserInsights{})
@@ -430,10 +530,40 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			devices.set(func() { devices.fail = false })
 		case "predictions-denied":
 			devices.set(func() { devices.denied = true })
+		case "predictions-empty":
+			devices.set(func() { devices.predictionsEmpty = true; devices.predictionsFail = false; devices.denied = false })
+		case "predictions-outage":
+			devices.set(func() { devices.predictionsFail = true; devices.predictionsEmpty = false })
+		case "model_unavailable", "insufficient_evidence", "mixed", "baseline-wear":
+			devices.set(func() { devices.predictionScenario = r.PathValue("action") })
+		case "predictions-healthy":
+			devices.set(func() {
+				devices.predictionScenario = "healthy"
+				devices.predictionsEmpty = false
+				devices.predictionsFail = false
+				devices.denied = false
+			})
 		case "diagnostic-lease", "diagnostic-fail", "diagnostic-late":
 			diagnostics.device(strings.TrimPrefix(r.PathValue("action"), "diagnostic-"))
 		case "predictions-restore":
-			devices.set(func() { devices.denied = false })
+			devices.set(func() {
+				devices.denied = false
+				devices.predictionsEmpty = false
+				devices.predictionsFail = false
+				devices.predictionScenario = ""
+			})
+		case "budget-empty":
+			budgetLifecycle.mu.Lock()
+			budgetLifecycle.empty, budgetLifecycle.fail = true, false
+			budgetLifecycle.mu.Unlock()
+		case "budget-outage":
+			budgetLifecycle.mu.Lock()
+			budgetLifecycle.empty, budgetLifecycle.fail = false, true
+			budgetLifecycle.mu.Unlock()
+		case "budget-restore":
+			budgetLifecycle.mu.Lock()
+			budgetLifecycle.empty, budgetLifecycle.fail = false, false
+			budgetLifecycle.mu.Unlock()
 		default:
 			http.NotFound(w, r)
 			return
@@ -448,30 +578,25 @@ func TestConsoleBrowser(t *testing.T) {
 		t.Skip("run make browser-check with Bun and a Chromium executable")
 	}
 	app := consoleBrowserFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
-	defer cancel()
 	bun := os.Getenv("DASHBOARD_BUN")
 	if bun == "" {
 		bun = "bun"
 	}
-	cmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/browser.mjs", app.URL)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("browser acceptance: %v\n%s", err, output)
+	// Each script gets its own deadline so a slow earlier script on a loaded
+	// machine does not starve the later ones.
+	for _, script := range []struct{ name, path string }{
+		{"browser", "../../../apps/web-console/tests/browser.mjs"},
+		{"fleet browser", "../../../apps/web-console/tests/fleet_browser.mjs"},
+		{"insights browser", "../../../apps/web-console/tests/insights_browser.mjs"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+		output, err := exec.CommandContext(ctx, bun, script.path, app.URL).CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("%s acceptance: %v\n%s", script.name, err, output)
+		}
+		t.Log(string(output))
 	}
-	t.Log(string(output))
-	fleetCmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/fleet_browser.mjs", app.URL)
-	fleetOut, err := fleetCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("fleet browser acceptance: %v\n%s", err, fleetOut)
-	}
-	t.Log(string(fleetOut))
-	insightsCmd := exec.CommandContext(ctx, bun, "../../../apps/web-console/tests/insights_browser.mjs", app.URL)
-	insightsOut, err := insightsCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("insights browser acceptance: %v\n%s", err, insightsOut)
-	}
-	t.Log(string(insightsOut))
 }
 
 func TestConsolePreview(t *testing.T) {
@@ -507,6 +632,10 @@ func TestConsolePreview(t *testing.T) {
 type browserFleetParts struct{}
 
 func (f browserFleetParts) PartsForDevice(ctx context.Context, market, device string) ([]pricing.FleetPart, bool, error) {
+	if device == "endpoint:browser-a" {
+		parts, _, _ := f.FleetParts(ctx, market)
+		return parts, false, nil
+	}
 	if device != "" {
 		return []pricing.FleetPart{}, false, nil
 	}
@@ -516,7 +645,7 @@ func (f browserFleetParts) PartsForDevice(ctx context.Context, market, device st
 // One priced part with three new listings, and one part not priced yet that
 // browserPartPrices can look up.
 func (browserFleetParts) FleetParts(_ context.Context, market string) ([]pricing.FleetPart, bool, error) {
-	priced := pricing.SearchResult{Provider: "ebay", Market: market, Currency: "INR", CheckedAt: time.Now().UTC()}
+	priced := pricing.SearchResult{Provider: "ebay", Market: market, Currency: "INR", CheckedAt: time.Now().UTC().Add(-time.Minute)}
 	for _, minor := range []int64{300000, 320000, 340000} {
 		priced.Leads = append(priced.Leads, pricing.Lead{Title: "Kingston KVR32S22S8/16 16GB", URL: "https://seller.example/ram",
 			Currency: "INR", PriceMinor: minor, Availability: "reported_in_stock", Condition: "new"})

@@ -224,7 +224,9 @@ type PredictionRecord = {
   RiskKnown: boolean;
   Risk: string;
   Horizon: string;
+  UnknownReason: string;
   UnknownExplanation: string;
+  UnknownWaiting: boolean;
   Expired: boolean;
   StaleEvidence: boolean;
   RuleReason: string;
@@ -239,7 +241,7 @@ type PredictionRecord = {
   Coverage?: SignalCoverage | null;
   Forecasts: { Category: string; Risk: string; Horizon: string }[] | null;
 };
-type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownExplanation" | "Expired"> & {
+type PredictionCurrent = Pick<PredictionRecord, "Status" | "StatusLabel" | "RiskKnown" | "Risk" | "Horizon" | "UnknownReason" | "UnknownExplanation" | "UnknownWaiting" | "Expired"> & {
   EvaluatedAt: string;
   Record: PredictionRecord;
 };
@@ -300,7 +302,7 @@ export type DevicePredictions = TimeWindow & {
 const riskPattern = /^(\d+(?:\.\d+)?)% failure probability$/;
 
 function predictionSeries(records: PredictionRecord[]): TimeSeries[] {
-  const series = new Map<string, { label: string; values: Map<number, number> }>();
+  const series = new Map<string, { label: string; version: string; values: Map<number, number> }>();
   for (const record of records) {
     if (!record.RiskKnown || record.StaleEvidence || !record.Model?.sha256 || !record.Evidence) continue;
     const risk = riskPattern.exec(record.Risk);
@@ -311,13 +313,16 @@ function predictionSeries(records: PredictionRecord[]): TimeSeries[] {
     const fixture = record.Evidence.FixtureSource;
     const id = JSON.stringify([record.Horizon, record.Model.sha256, fixture]);
     const item = series.get(id) ?? {
-      label: `${record.Horizon} · ${record.Model.version}${fixture ? " · Fixture" : ""}`, values: new Map<number, number>(),
+      label: `${record.Horizon}${fixture ? " · Fixture" : ""}`, version: record.Model.version, values: new Map<number, number>(),
     };
     if (!item.values.has(at)) item.values.set(at, value);
     series.set(id, item);
   }
-  return Array.from(series).filter(([, item]) => item.values.size > 1).map(([id, item]) => ({
-    id, label: item.label, unit: "%", points: Array.from(item.values, ([at, value]) => ({ at, value })).sort((a, b) => a.at - b.at),
+  const kept = Array.from(series).filter(([, item]) => item.values.size > 1);
+  // Name the model only when two models share a horizon; otherwise it is noise.
+  const shared = (label: string) => kept.filter(([, other]) => other.label === label).length > 1;
+  return kept.map(([id, item]) => ({
+    id, label: shared(item.label) ? `${item.label} · ${item.version}` : item.label, unit: "%", points: Array.from(item.values, ([at, value]) => ({ at, value })).sort((a, b) => a.at - b.at),
   }));
 }
 
@@ -336,16 +341,16 @@ function PredictionFacts({ record }: { record: PredictionRecord }) {
       <Fact label="Recorded at"><time>{record.RecordedAt}</time></Fact>
       <Fact label="Expires at">{record.ExpiresAt ? <time>{record.ExpiresAt}</time> : "No expiry: no evidence"}</Fact>
       <Fact label="Rule">{record.RuleReason} ({record.RulesVersion})</Fact>
+      {record.Features?.feature_version && <Fact label="Feature set">{record.Features.feature_version}</Fact>}
       {record.Coverage && <Fact label="Signal coverage" className="col-span-2">{record.Coverage.Summary}</Fact>}
     </FactGrid>
-    {record.UnknownExplanation && <Warning>{record.UnknownExplanation}</Warning>}
+    <UnknownNote text={record.UnknownExplanation} waiting={record.UnknownWaiting} />
     {record.Expired && <Warning>Expired reference: this assessment passed its expiry and does not describe current health.</Warning>}
     <div className="grid gap-2">
       <h3 className="text-sm font-medium">Model</h3>
       {model ? <FactGrid className="@xl/main:grid-cols-2">
         <Fact label="Model">{model.version}</Fact>
         <Fact label="Model status">{record.ModelStatus}</Fact>
-        {record.Features?.feature_version && <Fact label="Feature set">{record.Features.feature_version}</Fact>}
         <Fact label="Promotion policy">{model.policy_version}</Fact>
         <Fact label="Model SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{model.sha256}</Fact>
         <Fact label="Evaluation report SHA-256" className="col-span-2" valueClass="font-mono text-xs break-all">{model.evaluation_sha256}</Fact>
@@ -407,10 +412,6 @@ const recordColumns = [
     cell: ({ row }) => <Risk known={row.original.RiskKnown} className={row.original.RiskKnown ? "whitespace-nowrap" : "text-muted-foreground"}>{row.original.Risk}</Risk>,
   }),
   recordColumn.accessor((row) => row.Horizon, { id: "horizon", header: "Horizon", sortFn: "alphanumeric", sortDescFirst: false, cell: ({ row }) => <span className="whitespace-nowrap">{row.original.Horizon}</span> }),
-  recordColumn.display({
-    id: "model", header: "Model",
-    cell: ({ row }) => row.original.Model ? <span className="font-mono text-[13px] whitespace-nowrap">{row.original.Model.version}</span> : <span className="text-muted-foreground">None</span>,
-  }),
   recordColumn.display({ id: "details", header: () => <span className="sr-only">Details</span>, enableHiding: false, cell: ({ row }) => <PredictionSheet record={row.original} /> }),
 ];
 
@@ -456,7 +457,10 @@ function CpuChart({ group, condition }: { group: ConditionGroup; condition: Cond
     return average === undefined && peak === undefined ? [] : [{ window: window.Label, average, peak }];
   });
   const rules = (group.Rows ?? []).map((row) => row.Rule).filter(Boolean);
-  if (!data.length) return null;
+  if (!data.length) return <p className="text-sm text-muted-foreground">No CPU load samples were available in either window.</p>;
+  if (data.every(({ average, peak }) => average === 0 && peak === 0)) {
+    return <p className="text-sm text-muted-foreground">CPU load averaged and peaked at 0% in {data.length === 2 ? "both windows" : data[0].window.toLowerCase()}.</p>;
+  }
   return <Card className="condition-card @container/card min-w-0 gap-2 py-3.5" data-kind={group.Kind} data-state={group.Status}>
     <CardHeader className="items-center">
       <CardTitle className="text-sm font-semibold"><h3>{group.Title}</h3></CardTitle>
@@ -632,7 +636,7 @@ function ConditionDetails({ condition }: { condition: Condition }) {
       : condition.State === "no-sample" ? <Warning>No sample is retained. Check the endpoint agent and its connection.</Warning>
         : <>
           {condition.State === "not-reported" ? <Warning>
-            The latest sample, observed <time>{condition.SampleAt}</time>, carries no battery or storage condition. Check SMART access and battery reporting where applicable.
+            The latest sample, observed <time>{condition.SampleAt}</time>, carries no battery or storage condition.
           </Warning> : <p className="text-sm text-muted-foreground">Hardware counters observed <time>{condition.SampleAt}</time>.</p>}
           {!condition.Stale && !condition.FixtureSource && <RemainingLifeStrip hardwareGroups={hardwareGroups} />}
           {hardwareCounters.length > 0 && <DataTable label="Hardware wear counters" data={hardwareCounters} columns={counterColumns} getRowId={(row) => row.key}
@@ -775,6 +779,13 @@ function faultCard(faults?: FaultRecurrence | null) {
     summary: `${formatCount((faults.Rows ?? []).length)} classified types in 28d` };
 }
 
+// A verdict that is only waiting for more days is plain text, not a warning,
+// so the admin is not asked to act when nothing is wrong.
+function UnknownNote({ text, waiting }: { text: string; waiting: boolean }) {
+  if (!text) return null;
+  return waiting ? <p role="status" className="prediction-waiting text-sm text-muted-foreground">{text}</p> : <Warning>{text}</Warning>;
+}
+
 function CurrentHealth({ current, assessment, condition, faults }: { current: PredictionCurrent | null; assessment?: DeterministicAssessment | null; condition?: Condition | null; faults?: FaultRecurrence | null }) {
   const status = current?.Status ?? "unknown";
   const opStatus = condition?.OperationalStatus ?? "unknown";
@@ -784,7 +795,7 @@ function CurrentHealth({ current, assessment, condition, faults }: { current: Pr
     group.Domain === "hardware_wear" && group.Kind === kind && group.Status !== "unknown");
   const storage = graded("storage");
   const battery = graded("battery");
-  const wearHint = !storage ? "No graded storage readings. Check SMART access."
+  const wearHint = !storage ? "No graded storage readings. Check SMART access, and battery reporting if fitted."
     : !battery ? "Storage only. Check battery reporting if fitted." : "Battery and storage readings";
   const fixture = condition?.FixtureSource || current?.Record.Evidence?.FixtureSource;
   return <div className="prediction-current flex flex-col gap-4 px-0! lg:px-0!">
@@ -812,10 +823,9 @@ function CurrentHealth({ current, assessment, condition, faults }: { current: Pr
       {current ? <>
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <PredictionSheet record={current.Record} label="View newest assessment" />
-          <span>· {current.Record.Features?.feature_version ?? current.Horizon}</span>
         </div>
-        {current.Expired ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Check the agent for fresh telemetry.</Warning>
-          : current.UnknownExplanation && <Warning>{current.UnknownExplanation}</Warning>}
+        {current.Expired && current.UnknownReason !== "model_unavailable" ? <Warning>Stale: the newest assessment from <time>{current.Record.AsOf}</time> has expired or relied on stale evidence. Check the agent for fresh telemetry.</Warning>
+          : <UnknownNote text={current.UnknownExplanation} waiting={current.UnknownWaiting} />}
       </> : <Warning>No assessment has been recorded for this device. Check telemetry collection and the prediction schedule.</Warning>}
     </div>
   </div>;
@@ -854,7 +864,7 @@ export function PredictionsView({ predictions }: { predictions: DevicePrediction
         {forecast && <ForecastChart record={forecast} />}
       </div>
       <DataTable label="Assessments" className="prediction-list" data={records} columns={recordColumns} getRowId={(row) => String(row.ID)}
-        columnLabels={{ risk: "Failure risk", horizon: "Horizon", model: "Model" }} empty="No assessments." />
+        columnLabels={{ risk: "Failure risk", horizon: "Horizon" }} empty="No assessments." />
       <NextPage href={predictions.NextURL} />
     </>}
   </Page>;

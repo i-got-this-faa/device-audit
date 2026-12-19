@@ -15,6 +15,7 @@ import (
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/packages/lifecycle"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
 const maximumBudgetDevices = 100
@@ -183,6 +184,23 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "lifecycle budget unavailable", 503)
 		return
 	}
+	// Retail listings cannot establish a complete installed job or system price.
+	market := pricing.MarketForCurrency(scope.Currency)
+	estimate := pricing.NewPartsEstimate(market)
+	if s.pricing == nil || s.fleetParts == nil {
+		estimate.Missing("Enable part prices and configure DEVICE_AUDIT_PART_PRICES_API_KEY.")
+	} else if len(active) == 0 {
+		estimate.Missing("Select active devices with inventory.")
+	} else {
+		for _, id := range active {
+			parts, truncated, err := s.fleetParts.PartsForDevice(ctx, market, id)
+			if err != nil {
+				estimate.Missing("Retry loading stored part prices.")
+				continue
+			}
+			estimate.AddDevice(parts, truncated, now)
+		}
+	}
 	var lapsing []budgetQuoteRef
 	for _, q := range quotes {
 		if expires, _ := time.Parse(time.DateOnly, q.ValidThrough); expires.Before(scope.CycleDate) {
@@ -197,6 +215,7 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
+		PartsEstimate  pricing.PartsEstimate       `json:"parts_estimate"`
 		GeneratedAt    time.Time                   `json:"generated_at"`
 		CycleDate      string                      `json:"cycle_date"`
 		Plan           lifecycle.ReplacementBudget `json:"plan"`
@@ -207,7 +226,7 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		SystemCost     *lifecycle.BudgetRange      `json:"system_cost_override"`
 		DisposalMinor  *int64                      `json:"disposal_minor_per_replaced_system"`
 		ResaleMinor    *int64                      `json:"resale_minor_per_replaced_system"`
-	}{now, scope.CycleDate.Format(time.DateOnly), budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes, nonNilQuoteRefs(lapsing), scope.SystemCost, scope.DisposalMinor, scope.ResaleMinor})
+	}{estimate, now, scope.CycleDate.Format(time.DateOnly), budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes, nonNilQuoteRefs(lapsing), scope.SystemCost, scope.DisposalMinor, scope.ResaleMinor})
 }
 
 // budgetQuoteRef names a reviewed quote that is valid today but lapses

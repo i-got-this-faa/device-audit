@@ -22,18 +22,20 @@ const browserDeploymentID = "deployment:browser"
 
 var browserInventories = map[string]contracts.InventoryV2{
 	"endpoint:browser-a": {
+		Manufacturer:     "hp",
+		Model:            "elitebook 840 g8",
 		GroupID:          "group:west",
 		NetworkSegmentID: "seg:rack-a",
 		Components: []contracts.ComponentV2{
-			{ID: "disk:0", Type: "storage", Model: "PM9A3"},
-			{ID: "nic:0", Type: "network"},
+			{ID: "storage:disk-0", Type: "storage", Manufacturer: "Dell", Model: "PM9A3", PartNumber: "ABC-123"},
+			{ID: "network-0", Type: "network"},
 		},
 	},
 	"endpoint:browser-b": {
 		GroupID:          "group:west",
 		NetworkSegmentID: "seg:rack-a",
 		Components: []contracts.ComponentV2{
-			{ID: "disk:0", Type: "storage", Model: "PM9A3"},
+			{ID: "storage:disk-0", Type: "storage", Model: "PM9A3"},
 		},
 	},
 	// endpoint:browser-fixture intentionally has no durable inventory revision to exercise missing metadata accounting.
@@ -60,6 +62,33 @@ func (d *browserDevices) LatestDeviceInventory(_ context.Context, id string) (co
 		RecordedAt:    now.Add(-4 * time.Minute),
 		Inventory:     inv,
 	}, true, nil
+}
+
+// LatestDeviceInventories batches inventory lookups for browser acceptance device list pages.
+func (d *browserDevices) LatestDeviceInventories(_ context.Context, ids []string) (map[string]contracts.InventoryRecordV1, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fail {
+		return nil, errors.New("synthetic inventory outage")
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	out := make(map[string]contracts.InventoryRecordV1, len(ids))
+	for _, id := range ids {
+		inv, ok := browserInventories[id]
+		if !ok {
+			continue
+		}
+		out[id] = contracts.InventoryRecordV1{
+			SchemaVersion: contracts.InventoryRecordV1Version,
+			DeploymentID:  browserDeploymentID,
+			DeviceID:      id,
+			Revision:      1,
+			ObservedAt:    now.Add(-5 * time.Minute),
+			RecordedAt:    now.Add(-4 * time.Minute),
+			Inventory:     inv,
+		}
+	}
+	return out, nil
 }
 
 type browserFleetFixture struct {
@@ -94,7 +123,7 @@ func (f *browserFleetFixture) buildInputs(now time.Time) ([]lifecycle.ComponentC
 			SourceKind:      contracts.ComponentFailureSourceDiagnostic,
 			SourceReference: "storage_health.v1/asg:browser:done/ev-1",
 			EvidenceSHA256:  dupSHA2,
-			ComponentID:     "disk:0",
+			ComponentID:     "storage:disk-0",
 			ComponentType:   "storage",
 			AssignmentID:    "asg:browser:done",
 			ManifestID:      "man:browser:verified",
@@ -107,7 +136,7 @@ func (f *browserFleetFixture) buildInputs(now time.Time) ([]lifecycle.ComponentC
 			SourceKind:      contracts.ComponentFailureSourceDiagnostic,
 			SourceReference: "storage_health.v1/asg:browser:pending/ev-dup",
 			EvidenceSHA256:  dupSHA2,
-			ComponentID:     "disk:0",
+			ComponentID:     "storage:disk-0",
 			ComponentType:   "storage",
 			AssignmentID:    "asg:browser:pending",
 			ManifestID:      "man:browser:verified",
@@ -119,7 +148,7 @@ func (f *browserFleetFixture) buildInputs(now time.Time) ([]lifecycle.ComponentC
 			SourceKind:      contracts.ComponentFailureSourceDiagnostic,
 			SourceReference: "storage_health.v1/asg:browser:b1",
 			EvidenceSHA256:  strings.Repeat("55", 32),
-			ComponentID:     "disk:0",
+			ComponentID:     "storage:disk-0",
 			ComponentType:   "storage",
 			AssignmentID:    "asg:browser:b1",
 		},
@@ -302,7 +331,7 @@ func (f *browserFleetFixture) FleetDiagnostics(_ context.Context, q webconsole.F
 			GroupID:                  "group:west",
 			NetworkSegmentID:         "seg:rack-a",
 			ProbeID:                  contracts.DiagnosticProbeStorageHealthV1,
-			ComponentID:              "disk:0",
+			ComponentID:              "storage:disk-0",
 			Status:                   "succeeded",
 			ResultState:              "succeeded",
 			ResultReason:             "storage_warning",
@@ -320,7 +349,7 @@ func (f *browserFleetFixture) FleetDiagnostics(_ context.Context, q webconsole.F
 			GroupID:                  "group:west",
 			NetworkSegmentID:         "seg:rack-a",
 			ProbeID:                  contracts.DiagnosticProbeStorageHealthV1,
-			ComponentID:              "disk:0",
+			ComponentID:              "storage:disk-0",
 			Status:                   "succeeded",
 			ResultState:              "succeeded",
 			IssuedAt:                 now.Add(-2 * time.Hour).Format(time.RFC3339),
@@ -337,7 +366,7 @@ func (f *browserFleetFixture) FleetDiagnostics(_ context.Context, q webconsole.F
 			GroupID:                  "group:west",
 			NetworkSegmentID:         "seg:rack-a",
 			ProbeID:                  contracts.DiagnosticProbeStorageHealthV1,
-			ComponentID:              "disk:0",
+			ComponentID:              "storage:disk-0",
 			Status:                   "succeeded",
 			IssuedAt:                 now.Add(-3 * time.Hour).Format(time.RFC3339),
 			TerminalAt:               now.Add(-170 * time.Minute).Format(time.RFC3339),

@@ -5,7 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 )
+
+// ConditionComponentID returns the part-catalogue inventory ID for a
+// condition drive or battery: disk-N is storage:disk-N and battery-N is
+// battery:N. The base inventory keeps the condition IDs, so a reader matches
+// either. Any other ID is returned unchanged.
+func ConditionComponentID(id string) string {
+	if strings.HasPrefix(id, "disk-") {
+		return "storage:" + id
+	}
+	if n, ok := strings.CutPrefix(id, "battery-"); ok {
+		return "battery:" + n
+	}
+	return id
+}
 
 // ConditionV1Version names the component-condition block that telemetry v2
 // may carry. The block is optional: a sample without it says nothing about

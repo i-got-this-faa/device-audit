@@ -23,7 +23,9 @@ const (
 	clockFix           = "synchronize this machine's clock (w32tm /resync or timedatectl set-ntp true)"
 )
 
-var errUntrustedEnrollmentCA = errors.New("TLS certificate untrusted. Create a new installer in Onboarding: it includes this controller's CA. If the controller uses another certificate, add its CA under Additional CA certificate first")
+// The agent trusts only the controller's CA, so an HTTPS-inspecting proxy
+// shows up as an untrusted certificate; the fix names both causes.
+var errUntrustedEnrollmentCA = errors.New("TLS certificate untrusted. If this network inspects HTTPS, exempt the controller address from inspection. Otherwise create a new installer in Onboarding: it includes this controller's CA. If the controller uses another certificate, add its CA under Additional CA certificate first")
 
 // Return fixed diagnostics only. Transport errors can contain URLs, headers,
 // certificate contents or text supplied by the remote peer.
@@ -49,11 +51,11 @@ func enrollmentTransportError(err error) (error, bool) {
 	case errors.As(err, &unknown):
 		return errUntrustedEnrollmentCA, false
 	case errors.As(err, &verify) || errors.As(err, &invalid) || errors.As(err, &record) || errors.As(err, &alert):
-		return errors.New("TLS handshake failed. Configure TLS 1.3 with a valid certificate on the controller listener"), false
+		return errors.New("TLS handshake failed. If this network inspects or blocks HTTPS, exempt the controller address. Otherwise configure TLS 1.3 with a valid certificate on the controller listener"), false
 	case errors.As(err, &op) && op.Op == "dial":
-		return errors.New("TCP connection failed. Allow access to the controller's HTTPS port"), true
+		return errors.New("TCP connection failed. The agent connects directly, not through a proxy: allow direct HTTPS from this device to the controller's port"), true
 	case errors.Is(err, context.DeadlineExceeded):
-		return errors.New("controller request timed out. Check the HTTPS listener and retry"), true
+		return errors.New("controller request timed out. Allow direct HTTPS from this device to the controller (the agent does not use a proxy) and check the controller's HTTPS listener, then retry"), true
 	default:
 		return errors.New("controller connection interrupted, admission uncertain. Retry with the same identity"), true
 	}

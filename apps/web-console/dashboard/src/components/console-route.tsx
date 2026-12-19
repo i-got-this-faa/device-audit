@@ -61,10 +61,9 @@ function PageActions({ data, csrf, admin, screen, device }: {
 }) {
   if (!data) return null;
   if (data.Devices) return <ActionLink href="/console/devices" label="Enrolled devices" compact="Enrolled" />;
-  if (data.Inventory && screen === "devices") return <>
-    {data.Inventory.State === "ready" && <ActionLink href="/console/devices?fixture=live" label="Fixture examples" compact="Examples" />}
-    {admin && data.Inventory.State !== "not-configured" && <EnrollDevice csrf={csrf} />}
-  </>;
+  if (data.Inventory && screen === "devices") {
+    return admin && data.Inventory.State !== "not-configured" ? <EnrollDevice csrf={csrf} /> : null;
+  }
   if (data.Inventory?.Detail?.FleetDeviceURL) {
     return <ActionLink href={data.Inventory.Detail.FleetDeviceURL} label="Fleet trends" compact="Fleet" />;
   }
@@ -238,8 +237,10 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
     }
   }
 
+  const assistantHref = device && !page?.Devices ? "/console/assistant?" + new URLSearchParams({ device }) : undefined;
+
   return <div className="relative z-10 flex min-w-0 flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
-    <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} summary={summary} navigation={navigation} actions={actions} />
+    <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} summary={summary} navigation={navigation} actions={actions} assistantHref={assistantHref} />
     {applied?.error && <div className="px-4 pt-4 lg:px-6"><Alert role="alert" variant="destructive"><AlertDescription>{applied.error}</AlertDescription></Alert></div>}
     {page ? <PageBody page={page} screen={screen} onSubmit={submit} saving={saving} /> : state.kind === "loading" ?
       <div className="flex flex-col gap-4 py-4 md:gap-5 md:py-5" role="status" aria-label="Loading view">

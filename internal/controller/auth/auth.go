@@ -129,8 +129,9 @@ type Config struct {
 	// Insights compares issue rates by maker, model and manufacture year.
 	Insights webconsole.InsightsConsole
 	// Assistant is nil unless an operator explicitly enabled a server-side provider.
-	Assistant FleetAssistant
-	Pricing   PartPricing
+	Assistant     FleetAssistant
+	Pricing       PartPricing
+	PriceSchedule *pricing.Schedule
 	// FleetParts lists the fleet's catalog part numbers for market estimates.
 	FleetParts pricing.FleetParts
 	Surveys    SurveyAdmin
@@ -157,6 +158,7 @@ type Service struct {
 	insights        webconsole.InsightsConsole
 	assistant       FleetAssistant
 	pricing         PartPricing
+	priceSchedule   *pricing.Schedule
 	fleetParts      pricing.FleetParts
 	surveys         SurveyAdmin
 }
@@ -231,6 +233,7 @@ func NewService(cfg Config) (*Service, error) {
 		insights:        cfg.Insights,
 		assistant:       cfg.Assistant,
 		pricing:         cfg.Pricing,
+		priceSchedule:   cfg.PriceSchedule,
 		fleetParts:      cfg.FleetParts,
 		surveys:         cfg.Surveys,
 	}, nil

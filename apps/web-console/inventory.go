@@ -18,6 +18,34 @@ import (
 // inventory revision recorded for an enrolled device via the inventory API.
 type DeviceInventoryReader interface {
 	LatestDeviceInventory(ctx context.Context, deviceID string) (contracts.InventoryRecordV1, bool, error)
+	// LatestDeviceInventories may return InventoryLookupErrors with the
+	// records it could read; any other error fails the whole batch.
+	LatestDeviceInventories(ctx context.Context, deviceIDs []string) (map[string]contracts.InventoryRecordV1, error)
+}
+
+// InventoryLookupErrors names devices whose stored inventory could not be
+// decoded or validated. The rest of the batch was read normally.
+type InventoryLookupErrors map[string]error
+
+func (e InventoryLookupErrors) Error() string {
+	return "stored inventory unreadable for " + strconv.Itoa(len(e)) + " device(s)"
+}
+
+// DeviceHardwareFilter narrows a device list to devices whose latest durable
+// inventory revision matches the selected manufacturer and optional model.
+type DeviceHardwareFilter struct {
+	Manufacturer string
+	Model        string
+}
+
+func (f DeviceHardwareFilter) Active() bool {
+	return f.Manufacturer != "" || f.Model != ""
+}
+
+// DeviceFilterReader optionally filters device state pages by latest hardware
+// inventory metadata in durable storage so keyset pagination stays exact.
+type DeviceFilterReader interface {
+	FilteredDeviceStates(ctx context.Context, filter DeviceHardwareFilter, after string, limit int) (contracts.DeviceStatePageV1, error)
 }
 
 // InventoryComponentRow summarizes one recorded hardware component and whether model metadata is missing.
@@ -28,8 +56,9 @@ type InventoryComponentRow struct {
 	Manufacturer string `json:"manufacturer,omitempty"`
 	PartNumber   string `json:"part_number,omitempty"`
 	MissingModel bool   `json:"missing_model"`
-	// PriceReason is empty when Manufacturer and Model can prefill a public
-	// part-price lookup, or a pricing.PartReason* code explaining why not.
+	// PriceReason is empty when Manufacturer and PartNumber (falling back to
+	// Model) can prefill a public part-price lookup, or a pricing.PartReason*
+	// code explaining why not.
 	PriceReason string `json:"price_reason,omitempty"`
 }
 
@@ -127,7 +156,7 @@ type InventoryRow struct {
 	FleetSegmentURL             string
 	// Condition is the server's condition-rules.v1 summary of the latest
 	// sample: active signals, battery health, SSD wear, memory error counts
-	// and per-subsystem grades. Only the device detail carries it.
+	// and per-subsystem grades.
 	Condition *ConditionSummary `json:",omitempty"`
 }
 
@@ -142,6 +171,8 @@ type InventoryView struct {
 	IsDetail                 bool
 	NextURL                  string
 	Paged                    bool
+	FilterManufacturer       string `json:",omitempty"`
+	FilterModel              string `json:",omitempty"`
 }
 
 // EnrolledDevices renders one page of the durable inventory, or one device
@@ -150,12 +181,28 @@ type InventoryView struct {
 func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values, deviceID string, now time.Time) (*InventoryView, int, error) {
 	view := &InventoryView{EvaluatedAt: utc(now), IsDetail: deviceID != "",
 		StaleAfter: humanAge(StaleAfter), OfflineAfter: humanAge(OfflineAfter)}
-	allowed := map[string]bool{"after": !view.IsDetail}
+	allowed := map[string]bool{
+		"after":        !view.IsDetail,
+		"manufacturer": !view.IsDetail,
+		"model":        !view.IsDetail,
+	}
 	for key, values := range query {
 		if !allowed[key] || len(values) != 1 || values[0] == "" {
 			view.State = "invalid"
 			return view, http.StatusBadRequest, nil
 		}
+	}
+	filter := DeviceHardwareFilter{
+		Manufacturer: query.Get("manufacturer"),
+		Model:        query.Get("model"),
+	}
+	if filter.Active() {
+		if err := (contracts.ReliabilityFiltersV1{Manufacturer: filter.Manufacturer, Model: filter.Model}).Validate(); err != nil {
+			view.State = "invalid"
+			return view, http.StatusBadRequest, nil
+		}
+		view.FilterManufacturer = filter.Manufacturer
+		view.FilterModel = filter.Model
 	}
 	if reader == nil {
 		view.State = "not-configured"
@@ -211,7 +258,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 							Manufacturer: comp.Manufacturer,
 							PartNumber:   comp.PartNumber,
 							MissingModel: missing,
-							PriceReason:  priceReason(comp.Manufacturer, comp.Model),
+							PriceReason:  priceReason(comp.Manufacturer, comp.PartNumber, comp.Model),
 						})
 					}
 				}
@@ -224,18 +271,67 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 	} else {
 		var page contracts.DeviceStatePageV1
 		after := query.Get("after")
-		if page, err = reader.DeviceStates(ctx, after, contracts.DeviceStatePageDefaultV1); err == nil {
+		if filter.Active() {
+			filterReader, ok := reader.(DeviceFilterReader)
+			if !ok {
+				err = errors.New("device hardware filter is not supported by this reader")
+			} else {
+				page, err = filterReader.FilteredDeviceStates(ctx, filter, after, contracts.DeviceStatePageDefaultV1)
+			}
+		} else {
+			page, err = reader.DeviceStates(ctx, after, contracts.DeviceStatePageDefaultV1)
+		}
+		if err == nil {
+			invReader, hasInvReader := reader.(DeviceInventoryReader)
+			var inventories map[string]contracts.InventoryRecordV1
+			if hasInvReader && len(page.Devices) > 0 {
+				ids := make([]string, len(page.Devices))
+				for i, state := range page.Devices {
+					ids[i] = state.DeviceID
+				}
+				inventories, inventoryErr = invReader.LatestDeviceInventories(ctx, ids)
+			}
+			var unreadable InventoryLookupErrors
+			batchFailed := inventoryErr != nil && !errors.As(inventoryErr, &unreadable)
 			for _, state := range page.Devices {
-				view.Rows = append(view.Rows, inventoryRow(state, now))
+				row := inventoryRow(state, now)
+				summary := SummarizeCondition(state.Latest)
+				row.Condition = &summary
+				if hasInvReader {
+					row.InventoryAware = true
+					if batchFailed || unreadable[state.DeviceID] != nil {
+						row.InventoryError = true
+					} else if rev, found := inventories[state.DeviceID]; found {
+						row.HasInventory = true
+						row.GroupID = rev.Inventory.GroupID
+						row.NetworkSegmentID = rev.Inventory.NetworkSegmentID
+						row.Manufacturer, row.HardwareModel = rev.Inventory.Manufacturer, rev.Inventory.Model
+						row.ManufactureYear, row.HardwareClass = rev.Inventory.ManufactureYear, rev.Inventory.HardwareClass
+						if row.GroupID != "" {
+							row.FleetGroupURL = "/console/fleet?scope=group&group_id=" + url.QueryEscape(row.GroupID)
+						}
+						if row.NetworkSegmentID != "" {
+							row.FleetSegmentURL = "/console/fleet?scope=network_segment&network_segment_id=" + url.QueryEscape(row.NetworkSegmentID)
+						}
+					}
+				}
+				view.Rows = append(view.Rows, row)
 			}
 			view.State, view.Paged = "ready", after != ""
 			if len(view.Rows) == 0 {
 				view.State = "empty"
 			}
 			if page.NextAfter != nil {
-				view.NextURL = "/console/devices?after=" + url.QueryEscape(*page.NextAfter)
+				next := url.Values{"after": {*page.NextAfter}}
+				if filter.Manufacturer != "" {
+					next.Set("manufacturer", filter.Manufacturer)
+				}
+				if filter.Model != "" {
+					next.Set("model", filter.Model)
+				}
+				view.NextURL = "/console/devices?" + next.Encode()
 			}
-			return view, http.StatusOK, nil
+			return view, http.StatusOK, inventoryErr
 		}
 	}
 	switch {
@@ -350,8 +446,14 @@ func byteRate(v float64) string {
 	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) + " " + units[i]
 }
 
-// priceReason reads only the public manufacturer and model strings.
-func priceReason(manufacturer, model string) string {
-	_, reason := pricing.InventoryPart(manufacturer, model)
+// priceReason reads only the public manufacturer, part number, and model strings.
+// It judges partNumber when present (matching internal/controller/part_prices.go),
+// falling back to model when partNumber is blank.
+func priceReason(manufacturer, partNumber, model string) string {
+	candidate := strings.TrimSpace(partNumber)
+	if candidate == "" {
+		candidate = model
+	}
+	_, reason := pricing.InventoryPart(manufacturer, candidate)
 	return reason
 }

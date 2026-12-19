@@ -13,8 +13,17 @@ func TestSyntheticSamplesValidate(t *testing.T) {
 		e := &endpoint{deviceID: "device:sim", rng: rng, cpu: 20, mem: 40, disk: 50, battery: 80,
 			profile: profile, designMWh: 50000, fullMWh: 47000, cycles: 300, powerOnHours: 1000, wear: 129, reallocated: 59}
 		for range 2000 {
-			if err := e.next().Validate(); err != nil {
+			sample := e.next()
+			if err := sample.Validate(); err != nil {
 				t.Fatalf("profile %d: %v", profile, err)
+			}
+			bp := sample.Metrics.BatteryPercent
+			if profile == 2 {
+				if bp == nil || bp.Value != nil || bp.Unit != "percent" || bp.MissingReason != "not_applicable" {
+					t.Fatalf("desktop profile battery_percent=%+v, want not_applicable", bp)
+				}
+			} else if bp == nil || bp.Value == nil || bp.Unit != "percent" {
+				t.Fatalf("laptop profile %d battery_percent=%+v, want measured percent", profile, bp)
 			}
 		}
 	}

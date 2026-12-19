@@ -11,6 +11,7 @@ import (
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 func TestDashboardOverviewAuthorizationAndData(t *testing.T) {
@@ -123,4 +124,154 @@ func TestDashboardBrowser(t *testing.T) {
 		t.Fatalf("dashboard browser acceptance: %v\n%s", err, output)
 	}
 	t.Log(string(output))
+}
+
+type plainDeviceReader struct {
+	devices []contracts.DeviceStateV1
+}
+
+func (p plainDeviceReader) DeviceStates(context.Context, string, int) (contracts.DeviceStatePageV1, error) {
+	return contracts.DeviceStatePageV1{Devices: p.devices}, nil
+}
+
+func (plainDeviceReader) DeviceState(context.Context, string) (contracts.DeviceStateV1, error) {
+	return contracts.DeviceStateV1{}, webconsole.ErrDeviceNotFound
+}
+
+func (plainDeviceReader) TelemetryHistory(context.Context, string, time.Time, time.Time, string, int) (contracts.TelemetryHistoryV1, error) {
+	return contracts.TelemetryHistoryV1{}, nil
+}
+
+func TestDashboardOverviewSecondaryStatsAndSourceIsolation(t *testing.T) {
+	s, store, clock, _ := newMiddlewareService(t)
+	devices := &browserDevices{observed: map[string]time.Duration{}, healthyCondition: true}
+	budget := &browserBudgetLifecycle{}
+	s.UseDevices(devices)
+	s.UseLifecycle(budget)
+	server := newTestServer(t, s)
+	viewer, _ := addSession(t, store, clock, "viewer:stats", RoleViewer)
+	admin, _ := addSession(t, store, clock, "admin:stats", RoleAdmin)
+	client := noRedirectClient()
+
+	fetch := func(sessionID string) webconsole.DashboardSnapshot {
+		t.Helper()
+		r := request(t, client, server.URL+"/console/api/dashboard/overview", "GET", "", map[string]string{"Accept": "application/json"}, sessionID)
+		defer r.Body.Close()
+		body := readBody(r)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("overview status = %d, body = %s", r.StatusCode, body)
+		}
+		var snap webconsole.DashboardSnapshot
+		if err := json.Unmarshal([]byte(body), &snap); err != nil {
+			t.Fatalf("decode snapshot: %v (%s)", err, body)
+		}
+		return snap
+	}
+
+	// Viewer sees reporting, freshness and open predictions, never admin-only budget.
+	vSnap := fetch(viewer)
+	if vSnap.Reporting != 3 || vSnap.Total != 3 || vSnap.LatestSampleAgeSeconds == nil {
+		t.Fatalf("viewer reporting/freshness = %+v", vSnap)
+	}
+	if vSnap.Predictions == nil || vSnap.Predictions.State != "ready" || vSnap.Predictions.Open != 1 || vSnap.Predictions.Degraded != 1 || vSnap.Predictions.Assessed != 1 || vSnap.Predictions.Stale != 1 {
+		t.Fatalf("viewer predictions = %+v", vSnap.Predictions)
+	}
+	if vSnap.Predictions.Href != "/console/devices/endpoint:browser-a/predictions" {
+		t.Fatalf("open prediction href = %q", vSnap.Predictions.Href)
+	}
+	if vSnap.Budget != nil {
+		t.Fatalf("viewer must not receive admin-only budget: %+v", vSnap.Budget)
+	}
+
+	// Admin also sees replacement budget total (excluding fixture devices).
+	aSnap := fetch(admin)
+	if aSnap.Budget == nil || aSnap.Budget.State != "ready" || !aSnap.Budget.Complete || aSnap.Budget.Currency != "INR" ||
+		aSnap.Budget.LowMinor == nil || *aSnap.Budget.LowMinor != 58000 || *aSnap.Budget.HighMinor != 58000 ||
+		aSnap.Budget.Replace != 1 || aSnap.Budget.Repair != 1 || aSnap.Budget.Href != "/console/replacement-budget" {
+		t.Fatalf("admin budget = %+v", aSnap.Budget)
+	}
+
+	for _, tc := range []struct {
+		scenario                      string
+		scored, model, history, other int
+	}{
+		{"model_unavailable", 0, 2, 0, 0},
+		{"insufficient_evidence", 0, 0, 2, 0},
+		{"mixed", 1, 0, 1, 0},
+		{"other", 0, 0, 0, 2},
+		{"healthy", 2, 0, 0, 0},
+	} {
+		devices.set(func() { devices.predictionScenario = tc.scenario })
+		p := fetch(admin).Predictions
+		if p == nil || p.State != "ready" || p.Open != 0 || p.Assessed != tc.scored || p.FullyScored != (tc.scored == 2) ||
+			p.ModelUnavailable == nil || *p.ModelUnavailable != tc.model || p.InsufficientEvidence == nil || *p.InsufficientEvidence != tc.history ||
+			p.OtherUnknown == nil || *p.OtherUnknown != tc.other || (p.FullyScored && p.Href != "/console/insights") {
+			t.Errorf("scenario %q: predictions = %+v", tc.scenario, p)
+		}
+	}
+
+	// Empty predictions leave reporting, freshness, and budget intact with a short fix.
+	devices.set(func() { devices.predictionScenario = ""; devices.predictionsEmpty = true })
+	emptyPred := fetch(admin)
+	if emptyPred.Reporting != 3 || emptyPred.LatestSampleAgeSeconds == nil || emptyPred.Budget == nil || emptyPred.Budget.State != "ready" {
+		t.Fatalf("empty predictions hid remaining stats: %+v", emptyPred)
+	}
+	if emptyPred.Predictions == nil || emptyPred.Predictions.State != "empty" || emptyPred.Predictions.Message == "" || emptyPred.Predictions.Fix == "" {
+		t.Fatalf("empty predictions notice missing: %+v", emptyPred.Predictions)
+	}
+
+	// Failed / denied predictions never 503 the dashboard and keep budget visible.
+	devices.set(func() { devices.predictionsEmpty = false; devices.denied = true })
+	deniedPred := fetch(admin)
+	if deniedPred.Reporting != 3 || deniedPred.Budget == nil || deniedPred.Budget.State != "ready" {
+		t.Fatalf("denied predictions hid remaining stats: %+v", deniedPred)
+	}
+	if deniedPred.Predictions == nil || deniedPred.Predictions.State != "unavailable" || !strings.Contains(deniedPred.Predictions.Message, "verification") || deniedPred.Predictions.Fix == "" {
+		t.Fatalf("denied predictions notice = %+v", deniedPred.Predictions)
+	}
+
+	// Empty and failed budget keep predictions, reporting and freshness intact.
+	devices.set(func() { devices.denied = false })
+	budget.mu.Lock()
+	budget.empty = true
+	budget.mu.Unlock()
+	emptyBudget := fetch(admin)
+	if emptyBudget.Reporting != 3 || emptyBudget.Predictions == nil || emptyBudget.Predictions.State != "ready" {
+		t.Fatalf("empty budget hid remaining stats: %+v", emptyBudget)
+	}
+	if emptyBudget.Budget == nil || emptyBudget.Budget.State != "empty" || emptyBudget.Budget.Fix == "" || emptyBudget.Budget.Href != "/console/replacement-budget" {
+		t.Fatalf("empty budget notice = %+v", emptyBudget.Budget)
+	}
+
+	budget.mu.Lock()
+	budget.empty, budget.fail = false, true
+	budget.mu.Unlock()
+	failedBudget := fetch(admin)
+	if failedBudget.Reporting != 3 || failedBudget.Predictions == nil || failedBudget.Predictions.State != "ready" {
+		t.Fatalf("failed budget hid remaining stats: %+v", failedBudget)
+	}
+	if failedBudget.Budget == nil || failedBudget.Budget.State != "unavailable" || failedBudget.Budget.Fix == "" {
+		t.Fatalf("failed budget notice = %+v", failedBudget.Budget)
+	}
+
+	// Unconfigured secondary sources degrade cleanly instead of failing.
+	zero := 12.0
+	s.UseDevices(plainDeviceReader{devices: []contracts.DeviceStateV1{{
+		DeviceID: "endpoint:plain-a",
+		Latest: &contracts.LatestSampleV1{
+			Sequence: 1, Source: "endpoint", CollectedAt: clock.Now().Add(-10 * time.Second),
+			Metrics: contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Value: &zero, Unit: "percent"}},
+		},
+	}}})
+	s.UseLifecycle(nil)
+	unconf := fetch(admin)
+	if unconf.Reporting != 1 || unconf.LatestSampleAgeSeconds == nil || *unconf.LatestSampleAgeSeconds != 10 {
+		t.Fatalf("unconfigured secondary sources hid primary stats: %+v", unconf)
+	}
+	if unconf.Predictions == nil || unconf.Predictions.State != "unconfigured" || unconf.Predictions.Fix == "" {
+		t.Fatalf("unconfigured predictions = %+v", unconf.Predictions)
+	}
+	if unconf.Budget == nil || unconf.Budget.State != "unconfigured" || unconf.Budget.Fix == "" {
+		t.Fatalf("unconfigured budget = %+v", unconf.Budget)
+	}
 }

@@ -32,15 +32,15 @@ func TestAggregateComponentCohortsDistinguishesSharedIsolatedDuplicatesAndMissin
 			NetworkSegmentID: "vlan-10",
 			Components: []contracts.ComponentV2{
 				{ID: diskID, Type: "storage", Model: "Samsung PM9A3"},
-				{ID: "bat-0", Type: "battery", Model: "Dell-97Wh"},
+				{ID: "battery:0", Type: "battery", Model: "Dell-97Wh"},
 			},
 		}
 	}
 
 	devices := []ComponentCohortDeviceInput{
-		{DeviceID: "dev-1", HasInventory: true, InventoryRevision: 2, ObservedAt: winStart, Inventory: invPM9A3LabEast("disk-0")},
-		{DeviceID: "dev-2", HasInventory: true, InventoryRevision: 1, ObservedAt: winStart, Inventory: invPM9A3LabEast("disk-0")},
-		{DeviceID: "dev-3", HasInventory: true, InventoryRevision: 1, ObservedAt: winStart, Inventory: invPM9A3LabEast("disk-0")},
+		{DeviceID: "dev-1", HasInventory: true, InventoryRevision: 2, ObservedAt: winStart, Inventory: invPM9A3LabEast("storage:disk-0")},
+		{DeviceID: "dev-2", HasInventory: true, InventoryRevision: 1, ObservedAt: winStart, Inventory: invPM9A3LabEast("storage:disk-0")},
+		{DeviceID: "dev-3", HasInventory: true, InventoryRevision: 1, ObservedAt: winStart, Inventory: invPM9A3LabEast("storage:disk-0")},
 		{
 			DeviceID:          "dev-4",
 			HasInventory:      true,
@@ -49,8 +49,8 @@ func TestAggregateComponentCohortsDistinguishesSharedIsolatedDuplicatesAndMissin
 			Inventory: contracts.InventoryV2{
 				GroupID: "lab-east",
 				Components: []contracts.ComponentV2{
-					{ID: "disk-a", Type: "storage", Model: "WD SN840"},
-					{ID: "disk-b", Type: "storage", Model: "WD SN840"},
+					{ID: "storage:disk-0", Type: "storage", Model: "WD SN840"},
+					{ID: "storage:disk-1", Type: "storage", Model: "WD SN840"},
 					{ID: "fan-0", Type: "fan", Model: ""}, // missing model
 				},
 			},
@@ -63,7 +63,7 @@ func TestAggregateComponentCohortsDistinguishesSharedIsolatedDuplicatesAndMissin
 			Inventory: contracts.InventoryV2{
 				GroupID: "lab-east",
 				Components: []contracts.ComponentV2{
-					{ID: "disk-0", Type: "storage", Model: "WD SN840"},
+					{ID: "storage:disk-0", Type: "storage", Model: "WD SN840"},
 				},
 			},
 		},
@@ -78,16 +78,16 @@ func TestAggregateComponentCohortsDistinguishesSharedIsolatedDuplicatesAndMissin
 			ObservedAt:        winStart,
 			Inventory: contracts.InventoryV2{
 				Components: []contracts.ComponentV2{
-					{ID: "disk-0", Type: "storage", Model: "Samsung PM9A3"},
+					{ID: "storage:disk-0", Type: "storage", Model: "Samsung PM9A3"},
 				},
 			},
 		},
 	}
 
 	baselineDevices := []ComponentCohortDeviceInput{
-		{DeviceID: "dev-1", HasInventory: true, InventoryRevision: 1, ObservedAt: baseStart, Inventory: invPM9A3LabEast("disk-0")},
-		{DeviceID: "dev-2", HasInventory: true, InventoryRevision: 1, ObservedAt: baseStart, Inventory: invPM9A3LabEast("disk-0")},
-		{DeviceID: "dev-3", HasInventory: true, InventoryRevision: 1, ObservedAt: baseStart, Inventory: invPM9A3LabEast("disk-0")},
+		{DeviceID: "dev-1", HasInventory: true, InventoryRevision: 1, ObservedAt: baseStart, Inventory: invPM9A3LabEast("storage:disk-0")},
+		{DeviceID: "dev-2", HasInventory: true, InventoryRevision: 1, ObservedAt: baseStart, Inventory: invPM9A3LabEast("storage:disk-0")},
+		{DeviceID: "dev-3", HasInventory: true, InventoryRevision: 1, ObservedAt: baseStart, Inventory: invPM9A3LabEast("storage:disk-0")},
 		devices[3],
 		devices[4],
 	}
@@ -101,27 +101,27 @@ func TestAggregateComponentCohortsDistinguishesSharedIsolatedDuplicatesAndMissin
 	sha1 := strings.Repeat("1", 64)
 
 	observations := []ComponentFailureObservation{
-		// Duplicate reports of same (dev-1, disk-0, shaA) should deduplicate to 1 failure, 2 duplicates removed.
-		{DeviceID: "dev-1", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-1", EvidenceSHA256: shaA, ComponentID: "disk-0", AssignmentID: "asg-1"},
-		{DeviceID: "dev-1", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(2 * time.Hour), SourceKind: contracts.ComponentFailureSourceAuditEvidence, SourceReference: "audit_evidence/ev-1", EvidenceSHA256: shaA, ComponentID: "disk-0"},
+		// Duplicate reports of same (dev-1, storage:disk-0, shaA) should deduplicate to 1 failure, 2 duplicates removed.
+		{DeviceID: "dev-1", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-1", EvidenceSHA256: shaA, ComponentID: "storage:disk-0", AssignmentID: "asg-1"},
+		{DeviceID: "dev-1", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(2 * time.Hour), SourceKind: contracts.ComponentFailureSourceAuditEvidence, SourceReference: "audit_evidence/ev-1", EvidenceSHA256: shaA, ComponentID: "storage:disk-0"},
 		{DeviceID: "dev-1", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(3 * time.Hour), SourceKind: contracts.ComponentFailureSourcePrediction, SourceReference: "prediction/pred-1", EvidenceSHA256: shaA, ComponentType: "storage", PredictionID: "pred-1"},
 		// Second distinct device failing PM9A3 -> shared_failure across 2 of 3 devices (66.67%).
-		{DeviceID: "dev-2", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(4 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-2", EvidenceSHA256: shaB, ComponentID: "disk-0", AssignmentID: "asg-2"},
+		{DeviceID: "dev-2", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(4 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-2", EvidenceSHA256: shaB, ComponentID: "storage:disk-0", AssignmentID: "asg-2"},
 		// Single device failing Dell-97Wh twice with DIFFERENT digests -> isolated_incident (1 affected device, 2 failures).
 		{DeviceID: "dev-3", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(5 * time.Hour), SourceKind: contracts.ComponentFailureSourcePrediction, SourceReference: "prediction/pred-3a", EvidenceSHA256: shaC, ComponentType: "battery", PredictionID: "pred-3a"},
 		{DeviceID: "dev-3", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(6 * time.Hour), SourceKind: contracts.ComponentFailureSourcePrediction, SourceReference: "prediction/pred-3b", EvidenceSHA256: shaD, ComponentType: "battery", PredictionID: "pred-3b"},
 		// Baseline failure for PM9A3 on dev-3 (1 of 3 = 33.33%).
-		{DeviceID: "dev-3", Window: contracts.ComponentCohortWindowBaseline, ObservedAt: baseStart.Add(time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-base", EvidenceSHA256: sha1, ComponentID: "disk-0", AssignmentID: "asg-base"},
+		{DeviceID: "dev-3", Window: contracts.ComponentCohortWindowBaseline, ObservedAt: baseStart.Add(time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-base", EvidenceSHA256: sha1, ComponentID: "storage:disk-0", AssignmentID: "asg-base"},
 		// Ambiguous prediction on dev-4 (has 2 storage components without component_id) -> excluded, not guessed!
 		{DeviceID: "dev-4", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(7 * time.Hour), SourceKind: contracts.ComponentFailureSourcePrediction, SourceReference: "prediction/pred-ambig", EvidenceSHA256: shaE, ComponentType: "storage", PredictionID: "pred-ambig"},
 		// Missing model on fan-0 -> excluded from cohorts, counted in MissingModelReports.
 		{DeviceID: "dev-4", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(8 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "system_errors.v1/asg-fan", EvidenceSHA256: shaF, ComponentID: "fan-0", AssignmentID: "asg-fan"},
 		// Failed probe must NOT count as a component failure.
-		{DeviceID: "dev-5", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(9 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-probe-fail", EvidenceSHA256: strings.Repeat("9", 64), ComponentID: "disk-0", AssignmentID: "asg-probe-fail", IsFailedProbe: true},
+		{DeviceID: "dev-5", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(9 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-probe-fail", EvidenceSHA256: strings.Repeat("9", 64), ComponentID: "storage:disk-0", AssignmentID: "asg-probe-fail", IsFailedProbe: true},
 		// Unmatched component ID.
-		{DeviceID: "dev-5", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(10 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-missing-comp", EvidenceSHA256: strings.Repeat("8", 64), ComponentID: "disk-99", AssignmentID: "asg-missing-comp"},
+		{DeviceID: "dev-5", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(10 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-missing-comp", EvidenceSHA256: strings.Repeat("8", 64), ComponentID: "storage:disk-9", AssignmentID: "asg-missing-comp"},
 		// Report from device lacking inventory.
-		{DeviceID: "dev-missing-inv", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(11 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-noinv", EvidenceSHA256: strings.Repeat("7", 64), ComponentID: "disk-0", AssignmentID: "asg-noinv"},
+		{DeviceID: "dev-missing-inv", Window: contracts.ComponentCohortWindowCurrent, ObservedAt: winStart.Add(11 * time.Hour), SourceKind: contracts.ComponentFailureSourceDiagnostic, SourceReference: "storage_health.v1/asg-noinv", EvidenceSHA256: strings.Repeat("7", 64), ComponentID: "storage:disk-0", AssignmentID: "asg-noinv"},
 	}
 
 	report, err := AggregateComponentCohorts(ComponentCohortInput{
@@ -198,7 +198,7 @@ func TestAggregateComponentCohortsSingleDeviceDoesNotInventFleetTrend(t *testing
 				ObservedAt:        winStart,
 				Inventory: contracts.InventoryV2{
 					Components: []contracts.ComponentV2{
-						{ID: "nvme-0", Type: "storage", Model: "Kioxia CD6"},
+						{ID: "storage:disk-0", Type: "storage", Model: "Kioxia CD6"},
 					},
 				},
 			},
@@ -211,7 +211,7 @@ func TestAggregateComponentCohortsSingleDeviceDoesNotInventFleetTrend(t *testing
 				SourceKind:      contracts.ComponentFailureSourceDiagnostic,
 				SourceReference: "storage_health.v1/asg-solo",
 				EvidenceSHA256:  strings.Repeat("a", 64),
-				ComponentID:     "nvme-0",
+				ComponentID:     "storage:disk-0",
 				AssignmentID:    "asg-solo",
 			},
 		},

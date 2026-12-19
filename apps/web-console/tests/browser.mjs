@@ -116,16 +116,42 @@ try {
   await page.getByRole("link", { name: "Fleet reliability report", exact: true }).waitFor();
   console.log("PASS fleet assistant attaches an authorized reliability aggregate");
   await page.goto(origin + "/console/devices/endpoint:browser-a");
-  await page.getByRole("link", { name: "Ask the assistant", exact: true }).click();
+  await ready();
+  assert.equal(await page.locator('a[href^="/console/assistant"]').count(), 1, "device detail must show only one Assistant CTA");
+  assert.equal(await page.getByRole("link", { name: "Ask the assistant", exact: true }).count(), 0);
+  await page.locator(".component-list").getByText("ABC-123", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator(".component-list").getByRole("link", { name: "Find price", exact: true }).getAttribute("href"),
+    "/console/part-prices?maker=Dell&model=ABC-123&device_id=endpoint%3Abrowser-a",
+  );
+  assert.equal(await page.locator('[data-device-pricing="true"]').getByRole("button", { name: /^Price \d+ unpriced part/ }).count(), 0);
+  const viewerDisabledFleet = origin + "/console/api/part-prices/fleet";
+  const isFleetPricesAPI = url => url.origin + url.pathname === viewerDisabledFleet;
+  await page.route(isFleetPricesAPI, route => route.fulfill({ status: 503, json: { reason: "disabled" } }));
+  await page.reload();
+  await ready();
+  // The estimate loads after the page is ready; wait for the error before reading the bar.
+  await page.locator('[data-device-pricing="true"] [role="alert"]').waitFor();
+  const viewerEstimateBar = await page.locator('[data-device-pricing="true"]').innerText();
+  assert.match(viewerEstimateBar, /Ask your Device Audit admin/);
+  assert.doesNotMatch(viewerEstimateBar, /setup\.sh|DEVICE_AUDIT_PART_PRICES_API_KEY/);
+  await page.unroute(isFleetPricesAPI);
+  await page.getByRole("link", { name: "Fleet assistant", exact: true }).click();
   await page.getByRole("button", { name: "Why should this device be repaired?", exact: true }).waitFor();
   assert.equal(await page.getByLabel("Device ID (optional)", { exact: true }).inputValue(), "endpoint:browser-a");
   assert.equal((await assistantPayload("Explain this device for me.")).device_id, "endpoint:browser-a");
   await page.getByText("(observed", { exact: false }).first().waitFor();
-  console.log("PASS fleet assistant opens from a device page with device questions and labelled sources");
+  console.log("PASS fleet assistant opens from a device page with a single context-aware CTA, device questions and labelled sources");
 
 
   await page.getByRole("navigation", { name: "Main navigation", exact: true }).getByRole("link", { name: "Costs", exact: true }).click();
   await page.getByText("Find a replacement part price", { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-part-prices-disclaimer="true"]').count(), 1, "Part prices page must show one compact disclaimer");
+  assert.equal(await page.getByText(/Compare listings in the market where you buy|Market estimates for the memory and storage part numbers/).count(), 0);
+  await page.getByRole("link", { name: "Pricing details", exact: true }).click();
+  await page.locator("#part-prices-details").waitFor();
+  await page.getByRole("link", { name: "Hide details", exact: true }).click();
+  await page.locator("#part-prices-details").waitFor({ state: "hidden" });
   await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
   await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
   await page.getByLabel("Market", { exact: true }).selectOption("IN");
@@ -135,6 +161,7 @@ try {
   await findPrices.click();
   await page.getByText(/Retailer pages via Firecrawl.*INR/).waitFor();
   await page.getByText(/Seller lists in stock/).waitFor();
+  assert.equal(await page.getByText(/These are listings, not checkout quotes|Listing prices only\./).count(), 0, "redundant result disclaimers must be absent");
   await page.getByText("Parts in your fleet", { exact: true }).waitFor();
   await page.getByRole("cell", { name: "KINGSTON KVR32S22S8/16", exact: true }).waitFor();
   await page.getByText(/^Typical price .*3,200\.00 \(most listings .*3,100\.00.*3,300\.00\)$/).waitFor();
@@ -148,7 +175,7 @@ try {
   // All three devices are current with no hardware condition: the queue is
   // empty and says so without claiming they are healthy.
   assert.match(await page.locator("#dashboard-devices").innerText(), /No offline or flagged devices, but 3 of 3 active devices have not reported hardware condition yet\./);
-  assert.match(await page.locator('[data-slot="section-cards"]').innerText(), /Enrolled devices[\s\S]*3[\s\S]*1 reporting fixture telemetry/);
+  assert.match(await page.locator('[data-slot="section-cards"]').innerText(), /Enrolled devices[\s\S]*3 \/ 3[\s\S]*reporting of enrolled[\s\S]*1 sends fixture telemetry/);
   assert.doesNotMatch(await page.locator('[data-slot="section-cards"]').innerText(), /Fleet CPU average|Audit snapshot/);
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -162,10 +189,22 @@ try {
   const freshness = async () => Object.fromEntries(await page.locator(".device-list tbody tr").evaluateAll(rows => rows.map(row => [row.querySelector("a").textContent, row.querySelector(".device-status").dataset.state])));
   await checkView(origin + "/console/devices", 200);
   assert.equal(await page.locator(".fixture-context").count(), 0, "enrolled inventory must not carry the fixture catalogue banner");
+  assert.equal(await page.getByRole("link", { name: "Fixture examples", exact: true }).count(), 0, "production Devices list must not offer Fixture examples CTA");
+  assert.doesNotMatch(await page.locator("main > header").innerText(), /\bEvaluated \d{4}-\d{2}-\d{2}/, "static Evaluated UTC clock must be replaced");
+  const updatedLabel = page.locator('[data-inventory-updated="true"]');
+  await updatedLabel.getByText(/Last updated/i).waitFor();
+  assert.ok(Date.parse((await updatedLabel.locator("time").getAttribute("datetime")) ?? ""), "last updated time must carry a valid RFC 3339 dateTime");
   assert.deepEqual(await freshness(), { "endpoint:browser-a": "current", "endpoint:browser-b": "current", "endpoint:browser-fixture": "current" });
+  const enrolledHeaders = page.getByRole("table", { name: "Enrolled devices" });
+  for (const col of ["Condition", "Model", "Group"]) {
+    await enrolledHeaders.getByRole("columnheader", { name: col, exact: true }).waitFor();
+  }
+  const browserARow = page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-a" });
+  assert.match(await browserARow.innerText(), /HP EliteBook 840 G8/);
+  assert.match(await browserARow.innerText(), /group:west/);
   const fixtureRow = page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-fixture" });
   assert.equal(await fixtureRow.locator(".fixture-badge").innerText(), "Fixture source");
-  assert.equal(await page.locator(".device-list tbody tr").filter({ hasText: "endpoint:browser-a" }).locator(".fixture-badge").count(), 0);
+  assert.equal(await browserARow.locator(".fixture-badge").count(), 0);
   await control("stale-b");
   await page.reload();
   await ready();
@@ -194,27 +233,24 @@ try {
     await heading("endpoint:browser-b");
     await fits();
     assert.match(await page.locator(".state-warning").first().innerText(), /Offline: .*historical; current device condition is unknown/);
-    const sensors = page.locator(".sensor-list");
-    assert.equal(await sensors.locator("div").filter({ hasText: "CPU utilization" }).locator(".sensor-value").innerText(), "0");
+    assert.doesNotMatch(await page.locator('[data-slot="section-cards"]').innerText(), /\bSequence\b/, "Sequence KPI must be demoted behind disclosure");
     const subsystems = page.locator("[data-device-subsystems]");
-    for (const [label, sensorName, value] of [
-      ["Memory (RAM)", "Memory utilization", "7.05"],
-      ["Disk space", "Disk space used", "24.69"],
+    assert.ok(await subsystems.locator('[data-subsystem="cpu"]').getByText("0%", { exact: true }).isVisible());
+    for (const [label, value] of [
+      ["Memory (RAM)", "7.05"],
+      ["Disk space", "24.69"],
     ]) {
-      const reading = sensors.locator("div").filter({ hasText: sensorName }).locator(".sensor-value");
-      assert.equal(await reading.innerText(), value);
-      assert.ok(await reading.evaluate(value => {
-        const valueRect = value.getBoundingClientRect();
-        const rowRect = value.closest("dd").parentElement.getBoundingClientRect();
-        return valueRect.left >= rowRect.left && valueRect.right <= rowRect.right;
-      }), `${sensorName} must fit its measurement row at ${width}px`);
       assert.ok(await subsystems.getByText(label, { exact: true }).locator("..").getByText(value + "%", { exact: true }).isVisible());
+    }
+    // No battery tile when the device has no battery reading, and no repeated sensors in Measurements.
+    assert.equal(await subsystems.locator('[data-subsystem="battery"]').count(), 0, "device without battery reading must not render a Battery tile");
+    assert.equal(await subsystems.getByText("Thermal", { exact: true }).count(), 0);
+    const sensors = page.locator(".sensor-list");
+    for (const repeated of ["CPU utilization", "Memory utilization", "Disk space used", "Temperature"]) {
+      assert.equal(await sensors.getByText(repeated, { exact: true }).count(), 0, `${repeated} must not be repeated in Measurements`);
     }
     assert.equal((await sensors.locator("div").filter({ hasText: "Network latency" }).locator(".sensor-unit").innerText()).trim(), "ms");
     assert.match(await sensors.locator("div").filter({ hasText: "Battery charge" }).innerText(), /Unknown[\s\S]*Sensor unavailable/);
-    // A metric the sample does not carry is noise: no row and no tile.
-    assert.equal(await sensors.getByText("Temperature", { exact: true }).count(), 0);
-    assert.equal(await subsystems.getByText("Thermal", { exact: true }).count(), 0);
     await page.screenshot({ path: resolve(artifacts, `enrolled-offline-detail-${width}.png`), fullPage: true });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -351,9 +387,11 @@ try {
   await openView(origin + "/console/devices/endpoint:browser-a");
   await page.getByRole("navigation", { name: "Device views" }).getByRole("link", { name: "Predictions", exact: true }).click();
   await deviceView("Predictions");
+  assert.doesNotMatch(await page.locator("main").innerText(), /ct03\.v1|model:browser/);
+  assert.equal((await page.locator("main").innerText()).match(/Check SMART access/g)?.length, 1);
   const records = page.locator(".prediction-list tbody tr");
-  assert.equal(await records.count(), 2);
-  const unknownRow = records.nth(0), knownRow = records.nth(1);
+  assert.equal(await records.count(), 3);
+  const unknownRow = records.nth(0), waitingRow = records.nth(1), knownRow = records.nth(2);
   const sheet = page.getByRole("dialog");
   const openSheet = async row => { await row.getByRole("button", { name: "Details", exact: true }).click(); await sheet.waitFor(); return sheet; };
   const closeSheet = async () => { await page.keyboard.press("Escape"); await sheet.waitFor({ state: "hidden" }); };
@@ -361,13 +399,21 @@ try {
   assert.equal(await unknownRow.locator(".prediction-risk").first().getAttribute("data-known"), "false");
   assert.doesNotMatch(await unknownRow.innerText(), /0% failure|failure probability/);
   const unknownSheet = await openSheet(unknownRow);
+  assert.match(await unknownSheet.innerText(), /ct03\.v1/);
   assert.doesNotMatch(await unknownSheet.innerText(), /0% failure|failure probability|0-day fault window/);
   assert.match(await unknownRow.innerText(), /Insufficient evidence/);
   assert.match(await unknownSheet.innerText(), /Check telemetry collection/);
   await closeSheet();
+  // A healthy score waiting on fault history is a plain note, not a warning.
+  assert.equal(await waitingRow.locator(".prediction-risk").first().getAttribute("data-known"), "false");
+  const waitingSheet = await openSheet(waitingRow);
+  assert.match(await waitingSheet.locator(".prediction-waiting").innerText(), /low risk so far[\s\S]*9 more sampled days[\s\S]*No action needed/);
+  assert.equal(await waitingSheet.locator(".state-warning").filter({ hasText: "low risk" }).count(), 0);
+  await closeSheet();
   assert.match(await knownRow.locator(".prediction-risk").first().innerText(), /^12\.5% failure probability$/);
-  assert.match(await knownRow.innerText(), /72 hours[\s\S]*model:browser/);
+  assert.match(await knownRow.innerText(), /72 hours/);
   const knownSheet = await openSheet(knownRow);
+  assert.match(await knownSheet.innerText(), /ct03\.v1/);
   assert.match(await knownSheet.innerText(), /72 hours[\s\S]*model:browser[\s\S]*12 features from 60 samples[\s\S]*Sequence 9/);
   assert.match(await page.locator(".prediction-current").innerText(), /Degraded[\s\S]*12\.5% failure probability/);
   assert.equal(await page.locator(".prediction-current").getByText("Stale prediction").count(), 0);
@@ -388,12 +434,41 @@ try {
     await closeSheet();
   }
   assert.ok(expiredReference, "an expired assessment must say its reference expired");
+  await control("model_unavailable");
+  await openView(origin + "/console/devices/endpoint:browser-b/predictions");
+  assert.match(await current.innerText(), /Model unavailable[\s\S]*hardware wear checks still run[\s\S]*promote an approved model through the model registry API/);
+  assert.doesNotMatch(await current.innerText(), /Check the agent for fresh telemetry|failure probability/);
+  await control("baseline-wear");
+  await openView(origin + "/console/devices/endpoint:browser-a/predictions");
+  assert.match(await current.locator(".prediction-waiting").innerText(), /No action needed/);
+  assert.match(await current.innerText(), /Hardware wear\s+Critical/);
+  assert.equal(await current.locator(".prediction-risk").count(), 0);
+  await control("predictions-restore");
   await openView(origin + "/console/devices/endpoint:browser-fixture/predictions");
   assert.match(await page.locator(".prediction-current").innerText(), /No assessment has been recorded/);
   assert.match(await current.innerText(), /Fixture data included/);
-  assert.match(await current.innerText(), /Check SMART access/);
+  assert.match(await current.innerText(), /No graded storage readings\. Check SMART access/);
   assert.match(await page.locator(".condition").innerText(), /Component condition[\s\S]*carries no battery or storage condition/);
-  assert.equal(await page.locator(".condition-card[data-kind=\"cpu\"]").count(), 1);
+  const cpuChart = page.getByLabel("Processor load, average and peak");
+  assert.equal(await cpuChart.count(), 0);
+  assert.match(await page.locator(".condition").innerText(), /CPU load averaged and peaked at 0%/);
+  const predictionPath = "**/api/views/devices/*/predictions*";
+  for (const known of [false, true]) {
+    await page.route(predictionPath, async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const condition = json.Predictions.Condition;
+      for (const window of [condition.CPUShort, condition.CPULong]) {
+        Object.assign(window, { Known: known, Average: known ? "12%" : "Unknown", Peak: known ? "21%" : "Unknown", Samples: known ? 3 : 0 });
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await ready();
+    assert.equal(await cpuChart.count(), known ? 1 : 0);
+    if (!known) assert.match(await page.locator(".condition").innerText(), /No CPU load samples/);
+    await page.unroute(predictionPath);
+  }
   await control("predictions-denied");
   await checkView(origin + "/console/devices/endpoint:browser-a/predictions", 502);
   assert.match(await page.locator('[role="alert"]:not(#__next-route-announcer__)').innerText(), /Evidence denied/);
@@ -450,7 +525,7 @@ try {
   const viewerSession = await (await context.request.get(origin + "/auth/session")).json();
   const viewerPost = await context.request.post(origin + "/console/devices/endpoint:browser-a/diagnostics", {
     headers: { Origin: origin, "X-CSRF-Token": viewerSession.csrf_token, Accept: "text/html" },
-    form: { assignment_id: "console:viewer", probe_id: "storage_health.v1", component_id: "disk:0" }, maxRedirects: 0 });
+    form: { assignment_id: "console:viewer", probe_id: "storage_health.v1", component_id: "storage:disk-0" }, maxRedirects: 0 });
   assert.equal(viewerPost.status(), 403);
   await checkView(origin + "/console/devices/no-such-device/diagnostics", 404);
   console.log("PASS viewer reads diagnostics without request or cancel actions; a viewer request is denied");
@@ -516,11 +591,36 @@ try {
   await openView(origin + "/console/federated/round:browser:rejected");
   assert.equal(await page.getByRole("link", { name: "Download candidate artifact" }).getAttribute("href"), "/console/api/models/candidate:round:browser:rejected/artifact");
   console.log("PASS administrator navigation and protected role listing");
+  await page.goto(origin + "/console/devices/endpoint:browser-a");
+  await ready();
+  // Device overview consolidates pricing into one block: no duplicate standalone link or per-component price noise.
+  assert.equal(await page.locator('[data-device-pricing="true"]').count(), 1, "device overview must show one pricing block");
+  assert.equal(await page.getByRole("link", { name: "View replacement part prices for this device", exact: true }).count(), 0);
+  assert.equal(await page.locator(".component-list").getByText(/No model recorded, so no price|No manufacturer recorded, so no price|Look up a replacement price/i).count(), 0);
+  assert.equal(await page.locator('[data-device-pricing="true"]').getByRole("link", { name: "View part prices", exact: true }).getAttribute("href"), "/console/part-prices?device_id=endpoint%3Abrowser-a");
+  const missingEstimates = [];
+  async function checkEstimate(view) {
+    await page.getByText(/Replacement parts.*3,100.*3,300.*ebay.*checked/i).first().waitFor({ timeout: 5000 }).catch(() => missingEstimates.push(view));
+  }
+  await checkEstimate("device");
+  await page.locator(".component-list").getByText("ABC-123", { exact: true }).waitFor();
+  const componentPriceLink = page.locator(".component-list").getByRole("link", { name: "Find price", exact: true });
+  assert.equal(await componentPriceLink.getAttribute("href"), "/console/part-prices?maker=Dell&model=ABC-123&device_id=endpoint%3Abrowser-a");
+  const devicePriceReq = page.waitForRequest(req => req.url() === origin + "/console/api/part-prices/fleet" && req.method() === "POST");
+  await page.locator('[data-device-pricing="true"]').getByRole("button", { name: "Price 1 unpriced part", exact: true }).click();
+  const devicePricePayload = (await devicePriceReq).postDataJSON();
+  assert.deepEqual(devicePricePayload, { market: "IN", device_id: "endpoint:browser-a", public_parts_confirmed: true });
+  await page.locator('[data-device-pricing="true"]').getByText("Priced 1 part.", { exact: true }).waitFor();
+  await componentPriceLink.click();
+  await page.waitForURL(/\/console\/part-prices\?maker=Dell&model=ABC-123&device_id=endpoint%3Abrowser-a/);
+  await page.getByText("Parts in endpoint:browser-a", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Manufacturer", { exact: true }).inputValue(), "Dell");
+  assert.equal(await page.getByLabel("Public part number", { exact: true }).inputValue(), "ABC-123");
   assert.equal((await page.goto(origin + "/console/part-prices")).status(), 200);
   const pricingURL = origin + "/console/api/part-prices";
   const missingPricingStates = [];
   for (const [status, message] of [
-    [{ enabled: false }, "Online price lookup is turned off"],
+    [{ enabled: false }, "sh infra/deploy/setup.sh --part-prices"],
     [{ enabled: true, reason: "quota" }, "Provider quota exceeded"],
     [{ enabled: true, last_success: "2026-12-01T10:00:00Z" }, "Last successful price lookup"],
     [{ enabled: true }, "Price provider configured"],
@@ -531,6 +631,35 @@ try {
     if (!status.enabled) assert.equal(await page.getByText(/Price provider configured|Last successful price lookup/).count(), 0);
     await page.unroute(pricingURL);
   }
+  // When the default IN market is unsupported, the form defaults to a supported market and warns before submit if switched back.
+  await page.route(pricingURL, route => route.fulfill({ json: { enabled: true, supported_markets: ["US", "GB", "DE"] } }));
+  await page.reload();
+  await page.getByLabel("Market", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Market", { exact: true }).inputValue(), "US");
+  await page.getByLabel("Market", { exact: true }).selectOption("IN");
+  await page.getByText(/United States \(US\), United Kingdom \(GB\), Germany \(DE\)/).waitFor();
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  assert.equal(await page.getByRole("button", { name: "Find prices", exact: true }).isDisabled(), true);
+  await page.unroute(pricingURL);
+
+  // Admin bad_key lookup failure renders one actionable sentence without stacking a duplicate readiness banner.
+  let badKeyCalled = false;
+  await page.route(pricingURL, route => {
+    if (route.request().method() === "POST") {
+      badKeyCalled = true;
+      return route.fulfill({ status: 502, json: { reason: "bad_key" } });
+    }
+    return route.fulfill({ json: badKeyCalled ? { enabled: true, reason: "bad_key" } : { enabled: true } });
+  });
+  await page.reload();
+  await page.getByLabel("Manufacturer", { exact: true }).fill("Dell");
+  await page.getByLabel("Public part number", { exact: true }).fill("ABC-123");
+  await page.getByRole("checkbox", { name: /This is a public part number/ }).check();
+  await page.getByRole("button", { name: "Find prices", exact: true }).click();
+  await page.getByRole("alert").getByText(/sh infra\/deploy\/setup\.sh --part-prices/).waitFor();
+  assert.equal(await page.getByText(/Provider rejected the key\./).count(), 1, "bad_key error must not stack duplicate banners");
+  await page.unroute(pricingURL);
+  await page.reload();
   const priceFleet = page.getByRole("button", { name: "Price 1 part", exact: true });
   assert.equal(await priceFleet.isDisabled(), true);
   await page.getByRole("checkbox", { name: /Send these parts’ manufacturer and part number/ }).check();
@@ -562,9 +691,11 @@ try {
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "");
   assert.equal(await page.getByRole("checkbox", { name: /I checked that this part fits/ }).isChecked(), false);
   assert.equal(await page.evaluate(() => sessionStorage.getItem("device-audit:part-listing:v1")), null);
-  await page.getByLabel("Device IDs (optional)", { exact: true }).fill("endpoint:browser-a");
-  await page.getByLabel("Quote device ID", { exact: true }).fill("endpoint:browser-a");
-  await page.getByLabel("Component ID", { exact: true }).fill("storage:disk-0");
+  await page.getByLabel("Search Devices (optional)").fill("elitebook");
+  await page.getByRole("checkbox", { name: "endpoint:browser-a · HP EliteBook 840 G8", exact: true }).check();
+  await page.getByRole("radio", { name: /endpoint:browser-a/ }).check();
+  await page.getByLabel("Component", { exact: true }).selectOption("storage:disk-0");
+  await page.screenshot({ path: resolve(artifacts, "budget-picker.png"), fullPage: true });
   await page.getByLabel("Total installed price for this line", { exact: true }).fill("35");
   const date = new Date().toISOString().slice(0, 10);
   await page.getByLabel("Quote date", { exact: true }).fill(date);
@@ -575,6 +706,8 @@ try {
   const compare = page.getByRole("button", { name: "Compare scenarios", exact: true });
   await compare.click();
   await page.getByText(/devices unresolved/).waitFor();
+  await checkEstimate("budget");
+  assert.deepEqual(missingEstimates, []);
   assert.equal(await page.getByRole("link", { name: "Quote source" }).getAttribute("href"), "https://seller.example/offer");
   await page.getByRole("checkbox", { name: /cover the entire recommended job/ }).check();
   await compare.click();
@@ -595,6 +728,76 @@ try {
   await page.getByRole("button", { name: "Export CSV", exact: true }).waitFor({ state: "hidden" });
   assert.equal(await page.getByLabel("Total installed price for this line", { exact: true }).inputValue(), "35");
   console.log("PASS budget quotes, savings, export assumptions, and refresh without losing inputs");
+  const inventoryURL = origin + "/console/api/views/devices";
+  const surveyURL = origin + "/console/peripheral-surveys";
+  await page.goto(surveyURL);
+  const eligible = page.getByRole("checkbox", { name: /endpoint:browser-a/ });
+  await eligible.check();
+  await page.getByRole("checkbox", { name: /endpoint:browser-b/ }).check();
+  await page.screenshot({ path: resolve(artifacts, "survey-picker.png"), fullPage: true });
+  await page.getByText("Review selection or paste IDs in bulk").click();
+  assert.equal(await page.getByLabel("Bulk device IDs").inputValue(), "endpoint:browser-a\nendpoint:browser-b");
+  const surveyAPI = origin + "/console/api/peripheral-surveys";
+  await page.route(surveyAPI, route => route.fulfill({ status: 201, json: { cycles: [{}] } }), { times: 1 });
+  const refreshedDevices = page.waitForResponse(response => response.url() === inventoryURL);
+  const submitted = page.waitForRequest(req => req.method() === "POST" && req.url() === surveyAPI);
+  await page.getByRole("button", { name: "Open survey", exact: true }).click();
+  assert.deepEqual((await submitted).postDataJSON().devices, ["endpoint:browser-a", "endpoint:browser-b"]);
+  await page.getByText(/^Survey opened/).waitFor();
+  await refreshedDevices;
+
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ID: "endpoint:test-" + i }));
+  await page.route(inventoryURL, route => route.fulfill({ json: { Inventory: {
+    State: "ready", Rows: rows, NextURL: "/console/devices?after=last",
+  } } }), { times: 1 });
+  await page.route(inventoryURL + "?after=last", route => route.fulfill({ json: { Inventory: {
+    State: "ready", Rows: [{ ID: "endpoint:last", HardwareModel: "ThinkPad" }, { ID: "retired", RevokedAt: "yesterday" }],
+  } } }), { times: 1 });
+  await page.reload();
+  await page.getByText("Showing 20 of 21. Narrow your search.").waitFor();
+  assert.equal(await page.getByRole("checkbox").count(), 20);
+  await page.getByLabel("Search Eligible devices").fill("thinkpad");
+  await page.getByRole("checkbox", { name: /endpoint:last/ }).check();
+  await page.route(inventoryURL, route => route.fulfill({ json: { Inventory: { State: "empty", Rows: null } } }));
+  await page.reload();
+  await page.getByText(/No enrolled devices yet/).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Open Onboarding", exact: true }).getAttribute("href"), "/console/onboarding");
+  await page.unroute(inventoryURL);
+  let releaseInventory;
+  const holdInventory = new Promise(resolve => { releaseInventory = resolve; });
+  await page.route(inventoryURL, async route => {
+    await holdInventory;
+    await route.fulfill({ status: 503 });
+  }, { times: 1 });
+  await page.reload();
+  await page.getByText("Loading devices…", { exact: true }).waitFor();
+  releaseInventory();
+  await page.getByText(/Couldn’t load devices/).waitFor();
+  await page.getByRole("button", { name: "Retry loading devices" }).click();
+  await eligible.waitFor();
+  // A fleet larger than the picker lists, whose first 1,000 devices are all
+  // revoked: the walk stops at 20 pages and an exact typed ID stays selectable.
+  let inventoryPages = 0;
+  const inventoryPath = url => url.pathname === "/console/api/views/devices";
+  await page.route(inventoryPath, route => {
+    const n = Number(new URL(route.request().url()).searchParams.get("after") ?? 0);
+    inventoryPages++;
+    return route.fulfill({ json: { Inventory: {
+      State: "ready", Rows: [{ ID: "endpoint:page-" + n, RevokedAt: "2026-01-01T00:00:00Z" }], NextURL: "/console/devices?after=" + (n + 1),
+    } } });
+  });
+  await page.reload();
+  await page.getByText("Listing the first 1,000 devices. Type an exact device ID to use another.", { exact: true }).waitFor();
+  assert.equal(inventoryPages, 20);
+  await page.getByLabel("Search Eligible devices").fill("endpoint:far-away");
+  await page.getByRole("checkbox", { name: "Use device ID “endpoint:far-away”", exact: true }).check();
+  await page.getByText("Review selection or paste IDs in bulk").click();
+  assert.equal(await page.getByLabel("Bulk device IDs").inputValue(), "endpoint:far-away");
+  // Text that cannot be a device ID is never offered as one.
+  await page.getByLabel("Search Eligible devices").fill("Dell Latitude");
+  await page.getByText("No matches. Try another name or model.", { exact: true }).waitFor();
+  await page.unroute(inventoryPath);
+  console.log("PASS survey multi-select, empty onboarding link, inventory retry and large-fleet cap");
 
 
   // Diagnostics: request an allowlisted probe, resubmit, cancel, and follow durable status.
@@ -746,9 +949,14 @@ try {
   assert.equal(await page.getByLabel("Replacement cost (major currency units)").inputValue(), "900");
   assert.equal(await page.getByLabel("Device class").inputValue(), "laptop");
 
+  const lifecycleText = await page.locator("main").innerText();
+  assert.doesNotMatch(lifecycleText, /integrity_only|not_established|Model provenance|\.v1|[a-f0-9]{16}/);
+  assert.match(lifecycleText, /Integrity only[\s\S]*Not established/);
+  await page.screenshot({ path: resolve(artifacts, "lifecycle-closed.png"), fullPage: true });
   await page.getByText("Evaluated inputs and provenance", { exact: true }).click();
   const fullText = await page.textContent("body");
   assert(fullText.includes("lifecycle-policy.v1"));
+  assert.match(fullText, /Model provenance[\s\S]*1\.0\.0/);
   assert(fullText.includes("device-sustainability.v1"));
   assert(fullText.includes("82.3%"));
   assert(fullText.includes("conservative range"));
@@ -756,8 +964,8 @@ try {
   assert(fullText.includes("80% nominal coverage"));
   assert(fullText.includes("ev:browser:tel"));
   assert(fullText.includes("man:browser:1"));
-  assert(fullText.includes("integrity_only"));
-  assert(fullText.includes("not_established"));
+  assert(fullText.includes("Integrity only"));
+  assert(fullText.includes("Not established"));
   await page.screenshot({ path: resolve(artifacts, "lifecycle-desktop.png"), fullPage: true });
 
   await page.setViewportSize({ width: 320, height: 760 });
@@ -767,20 +975,29 @@ try {
 
   // Audit manifest index & detail pages, including live tampered digest_mismatch state.
   await openView(origin + "/console/audit-manifests");
+  assert.doesNotMatch(await page.locator("main").innerText(), /integrity_only|not_established|digest_mismatch|\.v1/);
+  await page.screenshot({ path: resolve(artifacts, "reports-index.png"), fullPage: true });
   const manifestsText = await page.textContent("body");
   assert(manifestsText.includes("man:browser:1"));
   assert(manifestsText.includes("man:browser:tampered"));
   await page.getByRole("link", { name: "man:browser:1" }).click();
   await page.waitForURL(origin + "/console/audit-manifests/man:browser:1");
   await page.getByRole("heading", { name: "Manifest man:browser:1" }).waitFor();
-  const man1Text = await page.textContent("body");
-  assert(man1Text.includes("verified"));
+  await page.screenshot({ path: resolve(artifacts, "reports.png"), fullPage: true });
+  const reportText = await page.locator("main").innerText();
+  assert.doesNotMatch(reportText, /integrity_only|not_established|\.v1|SHA-256/);
+  assert.match(reportText, /Integrity only · Not established/);
+  await page.getByRole("button", { name: "Policy and digests" }).click();
+  assert.match(await page.locator("main").innerText(), /Manifest SHA-256[\s\S]*[a-f0-9]{64}/);
+  for (const summary of await page.getByText("Versions and digests", { exact: true }).all()) await summary.click();
+  const man1Text = await page.locator("main").innerText();
+  assert(man1Text.includes("Verified"));
   assert(man1Text.includes("ev:browser:pred"));
   assert(man1Text.includes("device-audit.health-rules.v1") || man1Text.includes("health-rules.v1"));
 
   await openView(origin + "/console/audit-manifests/man:browser:tampered");
   const tamperText = await page.textContent("body");
-  assert(tamperText.includes("digest_mismatch"));
+  assert(tamperText.includes("Digest mismatch"));
   assert(tamperText.includes("Verification failed"));
 
   // #129: the detail page calls the real verification route and shows distinct
@@ -819,7 +1036,7 @@ try {
     const text = await chainResult.innerText();
     assert.ok(text.includes(label), `${verdict} label`);
     assert.equal(await chainResult.getAttribute("data-state"), state);
-    assert.ok(text.includes("integrity_only") && text.includes("not_established"));
+    assert.ok(text.includes("Integrity only") && text.includes("Not established"));
     assert.doesNotMatch(text, /private|signing_key|-----BEGIN/i);
     seenLabels.add(label);
   }
@@ -865,6 +1082,12 @@ try {
   console.log("PASS auth-store outage fails closed with a recoverable public error");
 
   await page.clock.install();
+  await page.goto(origin + "/console/devices");
+  await ready();
+  await page.locator('[data-inventory-updated="true"]').getByText("Last updated just now").waitFor();
+  await page.clock.fastForward(65 * 1000);
+  await page.locator('[data-inventory-updated="true"]').getByText("Last updated 1 min ago").waitFor();
+  console.log("PASS devices list last-updated clock advances in real time");
   await page.goto(origin + "/console");
   await heading("Needs action");
   await page.clock.fastForward(16 * 60 * 1000);

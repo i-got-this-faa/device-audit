@@ -16,10 +16,10 @@ func TestFleetPartsGroupsCatalogPartNumbersAndKeepsLookups(t *testing.T) {
 	ctx := context.Background()
 	update := inventoryUpdate(enrolled.DeviceID, repo.now())
 	update.Inventory.Components = []contracts.ComponentV2{
-		{ID: "component:ram-0", Type: "memory", Manufacturer: "kingston"},
-		{ID: "component:ram-1", Type: "memory", Manufacturer: "kingston"},
-		{ID: "component:disk", Type: "storage", Manufacturer: "samsung"},
-		{ID: "component:battery", Type: "battery", Manufacturer: "lg"},
+		{ID: "memory:dimm-0", Type: "memory", Manufacturer: "kingston"},
+		{ID: "memory:dimm-1", Type: "memory", Manufacturer: "kingston"},
+		{ID: "storage:disk-0", Type: "storage", Manufacturer: "samsung"},
+		{ID: "battery:0", Type: "battery", Manufacturer: "lg"},
 	}
 	if _, err := repo.UpdateInventory(ctx, update, "https://id.example.test", "admin:one"); err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestFleetPartsGroupsCatalogPartNumbersAndKeepsLookups(t *testing.T) {
 	}
 	// Two identical DIMMs in one machine are one device.
 	if len(parts) != 2 || parts[0].PartNumber != "KVR32S22S8/16" || parts[0].Manufacturer != "KINGSTON" ||
-		parts[0].Devices != 1 || parts[0].Type != "memory" || parts[0].Result != nil {
+		parts[0].Quantity != 2 || parts[0].InventoryCount != 4 || parts[0].Devices != 1 || parts[0].Type != "memory" || parts[0].Result != nil {
 		t.Fatalf("parts: %+v", parts)
 	}
 
@@ -110,7 +110,7 @@ func TestSignedTelemetryFleetBracket(t *testing.T) {
 	b := newEnrollmentTestBed(t)
 	device := "device:pricing"
 	keys := enrollTestDevice(t, b, device)
-	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "component:ram-0", Type: "memory", Manufacturer: "kingston", PartNumber: "KVR32S22S8/16"})
+	acceptTelemetrySampleWithCondition(t, b, device, keys, 2, b.clock.Now(), nil, nil, contracts.ComponentV2{ID: "memory:dimm-0", Type: "memory", Manufacturer: "kingston", PartNumber: "KVR32S22S8/16"})
 	ctx := context.Background()
 	// A later probe result advances last_sequence without writing evidence.
 	if _, err := b.db.ExecContext(ctx, `UPDATE device_enrollments SET last_sequence = last_sequence + 1 WHERE device_id = $1`, device); err != nil {

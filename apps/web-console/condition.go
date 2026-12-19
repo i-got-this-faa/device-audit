@@ -525,6 +525,8 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 		}
 	}
 	var groups []ConditionGroup
+	// Drive and battery subtitles use the inventory component ID
+	// (storage:disk-N, battery:N), so the card matches the components list.
 	// IDs are unique only within a (domain, kind) pair so operational thermal
 	// findings on a drive never inflate its hardware-wear card status.
 	index := map[[3]string]int{}
@@ -536,13 +538,13 @@ func conditionGroups(findings []health.ConditionFinding, condition *contracts.Co
 			g := ConditionGroup{Kind: f.Kind, Domain: f.Domain, Status: health.ConditionUnknown}
 			switch f.Kind {
 			case "battery":
-				g.Title, g.Subtitle = "Battery", f.Component
+				g.Title, g.Subtitle = "Battery", contracts.ConditionComponentID(f.Component)
 			case "storage":
 				s := media[f.Component]
 				if f.Domain == health.DomainOperationalPressure {
-					g.Title, g.Subtitle = storageTitle(s)+" thermal", f.Component
+					g.Title, g.Subtitle = storageTitle(s)+" thermal", contracts.ConditionComponentID(f.Component)
 				} else {
-					g.Title, g.Subtitle = storageTitle(s), f.Component
+					g.Title, g.Subtitle = storageTitle(s), contracts.ConditionComponentID(f.Component)
 				}
 			case "cpu":
 				g.Title, g.Subtitle = "Processor", "Workload and thermal throttling"

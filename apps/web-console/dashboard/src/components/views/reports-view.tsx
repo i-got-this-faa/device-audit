@@ -1,6 +1,6 @@
 "use client";
 
-import { utc } from "@/components/views/device-ui";
+import { DeviceDisclosure, utc } from "@/components/views/device-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, ErrorBar, LabelList, XAxis, YAxis } from "recharts";
@@ -14,7 +14,7 @@ import type { AuditManifestReferenceRow, LifecycleManifestRow } from "@/componen
 import {
   chartRowClass, colors, dash, FactList, FactsCard, linkClass, monoClass, Padded, Page, ReasonList, ReportState, TableSection,
 } from "@/components/views/reports-kit";
-import { Notice, formatCount, list, parseDecimal, type List } from "@/components/views/view-kit";
+import { humanize, Notice, formatCount, list, parseDecimal, type List } from "@/components/views/view-kit";
 import { percent } from "@/lib/format";
 
 // ---------- Audit manifests ----------
@@ -63,7 +63,7 @@ function FailureFixes({ statuses, skip }: { statuses: string[]; skip?: string })
   const codes = [...new Set(statuses)].filter((code) => code !== skip && Object.hasOwn(evidenceFixes, code));
   if (codes.length === 0) return null;
   return <ul className="grid gap-1 text-xs" data-failure-fixes>
-    {codes.map((code) => <li key={code}><span className={monoClass}>{code}</span>: {evidenceFixes[code]}</li>)}
+    {codes.map((code) => <li key={code}><span className={monoClass}>{humanize(code)}</span>: {evidenceFixes[code]}</li>)}
   </ul>;
 }
 
@@ -145,19 +145,19 @@ function ChainVerificationPanel({ manifestID }: { manifestID: string }) {
     const references = Array.isArray(data.references) ? data.references : [];
     details = <>
       <FactList className="@xl/main:grid-cols-3" items={[
-        ["Verdict", `${data.verdict}${data.reason ? ` (${data.reason})` : ""}`, true],
-        ["Off-chain evidence", (data.evidence_status || "unknown") + guidance(evidenceFixes, data.evidence_status), true],
-        ["Anchor state", data.anchor_state || "unverified", true],
+        ["Verdict", `${humanize(data.verdict)}${data.reason ? ` (${humanize(data.reason)})` : ""}`, true],
+        ["Off-chain evidence", humanize(data.evidence_status || "unknown") + guidance(evidenceFixes, data.evidence_status), true],
+        ["Anchor state", humanize(data.anchor_state || "unverified"), true],
         ["Chain adapter", data.adapter_id || "none", true],
         ["Commitment ID", data.commitment_id || "none", true],
-        ["Chain commitment", data.chain_commitment_sha256 || "not computed", true],
+        ["Chain commitment", data.chain_commitment_sha256 ? <details><summary className="cursor-pointer">SHA-256</summary>{data.chain_commitment_sha256}</details> : "Not computed", true],
         ["Transaction", data.transaction_reference || "none", true],
         ["Finality verified at", data.finality_verified_at ? new Date(data.finality_verified_at).toISOString() : "not finalized", true],
         ["Checked at", data.checked_at || "unknown", true],
-        ["Scope", `${data.scope || "integrity_only"} · endpoint truthfulness ${data.endpoint_truthfulness || "not_established"}`, true],
+        ["Scope", `${humanize(data.scope || "integrity_only")} · endpoint truthfulness ${humanize(data.endpoint_truthfulness || "not_established")}`, true],
       ]} />
       {references.length > 0 && <ul className="grid gap-1 text-xs">
-        {references.map((reference) => <li key={reference.reference_id}><span className={monoClass}>{reference.reference_id}</span>: {reference.status}{reference.reason ? ` (${reference.reason})` : ""}</li>)}
+        {references.map((reference) => <li key={reference.reference_id}><span className={monoClass}>{reference.reference_id}</span>: {humanize(reference.status)}{reference.reason ? ` (${humanize(reference.reason)})` : ""}</li>)}
       </ul>}
       <FailureFixes statuses={references.map((reference) => reference.status)} skip={data.evidence_status} />
     </>;
@@ -183,26 +183,30 @@ const refColumns = [
     header: "Reference", filterFn: "includesString", sortFn: "alphanumeric", enableHiding: false,
     cell: ({ row }) => <span className="grid">
       <span className={`${monoClass} font-medium`}>{row.original.ReferenceID}</span>
-      <span className="max-w-48 truncate font-mono text-xs text-muted-foreground" title={row.original.SHA256}>{row.original.SHA256}</span>
+      <details className="max-w-60 text-xs whitespace-normal">
+        <summary className="cursor-pointer">Versions and digests</summary>
+        <FactList className="grid-cols-1" items={[
+          ["Schema", row.original.SchemaVersion, true],
+          ["SHA-256", row.original.SHA256, true],
+          !!row.original.MethodologyVersion && ["Methodology", row.original.MethodologyVersion, true],
+          !!row.original.ModelVersion && ["Model", row.original.ModelVersion, true],
+          !!row.original.ModelSHA256 && ["Model SHA-256", row.original.ModelSHA256, true],
+        ]} />
+      </details>
     </span>,
   }),
-  refColumn.accessor("Kind", { header: "Kind", sortFn: "alphanumeric" }),
+  refColumn.accessor("Kind", { header: "Kind", sortFn: "alphanumeric", cell: ({ row }) => humanize(row.original.Kind) }),
   refColumn.accessor("DeviceID", {
     header: "Device", enableSorting: false,
     cell: ({ row }) => <Link className={`${monoClass} ${linkClass}`} href={row.original.DeviceLifecycleURL}>{row.original.DeviceID}</Link>,
   }),
-  refColumn.accessor("MethodologyVersion", {
-    id: "methodology", header: "Methodology", enableSorting: false,
-    cell: ({ row }) => <span className="grid font-mono text-xs"><span>{row.original.MethodologyVersion}</span><span className="text-muted-foreground">{row.original.SchemaVersion}</span></span>,
-  }),
-  refColumn.accessor("ModelVersion", { id: "model", header: "Model", enableSorting: false }),
   refColumn.accessor("CheckStatus", {
     id: "verification", header: "Verification", enableSorting: false,
-    cell: ({ row }) => <StatusText state={row.original.CheckClass}>{row.original.CheckStatus}</StatusText>,
+    cell: ({ row }) => <StatusText state={row.original.CheckClass}>{humanize(row.original.CheckStatus)}</StatusText>,
   }),
   refColumn.accessor("CheckReason", {
     id: "reason", header: "Reason", enableSorting: false,
-    cell: ({ row }) => row.original.CheckReason ? <span className={monoClass}>{row.original.CheckReason}</span> : dash,
+    cell: ({ row }) => row.original.CheckReason ? <span className={monoClass}>{humanize(row.original.CheckReason)}</span> : dash,
   }),
 ];
 
@@ -215,26 +219,32 @@ function ManifestDetail({ detail }: { detail: AuditManifestDetailViewData }) {
     <Padded className="grid grid-cols-1 gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">Manifest <span className="font-mono">{row.ManifestID}</span></h2>
-        <StatusText state={row.StatusClass} className="text-sm">{row.EvidenceStatus}</StatusText>
+        <StatusText state={row.StatusClass} className="text-sm">{humanize(row.EvidenceStatus)}</StatusText>
       </div>
       {row.VerifyError ? <Notice error><strong>Audit manifest verification refused:</strong> {row.VerifyError}</Notice>
-        : row.EvidenceStatus !== "verified" && <Notice error><strong>Verification failed ({row.EvidenceStatus}):</strong> One or more signed evidence checks failed verification and cannot be relied upon.{guidance(evidenceFixes, row.EvidenceStatus)}
+        : row.EvidenceStatus !== "verified" && <Notice error><strong>Verification failed ({humanize(row.EvidenceStatus)}):</strong> One or more signed evidence checks failed verification and cannot be relied upon.{guidance(evidenceFixes, row.EvidenceStatus)}
           <FailureFixes statuses={references.map((reference) => reference.CheckStatus)} skip={row.EvidenceStatus} /></Notice>}
     </Padded>
 
     <SectionCards items={[
       { label: "Checks passed", value: `${percent(passed, references.length)}%`, summary: `${formatCount(passed)} / ${formatCount(references.length)}` },
       { label: "Evidence", value: formatCount(row.EvidenceCount), summary: `${formatCount(devices)} devices` },
-      { label: "Anchor", value: row.AnchorState, summary: row.AnchorSummary || undefined },
-      { label: "Valid until", value: <span className="font-mono text-sm font-semibold">{row.ExpiresAt.slice(0, 10)}</span>, summary: `Policy ${row.PolicyVersion}` },
+      { label: "Anchor", value: humanize(row.AnchorState), summary: row.AnchorSummary || undefined },
+      { label: "Valid until", value: <span className="font-mono text-sm font-semibold">{row.ExpiresAt.slice(0, 10)}</span> },
     ]} />
 
     <Padded>
       <FactsCard title="Commitment" action={<span className="font-mono">Checked {detail.CheckedAt}</span>} items={[
-        ["Commitment ID", row.CommitmentID, true], ["Commitment SHA-256", detail.CommitmentSHA, true],
-        ["Manifest SHA-256", detail.ManifestSHA, true], ["Controller key ID", detail.ControllerKeyID, true],
-        ["Created by", detail.CreatedBy, true], ["Scope", `${row.Scope} · ${row.EndpointTruthfulness}`, true],
+        ["Commitment ID", row.CommitmentID, true], ["Controller key ID", detail.ControllerKeyID, true],
+        ["Created by", detail.CreatedBy, true], ["Scope", `${humanize(row.Scope)} · ${humanize(row.EndpointTruthfulness)}`, true],
       ]} />
+      <DeviceDisclosure label="Policy and digests">
+        <FactList items={[
+          ["Policy", row.PolicyVersion, true],
+          ["Commitment SHA-256", detail.CommitmentSHA, true],
+          ["Manifest SHA-256", detail.ManifestSHA, true],
+        ]} />
+      </DeviceDisclosure>
     </Padded>
 
     <Padded><ChainVerificationPanel key={row.ManifestID} manifestID={row.ManifestID} /></Padded>
@@ -260,20 +270,20 @@ const manifestColumns = [
   manifestColumn.accessor("EvidenceStatus", {
     id: "verification", header: "Verification", enableSorting: false,
     cell: ({ row }) => <span className="grid">
-      <StatusText state={row.original.StatusClass}>{row.original.EvidenceStatus}</StatusText>
+      <StatusText state={row.original.StatusClass}>{humanize(row.original.EvidenceStatus)}</StatusText>
       {row.original.VerifyError && <span className="text-xs text-status-bad" role="alert">Verification denied or failed: {row.original.VerifyError}</span>}
     </span>,
   }),
-  manifestColumn.accessor("Scope", { id: "scope", header: "Scope", enableSorting: false, cell: ({ row }) => <span className={monoClass}>{row.original.Scope}</span> }),
-  manifestColumn.accessor("EndpointTruthfulness", { id: "truthfulness", header: "Endpoint truthfulness", enableSorting: false, cell: ({ row }) => <span className={monoClass}>{row.original.EndpointTruthfulness}</span> }),
+  manifestColumn.accessor("Scope", { id: "scope", header: "Scope", enableSorting: false, cell: ({ row }) => <span className={monoClass}>{humanize(row.original.Scope)}</span> }),
+  manifestColumn.accessor("EndpointTruthfulness", { id: "truthfulness", header: "Endpoint truthfulness", enableSorting: false, cell: ({ row }) => <span className={monoClass}>{humanize(row.original.EndpointTruthfulness)}</span> }),
   manifestColumn.accessor("AnchorState", {
     id: "anchor", header: "Anchor", enableSorting: false,
-    cell: ({ row }) => <span className="grid"><span className={monoClass}>{row.original.AnchorState}</span>{row.original.AnchorSummary && <span className="text-xs text-muted-foreground">{row.original.AnchorSummary}</span>}</span>,
+    cell: ({ row }) => <span className="grid"><span className={monoClass}>{humanize(row.original.AnchorState)}</span>{row.original.AnchorSummary && <span className="text-xs text-muted-foreground">{row.original.AnchorSummary}</span>}</span>,
   }),
   manifestColumn.accessor("EvidenceCount", { id: "evidence", header: "Evidence", sortFn: "basic", sortDescFirst: true }),
   manifestColumn.accessor("CreatedAt", {
     id: "created", header: "Valid (UTC)", sortFn: "alphanumeric", sortDescFirst: true,
-    cell: ({ row }) => <span className="grid tabular-nums"><span>{row.original.CreatedAt} → {row.original.ExpiresAt}</span><span className="text-xs text-muted-foreground">Policy {row.original.PolicyVersion}</span></span>,
+    cell: ({ row }) => <span className="grid tabular-nums"><span>{row.original.CreatedAt} → {row.original.ExpiresAt}</span><details className="text-xs"><summary className="cursor-pointer">Policy</summary>{row.original.PolicyVersion}</details></span>,
   }),
 ];
 

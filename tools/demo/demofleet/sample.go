@@ -72,6 +72,8 @@ func (n node) sample(at time.Time, index int) (contracts.TelemetryV2, error) {
 	}
 	if n.BatteryPercent != nil {
 		sample.Metrics.BatteryPercent = metric(vary(*n.BatteryPercent, 5, 100), "percent")
+	} else if n.Role != "laptop" && n.Role != "field" {
+		sample.Metrics.BatteryPercent = &contracts.MetricV2{Unit: "percent", MissingReason: "not_applicable"}
 	}
 	if err := sample.Validate(); err != nil {
 		return contracts.TelemetryV2{}, err
@@ -84,9 +86,9 @@ func (n node) inventory() contracts.InventoryV2 {
 		{ID: "host", Type: "hostname", Model: n.Hostname},
 		{ID: "machine", Type: "machine-id", Model: n.MachineID},
 		{ID: "os", Type: "operating-system", Model: n.OS},
-		{ID: "cpu", Type: "cpu", Model: n.CPUModel},
-		{ID: "memory", Type: "memory", Model: n.Memory},
-		{ID: "disk-0", Type: "storage", Model: n.StorageModel},
+		{ID: "cpu-0", Type: "cpu", Model: n.CPUModel},
+		{ID: "memory:dimm-0", Type: "memory", Model: n.Memory},
+		{ID: "storage:disk-0", Type: "storage", Model: n.StorageModel},
 		{ID: "demo-flag", Type: "demo", Model: "simulated fixture telemetry; not a physical device"},
 	}
 	return contracts.InventoryV2{GroupID: n.GroupID, NetworkSegmentID: n.NetworkSegmentID, Components: components}

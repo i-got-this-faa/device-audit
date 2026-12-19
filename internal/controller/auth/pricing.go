@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/pricing"
@@ -14,7 +15,22 @@ import (
 
 type PartPricing interface {
 	Readiness() (string, time.Time)
+	SupportedMarkets() []string
 	Lookup(context.Context, pricing.PublicPart, string, bool) (pricing.SearchResult, error)
+}
+
+type partPriceError struct {
+	Reason           string   `json:"reason"`
+	SupportedMarkets []string `json:"supported_markets,omitempty"`
+}
+
+func writePartPriceError(w http.ResponseWriter, status int, reason string, supportedMarkets []string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(partPriceError{
+		Reason:           reason,
+		SupportedMarkets: supportedMarkets,
+	})
 }
 
 func (s *Service) partPricesStatus(w http.ResponseWriter, r *http.Request) {
@@ -24,11 +40,20 @@ func (s *Service) partPricesStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	status := struct {
-		Enabled     bool   `json:"enabled"`
-		Reason      string `json:"reason,omitempty"`
-		LastSuccess string `json:"last_success,omitempty"`
+		Enabled          bool                    `json:"enabled"`
+		SupportedMarkets []string                `json:"supported_markets,omitempty"`
+		Reason           string                  `json:"reason,omitempty"`
+		LastSuccess      string                  `json:"last_success,omitempty"`
+		Schedule         *pricing.ScheduleStatus `json:"schedule,omitempty"`
 	}{Enabled: s.pricing != nil}
+	if s.pricing != nil {
+		status.SupportedMarkets = s.pricing.SupportedMarkets()
+	}
 	current, _ := sessionFrom(r.Context())
+	if current.Role == RoleAdmin {
+		schedule := s.priceSchedule.Status(r.Context())
+		status.Schedule = &schedule
+	}
 	if s.pricing != nil && current.Role == RoleAdmin {
 		reason, last := s.pricing.Readiness()
 		status.Reason = reason
@@ -41,7 +66,7 @@ func (s *Service) partPricesStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) partPrices(w http.ResponseWriter, r *http.Request) {
 	if s.pricing == nil {
-		http.Error(w, "part pricing disabled", http.StatusServiceUnavailable)
+		writePartPriceError(w, http.StatusServiceUnavailable, pricing.ErrorDisabled, nil)
 		return
 	}
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -56,20 +81,37 @@ func (s *Service) partPrices(w http.ResponseWriter, r *http.Request) {
 	dec.DisallowUnknownFields()
 	if ct != "application/json" || r.URL.RawQuery != "" || dec.Decode(&input) != nil ||
 		dec.Decode(&struct{}{}) != io.EOF || !input.PublicPartConfirmed {
-		http.Error(w, "confirm a public manufacturer and part number", http.StatusBadRequest)
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorInvalidPart, nil)
+		return
+	}
+	part := pricing.PublicPart{Manufacturer: input.Manufacturer, PartNumber: input.PartNumber}
+	if !pricing.Searchable(part) {
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorInvalidPart, nil)
+		return
+	}
+	supported := s.pricing.SupportedMarkets()
+	if !pricing.ValidMarket(input.Market) || (len(supported) > 0 && !slices.Contains(supported, input.Market)) {
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorUnsupportedMarket, supported)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 9*time.Second)
 	defer cancel()
-	result, err := s.pricing.Lookup(ctx, pricing.PublicPart{Manufacturer: input.Manufacturer, PartNumber: input.PartNumber}, input.Market, input.Refresh)
+	result, err := s.pricing.Lookup(ctx, part, input.Market, input.Refresh)
 	if err != nil {
 		switch {
-		case errors.Is(err, pricing.ErrInvalidPart), errors.Is(err, pricing.ErrMarket):
-			http.Error(w, "invalid public part or market", http.StatusBadRequest)
+		case errors.Is(err, pricing.ErrInvalidPart):
+			writePartPriceError(w, http.StatusBadRequest, pricing.ErrorInvalidPart, nil)
+		case errors.Is(err, pricing.ErrMarket):
+			writePartPriceError(w, http.StatusBadRequest, pricing.ErrorUnsupportedMarket, supported)
 		case errors.Is(err, pricing.ErrBusy):
-			http.Error(w, "part price lookup busy", http.StatusTooManyRequests)
+			writePartPriceError(w, http.StatusTooManyRequests, pricing.ErrorBusy, nil)
 		default:
-			http.Error(w, "part price provider unavailable", http.StatusBadGateway)
+			current, _ := sessionFrom(r.Context())
+			reason := pricing.ErrorUnavailable
+			if current.Role == RoleAdmin {
+				reason = pricing.ReadinessReason(err)
+			}
+			writePartPriceError(w, http.StatusBadGateway, reason, nil)
 		}
 		return
 	}
@@ -91,32 +133,44 @@ type fleetPart struct {
 // fleetPartPrices lists the fleet's catalog part numbers with stored market
 // estimates. It never calls a price provider.
 func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
-	market := r.URL.Query().Get("market")
 	if s.pricing == nil || s.fleetParts == nil {
-		http.Error(w, "part pricing disabled", http.StatusServiceUnavailable)
+		writePartPriceError(w, http.StatusServiceUnavailable, pricing.ErrorDisabled, nil)
 		return
 	}
 	query := r.URL.Query()
+	market := query.Get("market")
 	device := query.Get("device_id")
 	if device != "" && len(query["device_id"]) == 1 {
 		query.Del("device_id")
 	}
-	if len(query) != 1 || len(query["market"]) != 1 || !pricing.ValidMarket(market) {
-		http.Error(w, "choose a market", http.StatusBadRequest)
+	supported := s.pricing.SupportedMarkets()
+	if len(query) != 1 || len(query["market"]) != 1 || (device != "" && !assistantDeviceID.MatchString(device)) {
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorInvalidPart, nil)
+		return
+	}
+	if !pricing.ValidMarket(market) {
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorUnsupportedMarket, supported)
 		return
 	}
 	parts, truncated, err := s.fleetParts.PartsForDevice(r.Context(), market, device)
 	if err != nil {
-		http.Error(w, "fleet parts unavailable", http.StatusServiceUnavailable)
+		writePartPriceError(w, http.StatusServiceUnavailable, pricing.ErrorUnavailable, nil)
 		return
 	}
 	now := s.now()
 	reply := struct {
-		Market    string      `json:"market"`
-		Parts     []fleetPart `json:"parts"`
-		Unpriced  int         `json:"unpriced"`
-		Truncated bool        `json:"truncated"`
-	}{Market: market, Parts: make([]fleetPart, 0, len(parts)), Truncated: truncated}
+		Estimate         *pricing.PartsEstimate `json:"parts_estimate,omitempty"`
+		Market           string                 `json:"market"`
+		SupportedMarkets []string               `json:"supported_markets,omitempty"`
+		Parts            []fleetPart            `json:"parts"`
+		Unpriced         int                    `json:"unpriced"`
+		Truncated        bool                   `json:"truncated"`
+	}{Market: market, SupportedMarkets: supported, Parts: make([]fleetPart, 0, len(parts)), Truncated: truncated}
+	if device != "" {
+		estimate := pricing.NewPartsEstimate(market)
+		estimate.AddDevice(parts, truncated, now)
+		reply.Estimate = &estimate
+	}
 	for _, part := range parts {
 		row := fleetPart{Manufacturer: part.Manufacturer, PartNumber: part.PartNumber, Type: part.Type, Devices: part.Devices}
 		if part.Result != nil {
@@ -133,29 +187,36 @@ func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
-// priceFleetParts is the administrator's explicit opt-in to send the
-// fleet's public part numbers (maker, part number and market only) to the
-// configured price provider, a bounded batch per request.
+// priceFleetParts is the administrator's explicit opt-in to send public part
+// numbers (maker, part number and market only) for the fleet or one device to
+// the configured price provider, a bounded batch per request.
 func (s *Service) priceFleetParts(w http.ResponseWriter, r *http.Request) {
 	if s.pricing == nil || s.fleetParts == nil {
-		http.Error(w, "part pricing disabled", http.StatusServiceUnavailable)
+		writePartPriceError(w, http.StatusServiceUnavailable, pricing.ErrorDisabled, nil)
 		return
 	}
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	var input struct {
 		Market               string `json:"market"`
+		DeviceID             string `json:"device_id,omitempty"`
 		PublicPartsConfirmed bool   `json:"public_parts_confirmed"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	dec.DisallowUnknownFields()
 	if ct != "application/json" || r.URL.RawQuery != "" || dec.Decode(&input) != nil ||
-		dec.Decode(&struct{}{}) != io.EOF || !input.PublicPartsConfirmed || !pricing.ValidMarket(input.Market) {
-		http.Error(w, "confirm sending public part numbers and choose a market", http.StatusBadRequest)
+		dec.Decode(&struct{}{}) != io.EOF || !input.PublicPartsConfirmed ||
+		(input.DeviceID != "" && !assistantDeviceID.MatchString(input.DeviceID)) {
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorInvalidPart, nil)
 		return
 	}
-	parts, _, err := s.fleetParts.FleetParts(r.Context(), input.Market)
+	supported := s.pricing.SupportedMarkets()
+	if !pricing.ValidMarket(input.Market) || (len(supported) > 0 && !slices.Contains(supported, input.Market)) {
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorUnsupportedMarket, supported)
+		return
+	}
+	parts, _, err := s.fleetParts.PartsForDevice(r.Context(), input.Market, input.DeviceID)
 	if err != nil {
-		http.Error(w, "fleet parts unavailable", http.StatusServiceUnavailable)
+		writePartPriceError(w, http.StatusServiceUnavailable, pricing.ErrorUnavailable, nil)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -163,10 +224,18 @@ func (s *Service) priceFleetParts(w http.ResponseWriter, r *http.Request) {
 	priced, remaining, err := pricing.PriceFleetParts(ctx, s.pricing, parts, input.Market, s.now())
 	switch {
 	case errors.Is(err, pricing.ErrMarket):
-		http.Error(w, "the configured price provider does not cover this market", http.StatusBadRequest)
+		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorUnsupportedMarket, supported)
+		return
+	case errors.Is(err, pricing.ErrBusy) && priced == 0:
+		writePartPriceError(w, http.StatusTooManyRequests, pricing.ErrorBusy, nil)
 		return
 	case err != nil && priced == 0:
-		http.Error(w, "part price provider unavailable", http.StatusBadGateway)
+		current, _ := sessionFrom(r.Context())
+		reason := pricing.ErrorUnavailable
+		if current.Role == RoleAdmin {
+			reason = pricing.ReadinessReason(err)
+		}
+		writePartPriceError(w, http.StatusBadGateway, reason, nil)
 		return
 	}
 	// A partial batch still reports the parts that remain.

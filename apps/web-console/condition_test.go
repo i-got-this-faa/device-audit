@@ -38,6 +38,10 @@ func TestDeviceConditionGroupsFindingsAndAveragesCPU(t *testing.T) {
 		view.Groups[1].Title != "NVMe SSD" || view.Groups[1].Status != "degraded" || view.Groups[2].Kind != "cpu" || view.Groups[2].Status != "degraded" {
 		t.Fatalf("groups = %+v", view.Groups)
 	}
+	// Cards name parts by the IDs the components list uses, not condition.v1's.
+	if view.Groups[0].Subtitle != "battery:0" || view.Groups[1].Subtitle != "storage:disk-0" {
+		t.Fatalf("subtitles = %q, %q; want battery:0, storage:disk-0", view.Groups[0].Subtitle, view.Groups[1].Subtitle)
+	}
 	if view.CPULong.Average != "90%" || view.CPULong.Samples != 20 || !view.CPULong.Known {
 		t.Fatalf("cpu = %+v", view.CPULong)
 	}

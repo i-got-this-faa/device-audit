@@ -5,25 +5,71 @@ import "strconv"
 // DashboardSnapshot is the browser projection of the fleet overview. Its
 // readings preserve explicit units and distinguish unknown values from zero.
 type DashboardSnapshot struct {
-	State          string `json:"state"`
-	EvaluatedAt    string `json:"evaluatedAt"`
-	Total          int    `json:"total"`
-	Partial        bool   `json:"partial"`
-	FixtureCount   int    `json:"fixtureCount"`
-	AttentionCount int    `json:"attentionCount"`
+	State                  string `json:"state"`
+	EvaluatedAt            string `json:"evaluatedAt"`
+	Total                  int    `json:"total"`
+	Reporting              int    `json:"reporting"`
+	Partial                bool   `json:"partial"`
+	FixtureCount           int    `json:"fixtureCount"`
+	LatestSampleAt         string `json:"latestSampleAt,omitempty"`
+	LatestSampleAgeSeconds *int64 `json:"latestSampleAgeSeconds,omitempty"`
+	LatestSampleClockAhead bool   `json:"latestSampleClockAhead,omitempty"`
+	AttentionCount         int    `json:"attentionCount"`
 	// OperationalCount is the queued devices flagged only for disk space,
 	// memory or temperature.
-	OperationalCount int                  `json:"operationalCount"`
-	Averages         []dashboardAverage   `json:"averages,omitempty"`
-	Signals          []dashboardSignal    `json:"signals,omitempty"`
-	Subsystems       []dashboardSubsystem `json:"subsystems,omitempty"`
-	StaleSeconds     int64                `json:"staleSeconds"`
-	OfflineSeconds   int64                `json:"offlineSeconds"`
-	Counts           []dashboardCount     `json:"counts"`
-	Condition        dashboardCondition   `json:"condition"`
-	Rows             []dashboardRow       `json:"rows"`
-	MoreRows         int                  `json:"moreRows"`
-	Filter           *dashboardFilter     `json:"filter,omitempty"`
+	OperationalCount int                          `json:"operationalCount"`
+	Averages         []dashboardAverage           `json:"averages,omitempty"`
+	Signals          []dashboardSignal            `json:"signals,omitempty"`
+	Subsystems       []dashboardSubsystem         `json:"subsystems,omitempty"`
+	Predictions      *DashboardPredictionsSummary `json:"predictions,omitempty"`
+	Budget           *DashboardBudgetSummary      `json:"budget,omitempty"`
+	StaleSeconds     int64                        `json:"staleSeconds"`
+	OfflineSeconds   int64                        `json:"offlineSeconds"`
+	Counts           []dashboardCount             `json:"counts"`
+	Condition        dashboardCondition           `json:"condition"`
+	Rows             []dashboardRow               `json:"rows"`
+	MoreRows         int                          `json:"moreRows"`
+	Filter           *dashboardFilter             `json:"filter,omitempty"`
+}
+
+// DashboardPredictionsSummary reports fleet-wide active predictions or why
+// prediction data is absent so the rest of the dashboard stays usable.
+type DashboardPredictionsSummary struct {
+	State                string `json:"state"`
+	Open                 int    `json:"open"`
+	Critical             int    `json:"critical"`
+	Degraded             int    `json:"degraded"`
+	Assessed             int    `json:"assessed"`
+	ModelUnavailable     *int   `json:"modelUnavailable"`
+	InsufficientEvidence *int   `json:"insufficientEvidence"`
+	OtherUnknown         *int   `json:"otherUnknown"`
+	FullyScored          bool   `json:"fullyScored"`
+	Stale                int    `json:"stale"`
+	Partial              bool   `json:"partial,omitempty"`
+	Href                 string `json:"href,omitempty"`
+	ActionLabel          string `json:"actionLabel,omitempty"`
+	Message              string `json:"message,omitempty"`
+	Fix                  string `json:"fix,omitempty"`
+}
+
+// DashboardBudgetSummary reports the admin-only replacement budget estimate or
+// why no fleet budget total is available yet.
+type DashboardBudgetSummary struct {
+	State         string `json:"state"`
+	Currency      string `json:"currency,omitempty"`
+	LowMinor      *int64 `json:"lowMinor,omitempty"`
+	HighMinor     *int64 `json:"highMinor,omitempty"`
+	Complete      bool   `json:"complete,omitempty"`
+	Replace       int    `json:"replace,omitempty"`
+	Repair        int    `json:"repair,omitempty"`
+	Upgrade       int    `json:"upgrade,omitempty"`
+	Keep          int    `json:"keep,omitempty"`
+	Unknown       int    `json:"unknown,omitempty"`
+	UnpricedCount int    `json:"unpricedCount,omitempty"`
+	Href          string `json:"href,omitempty"`
+	ActionLabel   string `json:"actionLabel,omitempty"`
+	Message       string `json:"message,omitempty"`
+	Fix           string `json:"fix,omitempty"`
 }
 
 type dashboardFilter struct {
@@ -108,8 +154,9 @@ type dashboardReading struct {
 func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 	condition := v.Condition
 	snapshot := DashboardSnapshot{
-		State: v.State, EvaluatedAt: v.EvaluatedAt, Total: v.Total, Partial: v.Partial,
-		FixtureCount: v.FixtureCount, AttentionCount: v.AttentionCount, OperationalCount: v.OperationalCount,
+		State: v.State, EvaluatedAt: v.EvaluatedAt, Total: v.Total, Reporting: v.Reporting, Partial: v.Partial,
+		FixtureCount: v.FixtureCount, LatestSampleAt: v.LatestSampleAt, LatestSampleAgeSeconds: v.LatestSampleAgeSeconds,
+		LatestSampleClockAhead: v.LatestSampleClockAhead, AttentionCount: v.AttentionCount, OperationalCount: v.OperationalCount,
 		Averages:     make([]dashboardAverage, 0, len(v.Averages)),
 		Signals:      make([]dashboardSignal, 0, len(v.Signals)),
 		Subsystems:   make([]dashboardSubsystem, 0, len(v.Subsystems)),

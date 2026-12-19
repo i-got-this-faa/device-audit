@@ -19,7 +19,7 @@ import { StateCard, humanize, list, type List, type ScenarioLink } from "@/compo
 export type LifecycleMetricRow = { Label: string; Value: string; Tone: string };
 export type LifecycleCitationRow = { ID: string; Kind: string; SchemaVersion: string; SHA256: string };
 export type LifecycleRationaleRow = { Code: string; EvidenceIDs: string };
-export type LifecycleEvidenceOption = { ID: string; Label: string; Checked: boolean };
+export type LifecycleEvidenceOption = { ID: string; Label: string; SHA256: string; Checked: boolean };
 
 export type AuditManifestReferenceRow = {
   ReferenceID: string; Kind: string; DeviceID: string; DeviceLifecycleURL: string; SchemaVersion: string;
@@ -108,7 +108,7 @@ function detailRows(data: LifecycleData): DetailRow[] {
   }
   add("Longevity", "Status", <Status state={data.LongevityStatus} cls={data.LongevityClass} />, data.LongevityStatus);
   if (!data.LongevityErr) {
-    metrics("Longevity", list(data.LongevityItems));
+    metrics("Longevity", list(data.LongevityHeadline));
     list(data.LongevityReasons).forEach((reason) => add("Longevity", "Reason", humanize(reason), reason));
   }
   return rows;
@@ -225,13 +225,13 @@ export function ManifestTable({ rows, label }: { rows: LifecycleManifestRow[]; l
         <Link className="font-mono text-[13px] font-medium hover:underline" href={row.URL} title={`Commitment ${row.CommitmentID}`}>{row.ManifestID}</Link>
       </TableCell>
       <TableCell className="whitespace-normal">
-        <StatusText state={row.StatusClass}>{row.EvidenceStatus}</StatusText>
+        <StatusText state={row.StatusClass}>{humanize(row.EvidenceStatus)}</StatusText>
         {row.VerifyError && <span className="ml-2 text-xs text-status-bad" role="alert">Verification denied or failed: {row.VerifyError}</span>}
       </TableCell>
-      <TableCell className="font-mono text-[13px]">{row.Scope}</TableCell>
-      <TableCell className="font-mono text-[13px]">{row.EndpointTruthfulness}</TableCell>
-      <TableCell><span className="font-mono text-[13px]" title={row.AnchorSummary || undefined}>{row.AnchorState}</span></TableCell>
-      <TableCell className="whitespace-nowrap tabular-nums" title={`Policy ${row.PolicyVersion}`}>{row.CreatedAt} → {row.ExpiresAt}</TableCell>
+      <TableCell className="font-mono text-[13px]">{humanize(row.Scope)}</TableCell>
+      <TableCell className="font-mono text-[13px]">{humanize(row.EndpointTruthfulness)}</TableCell>
+      <TableCell><span className="font-mono text-[13px]" title={row.AnchorSummary || undefined}>{humanize(row.AnchorState)}</span></TableCell>
+      <TableCell className="whitespace-nowrap tabular-nums">{row.CreatedAt} → {row.ExpiresAt}<details><summary className="cursor-pointer">Policy</summary>{row.PolicyVersion}</details></TableCell>
     </TableRow>)}</TableBody>
   </Table>;
 }
@@ -273,18 +273,18 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
       {
         label: "Recommendation",
         value: <span id="rec-heading">{humanize(data.RecommendationStatus === "evaluated" ? data.RecommendationAction : data.RecommendationStatus)}</span>,
-        summary: <><Status state={data.RecommendationStatus} cls={data.RecommendationClass} />{data.PolicyVersion && <> · {data.PolicyVersion}</>}</>,
+        summary: <Status state={data.RecommendationStatus} cls={data.RecommendationClass} />,
       },
       {
         label: "Sustainability",
         value: <span id="sus-heading">{scoreKnown ? `${score} / 100` : humanize(data.SustainabilityStatus)}</span>,
         meter: scoreKnown ? { percent: score, tone: score >= 70 ? "good" : score >= 40 ? "warn" : "bad" } : undefined,
-        summary: <><Status state={data.SustainabilityStatus} cls={data.SustainabilityClass} />{data.MethodologyVersion && <> · {data.MethodologyVersion}</>}</>,
+        summary: <Status state={data.SustainabilityStatus} cls={data.SustainabilityClass} />,
       },
       {
         label: "Longevity",
         value: <span id="lon-heading">{remainingHours === undefined ? humanize(data.LongevityStatus) : `${/^\s*>=/.test(remaining ?? "") ? "≥ " : ""}${remainingHours} h`}</span>,
-        summary: <><Status state={data.LongevityStatus} cls={data.LongevityClass} />{data.LongevityMethod && <> · {data.LongevityMethod}</>}</>,
+        summary: <Status state={data.LongevityStatus} cls={data.LongevityClass} />,
       },
       {
         label: "Audit manifests", value: manifests.length,
@@ -302,6 +302,10 @@ export function LifecycleView({ lifecycle: data, onSubmit, pending }: { lifecycl
       </div>
       <EvaluationTable data={data} />
       <DeviceDisclosure label="Evaluated inputs and provenance">
+        <FactGrid className="@xl/main:grid-cols-2">
+          {[...list(data.TelemetryOptions), ...list(data.PredictionOptions), ...list(data.DiagnosticOptions)].map((option) =>
+            <Fact key={option.ID} label={`${option.ID} SHA-256`} valueClass="font-mono text-xs break-all">{option.SHA256}</Fact>)}
+        </FactGrid>
         <FactGrid className="@xl/main:grid-cols-2">
           <Fact label="Action code" valueClass="font-mono text-[13px]">{data.RecommendationAction}</Fact>
           {data.PolicyVersion && <Fact label="Policy">{data.PolicyVersion}</Fact>}

@@ -53,8 +53,9 @@ NVMe-only counters (`critical_warning_flags`, `percentage_used`,
 `sas`, `usb`, `other` or `unknown`. IDs are source-local opaque indexes such as
 `disk-0`. Serial numbers, model strings and firmware revisions are not part of
 the block; there is no field for them. Component models travel in the
-telemetry v2 `inventory`, whose `disk-N` and `battery-N` components use the
-same IDs as this block.
+telemetry v2 `inventory`. Its base components use the same `disk-N` and
+`battery-N` IDs as this block; part-catalogue components use `storage:disk-N`
+and `battery:N` (`ConditionComponentID` maps one to the other).
 
 ## Memory errors
 

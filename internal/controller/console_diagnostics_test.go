@@ -90,7 +90,7 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 		return rows
 	}
 	storage := func(id string) url.Values {
-		return url.Values{"assignment_id": {id}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk:0"}}
+		return url.Values{"assignment_id": {id}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"storage:disk-0"}}
 	}
 	assignments := func(device string) []workflows.AssignmentRecord {
 		t.Helper()
@@ -116,10 +116,10 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 	// Denied input: nothing outside the allowlist or its offered options is signed.
 	for name, form := range map[string]url.Values{
 		"unlisted probe":   {"assignment_id": {"console:shell"}, "probe_id": {"arbitrary_shell.v1"}, "command": {"whoami"}},
-		"unknown field":    {"assignment_id": {"console:extra"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk:0"}, "budget": {"300"}},
+		"unknown field":    {"assignment_id": {"console:extra"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"storage:disk-0"}, "budget": {"300"}},
 		"unoffered window": {"assignment_id": {"console:window"}, "probe_id": {contracts.DiagnosticProbeSystemErrorsV1}, "lookback_seconds": {"7"}, "max_entries": {"64"}},
 		"component shell":  {"assignment_id": {"console:inject"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk0; rm -rf /"}},
-		"foreign ID":       {"assignment_id": {"assign:not-console"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"disk:0"}},
+		"foreign ID":       {"assignment_id": {"assign:not-console"}, "probe_id": {contracts.DiagnosticProbeStorageHealthV1}, "component_id": {"storage:disk-0"}},
 	} {
 		w := post(page, form, admin, csrf, http.StatusBadRequest)
 		if !strings.Contains(w.Body.String(), `"NoticeKind":"error"`) {
@@ -147,7 +147,7 @@ func TestConsoleDiagnosticsRequestCancelAndFollowDurableStatus(t *testing.T) {
 		t.Fatalf("duplicate submission: %s, %d assignments", w.Header().Get("Location"), len(assignments(dev.id)))
 	}
 	changed := storage(first)
-	changed.Set("component_id", "disk:1")
+	changed.Set("component_id", "storage:disk-1")
 	post(page, changed, admin, csrf, http.StatusConflict)
 	recorded := assignments(dev.id)[0]
 	if recorded.SignedAssignment.VerifySignature(diagPub) != nil || recorded.RequestedBy.Subject != "admin:console-diag" ||

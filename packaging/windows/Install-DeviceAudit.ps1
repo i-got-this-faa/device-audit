@@ -159,7 +159,7 @@ try {
         }
         # Even a failed stop must not strand a provisioned credential.
         # A failed rollback says nothing about admission, so check it directly.
-        $message += Remove-EnrollmentCredentials $root ([bool]$retained -or (Test-EndpointAdmission $root))
+        $message += Remove-EnrollmentCredentials $root ([bool]$retained -or (Test-EndpointAdmission $root -IncludePending))
     }
     if ($stateOwned -and -not (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $stateParent -Force }
     Write-SetupMessage $ErrorLog $message

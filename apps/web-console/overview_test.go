@@ -539,3 +539,55 @@ func TestOverviewQueuesOperationalFaultsAndIgnoresRevokedHistory(t *testing.T) {
 		t.Fatalf("a revoked device must stay searchable: %+v %v", filtered.Rows, err)
 	}
 }
+
+func TestOverviewReportingAndLatestSampleFreshness(t *testing.T) {
+	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	revokedAt := now.Add(-time.Hour)
+	revokedNewest := overviewState("d-revoked", 2*time.Second, now, "endpoint")
+	revokedNewest.RevokedAt = &revokedAt
+	devices := []contracts.DeviceStateV1{
+		overviewState("d-live-newer", 15*time.Second, now, "endpoint"),
+		overviewState("d-live-older", 95*time.Second, now, "endpoint"),
+		overviewState("d-fixture", 40*time.Second, now, "fixture"),
+		{DeviceID: "d-none"},
+		revokedNewest,
+	}
+	view, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{devices}}, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := view.DashboardSnapshot()
+	if snap.Reporting != 3 || snap.Total != 5 {
+		t.Fatalf("reporting/total = %d/%d, want 3/5", snap.Reporting, snap.Total)
+	}
+	if snap.LatestSampleAgeSeconds == nil || *snap.LatestSampleAgeSeconds != 15 || snap.LatestSampleClockAhead || snap.LatestSampleAt != utc(now.Add(-15*time.Second)) {
+		t.Fatalf("latest sample = at=%q age=%v ahead=%v, want 15s (ignoring revoked)", snap.LatestSampleAt, snap.LatestSampleAgeSeconds, snap.LatestSampleClockAhead)
+	}
+	if got := strings.Join(view.LiveActiveDeviceIDs, ","); got != "d-live-newer,d-live-older,d-none" {
+		t.Fatalf("LiveActiveDeviceIDs = %q, want non-revoked non-fixture devices", got)
+	}
+
+	// When no active device has reported a sample, LatestSampleAgeSeconds must stay nil, not 0.
+	noSamples, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{
+		{{DeviceID: "d-none"}, revokedNewest},
+	}}, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noSampleSnap := noSamples.DashboardSnapshot()
+	if noSampleSnap.LatestSampleAgeSeconds != nil || noSampleSnap.LatestSampleAt != "" || noSampleSnap.Reporting != 0 {
+		t.Fatalf("no-sample fleet must leave freshness nil: %+v", noSampleSnap)
+	}
+
+	// Clock-ahead samples report age 0 and set LatestSampleClockAhead.
+	ahead, err := Overview(context.Background(), overviewReader{pages: [][]contracts.DeviceStateV1{
+		{overviewState("d-ahead", -30*time.Second, now, "endpoint")},
+	}}, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aheadSnap := ahead.DashboardSnapshot()
+	if aheadSnap.LatestSampleAgeSeconds == nil || *aheadSnap.LatestSampleAgeSeconds != 0 || !aheadSnap.LatestSampleClockAhead {
+		t.Fatalf("clock-ahead freshness = %+v", aheadSnap)
+	}
+}

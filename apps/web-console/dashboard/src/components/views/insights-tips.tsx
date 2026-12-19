@@ -205,28 +205,6 @@ export function InsightsNextSteps({
       });
     }
 
-    // 5. Overall worst vs. best cohort comparison
-    const worst = cohorts.find((c) => c.highest_issue_rank === 1);
-    const best = cohorts.find((c) => c.lowest_issue_rank === 1);
-    if (worst && best && worst !== best) {
-      const worstRate = worst.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
-      const bestRate = best.summary.any_issue.rate_per_1000_observed_device_days ?? 0;
-      const worstName = nameOf(worst, omitManufacturer);
-      const bestName = nameOf(best, omitManufacturer);
-      const worstShare = Math.round((worst.summary.any_issue.affected_device_share ?? 0) * 100);
-      const bestShare = Math.round((best.summary.any_issue.affected_device_share ?? 0) * 100);
-      const headline =
-        bestRate > 0 && worstRate / bestRate >= 1.25
-          ? `${worstName} has ${(worstRate / bestRate).toFixed(1)}× the issue rate of ${bestName}`
-          : `${worstName} leads fleet issues while ${bestName} stays lowest`;
-      items.push({
-        id: "worst-vs-best",
-        headline,
-        body: `${worstRate.toFixed(1)} vs. ${bestRate.toFixed(1)} per 1k device-days (${worstShare}% vs. ${bestShare}% of devices affected).`,
-        action: groupBy !== "model_year" ? { label: `Inspect ${worstName}`, onClick: () => onInspectCohort(worst) } : undefined,
-      });
-    }
-
     // 6. Fastest battery wear-out cohort (refresh planning)
     const batteryWearCohorts = cohorts
       .map((c) => ({ cohort: c, wear: wearOf(c, "battery_health") }))
@@ -270,7 +248,13 @@ export function InsightsNextSteps({
       }
     }
 
-    return items;
+    const actions = new Set<string>();
+    return items.filter(({ action }) => {
+      if (!action) return true;
+      if (actions.has(action.label)) return false;
+      actions.add(action.label);
+      return true;
+    });
   }, [fleetBreakdown, cohorts, groupBy, omitManufacturer, nameOf, peerNoun, onInspectCohort, onSelectPart, onShowDueNow]);
 
   if (!tips.length) return null;

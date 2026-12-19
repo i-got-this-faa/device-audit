@@ -29,6 +29,20 @@ On a Linux host with Docker, Compose, `openssl` and `curl`, run:
 sh infra/deploy/setup.sh
 ```
 
+Run it from a clean checkout of a release tag, such as
+`git clone --branch vX.Y.Z https://github.com/i-got-this-faa/device-audit`, and
+setup downloads that release's controller, console, relay and backup images
+from `ghcr.io/i-got-this-faa`. The release workflow builds them from the tag's
+commit and signs each one with cosign, keyless, naming that commit. Setup runs
+a pinned cosign container to check each signature, the signing workflow and
+the commit against your checkout. It then downloads the verified digest, not
+the tag, so an image pushed later under the same tag is never run. Any other
+checkout, a changed one, or a host that is not x86-64 builds the images on the
+host instead, which takes 10 to 20 minutes on a 2-CPU host. Setup also builds
+them when a download or signature check fails, and says why. Releases up to
+v1.0.3 have no signed images, so setup builds those. To build from your own
+checkout anyway, run `sh infra/deploy/setup.sh --build-images`.
+
 The script asks for the controller address and the GitHub organization and
 admin team, and shows the exact values to register for the GitHub OAuth app.
 It generates everything else: the deployment ID, database password, signing
@@ -307,6 +321,16 @@ Setup saves the settings alongside OAuth credentials in the owner-only
 `--part-prices`; an empty answer keeps the saved key. Never paste keys into
 command arguments.
 
+Lookups run only when an admin asks, unless you turn on scheduled pricing.
+It spends provider credits unattended, so it starts only when you name a
+daily budget and a market:
+`DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET=50 DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET=US sh infra/deploy/setup.sh --part-prices`.
+The budget (1 to 200) counts upstream provider attempts per UTC day. A rerun
+without these variables keeps the saved schedule; setting only one changes
+it and keeps the other. `DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=false`
+turns it off. The configuration check refuses a market the provider does not
+serve.
+
 For manual configuration set `DEVICE_AUDIT_PART_PRICES_ENABLED=true`,
 `DEVICE_AUDIT_PART_PRICES_PROVIDER` and `DEVICE_AUDIT_PART_PRICES_API_KEY`.
 Choose `serpapi` (default, Google Shopping), `firecrawl` (retailer pages)
@@ -330,6 +354,18 @@ The controller caches searches for six hours and saves results in PostgreSQL.
 Reading estimates never contacts a provider. An administrator can confirm a
 batch of up to six missing or 30-day-old searches on the part-price page.
 [Check provider readiness](runbooks.md#optional-part-prices) there.
+
+To opt into hourly fleet searches, set `DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED=true`
+(default false), `DEVICE_AUDIT_PART_PRICES_SCHEDULE_MARKET` to a supported code
+(such as US) and `DEVICE_AUDIT_PART_PRICES_SCHEDULE_DAILY_BUDGET` to 1–200.
+Online pricing and a PostgreSQL deployment are required. The first run is
+one hour after startup. Each run checks up to six missing or 30-day-old
+parts, most common first. Only maker, catalog part number and market leave
+the fleet. Each scheduled provider attempt, including fallback, failures and
+empty answers, spends one unit across replicas until midnight UTC. Manual
+searches share the cache and rate limit but do not spend scheduled units.
+A rejected key pauses searches until restart or a successful manual lookup.
+Quota errors pause until midnight UTC. Other failures end the current run.
 
 ### Replacement planning with reviewed part quotes
 

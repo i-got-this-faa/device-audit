@@ -89,6 +89,21 @@ func (f fakeInventoryDeviceReader) LatestDeviceInventory(context.Context, string
 	return f.rev, f.found, f.err
 }
 
+func (f fakeInventoryDeviceReader) LatestDeviceInventories(_ context.Context, ids []string) (map[string]contracts.InventoryRecordV1, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[string]contracts.InventoryRecordV1{}
+	if f.found {
+		for _, id := range ids {
+			if id == f.rev.DeviceID {
+				out[id] = f.rev
+			}
+		}
+	}
+	return out, nil
+}
+
 func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	rate := 50.0
@@ -119,8 +134,8 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 					NetworkSegmentID: "seg:core",
 					HasInventory:     true,
 					Components: []InventoryComponentRow{
-						{ID: "disk:0", Type: "storage", Model: "PM9A3"},
-						{ID: "nic:0", Type: "network", MissingModel: true},
+						{ID: "storage:disk-0", Type: "storage", Model: "PM9A3"},
+						{ID: "network-0", Type: "network", MissingModel: true},
 					},
 					MissingModelCount: 1,
 				},
@@ -180,7 +195,7 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 						{
 							EvidenceID:           "ev:1",
 							DeviceID:             "device:a",
-							ComponentID:          "disk:0",
+							ComponentID:          "storage:disk-0",
 							Window:               contracts.ComponentCohortWindowCurrent,
 							ObservedAt:           now.Add(-time.Hour),
 							SourceKind:           contracts.ComponentFailureSourceDiagnostic,
@@ -313,17 +328,20 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 				GroupID:          "group:west",
 				NetworkSegmentID: "seg:rack-1",
 				Components: []contracts.ComponentV2{
-					{ID: "disk:0", Type: "storage", Model: "PM9A3"},
+					{ID: "storage:disk-0", Type: "storage", Model: "PM9A3"},
 					{ID: "gpu:0", Type: "gpu"},
-					{ID: "disk:1", Type: "storage", Manufacturer: "Samsung", Model: "MZ-V8P1T0"},
-					{ID: "disk:2", Type: "storage", Manufacturer: "Samsung", Model: "SSD 980 PRO 1TB"},
+					{ID: "storage:disk-1", Type: "storage", Manufacturer: "Samsung", Model: "MZ-V8P1T0"},
+					{ID: "storage:disk-2", Type: "storage", Manufacturer: "Samsung", Model: "SSD 980 PRO 1TB"},
+					{ID: "storage:disk-3", Type: "storage", Manufacturer: "Samsung", Model: "SSD 980 PRO 1TB", PartNumber: "MZ-V8P1T0B/AM"},
+					{ID: "memory:dimm-0", Type: "memory", Manufacturer: "Kingston", PartNumber: "KVR32S22S8/16"},
+					{ID: "battery:0", Type: "battery", Manufacturer: "LG", Model: "LG-BAT-100", PartNumber: "X"},
 				},
 				Manufacturer: "dell", Model: "latitude 7440", ManufactureYear: 2023,
 			},
 		},
 	}
 	view, status, err := EnrolledDevices(context.Background(), reader, url.Values{}, "device:inv-1", now)
-	if err != nil || status != http.StatusOK || view.Detail == nil || !view.Detail.InventoryAware || view.Detail.MissingModelCount != 1 {
+	if err != nil || status != http.StatusOK || view.Detail == nil || !view.Detail.InventoryAware || view.Detail.MissingModelCount != 2 {
 		t.Fatalf("device detail inventory = (%+v, %d, %v)", view.Detail, status, err)
 	}
 	if d := view.Detail; d.Manufacturer != "dell" || d.HardwareModel != "latitude 7440" || d.ManufactureYear != 2023 ||
@@ -333,7 +351,7 @@ func TestDeviceInventoryDetailHierarchyAndLinks(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WritePage(rec, status, Page{Title: "device:inv-1", Section: "devices", Subject: "viewer@test", Role: "viewer", Inventory: view})
 	body := rec.Body.String()
-	for i, want := range []string{"no_manufacturer", "no_model", "", "model_not_part_number"} {
+	for i, want := range []string{"no_manufacturer", "no_model", "", "model_not_part_number", "", "", "model_not_part_number"} {
 		if got := view.Detail.Components[i].PriceReason; got != want {
 			t.Fatalf("component %d price reason = %q, want %q", i, got, want)
 		}
