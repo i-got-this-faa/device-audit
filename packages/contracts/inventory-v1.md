@@ -99,13 +99,16 @@ the inventory's `group_id`. Two sources set it, and neither asserts hardware:
 A group move copies the previous revision's hardware, components and
 `observed_at`: it observes no hardware, so an endpoint report collected before
 the move but received after it still applies, and point-in-time views place
-the device in the new group from that observation. Endpoint reports after a
+the device in the new group from that observation. A move for a device with no
+inventory yet is dated from its enrollment, for the same reason. Endpoint reports after a
 move replace the hardware, as they would after the device's own revision.
 Only other administrator revisions are corrections that endpoint reports
 preserve. The `group-assignment:` source namespace is the controller's: an
 inventory update that uses it is refused.
 
-Rolling the controller back past group assignment needs a database restore
-from before the first group move. An older controller reads a group move as an
-administrator hardware correction and would keep its copied hardware over
-later endpoint reports.
+Rolling the controller back past this release needs a database restore from
+before the upgrade. An older controller reads a group move as an administrator
+hardware correction and would keep its copied hardware over later endpoint
+reports. It would also rebuild the rollup days that migration 038 queues with
+fixture readings included, and the current controller does not rebuild them
+again.

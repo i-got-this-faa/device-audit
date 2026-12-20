@@ -65,7 +65,7 @@ func TestAssignDeviceGroup(t *testing.T) {
 	ctx := context.Background()
 	const reporting, silent = "device:lab-a", "device:lab-b"
 	keys := enrollTestDevice(t, b, reporting)
-	enrollTestDevice(t, b, silent)
+	silentKeys := enrollTestDevice(t, b, silent)
 	disk := c.ComponentV2{ID: "storage:disk-0", Type: "storage", Manufacturer: "kingston", PartNumber: "SA400S37/240G"}
 	acceptTelemetrySampleWithCondition(t, b, reporting, keys, 2, b.clock.Now(), nil, nil, disk)
 	b.clock.Advance(time.Second)
@@ -80,6 +80,8 @@ func TestAssignDeviceGroup(t *testing.T) {
 		}
 		return status, result
 	}
+	silentCollected := b.clock.Now()
+	b.clock.Advance(time.Second)
 	if status, result := assign("crie.lab-1", silent, reporting); status != http.StatusOK || result.Changed != 2 || result.Unchanged != 0 {
 		t.Fatalf("assign status=%d result=%+v", status, result)
 	}
@@ -90,6 +92,14 @@ func TestAssignDeviceGroup(t *testing.T) {
 	}
 	if r, err := b.repo.Inventory(ctx, silent, 0); err != nil || r.Revision != 1 || r.Inventory.GroupID != "crie.lab-1" {
 		t.Fatalf("device without inventory = %+v, %v", r, err)
+	}
+	// That first revision observes no hardware, so the device's first report,
+	// collected before the move but received after it, still fills inventory.
+	b.clock.Advance(time.Second)
+	acceptTelemetryInventory(t, b, silent, silentKeys, 2, silentCollected, nil, nil,
+		c.InventoryV2{Manufacturer: "acer", Model: "veriton m", ManufactureYear: 2023, HardwareClass: "desktop", Components: []c.ComponentV2{}})
+	if r, err := b.repo.Inventory(ctx, silent, 0); err != nil || r.Revision != 2 || r.Inventory.Model != "veriton m" || r.Inventory.GroupID != "crie.lab-1" {
+		t.Fatalf("first report collected before the move = %+v, %v", r, err)
 	}
 	if status, result := assign("crie.lab-1", reporting, silent); status != http.StatusOK || result.Changed != 0 || result.Unchanged != 2 {
 		t.Fatalf("repeat status=%d result=%+v", status, result)

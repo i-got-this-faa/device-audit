@@ -82,12 +82,12 @@ func (s *PostgresRepository) AssignDeviceGroup(ctx context.Context, request cont
 	defer tx.Rollback()
 	// Lock in one order so concurrent assignments cannot deadlock.
 	devices := slices.Sorted(slices.Values(request.DeviceIDs))
-	now := s.now().UTC().Truncate(time.Microsecond)
 	for _, device := range devices {
 		var digest []byte
+		var enrolledAt time.Time
 		var revokedAt *time.Time
-		err := tx.QueryRowContext(ctx, `SELECT request_sha256, revoked_at FROM device_enrollments
-			WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, device).Scan(&digest, &revokedAt)
+		err := tx.QueryRowContext(ctx, `SELECT request_sha256, enrolled_at, revoked_at FROM device_enrollments
+			WHERE deployment_id=$1 AND device_id=$2 FOR UPDATE`, s.deploymentID, device).Scan(&digest, &enrolledAt, &revokedAt)
 		if err != nil {
 			return result, repositoryReadError(err)
 		}
@@ -100,10 +100,19 @@ func (s *PostgresRepository) AssignDeviceGroup(ctx context.Context, request cont
 		if err != nil {
 			return result, err
 		}
+		// Read the clock under the device lock, after any report committed
+		// before it. A first revision observes no hardware either, so it dates
+		// from enrollment and never makes an earlier report look stale.
+		now := s.now().UTC().Truncate(time.Microsecond)
+		enrolled := enrolledAt.UTC().Truncate(time.Microsecond)
+		if enrolled.After(now) {
+			enrolled = now
+		}
 		record := contracts.InventoryRecordV1{
 			SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: s.deploymentID, DeviceID: device,
-			Revision: 1, ObservedAt: now, RecordedAt: now, SourceReference: contracts.GroupAssignmentConsoleSource,
-			ActorIssuer: issuer, ActorSubject: subject, Inventory: contracts.InventoryV2{Components: []contracts.ComponentV2{}},
+			Revision: 1, ObservedAt: enrolled, RecordedAt: now,
+			SourceReference: contracts.GroupAssignmentConsoleSource,
+			ActorIssuer:     issuer, ActorSubject: subject, Inventory: contracts.InventoryV2{Components: []contracts.ComponentV2{}},
 		}
 		if latest != nil {
 			if latest.Inventory.GroupID == request.GroupID {

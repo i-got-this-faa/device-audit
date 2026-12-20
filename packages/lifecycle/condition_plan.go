@@ -126,11 +126,12 @@ func RecommendFromCondition(d ConditionDevice, now, horizon time.Time) c.Conditi
 				projection.PerMonth, "points", projection.SpanDays, projection.Threshold, *projection.CrossesOn, horizon.UTC().Format(time.DateOnly))})
 	}
 
-	// A condition block with no measured wear, throttle or trend is no
-	// evidence of health, so the device is not retained on it.
+	// A condition block with no measured part wear, throttle or trend is no
+	// evidence of health, so the device is not retained on it. Operational
+	// readings such as drive temperature say nothing about wear.
 	measured := len(r.Projections) > 0 || latest.Metrics.ThermalThrottlePercent != nil && latest.Metrics.ThermalThrottlePercent.Value != nil
 	for _, f := range assessment.Findings {
-		measured = measured || f.Value != nil
+		measured = measured || f.Domain == health.DomainHardwareWear && replaceableParts[f.Kind] && f.Value != nil
 	}
 	if !measured {
 		return insufficient(c.ConditionReasonNotReported)

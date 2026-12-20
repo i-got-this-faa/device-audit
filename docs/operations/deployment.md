@@ -91,7 +91,8 @@ and cooling readings and its age. You can filter the list by lab or vendor.
 **Plan through** picks a financial year. A battery or drive whose daily wear
 trend reaches its critical level before that year ends is planned for
 replacement, and the list shows the date it gets there.
-The **Budget** card totals the planned work by priority, component, lab and
+The **Budget** card, shown to administrators only because it includes saved
+lifecycle costs, totals the planned work by priority, component, lab and
 vendor in the chosen currency. A whole replacement or a cooling repair uses the
 cost saved in the device's lifecycle inputs. A part uses its stored price from
 **Part prices**, which is the retail part only. Work without a price is listed

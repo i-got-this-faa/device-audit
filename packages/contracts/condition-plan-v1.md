@@ -8,8 +8,11 @@ calibrated economics. Every action needs an administrator's review. Go types
 are in `condition_plan_v1.go`; the policy is `packages/lifecycle/condition_plan.go`.
 
 ```
-GET /console/api/condition-plan[?group_id=<group>][&manufacturer=<name>][&horizon=YYYY-MM-DD][&currency=INR|USD|GBP|EUR]   (viewer)
+GET /console/api/condition-plan[?group_id=<group>][&manufacturer=<name>][&horizon=YYYY-MM-DD][&currency=INR|USD|GBP|EUR]   (viewer; currency: admin)
 ```
+
+A priced plan, one with `currency`, includes saved lifecycle costs, so it
+needs an administrator, like the Lifecycle view; a viewer gets `403`.
 
 Each parameter appears at most once and must not be empty. `horizon` is the
 UTC date that wear is projected to. It must fall between today and five years

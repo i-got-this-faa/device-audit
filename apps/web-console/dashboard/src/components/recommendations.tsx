@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { useConsoleWorkspace } from "@/components/console-workspace";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -131,11 +132,13 @@ export function Recommendations() {
   const years = financialYears();
   const [horizon, setHorizon] = useState(years[1].value);
   const [currency, setCurrency] = useState("INR");
-  const query = new URLSearchParams({ currency });
+  // Budgets show saved lifecycle costs, which only administrators may read.
+  const admin = useConsoleWorkspace().session.role === "admin";
+  const query = new URLSearchParams(admin ? { currency } : {});
   if (group) query.set("group_id", group);
   if (vendor) query.set("manufacturer", vendor);
   if (horizon !== years[1].value) query.set("horizon", horizon);
-  const url = api + "?" + query.toString();
+  const url = query.size ? api + "?" + query.toString() : api;
   const read = useCallback(readPlan, []);
   const { state, refresh, pending } = useConsoleData(url, read, true);
   const plan = state.kind === "data" ? state.value : undefined;
@@ -163,10 +166,10 @@ export function Recommendations() {
           <NativeSelect id="plan-vendor" value={vendor} onChange={e => setVendor(e.target.value)}>
             <option value="">All vendors</option>{plan?.manufacturers.map(m => <option key={m}>{m}</option>)}
           </NativeSelect></div>
-        <div className="space-y-2"><Label htmlFor="plan-currency">Currency</Label>
+        {admin ? <div className="space-y-2"><Label htmlFor="plan-currency">Currency</Label>
           <NativeSelect id="plan-currency" value={currency} onChange={e => setCurrency(e.target.value)}>
             {currencies.map(c => <option key={c}>{c}</option>)}
-          </NativeSelect></div>
+          </NativeSelect></div> : <p className="self-end text-sm text-muted-foreground">An administrator can see this plan’s budget.</p>}
       </div>
       {state.kind === "loading" && <p role="status">Reading device condition…</p>}
       {state.kind === "error" && <p role="alert">Recommendations couldn’t load. <Button variant="link" className="h-auto p-0" onClick={refresh}>Retry</Button></p>}

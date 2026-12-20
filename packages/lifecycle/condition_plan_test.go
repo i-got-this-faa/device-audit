@@ -242,6 +242,12 @@ func TestRecommendFromConditionNeedsAMeasuredValue(t *testing.T) {
 		!slices.Equal(got.Reasons, []string{c.ConditionReasonNotReported}) {
 		t.Fatalf("empty condition = %s %s %v", got.Action, got.Priority, got.Reasons)
 	}
+	// Drive temperature is an operational reading, not wear.
+	warm := 35.0
+	empty.Condition.Storage = []c.StorageConditionV1{{ID: "disk-0", MediaType: "ssd", BusType: "nvme", TemperatureC: &c.MetricV2{Value: &warm, Unit: "celsius"}}}
+	if got := RecommendFromCondition(d, planNow, planHorizon); got.Action != c.ConditionActionInsufficient {
+		t.Fatalf("temperature only = %s %v", got.Action, got.Reasons)
+	}
 	// One measured value is enough: a cool CPU alone keeps the device.
 	cool := 0.0
 	empty.Metrics.ThermalThrottlePercent = &c.MetricV2{Value: &cool, Unit: "percent"}

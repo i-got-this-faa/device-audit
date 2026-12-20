@@ -120,8 +120,11 @@ func TestConditionPlanRoute(t *testing.T) {
 		t.Fatalf("a plan without a currency has costs: %+v", plan.Budget)
 	}
 	call(viewer, "?currency=JPY", 400)
+	// A priced plan shows saved lifecycle costs, so only an administrator gets one.
+	call(viewer, "?currency=INR", 403)
+	admin, _ := addSession(t, store, clock, "admin:plan", RoleAdmin)
 	// Pricing needs the saved lifecycle costs.
-	call(viewer, "?currency=INR", 503)
+	call(admin, "?currency=INR", 503)
 
 	upgrade := 1500.0
 	saved := &savedCostsLifecycle{costs: map[string]contracts.CostAgeInputsV2{
@@ -137,7 +140,7 @@ func TestConditionPlanRoute(t *testing.T) {
 			{Condition: "new", Title: "PM9A3 960GB NVMe", Currency: "INR", PriceMinor: 600_000},
 		}},
 	}}}}
-	priced := call(viewer, "?currency=INR", 200)
+	priced := call(admin, "?currency=INR", 200)
 	if !slices.Equal(saved.asked, []string{"endpoint:browser-a", "endpoint:browser-b"}) {
 		t.Fatalf("saved costs asked for %v", saved.asked)
 	}
@@ -160,7 +163,7 @@ func TestConditionPlanRoute(t *testing.T) {
 		t.Fatalf("budget = %+v", b)
 	}
 	// In another currency the INR price and the INR saved cost are not used.
-	other := call(viewer, "?currency=USD", 200)
+	other := call(admin, "?currency=USD", 200)
 	lines = map[string]string{}
 	for _, d := range other.Devices {
 		for _, l := range d.Cost.Lines {
@@ -172,11 +175,11 @@ func TestConditionPlanRoute(t *testing.T) {
 		t.Fatalf("USD cost lines = %q total %+v", lines, other.Budget.Total)
 	}
 	s.pricing, s.fleetParts = nil, nil
-	if off := call(viewer, "?currency=INR", 200); off.Budget.PartPrices || off.Devices[0].Cost.Lines[0].Unpriced != contracts.ConditionUnpricedPricesOff {
+	if off := call(admin, "?currency=INR", 200); off.Budget.PartPrices || off.Devices[0].Cost.Lines[0].Unpriced != contracts.ConditionUnpricedPricesOff {
 		t.Fatalf("part prices off = %+v", off.Devices[0].Cost)
 	}
 	saved.err = errors.New("synthetic lifecycle outage")
-	call(viewer, "?currency=INR", 503)
+	call(admin, "?currency=INR", 503)
 
 	devices.fail = true
 	call(viewer, "", 503)

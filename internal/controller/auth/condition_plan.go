@@ -121,8 +121,8 @@ func nextFinancialYearEnd(now time.Time) time.Time {
 
 // conditionPlan serves condition-plan.v1 for the unrevoked fleet, optionally
 // narrowed to one group and one manufacturer, with wear projected to the
-// horizon date (default: the end of the next financial year) and, when a
-// currency is given, priced from stored costs and part prices. It scans at
+// horizon date (default: the end of the next financial year) and, when an
+// administrator gives a currency, priced from stored costs and part prices. It scans at
 // most OverviewPageLimit pages, like the overview, and reports a larger fleet
 // as partial.
 func (s *Service) conditionPlan(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +144,12 @@ func (s *Service) conditionPlan(w http.ResponseWriter, r *http.Request) {
 	if !valid || (group != "" && !budgetDeviceID.MatchString(group)) ||
 		(currency != "" && !slices.Contains([]string{"INR", "USD", "GBP", "EUR"}, currency)) {
 		http.Error(w, "invalid group, manufacturer, horizon or currency", http.StatusBadRequest)
+		return
+	}
+	// A priced plan shows saved lifecycle costs, which, like the Lifecycle
+	// view and the replacement budget, are for administrators only.
+	if current, ok := sessionFrom(r.Context()); currency != "" && (!ok || current.Role != RoleAdmin) {
+		http.Error(w, "pricing the plan requires an administrator", http.StatusForbidden)
 		return
 	}
 	wear, hasWear := s.devices.(conditionWearReader)
