@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"reflect"
 	"testing"
@@ -99,6 +100,15 @@ func TestEndpointInventoryMerge(t *testing.T) {
 	earlyAcquisition := contracts.InventoryV2{AcquisitionYear: 2020, Components: []contracts.ComponentV2{}}
 	endpointLatest := endpointTestRecord(2, endpoint, endpointTestObserved.Add(-time.Hour), membership(endpointTestReport(endpointTestCPU, endpointTestDisk)))
 	enrollment := endpointTestRecord(1, endpoint, endpointTestObserved.Add(-time.Hour), endpointTestReport())
+	// A group move on a device with no hardware yet, observed after the report
+	// was collected (a lagging endpoint clock), and one that copied hardware.
+	groupOnly := endpointTestRecord(1, admin, endpointTestObserved.Add(time.Minute),
+		contracts.InventoryV2{GroupID: "crie.lab-1", Components: []contracts.ComponentV2{}})
+	groupOnly.SourceReference = contracts.GroupAssignmentConsoleSource
+	movedHardware := endpointTestRecord(2, admin, endpointTestObserved.Add(time.Minute), membership(endpointTestReport(endpointTestDisk)))
+	movedHardware.SourceReference = contracts.GroupAssignmentConsoleSource
+	inLab := endpointTestReport(endpointTestCPU)
+	inLab.GroupID = "crie.lab-1"
 
 	for _, test := range []struct {
 		name                  string
@@ -130,6 +140,10 @@ func TestEndpointInventoryMerge(t *testing.T) {
 		{name: "report collected before the latest observation is stale",
 			latest: endpointTestRecord(2, endpoint, endpointTestObserved.Add(time.Microsecond), endpointTestReport()),
 			report: endpointTestReport(endpointTestCPU)},
+		{name: "report collected before a group-only revision fills inventory at its time", latest: groupOnly,
+			report: endpointTestReport(endpointTestCPU), wantRevision: 2, want: inLab, observed: endpointTestObserved.Add(time.Minute)},
+		{name: "report collected before a group move that holds hardware is stale", latest: movedHardware,
+			report: endpointTestReport(endpointTestCPU)},
 		{name: "report collected at the latest observation is current",
 			latest: endpointTestRecord(2, endpoint, endpointTestObserved, endpointTestReport()),
 			report: endpointTestReport(endpointTestCPU), wantRevision: 3, want: endpointTestReport(endpointTestCPU)},
@@ -157,7 +171,7 @@ func TestEndpointInventoryMerge(t *testing.T) {
 				t.Fatalf("revision %d inventory %+v, want revision %d inventory %+v", got.Revision, got.Inventory, test.wantRevision, test.want)
 			}
 			if got.ActorIssuer != endpoint || got.ActorSubject != "asset:a" || got.SourceReference != "evidence:9" ||
-				!got.ObservedAt.Equal(endpointTestObserved) || got.Validate() != nil {
+				!got.ObservedAt.Equal(cmp.Or(test.observed, endpointTestObserved)) || got.Validate() != nil {
 				t.Fatalf("provenance: %+v", got)
 			}
 		})

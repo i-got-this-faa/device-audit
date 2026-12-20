@@ -100,7 +100,10 @@ A group move copies the previous revision's hardware, components and
 `observed_at`: it observes no hardware, so an endpoint report collected before
 the move but received after it still applies, and point-in-time views place
 the device in the new group from that observation. A move for a device with no
-inventory yet is dated from its enrollment, for the same reason. Endpoint reports after a
+inventory yet is dated from its enrollment, for the same reason. While a
+device's latest revision is such a group-only move, a report collected even
+earlier, as from a lagging endpoint clock, still fills the inventory and is
+dated at that revision. Endpoint reports after a
 move replace the hardware, as they would after the device's own revision.
 Only other administrator revisions are corrections that endpoint reports
 preserve. The `group-assignment:` source namespace is the controller's: an
