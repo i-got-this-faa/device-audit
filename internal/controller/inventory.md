@@ -12,6 +12,15 @@ devices into the trusted inventory.
   must match the path. Send `Content-Type: application/json`; the body is bounded
   to 64 KiB. Query parameters, ambiguous JSON and caller-supplied actor fields
   are rejected.
+- `POST /console/api/device-groups` moves 1 to 1,000 enrolled devices into one
+  group (a lab or area), or out of every group when `group_id` is empty, with a
+  [device group assignment v1](../../packages/contracts/inventory-v1.md#group-assignment).
+  It has the same administrator, freshness, Origin and CSRF requirements. Each
+  device whose group changes gets one revision with source
+  `group-assignment:console` that copies the previous hardware, so later
+  endpoint reports still update it. One unknown device (404) or revoked device
+  (409) refuses the whole request. It returns 200 with changed and unchanged
+  counts.
 - `GET /console/api/devices/{id}/inventory` reads the latest record. Optional
   `?revision=N` reads an exact positive revision. Viewer or administrator scope
   is required. Other, repeated, malformed or out-of-range parameters fail with

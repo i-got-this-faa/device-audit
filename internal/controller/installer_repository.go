@@ -81,7 +81,7 @@ func (s *PostgresRepository) CreateInstaller(ctx context.Context, request contra
 	expires := now.Add(time.Duration(request.LifetimeHours) * time.Hour)
 	installer := contracts.EnrollmentInstallerV1{
 		SchemaVersion: contracts.EnrollmentInstallerV1Version, ID: hex.EncodeToString(id[:]), Label: request.Label,
-		DevicePrefix: request.DevicePrefix, MaxUses: request.MaxUses, CreatedBy: subject,
+		DevicePrefix: request.DevicePrefix, MaxUses: request.MaxUses, CreatedBy: subject, GroupID: request.GroupID,
 		CreatedAt: now.Format(time.RFC3339), ExpiresAt: expires.Format(time.RFC3339),
 	}
 	result = contracts.EnrollmentInstallerIssuedV1{
@@ -102,9 +102,9 @@ func (s *PostgresRepository) CreateInstaller(ctx context.Context, request contra
 	}
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, `INSERT INTO enrollment_installers
-		(deployment_id,id,label,device_prefix,key_sha256,max_uses,created_by_issuer,created_by_subject,created_at,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		s.deploymentID, installer.ID, installer.Label, installer.DevicePrefix, digest[:], installer.MaxUses, issuer, subject, now, expires)
+		(deployment_id,id,label,device_prefix,key_sha256,max_uses,created_by_issuer,created_by_subject,created_at,expires_at,group_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''))`,
+		s.deploymentID, installer.ID, installer.Label, installer.DevicePrefix, digest[:], installer.MaxUses, issuer, subject, now, expires, installer.GroupID)
 	if err != nil {
 		return contracts.EnrollmentInstallerIssuedV1{}, repositoryUnavailable(err)
 	}
@@ -114,13 +114,13 @@ func (s *PostgresRepository) CreateInstaller(ctx context.Context, request contra
 	return result, nil
 }
 
-const installerColumns = `id,label,device_prefix,max_uses,uses,created_by_subject,created_at,expires_at,revoked_at`
+const installerColumns = `id,label,device_prefix,max_uses,uses,created_by_subject,created_at,expires_at,revoked_at,COALESCE(group_id,'')`
 
 func scanInstaller(row interface{ Scan(...any) error }) (contracts.EnrollmentInstallerV1, error) {
 	installer := contracts.EnrollmentInstallerV1{SchemaVersion: contracts.EnrollmentInstallerV1Version}
 	var created, expires time.Time
 	var revoked *time.Time
-	if err := row.Scan(&installer.ID, &installer.Label, &installer.DevicePrefix, &installer.MaxUses, &installer.Uses, &installer.CreatedBy, &created, &expires, &revoked); err != nil {
+	if err := row.Scan(&installer.ID, &installer.Label, &installer.DevicePrefix, &installer.MaxUses, &installer.Uses, &installer.CreatedBy, &created, &expires, &revoked, &installer.GroupID); err != nil {
 		return installer, err
 	}
 	installer.CreatedAt, installer.ExpiresAt = created.UTC().Format(time.RFC3339), expires.UTC().Format(time.RFC3339)

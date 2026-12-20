@@ -29,7 +29,9 @@ checks and a sign-in from the last five minutes.
 2. `POST /admin/enrollment-installers` takes
    `enrollment-installer-request.v1`: a label (1 to 64 characters, no control
    characters), a device prefix (`^[a-z0-9][a-z0-9-]{0,31}$`), `max_uses` (1 to
-   10000) and `lifetime_hours` (1 to 720). The 201
+   10000), `lifetime_hours` (1 to 720) and an optional `group_id`, the lab or
+   area its devices join at admission (see
+   [group assignment](inventory-v1.md#group-assignment)). The 201
    `enrollment-installer-issued.v1` response returns the installer and its
    `enrollment-config.v1` exactly once. The controller stores the SHA-256 of
    the 256-bit `installer_key`, never the key. Issuance uses the same default

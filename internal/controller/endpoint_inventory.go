@@ -58,11 +58,12 @@ func (s *PostgresRepository) recordEndpointInventory(ctx context.Context, tx *sq
 	i := t.Inventory
 	if i.Manufacturer != "" || i.Model != "" || i.HardwareClass != "" || i.ManufactureYear != 0 {
 		administrator = latest
-		if latest != nil && latest.ActorIssuer == contracts.EndpointInventoryActorIssuer {
-			// An endpoint revision may carry values an administrator asserted
-			// earlier. Those still win over the report.
+		if latest != nil && !latest.AssertsHardware() {
+			// An endpoint revision or group move may carry values an
+			// administrator asserted earlier. Those still win over the report.
 			administrator, err = optionalInventoryRecord(tx.QueryRowContext(ctx, `SELECT `+inventoryRecordColumns+`
 			FROM inventory_revisions WHERE deployment_id=$1 AND device_id=$2 AND actor_issuer<>$3
+			AND source_reference NOT LIKE 'group-assignment:%'
 			ORDER BY revision DESC LIMIT 1`, s.deploymentID, t.DeviceID, contracts.EndpointInventoryActorIssuer))
 			if err != nil {
 				return err
@@ -112,7 +113,7 @@ func (s *PostgresRepository) componentChange(ctx context.Context, tx *sql.Tx, la
 		}
 	}
 	// Do not let delayed backfill undo an administrator's newer correction.
-	admin := latest != nil && latest.ActorIssuer != contracts.EndpointInventoryActorIssuer
+	admin := latest != nil && latest.AssertsHardware()
 	keep := admin && latest.RecordedAt.After(report.RecordedAt)
 	if admin && !keep && backfill && len(latest.Inventory.Components) > 0 {
 		// Before WP16 only administrators wrote components after enrollment.
@@ -286,15 +287,22 @@ func endpointInventoryReport(deploymentID string, sequence uint64, enrollmentDig
 // endpointInventoryReport, appends a revision after latest. latest is the
 // device's highest revision and administrator its highest revision not
 // authored by the endpoint; either is nil when there is none. It returns
-// false when the report was collected before latest was observed, when the
-// merge changes nothing, or when the merged record is invalid. A stale report
+// false when the report was collected before latest was observed (unless
+// latest is a group-only revision), when the merge changes nothing, or when
+// the merged record is invalid. A stale report
 // would sort behind latest in the point-in-time joins while superseding it by
 // revision number.
 func endpointInventoryRevision(latest, administrator *contracts.InventoryRecordV1, report contracts.InventoryRecordV1) (contracts.InventoryRecordV1, bool) {
 	report.Revision = 1
 	if latest != nil {
 		if report.ObservedAt.Before(latest.ObservedAt) {
-			return contracts.InventoryRecordV1{}, false
+			// Only a revision that holds hardware makes an older report stale.
+			// A group-only one observed none, so the report still fills the
+			// inventory, dated with that revision to keep point-in-time order.
+			if !groupOnly(*latest) {
+				return contracts.InventoryRecordV1{}, false
+			}
+			report.ObservedAt = latest.ObservedAt
 		}
 		report.Revision = latest.Revision + 1
 	}
@@ -306,6 +314,14 @@ func endpointInventoryRevision(latest, administrator *contracts.InventoryRecordV
 		return contracts.InventoryRecordV1{}, false
 	}
 	return report, true
+}
+
+// groupOnly reports whether r is a group move on a device with no hardware
+// inventory yet.
+func groupOnly(r contracts.InventoryRecordV1) bool {
+	i := r.Inventory
+	return contracts.IsGroupAssignmentSource(r.SourceReference) && i.Manufacturer == "" && i.Model == "" &&
+		i.HardwareClass == "" && i.ManufactureYear == 0 && len(i.Components) == 0
 }
 
 // mergeEndpointInventory applies an endpoint hardware report. The report

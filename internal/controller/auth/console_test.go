@@ -78,6 +78,11 @@ func TestConsoleNavigationAuthorization(t *testing.T) {
 			t.Fatalf("unsafe return path %q", target)
 		}
 	}
+	for _, target := range []string{"/console/recommendations", "/console/insights", "/console/devices/fixture-laptop"} {
+		if !allowedReturnTo(target) {
+			t.Fatalf("console page %q refused as a return path", target)
+		}
+	}
 }
 
 func TestConsoleEscapesSubjectsAndFailsClosed(t *testing.T) {
@@ -439,6 +444,11 @@ type browserBudgetLifecycle struct {
 	mu    sync.Mutex
 	empty bool
 	fail  bool
+}
+
+// SavedLifecycleCosts reports no saved costs; the browser check mocks a priced plan.
+func (b *browserBudgetLifecycle) SavedLifecycleCosts(context.Context, []string) (map[string]contracts.CostAgeInputsV2, error) {
+	return map[string]contracts.CostAgeInputsV2{}, nil
 }
 
 func (b *browserBudgetLifecycle) ReplacementBudgetDevice(ctx context.Context, id string) (webconsole.SavedLifecycleInputs, string, []string, error) {

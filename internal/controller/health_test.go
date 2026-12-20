@@ -221,6 +221,13 @@ func acceptTelemetrySample(t *testing.T, b *enrollmentTestBed, device string, ke
 
 func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, device string, keys enrollmentKeys, seq uint64, collected time.Time, logRefs []contracts.LogReferenceV2, condition *contracts.ConditionV1, components ...contracts.ComponentV2) string {
 	t.Helper()
+	return acceptTelemetryInventory(t, b, device, keys, seq, collected, logRefs, condition, contracts.InventoryV2{Components: append([]contracts.ComponentV2{}, components...)})
+}
+
+// acceptTelemetryInventory accepts one signed sample whose inventory may carry
+// hardware fields as well as components.
+func acceptTelemetryInventory(t *testing.T, b *enrollmentTestBed, device string, keys enrollmentKeys, seq uint64, collected time.Time, logRefs []contracts.LogReferenceV2, condition *contracts.ConditionV1, inventory contracts.InventoryV2) string {
+	t.Helper()
 	if delta := collected.Sub(b.clock.Now()); delta > 0 {
 		b.clock.Advance(delta)
 	}
@@ -237,7 +244,7 @@ func acceptTelemetrySampleWithCondition(t *testing.T, b *enrollmentTestBed, devi
 			CPUUtilization: &contracts.MetricV2{Value: &cpuVal, Unit: "percent"},
 			MemoryPercent:  &contracts.MetricV2{Value: &memVal, Unit: "percent"},
 		},
-		Inventory:     contracts.InventoryV2{Components: append([]contracts.ComponentV2{}, components...)},
+		Inventory:     inventory,
 		LogReferences: logRefs,
 		Condition:     condition,
 	})

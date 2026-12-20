@@ -77,3 +77,41 @@ but a short identifier or personal name can otherwise resemble a catalog label.
 Earlier component model strings retain their original wire format when
 `manufacturer`, `manufacture_year`, and `part_number` are all absent. Adding
 any of those fields requires a canonical model if a model is supplied.
+
+## Group assignment
+
+A group is a lab or area, such as `crie.lab-1`. A device has at most one, in
+the inventory's `group_id`. Two sources set it, and neither asserts hardware:
+
+- An installer created with `group_id` moves each device it admits into that
+  group with a revision whose source is `group-assignment:installer`, actor
+  issuer `device-audit:installer` and the installer ID as subject. When
+  admission reports hardware, that is revision 2, after the device's own
+  revision 1. Otherwise the group revision is revision 1.
+- An administrator sends `device-audit.device-group-assignment.v1`:
+  `{"schema_version", "group_id", "device_ids"}` with 1 to 1,000 distinct
+  device IDs. `group_id` is required; an explicit empty `group_id` removes the
+  devices from every group, and an omitted or `null` one is refused. Each
+  device whose group changes gets a revision with source
+  `group-assignment:console` and the administrator as actor. The reply,
+  `{"schema_version", "group_id", "changed", "unchanged"}`, counts the devices.
+
+A group move copies the previous revision's hardware, components and
+`observed_at`: it observes no hardware, so an endpoint report collected before
+the move but received after it still applies, and point-in-time views place
+the device in the new group from that observation. A move for a device with no
+inventory yet is dated from its enrollment, for the same reason. While a
+device's latest revision is such a group-only move, a report collected even
+earlier, as from a lagging endpoint clock, still fills the inventory and is
+dated at that revision. Endpoint reports after a
+move replace the hardware, as they would after the device's own revision.
+Only other administrator revisions are corrections that endpoint reports
+preserve. The `group-assignment:` source namespace is the controller's: an
+inventory update that uses it is refused.
+
+Rolling the controller back past this release needs a database restore from
+before the upgrade. An older controller reads a group move as an administrator
+hardware correction and would keep its copied hardware over later endpoint
+reports. It would also rebuild the rollup days that migration 038 queues with
+fixture readings included, and the current controller does not rebuild them
+again.

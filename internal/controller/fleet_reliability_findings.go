@@ -97,7 +97,7 @@ func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.T
 	}
 	defer rows.Close()
 	var metrics []contracts.MetricsV2
-	var conditions []*contracts.ConditionV1
+	var conditions, endpointConditions []*contracts.ConditionV1
 	structuredFaults := false
 	for rows.Next() {
 		var collectedAt time.Time
@@ -119,6 +119,9 @@ func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.T
 		structuredFaults = structuredFaults || len(sample.ErrorSummaries) != 0
 		if sample.Condition != nil {
 			conditions = append(conditions, sample.Condition)
+			if sample.Source == "endpoint" {
+				endpointConditions = append(endpointConditions, sample.Condition)
+			}
 			findings.addCondition(health.AssessCondition(health.ConditionInput{Latest: sample.Condition}), true)
 		}
 	}
@@ -128,13 +131,16 @@ func (s *PostgresRepository) reliabilityTelemetry(ctx context.Context, tx *sql.T
 	if len(metrics) == 0 {
 		return false, nil
 	}
-	input := health.ConditionInput{}
 	if len(conditions) != 0 {
-		input.StorageDelta = health.StorageDeltasFrom(conditions)
-		input.Latest = withLastStorageReadings(conditions, input.StorageDelta)
-		assessment := health.AssessCondition(input)
+		assessment := dayConditionAssessment(conditions)
 		findings.addCondition(assessment, true)
-		findings.wear = lifecycle.ReliabilityWearReadings(assessment)
+		// Wear trends plan part replacements, so only the endpoint's own
+		// readings count; fixture samples never reach a projection.
+		if len(endpointConditions) == len(conditions) {
+			findings.wear = lifecycle.ReliabilityWearReadings(assessment)
+		} else if len(endpointConditions) != 0 {
+			findings.wear = lifecycle.ReliabilityWearReadings(dayConditionAssessment(endpointConditions))
+		}
 	}
 	operational := health.OperationalSummaryFrom(24*time.Hour, metrics)
 	findings.addCondition(health.AssessCondition(health.ConditionInput{Operational: &operational}), false)
@@ -174,6 +180,14 @@ func withLastStorageReadings(conditions []*contracts.ConditionV1, deltas map[str
 		}
 	}
 	return &latest
+}
+
+// dayConditionAssessment assesses one day's condition blocks: the last
+// reading of each signal, with storage deltas across the day.
+func dayConditionAssessment(conditions []*contracts.ConditionV1) health.ConditionAssessment {
+	input := health.ConditionInput{StorageDelta: health.StorageDeltasFrom(conditions)}
+	input.Latest = withLastStorageReadings(conditions, input.StorageDelta)
+	return health.AssessCondition(input)
 }
 
 var errReliabilitySourceScope = errors.New("fleet reliability source scope or timestamp mismatch")

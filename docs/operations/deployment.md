@@ -78,6 +78,29 @@ samples do not count. Issuance includes expired and revoked installers.
 Saved addresses and mesh configuration cannot establish reachability from a
 device. Test the pilot before distributing installers more widely.
 
+Give each lab or area its own installer and set its **Group**, such as
+`crie.lab-1`. Each device that installer enrolls joins that group, so the
+fleet, insights and budget views can be read per group. To move devices that
+are already enrolled, use **Move to group** on the Devices page. A group move
+only changes the group; later hardware reports from the device still update its
+inventory.
+
+**Needs action → Recommendations** lists what to replace, repair or watch on
+each device. Each action comes from the device's latest battery, drive, memory
+and cooling readings and its age. You can filter the list by lab or vendor.
+**Plan through** picks a financial year. A battery or drive whose daily wear
+trend reaches its critical level before that year ends is planned for
+replacement, and the list shows the date it gets there.
+The **Budget** card, shown to administrators only because it includes saved
+lifecycle costs, totals the planned work by priority, component, lab and
+vendor in the chosen currency. A whole replacement or a cooling repair uses the
+cost saved in the device's lifecycle inputs. A part uses its stored price from
+**Part prices**, which is the retail part only. Work without a price is listed
+as unpriced with what to do about it, so the total is then a known subtotal.
+Set each device's acquisition year in its inventory so that the plan can count
+age. The rules are in
+[condition plan v1](../../packages/contracts/condition-plan-v1.md).
+
 Before starting the stack, the script runs the controller's configuration
 check. When the check finds a problem, setup stops and prints one fix per
 problem. Rerunning resumes from the step that stopped and never overwrites a

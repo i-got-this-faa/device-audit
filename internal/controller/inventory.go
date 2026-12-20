@@ -27,6 +27,52 @@ func NewInventoryService(repository *PostgresRepository, consoleAuth *auth.Servi
 func (s *InventoryService) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/devices/{id}/inventory", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.read)))
 	mux.Handle("PUT /console/api/devices/{id}/inventory", s.auth.RequireFreshAdmin(http.HandlerFunc(s.update)))
+	mux.Handle("POST /console/api/device-groups", s.auth.RequireFreshAdmin(http.HandlerFunc(s.assignGroup)))
+}
+
+// assignGroup moves up to 1,000 devices into one group, or out of every group.
+func (s *InventoryService) assignGroup(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	if _, err := parseScopedQuery(r, s.repository.deploymentID, false); err != nil {
+		if errors.Is(err, ErrDeviceStateScope) {
+			http.Error(w, "selected deployment is not available", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "expected group assignment JSON without query parameters", http.StatusBadRequest)
+		return
+	}
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		http.Error(w, "expected group assignment JSON without query parameters", http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+	defer r.Body.Close()
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	// group_id must be present: only an explicit "" clears membership, so a
+	// request that omits it cannot silently take devices out of their labs.
+	var wire struct {
+		SchemaVersion string   `json:"schema_version"`
+		GroupID       *string  `json:"group_id"`
+		DeviceIDs     []string `json:"device_ids"`
+	}
+	if err := decoder.Decode(&wire); err != nil || decoder.Decode(&struct{}{}) != io.EOF || wire.GroupID == nil {
+		inventoryError(w, ErrInventoryInvalid)
+		return
+	}
+	request := contracts.DeviceGroupAssignmentV1{SchemaVersion: wire.SchemaVersion, GroupID: *wire.GroupID, DeviceIDs: wire.DeviceIDs}
+	issuer, subject, ok := auth.SessionIdentity(r.Context())
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	result, err := s.repository.AssignDeviceGroup(r.Context(), request, issuer, subject)
+	if err != nil {
+		inventoryError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *InventoryService) read(w http.ResponseWriter, r *http.Request) {

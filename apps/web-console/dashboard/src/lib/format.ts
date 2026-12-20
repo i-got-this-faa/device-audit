@@ -65,3 +65,7 @@ export function formatHardwareName(manufacturer?: string | null, model?: string 
   const year = manufactureYear ? `(${manufactureYear})` : "";
   return [maker, modelLabel, year].filter(Boolean).join(" ");
 }
+
+// packages/contracts OpaqueIDPattern for a group (lab or area) ID, as an HTML
+// pattern attribute.
+export const groupIDPattern = "[A-Za-z0-9][A-Za-z0-9._:\\-]{0,127}";

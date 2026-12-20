@@ -12,6 +12,7 @@ import { SectionCards } from "@/components/section-cards";
 import { formatCount } from "@/lib/format";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { EnrollDevice } from "@/components/enroll-device";
+import { MoveToGroup } from "@/components/move-to-group";
 import {
   DeviceFixturesView, DeviceInventoryView, DiagnosticsView, HistoryView, InventorySummary, PredictionsView,
   type DeviceDiagnostics, type DeviceFixtures, type DeviceHistory, type DeviceInventory, type DevicePredictions,
@@ -62,7 +63,7 @@ function PageActions({ data, csrf, admin, screen, device }: {
   if (!data) return null;
   if (data.Devices) return <ActionLink href="/console/devices" label="Enrolled devices" compact="Enrolled" />;
   if (data.Inventory && screen === "devices") {
-    return admin && data.Inventory.State !== "not-configured" ? <EnrollDevice csrf={csrf} /> : null;
+    return admin && data.Inventory.State !== "not-configured" ? <div className="flex gap-2"><MoveToGroup /><EnrollDevice csrf={csrf} /></div> : null;
   }
   if (data.Inventory?.Detail?.FleetDeviceURL) {
     return <ActionLink href={data.Inventory.Detail.FleetDeviceURL} label="Fleet trends" compact="Fleet" />;

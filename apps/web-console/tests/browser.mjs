@@ -746,6 +746,103 @@ try {
   await page.getByText(/^Survey opened/).waitFor();
   await refreshedDevices;
 
+  // Administrators move devices into a lab from the Devices page.
+  await page.goto(origin + "/console/devices");
+  await ready();
+  await page.getByRole("button", { name: "Move devices to a group", exact: true }).click();
+  const groupSheet = page.getByRole("dialog", { name: "Move devices to a group" });
+  await groupSheet.getByRole("checkbox", { name: /endpoint:browser-a/ }).check();
+  await groupSheet.getByLabel("Group", { exact: true }).fill("crie.lab-1");
+  const groupAPI = origin + "/console/api/device-groups";
+  await page.route(groupAPI, route => route.fulfill({ json: { schema_version: "device-audit.device-group-assignment.v1", group_id: "crie.lab-1", changed: 1, unchanged: 0 } }), { times: 1 });
+  const moved = page.waitForRequest(req => req.method() === "POST" && req.url() === groupAPI);
+  await groupSheet.getByRole("button", { name: "Move devices", exact: true }).click();
+  const moveRequest = await moved;
+  assert.deepEqual(moveRequest.postDataJSON(), { schema_version: "device-audit.device-group-assignment.v1", group_id: "crie.lab-1", device_ids: ["endpoint:browser-a"] });
+  assert.ok(moveRequest.headers()["x-csrf-token"], "group move must send the CSRF token");
+  await groupSheet.getByText("Moved 1 device to crie.lab-1.", { exact: true }).waitFor();
+  await page.route(groupAPI, route => route.fulfill({ status: 409, json: {} }), { times: 1 });
+  await groupSheet.getByRole("button", { name: "Move devices", exact: true }).click();
+  await groupSheet.getByText("One of these devices is revoked. Remove it and retry.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("PASS administrators move devices into a group");
+
+  // The fixture fleet reports no condition blocks, so the real route marks
+  // every device as needing condition data; a mocked plan checks a worn part.
+  await page.goto(origin + "/console/recommendations");
+  await page.getByText(/^3 devices · 3 needs condition data · trends projected to /).waitFor();
+  await page.getByText("This controller has no daily wear history, so wear trends aren’t projected.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Recommendations", exact: true }).count() > 0, true);
+  const planURL = origin + "/console/api/condition-plan?currency=INR&group_id=crie.lab-1";
+  let planQuery = "";
+  await page.route(url => url.pathname === "/console/api/condition-plan", route => {
+    planQuery = new URL(route.request().url()).search;
+    return route.fulfill({ json: {
+      schema_version: "device-audit.condition-plan.v1", policy_version: "condition-policy.v1", generated_at: new Date().toISOString(),
+      horizon: "2028-03-31", wear_history: true, partial: false, inventory_unreadable: 1, group_id: "crie.lab-1", groups: ["crie.lab-1"], manufacturers: ["Dell Inc."], devices: [{
+        device_id: "endpoint:browser-a", group_id: "crie.lab-1", manufacturer: "Dell Inc.", model: "OptiPlex 7010",
+        age_months: 77, age_source: "acquisition_year", observed_at: new Date().toISOString(),
+        action: "replace", priority: "urgent", score: 72, reasons: ["part_critical", "age_limit_reached"],
+        parts: [{ component_id: "storage:disk-0", kind: "storage", action: "replace", status: "critical", signal: "percentage_used",
+          label: "Rated endurance used", value: 100, unit: "percent", rule: "Critical at 100%." }],
+        projections: [{ gauge: "battery_health", component_id: "battery:0", unit: "percent", threshold: 60, readings: 60, span_days: 59,
+          latest: 74.15, per_month: -3.04, at_horizon: 27, crosses_on: "2027-05-07" }],
+        cost: { low_minor: 5000000, high_minor: 5000000, complete: true, lines: [
+          { kind: "device", source: "saved_replacement_cost", low_minor: 5000000, high_minor: 5000000 }] },
+      }, {
+        device_id: "endpoint:browser-b", group_id: "crie.lab-1", manufacturer: "Dell Inc.", model: "OptiPlex 7010",
+        age_months: 30, age_source: "acquisition_year", observed_at: new Date().toISOString(),
+        action: "upgrade", priority: "planned", score: 25, reasons: ["wear_projected"],
+        parts: [{ component_id: "battery:0", kind: "battery", action: "replace", status: "projected", signal: "battery_health",
+          label: "Battery health", value: 70, unit: "percent", rule: "Trend crosses 60% before the horizon." }],
+        projections: [],
+        cost: { low_minor: 0, high_minor: 0, complete: false, lines: [
+          { component_id: "battery:0", kind: "battery", part_number: "DELL-7FMXV", low_minor: null, high_minor: null, unpriced: "no_part_price" }] },
+      }],
+      budget: { currency: "INR", part_prices: true, unassessed: 1, oldest_price_check: null,
+        total: { key: "all", devices: 2, low_minor: 5000000, high_minor: 5000000, unpriced_lines: 1 },
+        by_priority: [{ key: "urgent", devices: 1, low_minor: 5000000, high_minor: 5000000, unpriced_lines: 0 },
+          { key: "planned", devices: 1, low_minor: 0, high_minor: 0, unpriced_lines: 1 }],
+        by_group: [{ key: "crie.lab-1", devices: 2, low_minor: 5000000, high_minor: 5000000, unpriced_lines: 1 }],
+        by_manufacturer: [{ key: "Dell Inc.", devices: 2, low_minor: 5000000, high_minor: 5000000, unpriced_lines: 1 }],
+        by_kind: [{ key: "device", devices: 1, low_minor: 5000000, high_minor: 5000000, unpriced_lines: 0 },
+          { key: "battery", devices: 1, low_minor: 0, high_minor: 0, unpriced_lines: 1 }] },
+    } });
+  });
+  await page.reload();
+  // The mocked plan is the same for every query, so wait for the lab's request.
+  await Promise.all([
+    page.waitForResponse(response => response.url() === planURL),
+    page.getByLabel("Lab or group", { exact: true }).selectOption("crie.lab-1"),
+  ]);
+  await page.getByText("Replace storage:disk-0: Rated endurance used 100%", { exact: true }).waitFor();
+  assert.equal(origin + "/console/api/condition-plan" + planQuery, planURL);
+  // A device whose inventory is unreadable has no known lab, so the lab's plan says it may be missing.
+  await page.getByText("1 device’s stored inventory couldn’t be read, so its lab and vendor are unknown. This filtered plan and its budget may leave it out.", { exact: true }).waitFor();
+  await page.getByText(/^Battery health \(battery:0\): 74\.2% now, −3 points a month over 59 days → 27% by .*2028; reaches the critical 60% on .*2027$/).waitFor();
+  const years = await page.getByLabel("Plan through", { exact: true }).locator("option").evaluateAll(options => options.map(o => o.value));
+  assert.equal(years.length, 3);
+  await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).search === "?currency=INR&group_id=crie.lab-1&horizon=" + years[2]),
+    page.getByLabel("Plan through", { exact: true }).selectOption(years[2]),
+  ]);
+  await page.getByText("Urgent · Replace device", { exact: true }).waitFor();
+  await page.getByText("Dell Inc. OptiPlex 7010", { exact: false }).first().waitFor();
+  // The budget states its known subtotal, unpriced work and unbudgeted devices.
+  await page.getByText(/^Known subtotal ₹50,000 for 2 devices, plus 1 unpriced item\. .* 1 device has no condition data and isn’t budgeted\.$/).waitFor();
+  const budget = page.getByLabel("Plan budget", { exact: true });
+  await budget.getByRole("row", { name: /^Whole devices 1 device ₹50,000$/ }).waitFor();
+  await budget.getByRole("row", { name: /^Batteries 1 device ₹0\s*\+ 1 unpriced$/ }).waitFor();
+  await page.getByText("Whole device: ₹50,000, saved replacement cost", { exact: true }).waitFor();
+  await page.getByText("Batteries battery:0 (DELL-7FMXV): not priced, no stored price: look it up in Part prices", { exact: true }).waitFor();
+  await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).searchParams.get("currency") === "USD"),
+    page.getByLabel("Currency", { exact: true }).selectOption("USD"),
+  ]);
+  await page.unroute(url => url.pathname === "/console/api/condition-plan");
+  console.log("PASS recommendations rank worn devices, filter by lab and total the plan budget");
+  await page.goto(surveyURL);
+
   const rows = Array.from({ length: 20 }, (_, i) => ({ ID: "endpoint:test-" + i }));
   await page.route(inventoryURL, route => route.fulfill({ json: { Inventory: {
     State: "ready", Rows: rows, NextURL: "/console/devices?after=last",
