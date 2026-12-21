@@ -30,6 +30,7 @@ var (
 )
 
 type meteredProvider struct {
+	manual bool
 	Provider
 	store ScheduleStore
 	limit int
@@ -44,6 +45,9 @@ func (p meteredProvider) Lookup(ctx context.Context, part PublicPart, market str
 		return SearchResult{}, errLedger
 	}
 	if !ok {
+		if p.manual {
+			return SearchResult{}, ErrQuota
+		}
 		return SearchResult{}, errBudget
 	}
 	return p.Provider.Lookup(ctx, part, market)
@@ -57,7 +61,7 @@ func meter(p Provider, store ScheduleStore, limit int) Provider {
 	case Fallback:
 		return Fallback{Primary: meter(f.Primary, store, limit), Secondary: meter(f.Secondary, store, limit)}
 	default:
-		return meteredProvider{p, store, limit}
+		return meteredProvider{Provider: p, store: store, limit: limit}
 	}
 }
 
@@ -179,4 +183,10 @@ func (s *Schedule) batch(ctx context.Context, now time.Time) string {
 		}
 	}
 	return ""
+}
+
+// FreeTier reserves before every uncached request, including failed attempts.
+// Eight attempts per UTC day allow at most 248 in a 31-day calendar month.
+func FreeTier(p Provider, store ScheduleStore) Provider {
+	return meteredProvider{Provider: p, store: store, limit: 8, manual: true}
 }

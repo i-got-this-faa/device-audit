@@ -353,6 +353,12 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			if repository != nil {
 				store = repository.PartPriceStore()
 			}
+			if prices.freeTier {
+				if repository == nil {
+					return errors.New("free pricing requires persistent usage tracking")
+				}
+				prices.provider = pricing.FreeTier(prices.provider, repository)
+			}
 			catalogue = pricing.NewCatalogue(prices.provider, store)
 			if prices.budget > 0 {
 				schedule = pricing.NewSchedule(catalogue, repository, prices.market, prices.budget)

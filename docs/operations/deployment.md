@@ -417,3 +417,11 @@ On the first startup after migration 035, the controller restores component
 inventory before opening its listener. Allow extra startup time for large
 fleets and long fixture histories. Each transaction checks up to 16 reports
 for one device. Restarting resumes from the last committed page.
+
+### Manual SerpApi free-tier lookups
+
+Set `DEVICE_AUDIT_PART_PRICES_FREE_TIER=true` in the Compose environment.
+Use a dedicated free SerpApi account with scheduling and fallback disabled.
+PostgreSQL reserves up to eight attempts per deployment per UTC day, including
+refreshes and failed requests. Six-hour cache hits cost no attempts. This cap
+does not cover other applications using the same key.
