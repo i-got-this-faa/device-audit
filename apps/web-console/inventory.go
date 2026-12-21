@@ -125,7 +125,9 @@ var freshnessLabels = map[Freshness]string{
 }
 
 type InventoryRow struct {
-	ID, URL                     string
+	ID, URL string
+	// Name is the device's memorable name, empty for a device without one.
+	Name                        string
 	Freshness                   Freshness
 	FreshnessLabel, Age         string
 	Source                      string
@@ -349,7 +351,7 @@ func EnrolledDevices(ctx context.Context, reader DeviceReader, query url.Values,
 
 func inventoryRow(state contracts.DeviceStateV1, now time.Time) InventoryRow {
 	freshness := ClassifyFreshness(state.Latest, now)
-	row := InventoryRow{ID: state.DeviceID, URL: "/console/devices/" + url.PathEscape(state.DeviceID),
+	row := InventoryRow{ID: state.DeviceID, Name: state.Name, URL: "/console/devices/" + url.PathEscape(state.DeviceID),
 		Freshness: freshness, FreshnessLabel: freshnessLabels[freshness], SigningKeyID: state.SigningKeyID,
 		EnrolledAt: utc(state.EnrolledAt), LastSequence: state.LastSequence}
 	if state.RevokedAt != nil {

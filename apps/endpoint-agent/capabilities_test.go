@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,8 +160,8 @@ func TestMeshEvidenceAndDiscoveryCapabilityLearning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("probeControllerWithCapabilities: %v", err)
 	}
-	if len(caps) != 2 || caps[0] != contracts.CapabilityComponentPartNumber || caps[1] != contracts.CapabilityInstallerTokenRequestV2 {
-		t.Fatalf("discovered caps = %v, want [%s %s]", caps, contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2)
+	if !slices.Equal(caps, contracts.ControllerCapabilities()) {
+		t.Fatalf("discovered caps = %v, want %v", caps, contracts.ControllerCapabilities())
 	}
 
 	// 2. Mesh evidence ack header only trusted when signature verifies.

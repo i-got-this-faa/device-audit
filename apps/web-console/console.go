@@ -12,8 +12,11 @@ type Binding struct {
 }
 
 type Page struct {
-	Title           string
-	Section         string
+	Title   string
+	Section string
+	// DeviceName is the memorable name of the device a per-device page
+	// shows, so every tab can lead with it. Empty when the device has none.
+	DeviceName      string `json:",omitempty"`
 	Subject         string
 	Role            string
 	CSRFToken       string

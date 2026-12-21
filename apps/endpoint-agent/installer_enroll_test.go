@@ -105,7 +105,7 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 
 	s, _ := testStore(t)
 	log := &testLog{}
-	accepted, caps, err := installerEnrollWithCapabilities(ctx, s, cfg, log.logf)
+	accepted, caps, err := installerEnrollWithCapabilities(ctx, s, cfg, "", log.logf)
 	if err != nil {
 		t.Fatalf("installer enrollment: %v\n%s", err, log)
 	}
@@ -168,7 +168,7 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 	serviceStore, stateDir := testStore(t)
 	path := writeInstallerConfig(t, issued.Config)
 	serviceCfg := testServiceConfig(t, stateDir)
-	serviceCfg.Enrollment = &serviceEnrollment{ConfigFile: path}
+	serviceCfg.Enrollment = &serviceEnrollment{ConfigFile: path, NameSuffix: "front-desk"}
 	if err := serviceCfg.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +178,12 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("installer config kept after admission: %v", err)
+	}
+	for device, want := range map[string]string{accepted.DeviceID: "lab-001", receipt.DeviceID: "lab-front-desk"} {
+		state, err := repo.DeviceState(ctx, device)
+		if err != nil || state.Name != want || !strings.Contains(log.String(), "Enrolled as "+want) {
+			t.Fatalf("expected %s for %s, got %q, err=%v, logs=%s", want, device, state.Name, err, log)
+		}
 	}
 	// The service admission also received mesh delivery in its response.
 	if !serviceStore.hasMeshDelivery() {
@@ -237,6 +243,9 @@ func TestServiceEnrollmentModes(t *testing.T) {
 	}{
 		"bootstrap":            {serviceEnrollment{Origin: "https://a.test", BootstrapFile: outside}, true},
 		"installer":            {serviceEnrollment{ConfigFile: outside}, true},
+		"custom suffix":        {serviceEnrollment{ConfigFile: outside, NameSuffix: "pc-1"}, true},
+		"invalid suffix":       {serviceEnrollment{ConfigFile: outside, NameSuffix: "-pc"}, false},
+		"bootstrap suffix":     {serviceEnrollment{Origin: "https://a.test", BootstrapFile: outside, NameSuffix: "pc"}, false},
 		"neither":              {serviceEnrollment{Origin: "https://a.test"}, false},
 		"both":                 {serviceEnrollment{Origin: "https://a.test", BootstrapFile: outside, ConfigFile: outside}, false},
 		"installer and origin": {serviceEnrollment{Origin: "https://a.test", ConfigFile: outside}, false},
@@ -527,7 +536,7 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			log := &testLog{}
-			accepted, caps, err := installerEnrollWithCapabilities(ctx, store, issued.Config, log.logf)
+			accepted, caps, err := installerEnrollWithCapabilities(ctx, store, issued.Config, "", log.logf)
 			if restart {
 				if err == nil {
 					t.Fatal("fabricated receipt during outage")
@@ -548,7 +557,7 @@ func TestInstallerLostResponsesPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer store.close()
-				accepted, caps, err = installerEnrollWithCapabilities(ctx, store, issued.Config, log.logf)
+				accepted, caps, err = installerEnrollWithCapabilities(ctx, store, issued.Config, "", log.logf)
 				after, readErr := store.read(keyFile)
 				if readErr != nil || !bytes.Equal(before, after) {
 					t.Fatal("identity changed on retry")
@@ -606,7 +615,7 @@ func TestInstallerRequiresV2BeforeSendingKey(t *testing.T) {
 		{
 			name: "unified multi-token capability header",
 			setHeader: func(h http.Header) {
-				h.Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
+				h.Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.CapabilityComponentPartNumber, contracts.CapabilityInstallerTokenRequestV2))
 			},
 			wantV2: true,
 		},
@@ -645,6 +654,10 @@ func TestInstallerRequiresV2BeforeSendingKey(t *testing.T) {
 				}
 				client.CloseIdleConnections()
 				return
+			}
+			store, _ := testStore(t)
+			if _, _, err := installerEnrollWithCapabilities(t.Context(), store, cfg, "custom", log.logf); err == nil || !strings.Contains(err.Error(), "custom device names unavailable") {
+				t.Fatalf("expected a naming capability error before sending credentials: %v", err)
 			}
 			client, _, caps, err := discoverControllerWithCapabilities(t.Context(), cfg, ca, true, log.logf)
 			if err != nil {

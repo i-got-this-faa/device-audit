@@ -130,6 +130,7 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 			Devices: []FleetDeviceSummary{
 				{
 					DeviceID:         "device:a",
+					Name:             "lab-a-001",
 					GroupID:          "group:alpha",
 					NetworkSegmentID: "seg:core",
 					HasInventory:     true,
@@ -251,6 +252,9 @@ func TestFleetViewRolesScopesDeduplicationAndValidation(t *testing.T) {
 		Fleet:     view,
 	})
 	body := rec.Body.String()
+	if !strings.Contains(body, `"Name":"lab-a-001"`) {
+		t.Fatalf("viewer fleet omitted device name: %s", body)
+	}
 	if !strings.Contains(body, `"CohortsDenied":true`) || !strings.Contains(body, "/console/devices/device:a/diagnostics") || strings.Contains(body, "component:storage:PM9A3") {
 		t.Fatalf("viewer HTML leaked cohorts or omitted diagnostic link:\n%s", body)
 	}

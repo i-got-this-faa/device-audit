@@ -11,6 +11,12 @@ param(
     # It names the controller origins and CA, and the service exchanges its
     # installer key for a one-use bootstrap token on first start.
     [Parameter(Mandatory, ParameterSetName = 'Installer')][string]$EnrollmentConfig,
+    # The custom ID after the installer prefix; omit it for automatic numbering.
+    # Checked here, before Setup creates anything it would have to roll back.
+    [Parameter(ParameterSetName = 'Installer')]
+    [ValidateScript({ $_ -cmatch '\A[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?\z' }, ErrorMessage = 'Use 1 to 31 lowercase letters, digits or inner hyphens, or omit -NameSuffix for automatic numbering.')]
+    [string]$NameSuffix,
+    [Parameter(ParameterSetName = 'Installer')][string]$ExpectedPrefix,
     [Parameter(ParameterSetName = 'Bootstrap')][string]$CAFile,
     [string]$SamplingConfig,
     [ValidatePattern('\A[0-9a-f]{64}\z')][string]$ModelPublisherSHA256,
@@ -74,7 +80,11 @@ try {
     if ($EnrollmentConfig) {
         $credential = Join-Path $stage 'installer.json'
         $enrollmentCopy = Copy-EnrollmentConfig $EnrollmentConfig $credential
+        if ($ExpectedPrefix -and $ExpectedPrefix -cne $enrollmentCopy.DevicePrefix) {
+            throw 'The enrollment prefix changed. Go back and select the config again to review your device name.'
+        }
         $arguments['EnrollmentConfig'] = $credential
+        if ($NameSuffix) { $arguments['NameSuffix'] = $NameSuffix }
     } else {
         $credential = Join-Path $stage 'bootstrap.json'
         Copy-Input $BootstrapFile $credential 16KB -Secret

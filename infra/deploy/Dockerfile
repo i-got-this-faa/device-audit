@@ -21,12 +21,22 @@ COPY . .
 FROM source AS controller-build
 RUN go build -ldflags="-s -w" -o /out/controller ./apps/controller
 
+# The endpoint agents the Linux and macOS onboarding script downloads from the
+# controller, so endpoints run the agent version that matches it.
+FROM source AS agents-build
+RUN for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do \
+      GOOS=${target%/*} GOARCH=${target#*/} go build -ldflags="-s -w" \
+        -o "/out/agents/endpoint-agent-${target%/*}-${target#*/}" ./apps/endpoint-agent || exit 1; \
+    done
+
 FROM source AS build
 RUN go build -ldflags="-s -w" -o /out/relay ./apps/relay \
  && go build -ldflags="-s -w" -o /out/device-audit-backup ./infra/backup/cmd/device-audit-backup
 
 FROM gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS controller
 COPY --from=controller-build /out/controller /controller
+COPY --from=agents-build /out/agents /agents
+ENV DEVICE_AUDIT_AGENT_DIR=/agents
 USER 65532:65532
 ENTRYPOINT ["/controller"]
 

@@ -40,7 +40,9 @@ The device page tiles show CPU and memory utilization, battery health (charge
 only when health is not reported), SSD wear, GPU utilization and temperature,
 and network receive and send rates. Model hints come from the
 endpoint-reported inventory components.
-Device search and sorting apply to the rows the overview returned. Page actions
+Search accepts a device name or its permanent ID. The overview searches the
+scanned fleet when it shows only a subset. Devices and Cohorts filter the
+current page. Page actions
 such as enrollment, fixture selection, fleet filters and report export live in
 the shared workspace header.
 
@@ -123,6 +125,19 @@ enrolled devices 50 at a time, ordered by device ID, with a `Next page` link
 [device state API](../../internal/controller/inventory.md#device-list-and-latest-state-api01-28).
 Without a deployment, the page says the inventory is not configured and links
 to the fixture examples. It never substitutes fixtures for enrolled devices.
+
+In **Admin → Onboarding**, the device prefix previews names like `lab-a-001`
+and `lab-a-front-desk`. Windows Setup and the Linux and macOS terminal prompt
+accept a custom ID. Leaving it empty requests the next number. The optional
+group field controls membership separately.
+
+An administrator can select the pencil beside a device on the dashboard,
+in Devices or in Cohorts, or choose **Rename** on the device page. For a
+device without a name, choose **Set name**. Enter a unique name of 1 to 64
+lowercase letters, digits and interior hyphens, then choose **Save name**.
+The device ID stays visible on the detail page and its URL and history stay
+the same. The controller requires a sign-in within the last five minutes for
+`PUT /console/api/devices/{id}/name`.
 
 Freshness uses the latest sample's observed time (`collected_at`), not its
 receipt time, so a drained spool backlog does not look current. The controller

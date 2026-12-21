@@ -44,7 +44,7 @@ try {
 
     # A retained log and acknowledgement must never confirm another start.
     $log = Join-Path $evidence 'service.log'
-    Set-Content $log $offline
+    Set-Content $log "UTC Enrolled as old-name`n$offline"
     function Start-Service {}
 
     function Get-Service { return @{ Status = 'Running' } }
@@ -60,7 +60,7 @@ try {
         Add-Content $log ($online -replace '42$', '43')
     }
     $result = Start-EndpointAndConfirm 'fixture' $root $false 0
-    if ($result -notlike 'Installed and enrolled.*queued*relay.example:443*' -or $result -like '*accepted*') {
+    if ($result -notlike 'Installed and enrolled.*queued*relay.example:443*' -or $result -like '*accepted*' -or $result -like '*old-name*') {
         throw 'Keep a running admitted device pending while waiting for its first acknowledgement.'
     }
     Remove-Item (Join-Path $root 'identity/admission.json')
@@ -72,10 +72,13 @@ try {
     }
     Set-Content (Join-Path $root 'identity/admission.json') '{}'
     # Truncation can preserve file creation time on Windows.
-    function Start-Service { Set-Content $log ($online -replace '42$', '43') }
+    function Start-Service {
+        Set-Content $log '2026-01-01T00:00:00Z Enrolled as win-lab-002'
+        Add-Content $log ($online -replace '42$', '43')
+    }
     Set-Content $retired '{"sequence":43}'
-    if ((Start-EndpointAndConfirm 'fixture' $root $false 0) -notlike '*controller accepted*') {
-        throw 'Confirm the fresh report after its controller acknowledgement arrives.'
+    if ((Start-EndpointAndConfirm 'fixture' $root $false 0) -notlike '*controller accepted*Device name: win-lab-002') {
+        throw 'Show the name assigned during this attempt alongside the acknowledged report.'
     }
 
     # The service may finish admission during shutdown. The fake uninstaller
@@ -144,6 +147,25 @@ Set-Content (Join-Path $Root 'policy') $Retention
         throw 'Fail when the service cannot start.'
     } catch {
         if ($_.Exception.Message -cne 'The endpoint could not start: evidence directory is not private') { throw }
+    }
+
+    # Keep the controller's naming conflict available to the wizard after
+    # cleanup removes service.log. A later attempt must ignore that conflict.
+    function Start-Service {
+        [IO.File]::AppendAllText($log, "2026-01-01T00:04:00Z pipeline failed: HTTP 409: device name taken. Choose another ID.`n")
+    }
+    function Get-Service { return @{ Status = 'Stopped' } }
+    $errorPath = Join-Path $root 'install-error.txt'
+    try {
+        $null = Start-EndpointAndConfirm 'fixture' $root $false 0
+        throw 'Setup reported success with a duplicate device name.'
+    } catch {
+        Write-SetupMessage $errorPath $_.Exception.Message
+    }
+    $before = [IO.FileInfo]::new($log)
+    if ((Get-Content -LiteralPath $errorPath -Raw) -notlike '*HTTP 409: device name taken*Choose another ID*' -or
+        (Get-EndpointFailure $log $before)) {
+        throw 'Report the duplicate name for this attempt only.'
     }
 
     # An admitted identity keeps the installer config that fetches mesh
@@ -292,6 +314,13 @@ Set-Content (Join-Path $Root 'policy') $Retention
     $null = New-Item -ItemType Directory -Path $configDir -Force
     $validConfigPath = Join-Path $configDir 'device-audit-enrollment.json'
     [IO.File]::WriteAllText($validConfigPath, $validConfigJson, [Text.UTF8Encoding]::new($false))
+    $selectedPath = Join-Path $root 'selected-config.txt'
+    $prefixPath = Join-Path $root 'device-prefix.txt'
+    [IO.File]::WriteAllLines($selectedPath, @($validConfigPath), [Text.UTF8Encoding]::new($true))
+    Write-EnrollmentPrefixFile $selectedPath $prefixPath
+    if ([IO.File]::ReadAllText($prefixPath) -cne 'win-lab') {
+        throw 'The wizard preview file must contain only the validated device prefix.'
+    }
 
     # 1. Copy-EnrollmentConfig accepts read-only broad ACLs on a file the
     # installing administrator owns (their Downloads), and no-ACL removable
@@ -316,7 +345,7 @@ Set-Content (Join-Path $Root 'policy') $Retention
     }
     $stagedRead = Join-Path $root 'stage-read.json'
     $copyRead = Copy-EnrollmentConfig $validConfigPath $stagedRead -Acl $broadReadAcl -TrustedSids $trustedSids
-    if ($copyRead.RemovableMedia -or ([IO.File]::ReadAllText($stagedRead) -cne $validConfigJson)) {
+    if ($copyRead.DevicePrefix -cne 'win-lab' -or $copyRead.RemovableMedia -or ([IO.File]::ReadAllText($stagedRead) -cne $validConfigJson)) {
         throw 'Copy-EnrollmentConfig must stage valid read-only config bytes without removable-media flag.'
     }
     $normalReport = Format-EnrollmentCompletionReport 'The controller accepted a signed telemetry report.' $false
@@ -388,6 +417,12 @@ Set-Content (Join-Path $Root 'policy') $Retention
             $refused = $true
             if ($_.Exception.Message -notlike '*icacls*' -or $_.Exception.Message -like "*$fixtureKey*") {
                 throw "Bad ACL refusal for '$($case.Name)' must suggest icacls and never leak secrets: $($_.Exception.Message)"
+            }
+            # An explicit write grant survives /inheritance:r, so the fix removes that principal too.
+            $writer = $case.Acl.Aces | Where-Object { $_.Type -eq 'Allow' } | Select-Object -First 1
+            if ($case.Acl.HasDacl -and $case.Acl.OwnerSid -eq $installerAdminSid -and $writer -and $writer.Rights -ne 'Read' -and
+                $_.Exception.Message -notlike "*/remove:g `"*$($writer.Sid)`"*") {
+                throw "Bad ACL refusal for '$($case.Name)' must remove the explicit grant for $($writer.Sid): $($_.Exception.Message)"
             }
         }
         if (-not $refused -or (Test-Path -LiteralPath $outPath)) {
@@ -656,6 +691,15 @@ Set-Content (Join-Path $Root 'policy') $Retention
     [IO.File]::WriteAllText($mixedBad, "{broken $fixtureKey", [Text.UTF8Encoding]::new($false))
     $null = New-Item -ItemType SymbolicLink -Path $mixedLink -Target $mixedValid
     $mixedSel = Find-EnrollmentConfigCandidates $mixedDir
+    foreach ($path in $mixedBad, $mixedLink) {
+        [IO.File]::WriteAllLines($selectedPath, @($path), [Text.UTF8Encoding]::new($true))
+        Remove-Item -LiteralPath $prefixPath -ErrorAction SilentlyContinue
+        $rejected = $false
+        try { Write-EnrollmentPrefixFile $selectedPath $prefixPath } catch { $rejected = $true }
+        if (-not $rejected -or (Test-Path -LiteralPath $prefixPath)) {
+            throw 'The wizard must refuse invalid configs and symlinks before previewing a name.'
+        }
+    }
     if ($mixedSel.Status -cne 'multiple' -or @($mixedSel.Candidates).Count -ne 3 -or
         ($mixedSel | ConvertTo-Json -Depth 5) -like "*$fixtureKey*") {
         throw "Invalid or symlinked candidates must stay ambiguous without leaking content: $($mixedSel | ConvertTo-Json -Compress)"

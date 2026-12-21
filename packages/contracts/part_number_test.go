@@ -146,7 +146,7 @@ func TestComponentV2PartNumberJSONValidation(t *testing.T) {
 
 func TestControllerCapabilitiesHeader(t *testing.T) {
 	header := FormatCapabilitiesHeader(ControllerCapabilities()...)
-	want := CapabilityComponentPartNumber + ", " + CapabilityInstallerTokenRequestV2
+	want := CapabilityComponentPartNumber + ", " + CapabilityInstallerTokenRequestV2 + ", " + CapabilityInstallerDeviceNameV1
 	if header != want {
 		t.Fatalf("header = %q, want %q", header, want)
 	}

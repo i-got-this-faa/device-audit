@@ -75,7 +75,7 @@ func TestEnrolledDevicesListFreshnessUnitsAndProvenance(t *testing.T) {
 		sampledDevice("device:a", "endpoint", evaluatedAt.Add(-30*time.Second), metrics),
 		sampledDevice("device:b", "endpoint", evaluatedAt.Add(-5*time.Minute), metrics),
 		sampledDevice("device:c", "fixture", evaluatedAt.Add(-time.Hour), metrics),
-		{DeviceID: "device:d", SigningKeyID: "key:d", EnrolledAt: evaluatedAt},
+		{DeviceID: "device:d", Name: "lab-a-001", SigningKeyID: "key:d", EnrolledAt: evaluatedAt},
 	}}}
 	view, status, err := EnrolledDevices(context.Background(), reader, url.Values{"after": {"device:0"}}, "", evaluatedAt)
 	if err != nil || status != http.StatusOK || view.State != "ready" || reader.after != "device:0" {
@@ -107,7 +107,7 @@ func TestEnrolledDevicesListFreshnessUnitsAndProvenance(t *testing.T) {
 	}
 	body := w.Body.String()
 	for _, fragment := range []string{`"FreshnessLabel":"Current"`, `"FreshnessLabel":"Stale"`, `"FreshnessLabel":"Offline"`,
-		`"FreshnessLabel":"No sample"`, `"FixtureSource":true`, "5m ago", `"NextURL":"/console/devices?after=`} {
+		`"FreshnessLabel":"No sample"`, `"Name":"lab-a-001"`, `"FixtureSource":true`, "5m ago", `"NextURL":"/console/devices?after=`} {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("list missing %q", fragment)
 		}
@@ -125,6 +125,7 @@ func TestEnrolledDeviceDetailShowsHistoricalWarnings(t *testing.T) {
 	state := sampledDevice("device:b", "endpoint", evaluatedAt.Add(-20*time.Minute), contracts.MetricsV2{CPUUtilization: &contracts.MetricV2{Value: &cpu, Unit: "percent"}})
 	revoked := evaluatedAt.Add(-time.Minute)
 	state.RevokedAt = &revoked
+	state.Name = "lab-a-front-desk"
 	view, status, err := EnrolledDevices(context.Background(), &fakeReader{state: state}, nil, "device:b", evaluatedAt)
 	if err != nil || status != http.StatusOK || view.Detail == nil {
 		t.Fatalf("detail: %d %v", status, err)
@@ -134,7 +135,7 @@ func TestEnrolledDeviceDetailShowsHistoricalWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := w.Body.String()
-	for _, fragment := range []string{`"Freshness":"offline"`, `"RevokedAt":`, `"Value":"12"`, "Reported by the endpoint.", strings.Repeat("ab", 32)} {
+	for _, fragment := range []string{`"Freshness":"offline"`, `"Name":"lab-a-front-desk"`, `"RevokedAt":`, `"Value":"12"`, "Reported by the endpoint.", strings.Repeat("ab", 32)} {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("detail missing %q", fragment)
 		}

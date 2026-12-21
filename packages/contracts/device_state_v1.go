@@ -45,14 +45,16 @@ type LatestSampleV1 struct {
 // LastSequence is the committed replay mark, which probe results, federated
 // updates and key rotations also advance, so it can exceed Latest.Sequence.
 type DeviceStateV1 struct {
-	SchemaVersion string          `json:"schema_version"`
-	DeploymentID  string          `json:"deployment_id"`
-	DeviceID      string          `json:"device_id"`
-	SigningKeyID  string          `json:"signing_key_id"`
-	EnrolledAt    time.Time       `json:"enrolled_at"`
-	RevokedAt     *time.Time      `json:"revoked_at"`
-	LastSequence  uint64          `json:"last_sequence"`
-	Latest        *LatestSampleV1 `json:"latest"`
+	SchemaVersion string `json:"schema_version"`
+	DeploymentID  string `json:"deployment_id"`
+	DeviceID      string `json:"device_id"`
+	// Name is the device's memorable name, omitted for a device without one.
+	Name         string          `json:"name,omitempty"`
+	SigningKeyID string          `json:"signing_key_id"`
+	EnrolledAt   time.Time       `json:"enrolled_at"`
+	RevokedAt    *time.Time      `json:"revoked_at"`
+	LastSequence uint64          `json:"last_sequence"`
+	Latest       *LatestSampleV1 `json:"latest"`
 }
 
 // DeviceStatePageV1 is one keyset page ordered by device ID. NextAfter is

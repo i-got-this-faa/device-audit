@@ -14,7 +14,7 @@ export function adminRejectionFix(reason: unknown) {
   return typeof reason === "string" && Object.hasOwn(adminRejectionFixes, reason) ? adminRejectionFixes[reason] : undefined;
 }
 
-export type Outcome = { ok: true; raw: unknown } | { ok: false; message: string };
+export type Outcome = { ok: true; raw: unknown } | { ok: false; message: string; status?: number };
 
 // adminRequest sends one administrator change and maps refusals to guidance.
 // statusMessages overrides the guidance for statuses the caller can explain.
@@ -31,9 +31,9 @@ export async function adminRequest(url: string, method: string, csrf: string, bo
     if (response.status === 401) sessionExpired();
     const reason = isRecord(raw) ? raw.reason : undefined;
     return {
-      ok: false, message:
+      ok: false, status: response.status, message:
         response.status === 401 ? "Your session has ended. Sign in again." :
-        adminRejectionFix(reason) ?? statusMessages[response.status] ??
+        statusMessages[response.status] ?? adminRejectionFix(reason) ??
         (response.status === 403 ? "Administrator changes need a sign-in from the last five minutes. Sign in again, then retry." :
         response.status === 400 ? "The controller rejected these values. Check each field." :
         `The change could not be saved (HTTP ${response.status}).`),

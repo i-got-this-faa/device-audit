@@ -425,7 +425,15 @@ func TestOverviewFiltersAcrossFullScannedFleet(t *testing.T) {
 		t.Fatalf("snapshot filter = %+v", snap.Filter)
 	}
 
-	// ID search reaches devices past the default roster before truncation.
+	// Name and ID search both reach devices past the default roster.
+	devices[len(devices)-2].Name = "lab-a-002"
+	named, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Search: "LAB-A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := named.DashboardSnapshot().Rows; len(rows) != 1 || rows[0].Name != "lab-a-002" || rows[0].ID != "d-off-b" || rows[0].URL != "/console/devices/d-off-b" {
+		t.Fatalf("name search = %+v", rows)
+	}
 	searchView, err := OverviewFiltered(context.Background(), reader, false, now, OverviewFilter{Search: "D-OFF-B"})
 	if err != nil {
 		t.Fatal(err)

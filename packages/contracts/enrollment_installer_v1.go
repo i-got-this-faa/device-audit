@@ -5,11 +5,13 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -43,6 +45,7 @@ const (
 	EnrollmentRejectionInstallerRevoked   = "installer_revoked"
 	EnrollmentRejectionInstallerExpired   = "installer_expired"
 	EnrollmentRejectionInstallerExhausted = "installer_exhausted"
+	EnrollmentRejectionDeviceNameTaken    = "device_name_taken"
 	// EnrollmentRejectionSettingsRequired answers an installer request made
 	// before an administrator saved the controller origins.
 	EnrollmentRejectionSettingsRequired = "enrollment_settings_required"
@@ -130,6 +133,10 @@ type EnrollmentInstallerIssuedV1 struct {
 	SchemaVersion string                `json:"schema_version"`
 	Installer     EnrollmentInstallerV1 `json:"installer"`
 	Config        EnrollmentConfigV1    `json:"config"`
+	// TLSPinSHA256 is the base64 SHA-256 of the controller certificate's
+	// public key, set when Config.CAPEM is. curl cannot trust the private CA
+	// before it downloads the script, so the command pins this key instead.
+	TLSPinSHA256 string `json:"tls_pin_sha256,omitempty"`
 }
 
 // EnrollmentConfigV1 is the file an installer places on the endpoint. It holds
@@ -166,14 +173,17 @@ func (v InstallerTokenRequestV1) Validate() error {
 
 // InstallerTokenRequestV2 is sent with the installer key as a bearer token to
 // POST /v1/enrollment/installer-tokens. A committed retry returns EnrollmentAcceptedV1.
+// DeviceName, when set, is the <prefix>-<suffix> name the device asks for.
+// Send it only to a controller that advertises CapabilityInstallerDeviceNameV1.
 type InstallerTokenRequestV2 struct {
-	SchemaVersion    string `json:"schema_version"`
-	DeploymentID     string `json:"deployment_id"`
-	InstallerID      string `json:"installer_id"`
-	DeviceID         string `json:"device_id"`
-	PublicKey        string `json:"public_key"`
-	NetworkPublicKey string `json:"network_public_key"`
-	Signature        string `json:"signature"`
+	SchemaVersion    string  `json:"schema_version"`
+	DeploymentID     string  `json:"deployment_id"`
+	InstallerID      string  `json:"installer_id"`
+	DeviceID         string  `json:"device_id"`
+	PublicKey        string  `json:"public_key"`
+	NetworkPublicKey string  `json:"network_public_key"`
+	DeviceName       *string `json:"device_name,omitempty"`
+	Signature        string  `json:"signature"`
 }
 
 func (v *EnrollmentDiscoveryV1) UnmarshalJSON(data []byte) error {
@@ -215,7 +225,7 @@ func (v *EnrollmentInstallerListV1) UnmarshalJSON(data []byte) error {
 }
 func (v *EnrollmentInstallerIssuedV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentInstallerIssuedV1
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "installer", "config"})
+	return decodeEnvelopeJSON(data, (*wire)(v), withPresentFields(data, []string{"schema_version", "installer", "config"}, "tls_pin_sha256"))
 }
 func (v *EnrollmentConfigV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentConfigV1
@@ -223,17 +233,40 @@ func (v *EnrollmentConfigV1) UnmarshalJSON(data []byte) error {
 }
 func (v *InstallerTokenRequestV2) UnmarshalJSON(data []byte) error {
 	type wire InstallerTokenRequestV2
-	return decodeEnvelopeJSON(data, (*wire)(v), []string{"schema_version", "deployment_id", "installer_id", "device_id", "public_key", "network_public_key", "signature"})
+	return decodeEnvelopeJSON(data, (*wire)(v), withPresentFields(data, []string{"schema_version", "deployment_id", "installer_id", "device_id", "public_key", "network_public_key", "signature"}, "device_name"))
 }
 
 // CanonicalEnrollmentOriginV1 reports whether value is exactly
 // https://host[:port] in lowercase, with no path, query, fragment or user.
+// The host is a DNS name or an IP address. Origins are rendered into shell
+// scripts and commands, so URL sub-delimiters such as ' ; $ ( ) are refused.
 func CanonicalEnrollmentOriginV1(value string) bool {
 	u, err := url.Parse(value)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return false
 	}
+	if host := u.Hostname(); net.ParseIP(host) == nil && !dnsHostname(host) {
+		return false
+	}
 	return value == "https://"+strings.ToLower(u.Host)
+}
+
+// dnsHostname reports whether host is lowercase LDH labels of 1 to 63 bytes.
+func dnsHostname(host string) bool {
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validEnrollmentOrigins(origins []string) error {
@@ -407,6 +440,12 @@ func (v EnrollmentInstallerIssuedV1) Validate() error {
 	if v.Config.InstallerID != v.Installer.ID || v.Config.DevicePrefix != v.Installer.DevicePrefix || v.Config.ExpiresAt != v.Installer.ExpiresAt || v.Installer.RevokedAt != nil || v.Installer.Uses != 0 {
 		return fmt.Errorf("issued installer and config disagree")
 	}
+	if v.TLSPinSHA256 != "" {
+		pin, err := base64.StdEncoding.DecodeString(v.TLSPinSHA256)
+		if err != nil || len(pin) != sha256.Size || v.Config.CAPEM == nil {
+			return fmt.Errorf("invalid installer TLS pin")
+		}
+	}
 	return nil
 }
 
@@ -428,7 +467,16 @@ func (v EnrollmentConfigV1) Validate() error {
 }
 
 func NewInstallerTokenRequestV2(start EnrollmentStartV1, installerID string, signing ed25519.PrivateKey) (InstallerTokenRequestV2, error) {
+	return NewNamedInstallerTokenRequestV2(start, installerID, "", signing)
+}
+
+// NewNamedInstallerTokenRequestV2 signs a request. An empty deviceName leaves
+// the name to the controller.
+func NewNamedInstallerTokenRequestV2(start EnrollmentStartV1, installerID, deviceName string, signing ed25519.PrivateKey) (InstallerTokenRequestV2, error) {
 	v := InstallerTokenRequestV2{SchemaVersion: InstallerTokenRequestV2Version, DeploymentID: start.DeploymentID, InstallerID: installerID, DeviceID: start.DeviceID, PublicKey: start.PublicKey, NetworkPublicKey: start.NetworkPublicKey}
+	if deviceName != "" {
+		v.DeviceName = &deviceName
+	}
 	message, err := v.SigningBytes()
 	if err != nil || len(signing) != ed25519.PrivateKeySize || hex.EncodeToString(signing.Public().(ed25519.PublicKey)) != start.PublicKey {
 		return InstallerTokenRequestV2{}, fmt.Errorf("cannot sign installer request, verify the installer config and identity keys")
@@ -442,7 +490,16 @@ func (v InstallerTokenRequestV2) SigningBytes() ([]byte, error) {
 	if v.SchemaVersion != InstallerTokenRequestV2Version || !fixedEnvelopeHex(v.InstallerID, 16) || start.Validate() != nil {
 		return nil, fmt.Errorf("invalid installer request, rebuild it from the enrollment config and both endpoint keys")
 	}
-	return canonicalEnvelopeFields([]string{v.SchemaVersion, v.DeploymentID, v.InstallerID, v.DeviceID, v.PublicKey, v.NetworkPublicKey}), nil
+	fields := []string{v.SchemaVersion, v.DeploymentID, v.InstallerID, v.DeviceID, v.PublicKey, v.NetworkPublicKey}
+	if v.DeviceName != nil {
+		if !ValidDeviceNameV1(*v.DeviceName) {
+			return nil, fmt.Errorf("invalid device name, use the installer prefix, a hyphen and lowercase letters, digits or inner hyphens")
+		}
+		// The seventh field exists only when a name is requested, so an
+		// unnamed request signs exactly the original six fields.
+		fields = append(fields, *v.DeviceName)
+	}
+	return canonicalEnvelopeFields(fields), nil
 }
 
 func (v InstallerTokenRequestV2) Validate() error {

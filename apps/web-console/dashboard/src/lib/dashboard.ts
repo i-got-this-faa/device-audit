@@ -16,6 +16,7 @@ export type Reading = {
 };
 
 export type DeviceRow = {
+  name?: string;
   id: string;
   url: string;
   freshness: Freshness;

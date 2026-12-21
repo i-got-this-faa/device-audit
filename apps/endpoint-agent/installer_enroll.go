@@ -61,14 +61,22 @@ func installerDeviceID(i *identity, prefix string) (string, error) {
 // deployment, exchanges the installer key for a one-use bootstrap token and
 // runs bootstrap admission. Rerunning it after admission returns the receipt.
 func installerEnroll(ctx context.Context, s *identityStore, cfg contracts.EnrollmentConfigV1, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, error) {
-	accepted, _, err := installerEnrollWithCapabilities(ctx, s, cfg, logf)
+	accepted, _, err := installerEnrollWithCapabilities(ctx, s, cfg, "", logf)
 	return accepted, err
 }
 
-func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg contracts.EnrollmentConfigV1, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, []string, error) {
+func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg contracts.EnrollmentConfigV1, suffix string, logf func(string, ...any)) (contracts.EnrollmentAcceptedV1, []string, error) {
 	var accepted contracts.EnrollmentAcceptedV1
 	if cfg.Validate() != nil {
 		return accepted, nil, errors.New("invalid installer config. Download a fresh config from Onboarding")
+	}
+	var name string
+	if suffix != "" {
+		var err error
+		name, err = contracts.InstallerDeviceNameV1(cfg.DevicePrefix, suffix)
+		if err != nil {
+			return accepted, nil, err
+		}
 	}
 	i, err := s.pendingIdentity()
 	if err != nil {
@@ -121,45 +129,51 @@ func installerEnrollWithCapabilities(ctx context.Context, s *identityStore, cfg 
 		return accepted, nil, err
 	}
 	defer client.CloseIdleConnections()
+	if name != "" && !slices.Contains(discoveredCaps, contracts.CapabilityInstallerDeviceNameV1) {
+		return accepted, nil, errors.New("custom device names unavailable. Upgrade the controller and forward the X-Device-Audit-Capabilities discovery header")
+	}
 	logf("requesting a one-use enrollment token from %s for %s", origin, deviceID)
-	request, err := contracts.NewInstallerTokenRequestV2(start, cfg.InstallerID, i.signing)
+	request, err := contracts.NewNamedInstallerTokenRequestV2(start, cfg.InstallerID, name, i.signing)
 	if err != nil {
 		return accepted, nil, err
 	}
-	token, receipt, err := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
+	token, receipt, headers, err := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
 	if err != nil {
 		return accepted, nil, err
 	}
-	var enrollCaps []string
 	if receipt != nil {
 		accepted, err = s.saveAcceptance(start, *receipt)
 	} else {
-		accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, token, true)
+		accepted, headers, err = enrollIdentityWithHeaders(ctx, s, i, client, origin, token, true)
 		// A retried admission can find the token already consumed. Only a
 		// matching committed receipt, never a 403, establishes success.
 		var rejected *enrollmentRejection
 		if errors.As(err, &rejected) && rejected.reason == contracts.EnvelopeRejectionBootstrapInvalid {
-			refreshed, receipt, recoveryErr := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
+			refreshed, receipt, recoveryHeaders, recoveryErr := postInstallerToken(ctx, client, origin, cfg.InstallerKey, request)
 			if recoveryErr != nil {
 				return accepted, nil, recoveryErr
 			}
 			if receipt != nil {
+				headers = recoveryHeaders
 				accepted, err = s.saveAcceptance(start, *receipt)
 			} else {
 				// The token expired before admission. Try its replacement once.
-				accepted, enrollCaps, err = enrollIdentityWithCapabilities(ctx, s, i, client, origin, refreshed, true)
+				accepted, headers, err = enrollIdentityWithHeaders(ctx, s, i, client, origin, refreshed, true)
 			}
 		}
 	}
 	if err != nil {
 		return accepted, nil, err
+	}
+	if assigned := headers.Get(contracts.EnrolledDeviceNameHeader); contracts.ValidDeviceNameV1(assigned) {
+		logf("Enrolled as %s", assigned)
 	}
 	if !s.hasMeshDelivery() {
 		if err := provisionMeshDelivery(ctx, s, client, origin, cfg.InstallerKey, logf); err != nil {
 			return accepted, nil, err
 		}
 	}
-	caps := enrollCaps
+	caps := contracts.ParseCapabilitiesHeader(headers.Values(contracts.ControllerCapabilitiesHeader)...)
 	if len(caps) == 0 {
 		caps = discoveredCaps
 	}
@@ -294,25 +308,25 @@ func probeControllerWithCapabilities(ctx context.Context, client *http.Client, o
 	return caps, nil
 }
 
-func postInstallerToken(ctx context.Context, client *http.Client, origin, key string, request contracts.InstallerTokenRequestV2) (contracts.BootstrapTokenV1, *contracts.EnrollmentAcceptedV1, error) {
+func postInstallerToken(ctx context.Context, client *http.Client, origin, key string, request contracts.InstallerTokenRequestV2) (contracts.BootstrapTokenV1, *contracts.EnrollmentAcceptedV1, http.Header, error) {
 	var token contracts.BootstrapTokenV1
-	status, body, _, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/installer-tokens", key, request, maxMeshEnrollmentResponseBytes)
+	status, body, headers, err := enrollmentHTTP(ctx, client, origin+"/v1/enrollment/installer-tokens", key, request, maxMeshEnrollmentResponseBytes)
 	if err != nil {
-		return token, nil, err
+		return token, nil, nil, err
 	}
 	defer clear(body)
 	if status == http.StatusOK {
 		var receipt contracts.EnrollmentAcceptedV1
 		if json.Unmarshal(body, &receipt) != nil || receipt.Validate() != nil {
-			return token, nil, errors.New("invalid recovery receipt. Reconcile the retained keys with the controller administrator")
+			return token, nil, nil, errors.New("invalid recovery receipt. Reconcile the retained keys with the controller administrator")
 		}
-		return token, &receipt, nil
+		return token, &receipt, headers, nil
 	}
 	if status != http.StatusCreated || len(body) > 16<<10 || json.Unmarshal(body, &token) != nil || token.Validate() != nil || token.DeploymentID != request.DeploymentID || token.DeviceID != request.DeviceID {
-		return contracts.BootstrapTokenV1{}, nil, errors.New("invalid or mismatched installer token. Verify the enrollment origin with the controller administrator")
+		return contracts.BootstrapTokenV1{}, nil, nil, errors.New("invalid or mismatched installer token. Verify the enrollment origin with the controller administrator")
 	}
 	if expires, _ := time.Parse(time.RFC3339, token.ExpiresAt); !expires.After(time.Now()) {
-		return contracts.BootstrapTokenV1{}, nil, errors.New("bootstrap token expired. Retry with the same installer and retained identity")
+		return contracts.BootstrapTokenV1{}, nil, nil, errors.New("bootstrap token expired. Retry with the same installer and retained identity")
 	}
-	return token, nil, nil
+	return token, nil, nil, nil
 }

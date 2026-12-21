@@ -78,31 +78,73 @@ lets an administrator prepare one download that enrolls many machines.
    for that name or address. Paste a CA certificate only for a private or
    self-signed controller certificate. Save.
 2. Under **Create installer**, choose a name, a device ID prefix, a device
-   limit and a lifetime of at most 30 days. Download the Linux script or the
-   Windows config. The key in these files is shown only once.
-3. On Linux, run `sudo sh device-audit-onboard-<prefix>.sh`. The script
-   downloads the latest endpoint-agent release and checks it against the
-   release's `SHA256SUMS`, installs it as `/usr/local/bin/endpoint-agent`,
+   limit and a lifetime of at most 30 days. Copy the Linux/macOS command or
+   download the Windows config. The key is shown only once.
+3. On Windows, put `device-audit-enrollment.json` next to `DeviceAuditSetup.exe`
+   and run Setup. On Linux or macOS, paste the command into a terminal as any
+   user:
+
+   ```sh
+   echo <installer key> | sh -c 'read -r k; for o in https://localhost:8443 https://audit.example.org; do s=$(printf "Authorization: Bearer %s\n" "$k" | curl -fsSL --connect-timeout 10 -H @- "$o/v1/enrollment/install.sh") && break; done && printf "%s\n" "$s" | sh -s -- "$@"' sh
+   ```
+
+   The command tries each controller address in order and runs the script
+   only after a complete download; if no address serves it, the command fails
+   with curl's error. The key travels on standard input, never as a process
+   argument. Add `--automatic` at the end to skip the name prompt. The
+   controller renders the script for this installer. When the controller
+   certificate comes from the pasted CA, each curl also carries
+   `-k --pinnedpubkey sha256//<pin>`, which pins the controller listener's key
+   in place of a CA check. A proxy in front of an address must then present
+   the same key; an address whose proxy presents another key fails the pin, and
+   the command moves to the next address. The script reruns itself through
+   `sudo` when it is not root and passes `DEVICE_AUDIT_RELEASE_TAG` and
+   `DEVICE_AUDIT_STATE_ROOT` across. An installer that has spent its last use
+   still serves the script, so a machine that spent it can rerun the command
+   to finish; new machines are refused at enrollment.
+   **Download script** saves the same script as
+   `device-audit-onboard-<prefix>.sh` for machines without the command; run
+   it with `sh`.
+   When prompted, press Enter or leave the ID blank for automatic numbering
+   (`lab-a-001`, `lab-a-002`), or enter an ID such as `front-desk` to request
+   `lab-a-front-desk`. Use 1 to 31 letters, digits or inner hyphens; Setup and
+   the script lowercase what you type. If another device already has the name,
+   the prompt asks again, and Setup sends you back to the name page. No
+   installer use is spent. Unattended installs default to automatic numbering.
+   For a custom ID use `/NAMESUFFIX=front-desk` in Setup or
+   `--name-suffix front-desk` before any script archive or binary arguments.
+   Use `--automatic` to skip the prompt, for example
+   end the command with `| sh -s -- --automatic` on a machine with a terminal
+   that no one is watching.
+
+   On Linux the script downloads the endpoint agent from the controller
+   (`GET /v1/enrollment/agents/endpoint-agent-<os>-<arch>`) and checks it
+   against the SHA-256 rendered into the script. The controller image carries
+   agents for Linux and macOS on amd64 and arm64. If the controller has no
+   agent for the machine, or the download fails its check, the script uses the
+   latest endpoint-agent release and checks it against the release's
+   `SHA256SUMS`. It installs the agent as `/usr/local/bin/endpoint-agent`,
    enrolls into `/var/lib/device-audit/identity`, and starts
    `device-audit-endpoint.service`. It exits only after the controller accepts
    the first report, or with an error. Where `/etc/systemd/system` is
    read-only, as on NixOS, the unit goes in `/usr/local/lib/systemd/system`.
    Rerun the script to upgrade the agent; the identity is kept. Set
-   `DEVICE_AUDIT_RELEASE_TAG` to pin a release, or pass a local agent binary
+   `DEVICE_AUDIT_RELEASE_TAG` to pin a GitHub release, or pass a local agent binary
    as the first argument. If GitHub release downloads are blocked, download the
    matching endpoint-agent archive and `SHA256SUMS` from the same official
    release on a different network and copy both to the endpoint with their
-   original names. Run `sudo sh device-audit-onboard-<prefix>.sh --archive <archive> <SHA256SUMS>`.
+   original names. Run `sh device-audit-onboard-<prefix>.sh --archive <archive> <SHA256SUMS>`.
    The archive is checked before extraction. The endpoint still needs access
    to the controller and configured mesh/relay endpoints for reporting. On
    macOS the script enrolls only.
-   On Windows, put `device-audit-enrollment.json` next to `DeviceAuditSetup.exe`
-   and run it, or use `Install-DeviceAudit.ps1 -EnrollmentConfig`.
+   To rename a device after enrollment, select the pencil beside its name
+   in **Devices** as a recently signed-in administrator.
 4. Revoke the installer when the rollout ends. Revocation also expires any
    token it issued that has not been redeemed.
 
-Expose `GET /v1/enrollment/discovery`, `POST /v1/enrollment/installer-tokens`
-and `GET /v1/enrollment/mesh-delivery` on the public proxy with the other enrollment routes. Treat installer files as
+Expose `GET /v1/enrollment/discovery`, `POST /v1/enrollment/installer-tokens`,
+`GET /v1/enrollment/mesh-delivery`, `GET /v1/enrollment/install.sh` and
+`GET /v1/enrollment/agents/{file}` on the public proxy with the other enrollment routes. Treat installer files as
 secrets: anyone who has one can enroll new devices until the installer is
 revoked, used up or expired. They cannot reuse or claim an existing device ID.
 Migration 028 adds `enrollment_settings` and `enrollment_installers`. Tokens
@@ -117,6 +159,12 @@ evidence responses through any proxy. New agents require
 credentials. Earlier uses stay counted. Existing installer configs and admitted
 devices need no replacement.
 
+Migration 039 adds [device names](../../packages/contracts/device-name-v1.md).
+Upgrade the controller first and deploy the updated Setup and agent builds.
+Custom IDs require `installer_device_name_v1` on discovery. Forward the
+`X-Device-Audit-Device-Name` header to show the confirmed name in installer
+output. Existing devices keep their permanent IDs and can be named in Devices.
+
 During rollout, legacy v1 agents spend one use per successful exchange,
 including retries. Each successful exchange logs a deprecation warning and
 increments `device_audit_deprecated_installer_redemptions_total` on the
@@ -127,7 +175,8 @@ the switch or migration can still complete admission until expiry or revocation.
 After an interrupted v2 installation, keep the keys and scope. Rerun with the
 same live installer. A retry spends no extra use even at the device limit.
 For a lost admission reply the controller verifies the committed challenge,
-both keys and sequence 1 before returning a receipt. A 409 needs operator
+both keys and sequence 1 before returning a receipt. For 409 `device_name_taken`, choose another ID or leave it blank.
+A 409 `enrollment_conflict` needs operator
 reconciliation of the retained state against the existing device record.
 
 ## Inspect retained state

@@ -31,6 +31,7 @@ func main() {
 	stateDir := flag.String("state-dir", "", "private identity directory, required for enrollment/status")
 	enrollmentOrigin := flag.String("enrollment-origin", "", "trusted HTTPS controller origin")
 	caFile := flag.String("ca-file", "", "optional enrollment CA PEM file")
+	nameSuffix := flag.String("name-suffix", "", "custom device name suffix for installer enrollment (blank for automatic numbering)")
 	enrollmentConfig := flag.String("enrollment-config", "", "enroll with an installer's enrollment-config.v1 file instead of a bootstrap token on stdin")
 	signEvidence := flag.Bool("sign-evidence", false, "sign a telemetry v2 payload from stdin with the admitted identity")
 	meshServerKey := flag.String("mesh-server-key", "", "trusted controller X25519 public key hex")
@@ -71,6 +72,9 @@ func main() {
 	planReinstallMode := flag.Bool("plan-reinstall", false, "print resume_retained or enroll_new for the installed identity")
 	rotateIdentity := flag.String("rotate-identity", "", "rotate the device signing or network key once (signing or network) with the service stopped; run again to resume an interrupted rotation")
 	flag.Parse()
+	if *nameSuffix != "" && (!*enrollMode || *enrollmentConfig == "" || !contracts.ValidDeviceNameSuffixV1(*nameSuffix)) {
+		fail(fmt.Errorf("--name-suffix requires --enroll with --enrollment-config and 1–31 lowercase letters, digits or inner hyphens"))
+	}
 	if *rotateIdentity != "" {
 		if *serviceConfigPath == "" || flag.NArg() != 0 || flag.NFlag() != 2 {
 			fail(fmt.Errorf("--rotate-identity runs alone and requires --service-config"))
@@ -372,7 +376,7 @@ func main() {
 		var receipt contracts.EnrollmentAcceptedV1
 		if *enrollMode && *enrollmentConfig != "" {
 			logf := func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
-			receipt, err = installerEnroll(context.Background(), store, installer, logf)
+			receipt, _, err = installerEnrollWithCapabilities(context.Background(), store, installer, *nameSuffix, logf)
 		} else if *enrollMode {
 			receipt, err = enroll(context.Background(), store, client, origin, token)
 		} else {

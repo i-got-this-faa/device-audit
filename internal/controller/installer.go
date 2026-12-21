@@ -2,16 +2,21 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/controller/onboard"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -33,6 +38,24 @@ func (s *EnrollmentService) SetWindowsSetup(filePath, downloadURL string) error 
 	s.windowsSetupFile = filePath
 	s.windowsSetupURL = downloadURL
 	return nil
+}
+
+// SetAgentDir loads the endpoint-agent binaries that the onboarding script
+// downloads from GET /v1/enrollment/agents/{file}.
+func (s *EnrollmentService) SetAgentDir(dir string) error {
+	agents, err := onboard.LoadAgents(dir)
+	if err != nil {
+		return err
+	}
+	s.agents = agents
+	return nil
+}
+
+// SetServingCertificate records the public key the console's curl command
+// pins, since curl cannot use the private deployment CA before it downloads it.
+func (s *EnrollmentService) SetServingCertificate(certificate *x509.Certificate) {
+	digest := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
+	s.tlsPin = base64.StdEncoding.EncodeToString(digest[:])
 }
 
 // SetDeploymentCA configures the public setup root before serving requests.
@@ -90,6 +113,8 @@ const maxEnrollmentSettingsBodyBytes = 64 << 10
 func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 	mux.Handle("GET /v1/enrollment/discovery", enrollmentTLS(http.HandlerFunc(s.discovery)))
 	mux.Handle("POST /v1/enrollment/installer-tokens", enrollmentTLS(http.HandlerFunc(s.redeemInstaller)))
+	mux.Handle("GET /v1/enrollment/install.sh", enrollmentTLS(http.HandlerFunc(s.installScript)))
+	mux.Handle("GET /v1/enrollment/agents/{file}", enrollmentTLS(http.HandlerFunc(s.downloadAgent)))
 	mux.Handle("GET /admin/enrollment-progress", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.enrollmentProgress))))
 	mux.Handle("GET /admin/enrollment-settings", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.readSettings))))
 	mux.Handle("PUT /admin/enrollment-settings", enrollmentTLS(s.admin.RequireFreshAdmin(http.HandlerFunc(s.saveSettings))))
@@ -168,6 +193,7 @@ func (s *EnrollmentService) redeemInstaller(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if result.Receipt != nil {
+		s.setEnrolledName(w, r, result.Receipt.DeviceID)
 		result.Receipt.MeshDelivery = s.meshDelivery
 		writeJSON(w, http.StatusOK, result.Receipt)
 		return
@@ -265,7 +291,79 @@ func (s *EnrollmentService) createInstaller(w http.ResponseWriter, r *http.Reque
 		enrollmentRepositoryError(w, err)
 		return
 	}
+	if result.Config.CAPEM != nil {
+		result.TLSPinSHA256 = s.tlsPin
+	}
 	writeJSON(w, http.StatusCreated, result)
+}
+
+// installScript serves the onboarding script for the installer whose key is
+// the bearer credential. The key is echoed into the script's config, exactly
+// as in the file the console downloads; reading the script spends no use.
+func (s *EnrollmentService) installScript(w http.ResponseWriter, r *http.Request) {
+	key, ok := bootstrapBearer(r)
+	if !ok {
+		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusUnauthorized)
+		return
+	}
+	installer, err := s.repository.ScriptInstaller(r.Context(), key)
+	if err != nil {
+		enrollmentRepositoryError(w, err)
+		return
+	}
+	settings, err := s.effectiveSettings(r.Context())
+	if errors.Is(err, ErrRepositoryNotFound) {
+		enrollmentError(w, contracts.EnrollmentRejectionSettingsRequired, http.StatusConflict)
+		return
+	}
+	if err != nil {
+		enrollmentRepositoryError(w, err)
+		return
+	}
+	ca, err := s.installerCA(settings.CAPEM)
+	if err != nil {
+		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusInternalServerError)
+		return
+	}
+	script, err := onboard.Render(contracts.EnrollmentConfigV1{
+		SchemaVersion: contracts.EnrollmentConfigV1Version, DeploymentID: s.repository.deploymentID, InstallerID: installer.ID,
+		Origins: settings.Origins, CAPEM: ca, DevicePrefix: installer.DevicePrefix, InstallerKey: key, ExpiresAt: installer.ExpiresAt,
+	}, installer.Label, s.agents)
+	if err != nil {
+		slog.Error("onboarding script could not be rendered", "installer_id", installer.ID, "error", err)
+		enrollmentError(w, contracts.EnvelopeRejectionInvalidPayload, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+onboard.ScriptName(installer.DevicePrefix)+`"`)
+	_, _ = io.WriteString(w, script)
+}
+
+// downloadAgent serves an endpoint-agent binary. The binaries are public; the
+// script checks each against the SHA-256 rendered into it.
+func (s *EnrollmentService) downloadAgent(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("file")
+	for _, agent := range s.agents {
+		if onboard.AgentFile(agent.Target) != name {
+			continue
+		}
+		file, err := os.Open(agent.Path)
+		if err != nil {
+			enrollmentError(w, contracts.EnvelopeRejectionStorageUnavailable, http.StatusServiceUnavailable)
+			return
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			enrollmentError(w, contracts.EnvelopeRejectionStorageUnavailable, http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		http.ServeContent(w, r, name, info.ModTime(), file)
+		return
+	}
+	http.NotFound(w, r)
 }
 
 func (s *EnrollmentService) revokeInstaller(w http.ResponseWriter, r *http.Request) {

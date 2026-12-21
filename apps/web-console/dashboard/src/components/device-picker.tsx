@@ -46,7 +46,7 @@ export function useDeviceChoices() {
         for (const row of page.Rows) {
           if (row.RevokedAt || row.FixtureSource) continue;
           const model = formatHardwareName(row.Manufacturer, row.HardwareModel);
-          choices.push({ id: row.ID, label: model ? row.ID + " · " + model : row.ID });
+          choices.push({ id: row.ID, label: [row.Name, row.ID, model].filter(Boolean).join(" · ") });
         }
         url = page.NextURL ? endpoint + new URL(page.NextURL, location.origin).search : "";
       }
@@ -84,7 +84,7 @@ export function DevicePicker({ choices, id, label, componentId, max = 100 }: {
         devices === null ? <p role="alert">Couldn’t load devices. <button type="button" className="underline" onClick={reload}>Retry loading devices</button></p> :
         !devices.length && !partial ? <p>No enrolled devices yet. <Link className="underline" href="/console/onboarding">Open Onboarding</Link></p> :
         <>
-          <Input id={id} aria-label={"Search " + label} placeholder="Search by device name or model" value={search}
+          <Input id={id} aria-label={"Search " + label} placeholder="Search by name, ID or model" value={search}
             onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
           {partial && <p>Listing the first 1,000 devices. Type an exact device ID to use another.</p>}
           {matches.length > limit && <p>Showing {limit} of {matches.length}. Narrow your search.</p>}

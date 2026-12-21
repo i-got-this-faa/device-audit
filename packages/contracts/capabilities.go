@@ -24,12 +24,17 @@ const (
 	// receipt recovery on POST /v1/enrollment/installer-tokens. Upgraded
 	// endpoints require this token on discovery before sending an installer key.
 	CapabilityInstallerTokenRequestV2 = "installer_token_request_v2"
+
+	// CapabilityInstallerDeviceNameV1 advertises that the controller accepts
+	// device_name on installer-token-request.v2 and names devices it admits.
+	// Endpoints send a chosen name only after observing this token.
+	CapabilityInstallerDeviceNameV1 = "installer_device_name_v1"
 )
 
 // ControllerCapabilities returns the additive capabilities advertised by this
 // controller build.
 func ControllerCapabilities() []string {
-	return []string{CapabilityComponentPartNumber, CapabilityInstallerTokenRequestV2}
+	return []string{CapabilityComponentPartNumber, CapabilityInstallerTokenRequestV2, CapabilityInstallerDeviceNameV1}
 }
 
 // FormatCapabilitiesHeader formats a canonical comma-separated header value.

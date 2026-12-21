@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "cn";
 import { columnsFor, DataTable } from "@/components/data-table";
+import { DeviceLink } from "@/components/device-name";
 import { DeviceLifecycle } from "@/components/device-lifecycle";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
@@ -38,6 +39,7 @@ type ConditionSummary = {
 };
 
 type EnrolledDevice = {
+  Name?: string;
   ID: string;
   URL: string;
   Freshness: "current" | "stale" | "offline" | "no-sample";
@@ -422,10 +424,10 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
   const columns = useMemo(() => {
     const present = readingColumns.filter(([, , name]) => rows.some((row) => measuredValue(row.Sensors?.find((sensor) => sensor.Name === name)) !== undefined));
     return [
-      rowColumn.accessor((row) => row.ID, {
+      rowColumn.accessor((row) => [row.Name, row.ID].filter(Boolean).join(" "), {
         id: "id", header: "Device", filterFn: "includesString", sortFn: "alphanumeric", sortDescFirst: false, enableHiding: false,
         cell: ({ row }) => <span className="flex items-baseline gap-2">
-          <Link className="max-w-72 truncate font-mono text-[13px] font-medium hover:underline" title={row.original.ID} href={row.original.URL}>{row.original.ID}</Link>
+          <DeviceLink id={row.original.ID} name={row.original.Name} href={row.original.URL} />
           {row.original.FixtureSource && <span className="fixture-badge text-xs text-muted-foreground">Fixture source</span>}
         </span>,
       }),

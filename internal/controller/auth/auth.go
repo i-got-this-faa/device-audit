@@ -629,6 +629,7 @@ func (s *Service) console(w http.ResponseWriter, r *http.Request) {
 				page.Title, page.Section = "Device detail", "devices"
 				status = s.devicePage(r, &page, deviceID)
 			}
+			page.DeviceName = s.deviceName(r, deviceID)
 		}
 	}
 	s.writePage(w, status, page)
@@ -649,6 +650,19 @@ func (s *Service) devicePage(r *http.Request, page *webconsole.Page, deviceID st
 	}
 	page.Inventory = inventory
 	return status
+}
+
+// deviceName reads a device's name for the page title. A missing device or a
+// failed read leaves it empty: the page's own read reports the problem.
+func (s *Service) deviceName(r *http.Request, deviceID string) string {
+	if s.devices == nil || r.URL.Query().Has("fixture") {
+		return ""
+	}
+	state, err := s.devices.DeviceState(r.Context(), deviceID)
+	if err != nil {
+		return ""
+	}
+	return state.Name
 }
 
 // historyPage always reads the durable repository; history has no fixture mode.
@@ -1126,7 +1140,7 @@ func allowedReturnTo(target string) bool {
 
 func isConsolePage(target string) bool {
 	switch target {
-	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/assistant", "/console/part-prices", "/console/replacement-budget", "/console/peripheral-surveys", "/console/workflows", "/console/access", "/console/fleet", "/console/insights", "/console/recommendations":
+	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/assistant", "/console/part-prices", "/console/replacement-budget", "/console/peripheral-surveys", "/console/workflows", "/console/access", "/console/onboarding", "/console/fleet", "/console/insights", "/console/recommendations":
 		return true
 	}
 	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target) || webconsole.IsFleetPath(target)

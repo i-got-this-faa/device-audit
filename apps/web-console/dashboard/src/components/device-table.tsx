@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { DeviceLink } from "@/components/device-name";
 import { cn } from "cn";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { StatusText, type Tone } from "@/components/status-text";
@@ -41,14 +41,15 @@ function ReadingCell({ value, unit }: { value: string | null | undefined; unit: 
 }
 
 const baseColumns = [
-  column.accessor("id", {
+  column.accessor((row) => row.name || row.id, {
+    id: "id",
     header: "Device",
     filterFn: "includesString",
     sortFn: "alphanumeric",
     sortDescFirst: false,
     enableHiding: false,
     cell: ({ row }) => <span className="flex items-baseline gap-2">
-      <Link className="device-id max-w-64 truncate font-mono text-[13px] font-medium hover:underline" title={row.original.id} href={row.original.url}>{row.original.id}</Link>
+      <DeviceLink id={row.original.id} name={row.original.name} href={row.original.url} />
       {row.original.fixtureSource && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">Fixture</span>}
     </span>,
   }),
@@ -225,15 +226,16 @@ export function DeviceTable({
   );
   const data = useMemo(() => {
     const searchLower = trimmedSearch.toLowerCase();
+    const matches = (row: DeviceRow) => row.id.toLowerCase().includes(searchLower) || row.name?.includes(searchLower);
     if (serverFiltered) {
       if (!searchLower || serverSearch) return rows;
-      return rows.filter((row) => row.id.toLowerCase().includes(searchLower));
+      return rows.filter(matches);
     }
     return rows.filter((row) => {
       if (view !== "all" && row.freshness !== view) return false;
       if (activeSignal && !row.activeSignals?.includes(activeSignal)) return false;
       if (activeSubsystem && !matchesSubsystem(row, activeSubsystem, subsystemFlagged > 0)) return false;
-      if (searchLower && !row.id.toLowerCase().includes(searchLower)) return false;
+      if (searchLower && !matches(row)) return false;
       return true;
     });
   }, [rows, view, activeSignal, activeSubsystem, subsystemFlagged, trimmedSearch, serverFiltered, serverSearch]);

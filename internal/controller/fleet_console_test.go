@@ -68,6 +68,11 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 		}
 	}
 
+	// Only devWestA has a name; diagnostics and per-device pages must carry it.
+	if _, err := b.repo.RenameDevice(ctx, devWestA, "west-a", actor.Issuer, actor.Subject); err != nil {
+		t.Fatal(err)
+	}
+
 	// Trigger/record diagnostic assignments including duplicate evidence artifacts
 	// on devWestA & devWestB, and link one diagnostic evidence record into an audit manifest.
 	comp := "storage:disk-0"
@@ -289,6 +294,17 @@ func TestFleetConsoleHierarchyPaginationMetadataDeduplicationAndAuth(t *testing.
 	}
 	if !foundManifest {
 		t.Fatalf("expected linked manifest %s in diagnostics %+v", man.ManifestID, dResp.Diagnostics)
+	}
+	for _, entry := range dResp.Diagnostics {
+		if want := map[string]string{devWestA: "west-a"}[entry.DeviceID]; entry.DeviceName != want {
+			t.Fatalf("diagnostic %s device name = %q, want %q", entry.AssignmentID, entry.DeviceName, want)
+		}
+	}
+	for device, want := range map[string]string{devWestA: `"DeviceName":"west-a"`, devWestB: ""} {
+		w := doReq("GET", "/console/api/views/devices/"+url.PathEscape(device)+"/history", viewerCookie, "", "")
+		if w.Code != http.StatusOK || (want != "" && !strings.Contains(w.Body.String(), want)) || (want == "" && strings.Contains(w.Body.String(), `"DeviceName"`)) {
+			t.Fatalf("history page for %s = %d, want %s:\n%s", device, w.Code, want, w.Body.String())
+		}
 	}
 
 	// 5. The fleet view JSON as viewer vs admin & /console/api/views/devices/{id}

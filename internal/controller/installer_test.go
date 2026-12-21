@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -15,6 +16,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -81,8 +83,13 @@ func (b *enrollmentTestBed) createInstaller(t *testing.T, prefix string, uses, h
 
 func installerRequest(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys, device string) c.InstallerTokenRequestV2 {
 	t.Helper()
+	return namedInstallerRequest(t, cfg, keys, device, "")
+}
+
+func namedInstallerRequest(t *testing.T, cfg c.EnrollmentConfigV1, keys enrollmentKeys, device, name string) c.InstallerTokenRequestV2 {
+	t.Helper()
 	start := c.EnrollmentStartV1{SchemaVersion: c.EnrollmentStartV1Version, DeploymentID: cfg.DeploymentID, DeviceID: device, PublicKey: hex.EncodeToString(keys.signing.Public().(ed25519.PublicKey)), NetworkPublicKey: hex.EncodeToString(keys.networkPublic[:])}
-	request, err := c.NewInstallerTokenRequestV2(start, cfg.InstallerID, keys.signing)
+	request, err := c.NewNamedInstallerTokenRequestV2(start, cfg.InstallerID, name, keys.signing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,5 +614,115 @@ func TestWindowsSetupDownloadExplainsMissingFile(t *testing.T) {
 		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "--windows-setup-file") || !strings.Contains(rec.Body.String(), "--check-config") {
 			t.Fatalf("%s: %d %q", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// An administrator copies one curl command per installer: the controller must
+// serve the script for that key, the agent it names, and the pin curl uses.
+func TestInstallerScriptAndAgents(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	b.saveSettings(t, "https://audit.example.org")
+	agents := t.TempDir()
+	binary := []byte("#!/bin/sh\necho agent\n")
+	if err := os.WriteFile(agents+"/endpoint-agent-linux-amd64", binary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.service.SetAgentDir(agents); err != nil {
+		t.Fatal(err)
+	}
+	b.service.SetServingCertificate(b.server.Certificate())
+	if pin := b.createInstaller(t, "public", 1, 1).TLSPinSHA256; pin != "" {
+		t.Fatalf("a publicly trusted deployment got a pin %q", pin)
+	}
+	root := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b.server.Certificate().Raw}))
+	if err := b.service.SetDeploymentCA(root); err != nil {
+		t.Fatal(err)
+	}
+	issued := b.createInstaller(t, "lab", 1, 1)
+	spki := sha256.Sum256(b.server.Certificate().RawSubjectPublicKeyInfo)
+	if issued.TLSPinSHA256 != base64.StdEncoding.EncodeToString(spki[:]) {
+		t.Fatalf("pin %q does not match the serving key", issued.TLSPinSHA256)
+	}
+	key := issued.Config.InstallerKey
+	bearer := map[string]string{"Authorization": "Bearer " + key}
+
+	get := func(path string, headers map[string]string) (int, http.Header, []byte) {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, b.server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range headers {
+			request.Header.Set(name, value)
+		}
+		response, err := b.server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		data, _ := io.ReadAll(response.Body)
+		if response.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("GET %s response can be cached", path)
+		}
+		return response.StatusCode, response.Header, data
+	}
+	status, header, script := get("/v1/enrollment/install.sh", bearer)
+	agentSum := sha256.Sum256(binary)
+	if status != http.StatusOK || header.Get("Content-Type") != "text/x-shellscript; charset=utf-8" ||
+		header.Get("Content-Disposition") != `attachment; filename="device-audit-onboard-lab.sh"` {
+		t.Fatalf("script: status=%d headers=%v", status, header)
+	}
+	for _, want := range []string{`"installer_key":"` + key + `"`, "controller_agents='linux-amd64=" + hex.EncodeToString(agentSum[:]) + "'",
+		"origins='https://audit.example.org'", "# Device Audit onboarding: Lab lab\n", strings.TrimSpace(root)} {
+		if !bytes.Contains(script, []byte(want)) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	if bytes.Contains(script, []byte("@@")) {
+		t.Error("script has an unfilled placeholder")
+	}
+	status, _, served := get("/v1/enrollment/agents/endpoint-agent-linux-amd64", nil)
+	if status != http.StatusOK || !bytes.Equal(served, binary) {
+		t.Fatalf("agent download: status=%d", status)
+	}
+	for _, missing := range []string{"endpoint-agent-darwin-arm64", "..%2Fsecret", "endpoint-agent-linux-amd64.sig"} {
+		if status, _, _ := get("/v1/enrollment/agents/"+missing, nil); status != http.StatusNotFound {
+			t.Errorf("agent %q: status %d", missing, status)
+		}
+	}
+
+	reason := func(status int, data []byte) string {
+		var rejection c.EnrollmentErrorV1
+		_ = json.Unmarshal(data, &rejection)
+		return fmt.Sprint(status, " ", rejection.Reason)
+	}
+	if status, _, data := get("/v1/enrollment/install.sh", nil); reason(status, data) != "401 bootstrap_invalid" {
+		t.Errorf("no key: %s", reason(status, data))
+	}
+	if status, _, data := get("/v1/enrollment/install.sh", map[string]string{"Authorization": "Bearer " + strings.Repeat("0", 64)}); reason(status, data) != "403 bootstrap_invalid" {
+		t.Errorf("unknown key: %s", reason(status, data))
+	}
+	// Reading the script spends no use. A used-up installer still serves it so
+	// the device that spent the last use can rerun the command and finish; a
+	// new identity is refused at redemption. A revoked installer has no script.
+	keys := newEnrollmentKeys(t)
+	if status, _ := b.redeem(t, issued.Config, keys); status != http.StatusCreated {
+		t.Fatalf("redeem status %d", status)
+	}
+	if status, _, data := get("/v1/enrollment/install.sh", bearer); status != http.StatusOK {
+		t.Errorf("used up: %s", reason(status, data))
+	}
+	if status, _ := b.redeem(t, issued.Config, keys); status != http.StatusCreated {
+		t.Errorf("rerun after the last use: status %d", status)
+	}
+	if status, _ := b.redeem(t, issued.Config, newEnrollmentKeys(t)); status != http.StatusForbidden {
+		t.Errorf("new identity after the last use: status %d", status)
+	}
+	other := b.createInstaller(t, "other", 5, 1)
+	if status, data := b.do(t, http.MethodPost, "/admin/enrollment-installers/"+other.Installer.ID+"/revocation", nil, b.adminHeaders()); status != http.StatusOK {
+		t.Fatalf("revoke status=%d body=%s", status, data)
+	}
+	if status, _, data := get("/v1/enrollment/install.sh", map[string]string{"Authorization": "Bearer " + other.Config.InstallerKey}); reason(status, data) != "403 installer_revoked" {
+		t.Errorf("revoked: %s", reason(status, data))
 	}
 }
