@@ -2808,9 +2808,11 @@ current controller addresses and CA, and checks a controller-served agent
 against a SHA-256 the script was rendered with. GitHub Releases remain the
 fallback.
 
-- The key is sent as a header, not in the URL, so it stays out of proxy and
-  shell-history URL logs. It is still visible in the pasted command, as it was
-  in the downloaded file.
+- The key is sent as a header, not in the URL, so it stays out of proxy URL
+  logs. curl reads the header from standard input (`-H @-`), written by the
+  shell's builtin `echo`, so no process argument list holds the key; other
+  local users can read argument lists through `ps`. The key is still in the
+  pasted command and the shell history, as it was in the downloaded file.
 - `curl … | sh` cannot verify a private CA before the CA arrives. The console
   pins the controller's public key (`tls_pin_sha256`, base64 SHA-256 of the
   SPKI) with `--pinnedpubkey`, which curl checks even with `-k`. A publicly

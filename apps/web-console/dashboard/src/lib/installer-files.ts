@@ -36,10 +36,12 @@ export const installScriptPath = "/v1/enrollment/install.sh";
 // installCommand is the one line an administrator runs on each Linux or macOS
 // machine, as any user: the script asks sudo for root itself. curl cannot use
 // a private deployment CA before it has the script, so it pins the
-// controller's public key instead (tlsPin, base64 SHA-256).
+// controller's public key instead (tlsPin, base64 SHA-256). curl reads the
+// key header from standard input (-H @-) and the shell's builtin echo writes
+// it, so no process argument list, which other local users can read, holds it.
 export function installCommand(config: EnrollmentConfig, tlsPin?: string) {
   const trust = tlsPin ? ` -k --pinnedpubkey 'sha256//${tlsPin}'` : "";
-  return `curl -fsSL${trust} -H 'Authorization: Bearer ${config.installer_key}' ${config.origins[0]}${installScriptPath} | sh`;
+  return `echo 'Authorization: Bearer ${config.installer_key}' | curl -fsSL${trust} -H @- ${config.origins[0]}${installScriptPath} | sh`;
 }
 
 export function download(name: string, text: string, type: string) {

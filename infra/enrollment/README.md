@@ -85,7 +85,7 @@ lets an administrator prepare one download that enrolls many machines.
    user:
 
    ```sh
-   curl -fsSL -H 'Authorization: Bearer <installer key>' https://audit.example.org/v1/enrollment/install.sh | sh
+   echo 'Authorization: Bearer <installer key>' | curl -fsSL -H @- https://audit.example.org/v1/enrollment/install.sh | sh
    ```
 
    The controller renders the script for this installer. When the controller

@@ -23,16 +23,13 @@ const config: EnrollmentConfig = {
 };
 
 // The controller renders the script (internal/controller/onboard); build its
-// renderer once and run the same code here.
+// renderer once and run the same code here. The build runs at load, outside
+// any test's timeout, because a cold Go cache takes longer than one test may.
 const repoRoot = join(import.meta.dir, "../../..");
-let renderer: string | undefined;
+const renderer = join(mkdtempSync(join(tmpdir(), "device-audit-onboard-render-")), "onboard-script");
+const build = Bun.spawnSync(["go", "build", "-o", renderer, "./tools/onboard-script"], { cwd: repoRoot });
+if (build.exitCode !== 0) throw new Error(`go build ./tools/onboard-script failed: ${build.stderr.toString()}`);
 function linuxScript(value: EnrollmentConfig, label: string, agentDir?: string) {
-  if (!renderer) {
-    const path = join(mkdtempSync(join(tmpdir(), "device-audit-onboard-render-")), "onboard-script");
-    const build = Bun.spawnSync(["go", "build", "-o", path, "./tools/onboard-script"], { cwd: repoRoot });
-    if (build.exitCode !== 0) throw new Error(build.stderr.toString());
-    renderer = path;
-  }
   const result = Bun.spawnSync([renderer, "-label", label, ...(agentDir ? ["-agent-dir", agentDir] : [])], { stdin: Buffer.from(JSON.stringify(value)) });
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   return result.stdout.toString();
@@ -229,10 +226,10 @@ cp "$MOCK_SERVED" "$out"
   }, { controllerAgent: true });
 });
 
-test("the copied command downloads the script from the first controller and pins a private CA", () => {
-  expect(installCommand(config)).toBe(`curl -fsSL -H 'Authorization: Bearer ${"ab".repeat(32)}' https://controller.example/v1/enrollment/install.sh | sh`);
+test("the copied command keeps the key out of curl's arguments, uses the first controller and pins a private CA", () => {
+  expect(installCommand(config)).toBe(`echo 'Authorization: Bearer ${"ab".repeat(32)}' | curl -fsSL -H @- https://controller.example/v1/enrollment/install.sh | sh`);
   const pin = "A".repeat(43) + "=";
-  expect(installCommand(config, pin)).toBe(`curl -fsSL -k --pinnedpubkey 'sha256//${pin}' -H 'Authorization: Bearer ${"ab".repeat(32)}' https://controller.example/v1/enrollment/install.sh | sh`);
+  expect(installCommand(config, pin)).toBe(`echo 'Authorization: Bearer ${"ab".repeat(32)}' | curl -fsSL -k --pinnedpubkey 'sha256//${pin}' -H @- https://controller.example/v1/enrollment/install.sh | sh`);
 });
 
 test("rejects a checksum mismatch before installing or enrolling", () => {
