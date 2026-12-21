@@ -247,9 +247,9 @@ the session and role binding by the numeric GitHub user ID, not the login.
   database it checks live and returns `503` with `status=degraded` while a
   dependency fails; `GET /readyz` gives the strict readiness answer, and
   `--metrics-token-file` enables `/metrics`
-  ([metrics and alerts](health-metrics.md)). It still reports
-  `mode=development` and `sample_storage=memory` for the unsigned fixture store;
-  durable evidence uses PostgreSQL regardless. Console and admin APIs return 401
+  ([metrics and alerts](health-metrics.md)). Mesh deployments report
+  `mode=production` and `sample_storage=postgresql` for signed evidence.
+  Only loopback development enables the unsigned in-memory fixture store. Console and admin APIs return 401
   to an anonymous caller.
 
 ## After enrolling endpoints

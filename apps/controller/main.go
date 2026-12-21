@@ -566,6 +566,10 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			}
 		}
 	}
+	if *transport == "mesh" && repository == nil {
+		listener.Close()
+		return errors.New("mesh requires durable bootstrap admission and administrator HTTPS")
+	}
 	api := controller.NewAPI(controller.Config{
 		EnrollmentAdmission: limiters[controller.AdmissionEnrollment],
 		QueryAdmission:      limiters[controller.AdmissionQuery],
@@ -608,10 +612,6 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	if *transport == "mesh" {
-		if repository == nil {
-			listener.Close()
-			return errors.New("mesh requires durable bootstrap admission and administrator HTTPS")
-		}
 		ackKey, err := loadAcknowledgementKey(*ackKeyFile)
 		if err != nil {
 			listener.Close()

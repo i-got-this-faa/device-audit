@@ -81,3 +81,24 @@ func TestHealthReportsConfiguredSchema(t *testing.T) {
 		t.Fatalf("health body: %v", body)
 	}
 }
+
+func TestMeshStorageAndFixtureIsolation(t *testing.T) {
+	api := NewAPI(Config{MaxDevices: 1, MeshStatus: "mesh", DatabaseStatus: "connected"})
+	if api.devices != nil {
+		t.Fatal("mesh allocated a fixture store")
+	}
+	h := api.Handler()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil))
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["mode"] != "production" || body["sample_storage"] != "postgresql" {
+		t.Fatal(w.Body.String())
+	}
+	for method, path := range map[string]string{"POST": "/v1/telemetry", "GET": "/v1/devices/demo-device"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(sample)))
+		if w.Code != 404 {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+	}
+}
