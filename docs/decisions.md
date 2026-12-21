@@ -2809,10 +2809,11 @@ against a SHA-256 the script was rendered with. GitHub Releases remain the
 fallback.
 
 - The key is sent as a header, not in the URL, so it stays out of proxy URL
-  logs. curl reads the header from standard input (`-H @-`), written by the
-  shell's builtin `echo`, so no process argument list holds the key; other
-  local users can read argument lists through `ps`. The key is still in the
-  pasted command and the shell history, as it was in the downloaded file.
+  logs. The shell's builtin `echo` writes the key to the command's standard
+  input, and each curl reads the header from its own (`-H @-`). No process
+  argument list, which other local users can read through `ps`, holds the
+  key. The key is still in the pasted command and the shell history, as it was
+  in the downloaded file.
 - `curl … | sh` cannot verify a private CA before the CA arrives. The console
   pins the controller's public key (`tls_pin_sha256`, base64 SHA-256 of the
   SPKI) with `--pinnedpubkey`, which curl checks even with `-k`. A publicly
@@ -2820,7 +2821,16 @@ fallback.
 - The script writes its body to a private temp file and reruns that file
   through `sudo` when not root, so the same command works for any user. A
   piped script cannot re-execute itself from standard input.
-- Reading the script spends no installer use; only redemption does.
+- Reading the script spends no installer use; only redemption does. A
+  used-up installer still serves it, so the device that spent the last use can
+  finish after an interruption; redemption refuses new identities. Revoked and
+  expired installers serve nothing.
+- The command tries every controller origin in order and runs the script only
+  after a complete download, so a refused or failed download fails the
+  command rather than leaving `sh` to exit 0 on empty input.
+- Origins are rendered into shell code, so the origin contract accepts only a
+  DNS name or IP address as the host; URL sub-delimiters such as `'`, `;`,
+  `$` and parentheses are refused before any script or command is built.
 
 ## Endpoint-reported subsystem health and component inventory
 

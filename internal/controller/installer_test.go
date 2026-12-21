@@ -702,13 +702,21 @@ func TestInstallerScriptAndAgents(t *testing.T) {
 	if status, _, data := get("/v1/enrollment/install.sh", map[string]string{"Authorization": "Bearer " + strings.Repeat("0", 64)}); reason(status, data) != "403 bootstrap_invalid" {
 		t.Errorf("unknown key: %s", reason(status, data))
 	}
-	// Reading the script spends no use; a used-up or revoked installer has no script.
+	// Reading the script spends no use. A used-up installer still serves it so
+	// the device that spent the last use can rerun the command and finish; a
+	// new identity is refused at redemption. A revoked installer has no script.
 	keys := newEnrollmentKeys(t)
 	if status, _ := b.redeem(t, issued.Config, keys); status != http.StatusCreated {
 		t.Fatalf("redeem status %d", status)
 	}
-	if status, _, data := get("/v1/enrollment/install.sh", bearer); reason(status, data) != "403 installer_exhausted" {
+	if status, _, data := get("/v1/enrollment/install.sh", bearer); status != http.StatusOK {
 		t.Errorf("used up: %s", reason(status, data))
+	}
+	if status, _ := b.redeem(t, issued.Config, keys); status != http.StatusCreated {
+		t.Errorf("rerun after the last use: status %d", status)
+	}
+	if status, _ := b.redeem(t, issued.Config, newEnrollmentKeys(t)); status != http.StatusForbidden {
+		t.Errorf("new identity after the last use: status %d", status)
 	}
 	other := b.createInstaller(t, "other", 5, 1)
 	if status, data := b.do(t, http.MethodPost, "/admin/enrollment-installers/"+other.Installer.ID+"/revocation", nil, b.adminHeaders()); status != http.StatusOK {

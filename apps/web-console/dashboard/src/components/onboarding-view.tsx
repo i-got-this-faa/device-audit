@@ -54,6 +54,9 @@ function readInstallers(raw: unknown): InstallerList | undefined {
 
 function readIssued(raw: unknown): Issued | undefined {
   if (!isRecord(raw) || !isInstaller(raw.installer) || !isRecord(raw.config) || raw.config.schema_version !== "device-audit.enrollment-config.v1") return;
+  // The key and origins go into a shell command; accept only the shapes the controller issues.
+  const { installer_key: key, origins } = raw.config;
+  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key) || !Array.isArray(origins) || origins.length === 0 || !origins.every((o) => typeof o === "string")) return;
   const pin = raw.tls_pin_sha256;
   if (pin !== undefined && (typeof pin !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(pin))) return;
   return { installer: raw.installer, config: raw.config as EnrollmentConfig, tlsPin: pin };
@@ -393,7 +396,7 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
           <code className="min-w-0 flex-1 font-mono text-xs leading-5 text-foreground select-all [overflow-wrap:anywhere]">{command}</code>
           <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
         </div>
-        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. To skip the name prompt and number it automatically, change the final <code className="font-mono text-foreground">sh</code> to <code className="font-mono text-foreground">sh -s -- --automatic</code>.</p>
+        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. It tries each controller address in order. To skip the name prompt and number it automatically, add <code className="font-mono text-foreground">--automatic</code> at the end.</p>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="secondary" onClick={() => void downloadScript()}>Download script</Button>
           <span className="text-xs text-muted-foreground">Or copy <code className="font-mono">{script}</code> to the machine and run <code className="font-mono">sh {script}</code>.</span>

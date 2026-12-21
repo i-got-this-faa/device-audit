@@ -44,6 +44,12 @@ func TestCanonicalEnrollmentOriginV1(t *testing.T) {
 		"https://audit.test#x":       false,
 		"https://":                   false,
 		"audit.example.org":          false,
+		// Hosts are rendered into shell code: no URL sub-delimiters.
+		"https://x';id;'x":           false,
+		"https://audit.example$(id)": false,
+		"https://a(b).test":          false,
+		"https://-audit.test":        false,
+		"https://audit..test":        false,
 	} {
 		if got := CanonicalEnrollmentOriginV1(origin); got != want {
 			t.Errorf("%q: got %v want %v", origin, got, want)

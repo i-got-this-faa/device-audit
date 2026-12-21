@@ -579,7 +579,7 @@ function Cohorts({ fleet }: { fleet: FleetData }) {
 
 const diagColumn = columnsFor<FleetDiagnosticViewRow>();
 const diagColumns = [
-  diagColumn.accessor((row) => `${row.ProbeLabel} ${row.DeviceID} ${row.AssignmentID}`, {
+  diagColumn.accessor((row) => `${row.ProbeLabel} ${row.DeviceName ?? ""} ${row.DeviceID} ${row.AssignmentID}`, {
     id: "probe", header: "Probe", filterFn: "includesString", sortFn: "alphanumeric", enableHiding: false,
     cell: ({ row }) => <span className="grid" data-assignment={row.original.AssignmentID} data-device={row.original.DeviceID} data-status={row.original.Status}>
       <span className="font-medium">{row.original.ProbeLabel}</span>

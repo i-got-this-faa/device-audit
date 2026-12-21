@@ -33,15 +33,26 @@ export function windowsConfig(config: EnrollmentConfig) {
 // the controller for the installer key sent as the bearer credential.
 export const installScriptPath = "/v1/enrollment/install.sh";
 
+// Origins the controller accepts: https://host[:port] with a DNS name or IP.
+// Anything else could change the command's shell syntax, so it is left out.
+const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
+
 // installCommand is the one line an administrator runs on each Linux or macOS
-// machine, as any user: the script asks sudo for root itself. curl cannot use
-// a private deployment CA before it has the script, so it pins the
-// controller's public key instead (tlsPin, base64 SHA-256). curl reads the
-// key header from standard input (-H @-) and the shell's builtin echo writes
-// it, so no process argument list, which other local users can read, holds it.
+// machine, as any user: the script asks sudo for root itself.
+// - The key reaches the command on standard input from the shell's builtin
+//   echo, so no process argument list, which other local users can read,
+//   holds it. Each curl gets it as a header on its standard input (-H @-).
+// - It tries each controller origin in order and runs the script only after a
+//   complete download, so a failed download fails the command.
+// - curl cannot use a private deployment CA before it has the script, so it
+//   pins the controller's public key instead (tlsPin, base64 SHA-256).
+// Arguments after the final "sh", such as --automatic, reach the script.
 export function installCommand(config: EnrollmentConfig, tlsPin?: string) {
-  const trust = tlsPin ? ` -k --pinnedpubkey 'sha256//${tlsPin}'` : "";
-  return `echo 'Authorization: Bearer ${config.installer_key}' | curl -fsSL${trust} -H @- ${config.origins[0]}${installScriptPath} | sh`;
+  const origins = config.origins.filter((origin) => shellSafeOrigin.test(origin)).join(" ");
+  const trust = tlsPin ? ` -k --pinnedpubkey sha256//${tlsPin}` : "";
+  return `echo ${config.installer_key} | sh -c 'read -r k; for o in ${origins}; do ` +
+    `s=$(printf "Authorization: Bearer %s\\n" "$k" | curl -fsSL --connect-timeout 10${trust} -H @- "$o${installScriptPath}") && break; ` +
+    `done && printf "%s\\n" "$s" | sh -s -- "$@"' sh`;
 }
 
 export function download(name: string, text: string, type: string) {

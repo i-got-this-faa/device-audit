@@ -164,7 +164,7 @@ test.each([
       }
       if (input.includes("-bad")) expect(output).toContain("1 to 31");
       if (input.includes("taken")) expect(output).toContain("test-taken is already used by another device");
-      if (mode === "pipe-user") expect(readFileSync(env.MOCK_SUDO, "utf8")).toStartWith("sh ");
+      if (mode === "pipe-user") expect(readFileSync(env.MOCK_SUDO, "utf8")).toStartWith(`env DEVICE_AUDIT_STATE_ROOT=${env.DEVICE_AUDIT_STATE_ROOT} sh `);
       expect(output).toContain(`device name: test-${suffix || "001"}`);
       const args = readFileSync(join(root, "state/identity/args"), "utf8");
       if (suffix) expect(args).toEndWith(`--name-suffix\n${suffix}\n`);
@@ -185,10 +185,11 @@ test("names the fix when a name passed without a terminal is taken", () => {
 
 test("reruns itself through sudo for a normal user and removes its private copy", () => {
   return fixture((root, script, archive, sha, env) => {
-    const result = Bun.spawnSync(["sh", script, "--archive", archive, sha], { env: { ...env, FAKE_USER: "1000" } });
+    const result = Bun.spawnSync(["sh", script, "--archive", archive, sha], { env: { ...env, FAKE_USER: "1000", DEVICE_AUDIT_RELEASE_TAG: "v1.0.3" } });
     expect(result.stderr.toString()).toContain("needs root; asking sudo");
     expect(result.exitCode).toBe(0);
-    expect(readFileSync(env.MOCK_SUDO, "utf8")).toMatch(/^sh .*device-audit-onboard\.\S+ --archive /);
+    // sudo resets the environment, so the script passes its settings explicitly.
+    expect(readFileSync(env.MOCK_SUDO, "utf8")).toMatch(/^env DEVICE_AUDIT_RELEASE_TAG=v1\.0\.3 DEVICE_AUDIT_STATE_ROOT=\S+ sh .*device-audit-onboard\.\S+ --archive /);
     expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
     expect(Bun.spawnSync(["sh", "-c", `ls "${root}" | grep -c '^device-audit-onboard\\.' || true`]).stdout.toString().trim()).toBe("0");
   });
@@ -226,10 +227,55 @@ cp "$MOCK_SERVED" "$out"
   }, { controllerAgent: true });
 });
 
-test("the copied command keeps the key out of curl's arguments, uses the first controller and pins a private CA", () => {
-  expect(installCommand(config)).toBe(`echo 'Authorization: Bearer ${"ab".repeat(32)}' | curl -fsSL -H @- https://controller.example/v1/enrollment/install.sh | sh`);
+// Runs the console's command in a real sh with a fake curl that records its
+// arguments and standard input and serves a script only from `serving`.
+function runCommand(command: string, serving: string, script: string) {
+  const root = mkdtempSync(join(tmpdir(), "device-audit-command-test-"));
+  try {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(root, "script"), script);
+    writeFileSync(join(bin, "curl"), `#!/bin/sh
+printf '%s\n' "$*" >> "${root}/argv"
+cat >> "${root}/stdin"
+for a; do url="$a"; done
+[ "$url" = "${serving}/v1/enrollment/install.sh" ] || { echo "curl: (7) refused $url" >&2; exit 7; }
+cat "${root}/script"
+`, { mode: 0o755 });
+    const result = Bun.spawnSync(["sh", "-c", command + " --automatic"], { env: { PATH: `${bin}:/usr/bin:/bin` } });
+    const read = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : "";
+    return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString(), argv: read("argv"), stdin: read("stdin") };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("the copied command tries each controller, keeps the key out of process arguments and fails when no script arrives", () => {
+  const key = "ab".repeat(32);
+  const two = { ...config, origins: ["https://localhost:8443", "https://controller.example"] };
   const pin = "A".repeat(43) + "=";
-  expect(installCommand(config, pin)).toBe(`echo 'Authorization: Bearer ${"ab".repeat(32)}' | curl -fsSL -k --pinnedpubkey 'sha256//${pin}' -H @- https://controller.example/v1/enrollment/install.sh | sh`);
+  const command = installCommand(two, pin);
+  expect(command).not.toContain(`Bearer ${key}`);
+
+  // The first origin refuses; the second serves the script, which gets the
+  // arguments after the final sh and decides the exit status.
+  const ok = runCommand(command, "https://controller.example", 'echo "script ran: $*"; exit 3\n');
+  expect(ok.stdout).toBe("script ran: --automatic\n");
+  expect(ok.code).toBe(3);
+  expect(ok.argv).toContain("https://localhost:8443/v1/enrollment/install.sh");
+  expect(ok.argv).toContain(`-k --pinnedpubkey sha256//${pin} -H @-`);
+  expect(ok.argv).not.toContain(key);
+  expect(ok.stdin).toBe(`Authorization: Bearer ${key}\nAuthorization: Bearer ${key}\n`);
+
+  // No controller serves it: the command fails with curl's status and runs nothing.
+  const failed = runCommand(command, "https://elsewhere.example", "echo should-not-run\n");
+  expect(failed.code).toBe(7);
+  expect(failed.stdout).toBe("");
+
+  // Without a pin there is no -k; an origin that could change shell syntax is left out.
+  const hostile = installCommand({ ...config, origins: ["https://controller.example", "https://x';id;'x"] });
+  expect(hostile).not.toContain(" -k ");
+  expect(hostile).not.toContain("id;");
 });
 
 test("rejects a checksum mismatch before installing or enrolling", () => {

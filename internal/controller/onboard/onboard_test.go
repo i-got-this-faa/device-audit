@@ -84,6 +84,10 @@ func TestRenderRefusesValuesThatCouldEndTheirQuoting(t *testing.T) {
 	if _, err := Render(bad, "x", nil); err == nil {
 		t.Error("accepted a path in an origin")
 	}
+	bad.Origins = []string{"https://one.example", "https://x';id;'x"}
+	if _, err := Render(bad, "x", nil); err == nil {
+		t.Error("accepted shell syntax in an origin host")
+	}
 	if _, err := Render(config, "x", []Agent{{Target: "linux-amd64", SHA256: "x'"}}); err == nil {
 		t.Error("accepted a malformed agent digest")
 	}

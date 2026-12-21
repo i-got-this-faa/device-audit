@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -237,12 +238,35 @@ func (v *InstallerTokenRequestV2) UnmarshalJSON(data []byte) error {
 
 // CanonicalEnrollmentOriginV1 reports whether value is exactly
 // https://host[:port] in lowercase, with no path, query, fragment or user.
+// The host is a DNS name or an IP address. Origins are rendered into shell
+// scripts and commands, so URL sub-delimiters such as ' ; $ ( ) are refused.
 func CanonicalEnrollmentOriginV1(value string) bool {
 	u, err := url.Parse(value)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return false
 	}
+	if host := u.Hostname(); net.ParseIP(host) == nil && !dnsHostname(host) {
+		return false
+	}
 	return value == "https://"+strings.ToLower(u.Host)
+}
+
+// dnsHostname reports whether host is lowercase LDH labels of 1 to 63 bytes.
+func dnsHostname(host string) bool {
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validEnrollmentOrigins(origins []string) error {

@@ -85,13 +85,23 @@ lets an administrator prepare one download that enrolls many machines.
    user:
 
    ```sh
-   echo 'Authorization: Bearer <installer key>' | curl -fsSL -H @- https://audit.example.org/v1/enrollment/install.sh | sh
+   echo <installer key> | sh -c 'read -r k; for o in https://localhost:8443 https://audit.example.org; do s=$(printf "Authorization: Bearer %s\n" "$k" | curl -fsSL --connect-timeout 10 -H @- "$o/v1/enrollment/install.sh") && break; done && printf "%s\n" "$s" | sh -s -- "$@"' sh
    ```
 
-   The controller renders the script for this installer. When the controller
-   certificate comes from the pasted CA, the command also carries
-   `-k --pinnedpubkey 'sha256//<pin>'`, which pins the controller key in place
-   of a CA check. The script reruns itself through `sudo` when it is not root.
+   The command tries each controller address in order and runs the script
+   only after a complete download; if no address serves it, the command fails
+   with curl's error. The key travels on standard input, never as a process
+   argument. Add `--automatic` at the end to skip the name prompt. The
+   controller renders the script for this installer. When the controller
+   certificate comes from the pasted CA, each curl also carries
+   `-k --pinnedpubkey sha256//<pin>`, which pins the controller listener's key
+   in place of a CA check. A proxy in front of an address must then present
+   the same key; an address whose proxy presents another key fails the pin, and
+   the command moves to the next address. The script reruns itself through
+   `sudo` when it is not root and passes `DEVICE_AUDIT_RELEASE_TAG` and
+   `DEVICE_AUDIT_STATE_ROOT` across. An installer that has spent its last use
+   still serves the script, so a machine that spent it can rerun the command
+   to finish; new machines are refused at enrollment.
    **Download script** saves the same script as
    `device-audit-onboard-<prefix>.sh` for machines without the command; run
    it with `sh`.
@@ -132,8 +142,9 @@ lets an administrator prepare one download that enrolls many machines.
 4. Revoke the installer when the rollout ends. Revocation also expires any
    token it issued that has not been redeemed.
 
-Expose `GET /v1/enrollment/discovery`, `POST /v1/enrollment/installer-tokens`
-and `GET /v1/enrollment/mesh-delivery` on the public proxy with the other enrollment routes. Treat installer files as
+Expose `GET /v1/enrollment/discovery`, `POST /v1/enrollment/installer-tokens`,
+`GET /v1/enrollment/mesh-delivery`, `GET /v1/enrollment/install.sh` and
+`GET /v1/enrollment/agents/{file}` on the public proxy with the other enrollment routes. Treat installer files as
 secrets: anyone who has one can enroll new devices until the installer is
 revoked, used up or expired. They cannot reuse or claim an existing device ID.
 Migration 028 adds `enrollment_settings` and `enrollment_installers`. Tokens

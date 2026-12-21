@@ -506,7 +506,10 @@ if [ "$(id -u)" -eq 0 ]; then
   sh "$body" "$@" || status=$?
 elif command -v sudo >/dev/null 2>&1; then
   printf 'device-audit: installing the agent needs root; asking sudo\n' >&2
-  sudo sh "$body" "$@" || status=$?
+  # sudo resets the environment; carry the documented settings across.
+  sudo env ${DEVICE_AUDIT_RELEASE_TAG+"DEVICE_AUDIT_RELEASE_TAG=$DEVICE_AUDIT_RELEASE_TAG"} \
+    ${DEVICE_AUDIT_STATE_ROOT+"DEVICE_AUDIT_STATE_ROOT=$DEVICE_AUDIT_STATE_ROOT"} \
+    sh "$body" "$@" || status=$?
 else
   printf 'device-audit: error: run this script as root (sudo is not installed)\n' >&2
   status=1

@@ -236,8 +236,10 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
         router.replace(destination);
         requestRefresh();
       } else {
+        // A rejected action's page carries no device name; keep the one shown.
         const rejected = readPage(raw);
-        setSubmission(rejected ? { url, page: rejected } : { url, error: response.status === 403 ?
+        const named = rejected && !rejected.DeviceName && page?.DeviceName ? { ...rejected, DeviceName: page.DeviceName } : rejected;
+        setSubmission(named ? { url, page: named } : { url, error: response.status === 403 ?
           "The request was refused. Sign in again to perform this action." : "The change could not be saved." });
       }
       window.scrollTo(0, 0);

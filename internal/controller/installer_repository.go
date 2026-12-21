@@ -243,9 +243,9 @@ func (s *PostgresRepository) ScriptInstaller(ctx context.Context, key string) (c
 	if err != nil || !s.now().Before(expires) {
 		return installer, &RepositoryRejection{Reason: contracts.EnrollmentRejectionInstallerExpired}
 	}
-	if installer.Uses >= installer.MaxUses {
-		return installer, &RepositoryRejection{Reason: contracts.EnrollmentRejectionInstallerExhausted}
-	}
+	// A used-up installer still serves its script: a device whose redemption
+	// spent the last use must be able to rerun the command to finish. The use
+	// limit is enforced at redemption, which refuses new identities.
 	return installer, nil
 }
 
@@ -403,6 +403,11 @@ func (s *PostgresRepository) RedeemInstaller(ctx context.Context, key string, re
 
 	if requestedName != nil {
 		if err := s.lockDeviceNames(ctx, tx); err != nil {
+			return result, err
+		}
+		// The lock can wait; check validity again at the time the token is issued.
+		now = s.now().UTC().Truncate(time.Second)
+		if err := installerValidity(installer.revoked, installer.expires, now); err != nil {
 			return result, err
 		}
 		taken, err := s.deviceNameTaken(ctx, tx, *requestedName, "", tokenID, now)

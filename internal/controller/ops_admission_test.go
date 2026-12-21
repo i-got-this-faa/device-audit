@@ -124,6 +124,7 @@ func TestAPIAdmissionCoversOnlyEnrollmentAndConsoleReads(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/enrollment"}, {http.MethodPost, "/v1/enrollment/challenges"},
+		{http.MethodGet, "/v1/enrollment/install.sh"},
 		{http.MethodGet, "/console/api/devices"}, {http.MethodGet, "/console/api/devices/x/history"},
 	} {
 		if got := status(c.method, c.path); got != http.StatusServiceUnavailable {
