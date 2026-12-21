@@ -100,7 +100,8 @@ maximum). Delete the downloaded copy after Setup completes. Then run:
 The service probes the configured origins in order, exchanges the installer key
 for a one-use token and enrolls. It deletes its private copy of the config
 after admission. The same config enrolls each machine it runs on, up to the
-installer's device limit.
+installer's device limit. Add `-NameSuffix front-desk` to request a custom
+ID for this machine or omit the option for automatic numbering.
 
 ### One-click setup program
 
@@ -117,13 +118,25 @@ iscc /DPackageDir=C:\release\dist /DSignerSHA256=$releaseCertificatePin `
 
 Sign the EXE with the publisher's Authenticode certificate. To install, put
 `device-audit-enrollment.json` next to `DeviceAuditSetup.exe` and run it, pass
-`/CONFIG="path"`, or browse to the JSON file in the setup wizard. Setup
-inspects `device-audit-enrollment*.json` next to the EXE through
-`Distribution.ps1`. One candidate, or several identical copies of the same
-config, stays one click (picking the newest copy by `LastWriteTime`, never
-letting an older exact-named copy shadow a newer browser download such as
-`device-audit-enrollment (1).json`), prefills the enrollment config page, and
-shows its deployment, prefix, expiry and path on the Ready page. When multiple
+`/CONFIG="path"`, or browse to the JSON file in the setup wizard.
+
+On **Name this device**, leave **Custom ID** blank to get the next number
+for the installer prefix (for example, `lab-001`). Enter `front-desk` to
+preview `lab-front-desk`. Use up to 31 letters, digits and inner hyphens;
+Setup lowercases what you type. Review the name and config before installing.
+If another device already has the name, Setup stops before spending an
+installer use and asks you to click **Back** and choose another ID. Administrators
+can rename the device later in the dashboard. Repair keeps its existing
+identity and skips naming.
+
+Silent installs also use automatic numbering by default. To supply an ID
+per machine, run `DeviceAuditSetup.exe /VERYSILENT /CONFIG="C:\Private\device-audit-enrollment.json" /NAMESUFFIX=front-desk`.
+
+Setup inspects `device-audit-enrollment*.json` next to the EXE through
+`Distribution.ps1`. For one config or identical copies, Setup preselects
+the newest file by `LastWriteTime`, including browser downloads such as
+`device-audit-enrollment (1).json`. The Ready page shows its deployment,
+prefix, expiry and path. When multiple
 configs for different deployments or installers (or an unreadable/invalid
 match) sit next to the EXE, interactive Setup displays each choice's
 deployment, installer prefix and expiry and requires the administrator to pick

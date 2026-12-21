@@ -102,6 +102,8 @@ func (e *enrollmentRejection) Error() string {
 		fix = clockFix
 	case contracts.EnrollmentRejectionMeshDeliveryUnavailable:
 		fix = "no mesh server configured. Enable mesh delivery on the controller"
+	case contracts.EnrollmentRejectionDeviceNameTaken:
+		fix = "device name taken. Choose another ID or leave it blank for automatic numbering."
 	default:
 		switch {
 		case e.status >= 500 || e.status == 408 || e.status == 429:

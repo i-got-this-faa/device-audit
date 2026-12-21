@@ -51,6 +51,7 @@ type serviceEnrollment struct {
 	Origin        string  `json:"origin,omitempty"`
 	CAFile        *string `json:"ca_file"`
 	BootstrapFile string  `json:"bootstrap_file,omitempty"`
+	NameSuffix    string  `json:"name_suffix,omitempty"`
 	ConfigFile    string  `json:"config_file,omitempty"`
 }
 
@@ -113,6 +114,9 @@ func (c serviceConfig) validate() error {
 		paths = append(paths, *c.SamplingConfig)
 	}
 	if e := c.Enrollment; e != nil {
+		if e.NameSuffix != "" && (e.ConfigFile == "" || !contracts.ValidDeviceNameSuffixV1(e.NameSuffix)) {
+			return errors.New("name_suffix requires an installer config_file and 1–31 lowercase letters, digits or inner hyphens")
+		}
 		if (e.ConfigFile == "") == (e.BootstrapFile == "") || (e.ConfigFile != "" && (e.Origin != "" || e.CAFile != nil)) {
 			return errors.New("enrollment needs origin and bootstrap_file, or config_file alone")
 		}
@@ -602,7 +606,7 @@ func admitWithInstaller(ctx context.Context, store *identityStore, cfg serviceCo
 		return contracts.EnrollmentAcceptedV1{}, nil, err
 	}
 	logf("enrolling with the provisioned installer config")
-	receipt, caps, err := installerEnrollWithCapabilities(ctx, store, installer, logf)
+	receipt, caps, err := installerEnrollWithCapabilities(ctx, store, installer, cfg.Enrollment.NameSuffix, logf)
 	if errors.Is(err, errInstallerDeployment) {
 		removeBootstrap(path, cfg.StateDir, logf, "installer belongs to another deployment")
 		return receipt, nil, err

@@ -7,6 +7,7 @@
 ; browse to it in the setup wizard. When multiple configs for different
 ; deployments or installers sit next to the EXE, interactive Setup asks the
 ; administrator to pick one and silent Setup requires /CONFIG="path".
+; Supply /NAMESUFFIX=front-desk or omit it for automatic numbering.
 ; Building a per-download EXE would embed the installer key and void the
 ; Authenticode signature, so the key always travels in the separate file.
 ;
@@ -102,6 +103,9 @@ var
   PwshPath, OldPwsh: String;
   ChoicePage: TInputOptionWizardPage;
   ConfigPage: TInputFileWizardPage;
+  NamePage: TInputQueryWizardPage;
+  NameHeading, NamePreview, NameHelp: TNewStaticText;
+  DevicePrefix, NameSuffix: String;
   Progress: TOutputProgressWizardPage;
 
 // PwshVersionOK reports whether Path is PowerShell 7.4 or later.
@@ -295,6 +299,18 @@ begin
     Result := DetectInstallation();
 end;
 
+function ValidNameSuffix(Value: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := Value = '';
+  if Result then Exit;
+  if (Length(Value) > 31) or (Value[1] = '-') or (Value[Length(Value)] = '-') then Exit;
+  for I := 1 to Length(Value) do
+    if Pos(Value[I], 'abcdefghijklmnopqrstuvwxyz0123456789-') = 0 then Exit;
+  Result := True;
+end;
+
 function InitializeSetup(): Boolean;
 var
   PwshProblem, Prompt, Problem: String;
@@ -325,6 +341,11 @@ begin
       SuppressibleMsgBox(Problem, mbInformation, MB_OK, IDOK)
     else
       SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
+    Exit;
+  end;
+  NameSuffix := Lowercase(Trim(ExpandConstant('{param:NAMESUFFIX|}')));
+  if not Repair and not ValidNameSuffix(NameSuffix) then begin
+    SuppressibleMsgBox('Use 1 to 31 lowercase letters, digits or inner hyphens for /NAMESUFFIX, or omit it for automatic numbering.', mbCriticalError, MB_OK, IDOK);
     Exit;
   end;
   ConfigPath := ExpandConstant('{param:CONFIG|}');
@@ -361,6 +382,68 @@ begin
   Result := True;
 end;
 
+function ReadDevicePrefix(): Boolean;
+var
+  Lines: TArrayOfString;
+  Output: String;
+  ResultCode: Integer;
+begin
+  Result := False;
+  Output := ExpandConstant('{tmp}\device-prefix.txt');
+  DeleteFile(Output);
+  SetArrayLength(Lines, 1);
+  Lines[0] := ConfigPath;
+  if not SaveStringsToUTF8File(ExpandConstant('{tmp}\selected-config.txt'), Lines, False) then Exit;
+  if not Exec(PwshPath, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
+     '$ErrorActionPreference = ''Stop''; . .\Distribution.ps1; ' +
+     'Write-EnrollmentPrefixFile -PathFile .\selected-config.txt -OutputFile .\device-prefix.txt"',
+     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then Exit;
+  if not LoadStringsFromFile(Output, Lines) or (GetArrayLength(Lines) <> 1) then Exit;
+  DevicePrefix := Lines[0];
+  Result := DevicePrefix <> '';
+end;
+
+function PreviewName(): String;
+begin
+  if NameSuffix = '' then
+    Result := DevicePrefix + '-[next number]'
+  else
+    Result := DevicePrefix + '-' + NameSuffix;
+end;
+
+procedure UpdateNamePreview(Sender: TObject);
+var
+  Caret: Integer;
+begin
+  // Lowercasing keeps the length, so the caret can stay where it was.
+  if NamePage.Edits[0].Text <> Lowercase(NamePage.Edits[0].Text) then begin
+    Caret := NamePage.Edits[0].SelStart;
+    NamePage.Edits[0].Text := Lowercase(NamePage.Edits[0].Text);
+    NamePage.Edits[0].SelStart := Caret;
+  end;
+  NameSuffix := Trim(NamePage.Values[0]);
+  WizardForm.NextButton.Enabled := ValidNameSuffix(NameSuffix);
+  if not WizardForm.NextButton.Enabled then begin
+    NameHeading.Caption := 'Device name';
+    NamePreview.Caption := 'Check the ID';
+    if Length(NameSuffix) > 31 then
+      NameHelp.Caption := 'Shorten the ID to 31 characters or fewer.'
+    else
+      NameHelp.Caption := 'Use letters and digits without spaces. Hyphens can only go between them.';
+  end else if NameSuffix = '' then begin
+    NameHeading.Caption := 'Example with automatic numbering';
+    NamePreview.Caption := DevicePrefix + '-001';
+    NameHelp.Caption := 'The controller assigns the next number when this device enrolls.';
+  end else begin
+    NameHeading.Caption := 'Device name';
+    NamePreview.Caption := PreviewName();
+    // Windows does not wrap an unbroken identifier. Keep both parts visible.
+    if NamePreview.Width > NamePage.SurfaceWidth then
+      NamePreview.Caption := DevicePrefix + '-' + #13#10 + NameSuffix;
+    NameHelp.Caption := 'Clear the ID to use automatic numbering.';
+  end;
+end;
+
 procedure InitializeWizard();
 var
   SubCaption: String;
@@ -388,7 +471,7 @@ begin
       else
         SubCaption := 'Confirm the preselected enrollment config file or browse to another one, then click Next.';
     end else
-      SubCaption := 'Select the JSON file, then click Next to install and enroll this machine.';
+      SubCaption := 'Select the JSON file, then click Next to name this device.';
     ConfigPage := CreateInputFilePage(AfterID,
       'Select enrollment config',
       'Choose the device-audit-enrollment.json file downloaded from the console''s Onboarding page.',
@@ -396,6 +479,30 @@ begin
     ConfigPage.Add('Enrollment config file:', 'JSON files (*.json)|*.json|All files (*.*)|*.*', '.json');
     if ConfigPath <> '' then
       ConfigPage.Values[0] := ConfigPath;
+    if not Repair then begin
+      NamePage := CreateInputQueryPage(ConfigPage.ID,
+        'Name this device', 'This name appears in the dashboard. An administrator can change it later.',
+        'Leave the ID blank for automatic numbering, or enter a short ID like front-desk. Setup adds the prefix from your enrollment config.');
+      NamePage.Add('Custom &ID (optional)', False);
+      NamePage.Values[0] := NameSuffix;
+      NamePage.Edits[0].OnChange := @UpdateNamePreview;
+      NameHeading := TNewStaticText.Create(NamePage);
+      NameHeading.Parent := NamePage.Surface;
+      NameHeading.Top := NamePage.Edits[0].Top + NamePage.Edits[0].Height + ScaleY(24);
+      NamePreview := TNewStaticText.Create(NamePage);
+      NamePreview.Parent := NamePage.Surface;
+      NamePreview.Top := NameHeading.Top + ScaleY(20);
+      NamePreview.AutoSize := True;
+      NamePreview.Font.Style := [fsBold];
+      NamePreview.Font.Size := NamePage.Edits[0].Font.Size + 4;
+      NameHelp := TNewStaticText.Create(NamePage);
+      NameHelp.Parent := NamePage.Surface;
+      NameHelp.Top := NamePreview.Top + ScaleY(48);
+      NameHelp.AutoSize := False;
+      NameHelp.Width := NamePage.SurfaceWidth;
+      NameHelp.Height := ScaleY(42);
+      NameHelp.WordWrap := True;
+    end;
   end;
   if Repair then
     Progress := CreateOutputProgressPage('Repairing Device Audit', 'Verifying the release and resuming the enrolled device.')
@@ -423,7 +530,18 @@ begin
       Result := 'Enrollment config:' + NewLine + Space + ConfigSummary + NewLine + Space + ConfigPath
     else
       Result := 'Enrollment config:' + NewLine + Space + ConfigPath;
+    if DevicePrefix <> '' then
+      Result := 'Device name:' + NewLine + Space + PreviewName() + NewLine + NewLine + Result;
   end;
+end;
+
+// Leaving the name page with an invalid ID must not leave Next disabled on
+// the page Back returns to.
+function BackButtonClick(CurPageID: Integer): Boolean;
+begin
+  if (NamePage <> nil) and (CurPageID = NamePage.ID) then
+    WizardForm.NextButton.Enabled := True;
+  Result := True;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -454,9 +572,7 @@ begin
       if ConfigPage <> nil then
         ConfigPage.Values[0] := '';
     end;
-    Exit;
-  end;
-  if (ConfigPage <> nil) and (CurPageID = ConfigPage.ID) then begin
+  end else if (ConfigPage <> nil) and (CurPageID = ConfigPage.ID) then begin
     SelectedPath := Trim(ConfigPage.Values[0]);
     if Repair and (SelectedPath = '') then begin
       ConfigPath := '';
@@ -471,6 +587,11 @@ begin
     if CompareText(SelectedPath, ConfigPath) <> 0 then
       ConfigSummary := '';
     ConfigPath := SelectedPath;
+  end else Exit;
+  if not Repair and (ConfigPath <> '') then begin
+    Result := ReadDevicePrefix();
+    if not Result then
+      MsgBox('Setup could not read a valid enrollment config. Choose the JSON file from Onboarding or download a fresh copy.', mbError, MB_OK);
   end;
 end;
 
@@ -502,6 +623,10 @@ begin
   { Back and Install can follow a rollback in this same wizard. }
   Result := DetectInstallation();
   if Result <> '' then Exit;
+  if not Repair and not ValidNameSuffix(NameSuffix) then begin
+    Result := 'Go back and enter a valid ID or leave it blank for automatic numbering.';
+    Exit;
+  end;
   if not Repair and (ConfigPath = '') then begin
     Result := 'The retained installation is missing. Restart Setup with the enrollment config.';
     Exit;
@@ -544,6 +669,8 @@ begin
     ' -DiagnosticControllerKeyFile "' + ExpandConstant('{tmp}\diagnostic-controller.pem') + '"' +
 #endif
     ' -EnrollmentConfig "' + ConfigPath + '"';
+    if DevicePrefix <> '' then Params := Params + ' -ExpectedPrefix "' + DevicePrefix + '"';
+    if NameSuffix <> '' then Params := Params + ' -NameSuffix "' + NameSuffix + '"';
 #ifdef DERPRegionFile
   ExtractTemporaryFile('derp-region.json');
 #endif
@@ -564,6 +691,13 @@ begin
       else
         Result := 'Device Audit could not install or enroll (exit code ' + IntToStr(ResultCode) + '). ' +
           'Check the controller addresses in the console and that the installer is not revoked, expired or used up.';
+      if not Repair and (Pos('HTTP 409: device name taken', Result) > 0) then begin
+        if WizardSilent then
+          Result := Result + #13#10 + 'Retry with a different /NAMESUFFIX or omit it for automatic numbering.'
+        else
+          Result := Result + #13#10 + 'Click Back to return to Name this device and edit or clear the custom ID.';
+        Log(Result);
+      end;
     end else begin
       Report := '';
       if LoadStringFromFile(ReportPath, ErrorDetail) then
@@ -581,6 +715,8 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if (NamePage <> nil) and (CurPageID = NamePage.ID) then
+    UpdateNamePreview(nil);
   if (CurPageID = wpFinished) and (Report <> '') then begin
     if Pending then WizardForm.FinishedHeadingLabel.Caption := 'Report confirmation pending';
     WizardForm.FinishedLabel.Caption := Report;

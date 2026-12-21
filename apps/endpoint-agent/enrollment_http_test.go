@@ -64,7 +64,7 @@ func TestEnrollmentHTTPRejections(t *testing.T) {
 				json.NewEncoder(w).Encode(contracts.EnrollmentErrorV1{SchemaVersion: contracts.EnrollmentErrorV1Version, Reason: reason})
 			}))
 			defer server.Close()
-			_, _, err := postInstallerToken(t.Context(), server.Client(), server.URL, key, contracts.InstallerTokenRequestV2{})
+			_, _, _, err := postInstallerToken(t.Context(), server.Client(), server.URL, key, contracts.InstallerTokenRequestV2{})
 			if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), key) || requests.Load() != 1 {
 				t.Fatalf("unexpected error %v, requests=%d", err, requests.Load())
 			}

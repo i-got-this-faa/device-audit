@@ -106,7 +106,7 @@ type OverviewReading struct {
 
 // OverviewRow is one device on the workspace roster.
 type OverviewRow struct {
-	ID, URL        string
+	ID, Name, URL  string
 	Freshness      Freshness
 	FreshnessLabel string
 	Revoked        bool
@@ -169,7 +169,7 @@ func (f OverviewFilter) active() bool {
 	return f.Signal != "" || f.Subsystem != "" || f.Freshness != "" || strings.TrimSpace(f.Search) != ""
 }
 
-// ValidOverviewSearch reports whether q is a bounded single-line device ID search query.
+// ValidOverviewSearch reports whether q is a bounded single-line device name or ID search query.
 func ValidOverviewSearch(q string) bool {
 	trimmed := strings.TrimSpace(q)
 	if trimmed == "" || len(trimmed) > 128 {
@@ -593,7 +593,8 @@ func OverviewFiltered(ctx context.Context, reader DeviceReader, admin bool, now 
 					continue
 				}
 			}
-			if searchNeedle != "" && !strings.Contains(strings.ToLower(item.row.ID), searchNeedle) {
+			if searchNeedle != "" && !strings.Contains(strings.ToLower(item.row.ID), searchNeedle) &&
+				!strings.Contains(item.row.Name, searchNeedle) {
 				continue
 			}
 			rows = append(rows, item.row)
@@ -658,7 +659,7 @@ func headline(reporting, total int, partial bool) string {
 
 func overviewRow(state contracts.DeviceStateV1, now time.Time) OverviewRow {
 	freshness := ClassifyFreshness(state.Latest, now)
-	row := OverviewRow{ID: state.DeviceID, URL: "/console/devices/" + url.PathEscape(state.DeviceID), Freshness: freshness}
+	row := OverviewRow{ID: state.DeviceID, Name: state.Name, URL: "/console/devices/" + url.PathEscape(state.DeviceID), Freshness: freshness}
 	if state.RevokedAt != nil {
 		row.Revoked, row.Freshness = true, FreshnessRevoked
 	}

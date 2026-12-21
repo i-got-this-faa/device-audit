@@ -24,7 +24,7 @@ export function SiteHeader({ title, parents = [], summary, navigation, actions }
   return (
     <header className="sticky top-0 z-20 flex shrink-0 flex-col rounded-t-xl border-b bg-card/82 backdrop-blur-md transition-[width,height] ease-linear">
       <div className={cn("flex w-full min-w-0 items-center gap-x-2 px-4 lg:px-6", summary && "flex-wrap @5xl/main:flex-nowrap @5xl/main:gap-x-4")}>
-        <div className={cn("flex h-(--header-height) min-w-0 items-center gap-1 lg:gap-2", summary && "flex-1 @5xl/main:flex-none")}>
+        <div className={cn("flex h-(--header-height) min-w-0 items-center gap-1 lg:gap-2", summary && "flex-1 @5xl/main:max-w-2/5 @5xl/main:flex-none")}>
           <SidebarTrigger className="-ml-1" aria-label="Toggle navigation" />
           <Separator orientation="vertical" className="mx-2 data-[orientation=vertical]:h-4" />
           {parents.length ? (
@@ -39,7 +39,7 @@ export function SiteHeader({ title, parents = [], summary, navigation, actions }
                   </Fragment>
                 ))}
                 <BreadcrumbItem className="min-w-0">
-                  <BreadcrumbPage><h1 className="truncate text-[15px] font-semibold tracking-tight">{title}</h1></BreadcrumbPage>
+                  <BreadcrumbPage className="min-w-0"><h1 title={title} className="truncate text-[15px] font-semibold tracking-tight">{title}</h1></BreadcrumbPage>
                 </BreadcrumbItem>
               </BreadcrumbList>
             </Breadcrumb>

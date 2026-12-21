@@ -528,20 +528,20 @@ func TestDeliveryDiagnosticsCoversAllRejectionsAndSurfaces(t *testing.T) {
 		psMapped[m[1]] = strings.TrimSpace(val)
 	}
 
-	// 2. Linux onboarding script (apps/web-console/dashboard/src/lib/installer-files.ts)
-	ts := readFile("apps/web-console/dashboard/src/lib/installer-files.ts")
-	tsStart := strings.Index(ts, "diagnose_delivery()")
-	if tsStart < 0 {
-		t.Fatal("diagnose_delivery() not found in installer-files.ts")
+	// 2. Linux and macOS onboarding script (internal/controller/onboard/onboard.sh)
+	sh := readFile("internal/controller/onboard/onboard.sh")
+	shStart := strings.Index(sh, "diagnose_delivery()")
+	if shStart < 0 {
+		t.Fatal("diagnose_delivery() not found in onboard.sh")
 	}
-	tsBody := ts[tsStart:]
-	if end := strings.Index(tsBody, "\n}"); end > 0 {
-		tsBody = tsBody[:end]
+	shBody := sh[shStart:]
+	if end := strings.Index(shBody, "\n}"); end > 0 {
+		shBody = shBody[:end]
 	}
-	tsArm := regexp.MustCompile(`([a-z0-9_]+)\)\s*\n?\s*printf '%s\\\\n' "([^"]+)" ;;`)
-	tsMapped := map[string]string{}
-	for _, m := range tsArm.FindAllStringSubmatch(tsBody, -1) {
-		tsMapped[m[1]] = strings.TrimSpace(m[2])
+	shArm := regexp.MustCompile(`([a-z0-9_]+)\)\s*\n?\s*printf '%s\\n' "([^"]+)" ;;`)
+	shMapped := map[string]string{}
+	for _, m := range shArm.FindAllStringSubmatch(shBody, -1) {
+		shMapped[m[1]] = strings.TrimSpace(m[2])
 	}
 
 	// 3. Docs troubleshooting table (docs/operations/endpoint-troubleshooting.md)
@@ -570,8 +570,8 @@ func TestDeliveryDiagnosticsCoversAllRejectionsAndSurfaces(t *testing.T) {
 		if psMapped[code] == "" {
 			t.Errorf("Distribution.ps1 Get-EndpointDeliveryDiagnosis missing fix for %s (%q)", name, code)
 		}
-		if tsMapped[code] == "" {
-			t.Errorf("installer-files.ts diagnose_delivery missing fix for %s (%q)", name, code)
+		if shMapped[code] == "" {
+			t.Errorf("onboard.sh diagnose_delivery missing fix for %s (%q)", name, code)
 		}
 		if docMapped[code] == "" {
 			t.Errorf("docs/operations/endpoint-troubleshooting.md missing Delivery failure codes fix for %s (%q)", name, code)

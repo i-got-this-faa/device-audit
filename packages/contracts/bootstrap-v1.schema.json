@@ -55,6 +55,10 @@
           "type": "string",
           "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
         },
+        "device_name": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?![\\s\\S])"
+        },
         "signature": {
           "type": "string",
           "pattern": "^[0-9a-f]{128}(?![\\s\\S])"
@@ -323,7 +327,8 @@
             "tls_required",
             "installer_revoked",
             "installer_expired",
-            "installer_exhausted"
+            "installer_exhausted",
+            "device_name_taken"
           ]
         }
       }

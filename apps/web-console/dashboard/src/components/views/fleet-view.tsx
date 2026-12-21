@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { DeviceLink } from "@/components/device-name";
 import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, SlidersHorizontal } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
@@ -38,7 +39,7 @@ export type ComponentCohortDenominators = {
 export type FleetDiagnosticEvidenceRef = { reference_id: string; sha256: string; size_bytes: number };
 
 export type FleetDeviceViewRow = {
-  DeviceID: string; SigningKeyID: string; EnrolledAt: string; RevokedAt: string; HasSample: boolean;
+  DeviceID: string; Name?: string; SigningKeyID: string; EnrolledAt: string; RevokedAt: string; HasSample: boolean;
   LastObservedAt: string; FixtureSource: boolean; HasInventory: boolean; InventoryRevision: number;
   InventoryObservedAt: string; GroupID: string; NetworkSegmentID: string; Components: List<InventoryComponentRow>;
   MissingModelCount: number; DiagnosticCount: number; LatestDiagnosticAt: string; LatestDiagnosticStatus: string;
@@ -46,7 +47,7 @@ export type FleetDeviceViewRow = {
   FleetGroupURL: string; FleetSegmentURL: string;
 };
 export type FleetDiagnosticViewRow = {
-  AssignmentID: string; DeviceID: string; GroupID: string; NetworkSegmentID: string; ProbeID: string;
+  AssignmentID: string; DeviceID: string; DeviceName?: string; GroupID: string; NetworkSegmentID: string; ProbeID: string;
   ProbeLabel: string; ComponentID: string; Status: string; StatusLabel: string; ResultState: string;
   ResultReason: string; IssuedAt: string; TerminalAt: string; RawEvidenceCount: number;
   DeduplicatedEvidence: number; DuplicateEvidenceRemoved: number; Evidence: List<FleetDiagnosticEvidenceRef>;
@@ -285,7 +286,7 @@ export function FleetScopeTabs({ fleet }: { fleet: FleetData }) {
     ...list(fleet.GroupLinks).map((link) => ({ href: link.URL, label: `Group: ${link.Label}`, current: link.Selected, group: "group" })),
     ...list(fleet.SegmentLinks).map((link) => ({ href: link.URL, label: `Segment: ${link.Label}`, current: link.Selected, group: "segment" })),
     ...(fleet.Scope === "device" && fleet.DeviceID ? [{
-      href: `/console/fleet?scope=device&device_id=${encodeURIComponent(fleet.DeviceID)}`, label: `Device: ${fleet.DeviceID}`, current: true, group: "device",
+      href: `/console/fleet?scope=device&device_id=${encodeURIComponent(fleet.DeviceID)}`, label: `Device: ${list(fleet.Devices).find((d) => d.DeviceID === fleet.DeviceID)?.Name || fleet.DeviceID}`, current: true, group: "device",
     }] : []),
   ];
   if (!tabs.length) return null;
@@ -341,8 +342,8 @@ function ComponentsSheet({ device }: { device: FleetDeviceViewRow }) {
     <SheetTrigger asChild><Button variant="link" size="sm" className="h-auto p-0 tabular-nums">{components.length} components</Button></SheetTrigger>
     <SheetContent className="overflow-y-auto data-[side=right]:sm:max-w-md">
       <SheetHeader>
-        <SheetTitle className={monoClass}>{device.DeviceID}</SheetTitle>
-        <SheetDescription>Inventory revision {device.InventoryRevision}, observed {device.InventoryObservedAt}</SheetDescription>
+        <SheetTitle className={monoClass}>{device.Name || device.DeviceID}</SheetTitle>
+        <SheetDescription>{device.Name && <span className={`${monoClass} block`}>{device.DeviceID}</span>}Inventory revision {device.InventoryRevision}, observed {device.InventoryObservedAt}</SheetDescription>
       </SheetHeader>
       <div className="px-4 pb-6">
         <FactList className="grid-cols-1" items={components.map((component): [string, React.ReactNode, boolean] => [
@@ -356,12 +357,13 @@ function ComponentsSheet({ device }: { device: FleetDeviceViewRow }) {
 }
 
 const deviceColumns = (canAdmin: boolean) => [
-  deviceColumn.accessor("DeviceID", {
+  deviceColumn.accessor((row) => [row.Name, row.DeviceID].filter(Boolean).join(" "), {
+    id: "DeviceID",
     header: "Device", filterFn: "includesString", sortFn: "alphanumeric", enableHiding: false,
     cell: ({ row }) => {
       const device = row.original;
       return <span className="flex items-baseline gap-2" data-device={device.DeviceID}>
-        <Link className={`${monoClass} font-medium ${linkClass} max-w-64 truncate`} title={device.DeviceID} href={device.DeviceURL}>{device.DeviceID}</Link>
+        <DeviceLink id={device.DeviceID} name={device.Name} href={device.DeviceURL} />
         {device.RevokedAt && <StatusText tone="revoked" className="text-xs">Revoked</StatusText>}
         {device.FixtureSource && <span className="text-xs text-muted-foreground">Fixture</span>}
         <Link className={`text-xs ${linkClass}`} href={device.FleetDeviceURL}>Scope</Link>
@@ -587,7 +589,8 @@ const diagColumns = [
   diagColumn.accessor("DeviceID", {
     header: "Device", enableSorting: false,
     cell: ({ row }) => <span className="grid">
-      <Link className={`${monoClass} ${linkClass}`} href={row.original.DeviceURL}>{row.original.DeviceID}</Link>
+      <Link className={`${monoClass} ${linkClass}`} href={row.original.DeviceURL} title={row.original.DeviceID}>{row.original.DeviceName || row.original.DeviceID}</Link>
+      {row.original.DeviceName && <span className="font-mono text-[11px] text-muted-foreground">{row.original.DeviceID}</span>}
       <span className="text-xs text-muted-foreground">{row.original.GroupID || "No group"} · {row.original.NetworkSegmentID || "No segment"}</span>
     </span>,
   }),

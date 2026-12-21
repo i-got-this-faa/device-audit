@@ -120,6 +120,7 @@ type dashboardCondition struct {
 }
 
 type dashboardRow struct {
+	Name           string    `json:"name,omitempty"`
 	ID             string    `json:"id"`
 	URL            string    `json:"url"`
 	Freshness      Freshness `json:"freshness"`
@@ -221,7 +222,7 @@ func (v *OverviewView) DashboardSnapshot() DashboardSnapshot {
 				reporting = append(reporting, sub.Key)
 			}
 		}
-		snapshot.Rows = append(snapshot.Rows, dashboardRow{ID: row.ID, URL: row.URL, Freshness: row.Freshness,
+		snapshot.Rows = append(snapshot.Rows, dashboardRow{ID: row.ID, Name: row.Name, URL: row.URL, Freshness: row.Freshness,
 			FreshnessLabel: row.FreshnessLabel, FixtureSource: row.FixtureSource, HasSample: row.HasSample, Sequence: sequence,
 			AgeLabel: row.AgeLabel, AgeSeconds: row.AgeSeconds, Marker: row.Marker, Condition: status,
 			BatteryHealth: row.Condition.BatteryHealth, SSDWear: row.Condition.Wear,

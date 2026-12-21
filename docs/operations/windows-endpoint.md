@@ -47,10 +47,14 @@ Save the response directly in an admin-only NTFS directory. `-BootstrapFile`
 keeps the strict secret check and accepts only SYSTEM, Administrators and the
 installing administrator in the file's owner and access checks, printing an
 exact `icacls` fix command if refused. Keep the JSON out of command arguments,
-history and logs. The command takes the file path. For one-click installs using
-an Onboarding enrollment config (`-EnrollmentConfig` / `DeviceAuditSetup.exe`),
-see the [Windows package README](../../packaging/windows/README.md#install-with-an-installer-config):
-it accepts read-only broad ACLs on a file the installing administrator owns
+history and logs. The command takes the file path.
+
+With an Onboarding config, run `DeviceAuditSetup.exe`, confirm the JSON
+file and choose a custom ID or leave it blank for the next number.
+The wizard previews the name using the installer prefix. See the
+[Windows package README](../../packaging/windows/README.md#install-with-an-installer-config)
+for silent installs and PowerShell options.
+Setup accepts read-only broad ACLs on a file the installing administrator owns
 and FAT/exFAT removable media, refuses files owned by other accounts and
 non-admin write/DAC/owner grants,
 validates the staged `device-audit.enrollment-config.v1` bytes, and reminds the

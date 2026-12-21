@@ -44,6 +44,12 @@ endpoint-agent --enroll --state-dir /private/parent/endpoint-identity \
   --enrollment-config /private/installer.json
 ```
 
+Add `--name-suffix front-desk` for a name such as `lab-a-front-desk`.
+Omit it for the next number under the installer prefix. A suffix needs
+1 to 31 lowercase letters, digits or interior hyphens and a controller
+advertising `installer_device_name_v1`. After admission administrators can
+[rename the device](../../packages/contracts/device-name-v1.md) in Devices.
+
 `--enrollment-config` replaces `--enrollment-origin`, `--ca-file` and the token
 on standard input. The agent probes each origin's discovery route for up to 5
 seconds, in order. It uses the first controller that passes TLS verification
@@ -54,9 +60,10 @@ legacy exchange that could spend another use. It signs the deployment, installer
 device and both public keys to obtain a one-use bootstrap token. It pins
 its keys and device ID before it uses the network, so rerunning after an
 outage or after success is safe. A rerun after success prints the stored
-receipt and spends no installer use. The Linux script from the console runs
-this command as root with `/var/lib/device-audit/identity` as the state
-directory. Linux has no service host yet, so the script only enrolls.
+receipt and spends no installer use. The Linux and macOS script that the
+controller serves at `/v1/enrollment/install.sh` runs this command as root with `/var/lib/device-audit/identity` as the state
+directory. On Linux the script starts reporting through systemd. On macOS
+it enrolls only.
 
 The parent directory must already exist and be protected against replacement
 by unrelated users. The endpoint creates only its own final directory. The
@@ -400,7 +407,8 @@ Start-Service DeviceAuditEndpoint
 
 With an installer config, pass `-EnrollmentConfig installer.json` instead of
 `-EnrollmentOrigin`, `-CAFile` and `-BootstrapFile`. The service config then
-names `enrollment.config_file`. The service deletes that file once admission is
+names `enrollment.config_file` and optionally `enrollment.name_suffix` for a
+custom ID. The service deletes the credential file once admission is
 confirmed, if the file is invalid, or when redemption confirms expiry or
 revocation. It keeps the file for an SCM restart after an outage or clock error.
 

@@ -165,7 +165,7 @@ function Test-EnrollmentConfigAcl {
         if ($aceSid -in $allowedWriters) { continue }
         $mask = ConvertTo-FileRightsMask $ace['Rights']
         if (($mask -band $script:MutatingFileRightsMask) -ne 0) {
-            return @{ Allowed = $false; RemovableMedia = $false; Reason = "principal $aceSid has write, modify, full control, WriteDAC or WriteOwner access" }
+            return @{ Allowed = $false; RemovableMedia = $false; Reason = "principal $aceSid has write, modify, full control, WriteDAC or WriteOwner access"; Principal = $aceSid }
         }
     }
     return @{ Allowed = $true; RemovableMedia = $false; Reason = $null }
@@ -252,7 +252,7 @@ function Assert-EnrollmentCAPEM([string]$Value) {
 # compares it with the Go struct tags.
 $script:EnrollmentConfigKeys = @('schema_version', 'deployment_id', 'installer_id', 'origins', 'ca_pem', 'device_prefix', 'installer_key', 'expires_at')
 
-function Assert-EnrollmentConfigBytes([byte[]]$Bytes) {
+function Assert-EnrollmentConfigBytes([byte[]]$Bytes, [switch]$ReturnPrefix) {
     if ($null -eq $Bytes -or $Bytes.Length -lt 1 -or $Bytes.Length -gt $script:EnrollmentConfigMaxBytes) {
         throw 'The enrollment config exceeds the 32 KiB size limit. Download a fresh config from Onboarding in the console.'
     }
@@ -337,9 +337,28 @@ function Assert-EnrollmentConfigBytes([byte[]]$Bytes) {
                 throw "The enrollment config has an invalid ca_pem ($($_.Exception.Message)). Download a fresh config from Onboarding in the console."
             }
         }
+        if ($ReturnPrefix) { return $fields['device_prefix'].GetString() }
     } finally {
         if ($null -ne $doc) { $doc.Dispose() }
     }
+}
+
+# The wizard reads only the validated prefix. The selected path is data,
+# never embedded in the elevated PowerShell command line.
+function Write-EnrollmentPrefixFile([string]$PathFile, [string]$OutputFile) {
+    $path = [IO.File]::ReadAllText($PathFile, [Text.Encoding]::UTF8).TrimEnd([char[]]"`r`n")
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Select an ordinary enrollment config file.'
+    }
+    $stream = [IO.File]::Open($item.FullName, 'Open', 'Read', 'Read')
+    try {
+        if ($stream.Length -gt $script:EnrollmentConfigMaxBytes) { throw 'Enrollment config too large.' }
+        $bytes = [byte[]]::new($stream.Length)
+        $stream.ReadExactly($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+    $prefix = Assert-EnrollmentConfigBytes $bytes -ReturnPrefix
+    [IO.File]::WriteAllText($OutputFile, $prefix, [Text.UTF8Encoding]::new($true))
 }
 
 function Copy-EnrollmentConfig([string]$InputPath, [string]$OutputPath, [hashtable]$Acl, [string[]]$TrustedSids) {
@@ -364,6 +383,8 @@ function Copy-EnrollmentConfig([string]$InputPath, [string]$OutputPath, [hashtab
         }
         if (-not $decision.Allowed) {
             $icacls = "icacls `"$($file.FullName)`" /inheritance:r /grant:r `"*S-1-5-18:(F)`" `"*S-1-5-32-544:(F)`""
+            # /inheritance:r drops only inherited entries; an explicit grant needs its own removal.
+            if ($decision['Principal']) { $icacls += " /remove:g `"*$($decision['Principal'])`"" }
             throw "Refusing enrollment config because $($decision.Reason). Move the file to a private folder or run: $icacls"
         }
         $removableMedia = [bool]$decision.RemovableMedia
@@ -386,12 +407,12 @@ function Copy-EnrollmentConfig([string]$InputPath, [string]$OutputPath, [hashtab
     } finally { $stream.Dispose() }
     try {
         $copied = [IO.File]::ReadAllBytes($OutputPath)
-        Assert-EnrollmentConfigBytes $copied
+        $prefix = Assert-EnrollmentConfigBytes $copied -ReturnPrefix
     } catch {
         Remove-Item -LiteralPath $OutputPath -Force -ErrorAction SilentlyContinue
         throw
     }
-    return @{ RemovableMedia = $removableMedia }
+    return @{ RemovableMedia = $removableMedia; DevicePrefix = $prefix }
 }
 
 function Format-EnrollmentCompletionReport([string]$Report, [bool]$RemovableMedia) {
@@ -826,8 +847,11 @@ function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery,
             -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/bootstrap.json')) -and
             -not (Test-Path -LiteralPath (Join-Path $Root 'enrollment/installer.json'))) {
             $text = Read-EndpointAttemptLog $log $before
+            $nameLine = if ($text -cmatch '(?m)^\S+ Enrolled as ([a-z0-9][a-z0-9-]{0,63})\r?$') {
+                "$([Environment]::NewLine)Device name: $($Matches[1])"
+            } else { '' }
             $report = Get-EndpointReport $text $evidence $Delivery
-            if ($report) { return $report }
+            if ($report) { return "$report$nameLine" }
             $relay = if ($text -match '(?m) delivery relay "([a-zA-Z0-9.:\[\]%-]+)"\r?$') { $Matches[1] } else { 'the configured relay' }
             $deliveryReason = Get-EndpointDeliveryReason $text
             if ($deliveryReason) {
@@ -846,7 +870,7 @@ function Start-EndpointAndConfirm([string]$Name, [string]$Root, [bool]$Delivery,
         }
         Start-Sleep -Milliseconds 500
     } while ($deadline.Elapsed.TotalSeconds -lt $TimeoutSeconds)
-    if ($pending -and (Test-EndpointAdmission $Root)) { return $pending }
+    if ($pending -and (Test-EndpointAdmission $Root)) { return "$pending$nameLine" }
     if ($lastReason) {
         $diagnosis = Get-EndpointDeliveryDiagnosis $lastReason $lastRelay
         throw "Telemetry confirmation timed out ($lastReason). $diagnosis"

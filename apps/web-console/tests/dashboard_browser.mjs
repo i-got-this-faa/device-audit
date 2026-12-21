@@ -53,6 +53,7 @@ try {
   // The landing table is the action queue: the offline device, not the two
   // healthy current ones, which stay one search or click away.
   assert.equal(await rows().count(), 2);
+  assert.equal(await page.getByRole("button", { name: /Rename device|Set device name/ }).count(), 0);
   assert.match(await rows().nth(1).innerText(), /endpoint:browser-b\s+Offline/);
   assert.equal(await fixtureDevice().count(), 0);
   // Temp column is hidden when no row has a temperature reading; duplicated "All N devices" toolbar link is absent.
@@ -391,7 +392,84 @@ try {
   await control("budget-restore");
   await control("offline-b");
 
-  // The auth fixture has no enrollment repository. Serve only the admin read models.
+  // Mock writes and the resulting name in reads. The auth fixture has no enrollment repository.
+  let deviceName = "pilot-001";
+  const nameURL = origin + "/console/api/devices/endpoint%3Abrowser-b/name";
+  const names = [];
+  await page.route(nameURL, async (route) => {
+    const request = route.request();
+    names.push({ method: request.method(), csrf: request.headers()["x-csrf-token"], body: request.postDataJSON() });
+    if (names.length === 1) return route.fulfill({ status: 409, json: { reason: "device_name_taken" } });
+    deviceName = request.postDataJSON().name;
+    return route.fulfill({ json: { schema_version: "device-audit.device-name.v1", device_id: "endpoint:browser-b", name: deviceName } });
+  });
+  await page.route(overview, async (route) => {
+    const response = await route.fetch();
+    const snap = await response.json();
+    snap.rows.find(row => row.id === "endpoint:browser-b").name = deviceName;
+    await route.fulfill({ response, json: snap });
+  });
+  await refresh();
+  await page.getByRole("button", { name: "Rename device pilot-001" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename device" });
+  const input = rename.getByLabel("Device name", { exact: true });
+  const save = rename.getByRole("button", { name: "Save name" });
+  assert.equal(await input.inputValue(), "pilot-001");
+  assert.ok(await save.isDisabled());
+  await input.fill("pilot-");
+  assert.ok(await save.isDisabled());
+  await input.fill("pilot-002");
+  await save.click();
+  await rename.getByRole("alert").filter({ hasText: "already uses this name" }).waitFor();
+  await page.screenshot({ path: resolve(artifacts, "dashboard-rename.png"), animations: "disabled" });
+  await input.fill("pilot-front-desk");
+  await input.press("Enter");
+  const renamedLink = page.getByRole("link", { name: "pilot-front-desk", exact: true });
+  assert.equal(await renamedLink.getAttribute("href"), "/console/devices/endpoint:browser-b");
+  assert.equal(names.length, 2);
+  assert.ok(names[1].csrf);
+  assert.equal(names[1].method, "PUT");
+  assert.deepEqual(names[1].body, { schema_version: "device-audit.device-name-update.v1", name: "pilot-front-desk" });
+  await page.unroute(nameURL);
+  await page.unroute(overview);
+
+  await page.route(origin + "/console/api/views/devices", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.Inventory.Rows.find(row => row.ID === "endpoint:browser-b").Name = deviceName;
+    await route.fulfill({ response, json: view });
+  }, { times: 1 });
+  await page.goto(origin + "/console/devices");
+  await inventorySearch.fill("FRONT-DESK");
+  await renamedLink.waitFor();
+  assert.equal(await page.getByRole("table", { name: "Enrolled devices" }).getByRole("row").count(), 2);
+  await inventorySearch.fill("browser-b");
+  await page.route(origin + "/console/api/views/devices/endpoint:browser-b", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.Inventory.Detail.Name = deviceName;
+    await route.fulfill({ response, json: view });
+  }, { times: 1 });
+  await renamedLink.click();
+  await heading(deviceName).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits();
+  await header.getByText("endpoint:browser-b", { exact: true }).waitFor();
+  await header.getByRole("button", { name: "Rename device" }).click();
+  assert.equal(await input.inputValue(), deviceName);
+  await fits();
+  await page.screenshot({ path: resolve(artifacts, "dashboard-rename-mobile.png"), animations: "disabled" });
+  await page.route(nameURL, route => route.fulfill({ status: 403, body: "fresh sign-in required" }), { times: 1 });
+  await input.fill("pilot-003");
+  await save.click();
+  const reauth = rename.getByRole("link", { name: "Sign in again" });
+  assert.equal(await reauth.getAttribute("href"), "/auth/login?return_to=%2Fconsole%2Fdevices%2Fendpoint%3Abrowser-b");
+  await input.press("Escape");
+  await rename.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
+  await page.setViewportSize({ width: 1440, height: 960 });
+
+  // Serve the admin read models for onboarding.
   let complete = false;
   await page.route("**/admin/enrollment-settings", route => route.fulfill({ json: { origins: [origin], ca_pem: null } }));
   await page.route("**/admin/enrollment-installers", route => route.fulfill({ json: {
@@ -413,6 +491,9 @@ try {
   assert.equal(await checklist.getByRole("listitem").count(), 3);
   assert.equal(await page.getByRole("button", { name: "Create installer", exact: true }).isEnabled(), true);
   assert.match(await checklist.innerText(), /1 of 4 complete[\s\S]*mesh[\s\S]*installer[\s\S]*Windows/);
+  await page.getByLabel("Device prefix").fill("lab-a");
+  await page.getByText("lab-a-001", { exact: true }).waitFor();
+  await page.getByText("lab-a-front-desk", { exact: true }).waitFor();
   await page.screenshot({ path: resolve(artifacts, "onboarding-first-run.png"), fullPage: true });
   await page.route("**/admin/enrollment-settings", route =>
     route.fulfill({ status: 404, json: { reason: "enrollment_settings_required" } }), { times: 1 });

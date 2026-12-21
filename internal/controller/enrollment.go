@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/controller/onboard"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -23,6 +24,11 @@ type EnrollmentService struct {
 	defaultOrigin               string
 	windowsSetupURL             string
 	meshDelivery                *contracts.MeshDeliveryConfigV1
+	// agents are the endpoint-agent binaries the onboarding script downloads.
+	agents []onboard.Agent
+	// tlsPin is the base64 SHA-256 of the serving certificate's public key,
+	// which the console's curl command pins when the deployment CA is private.
+	tlsPin string
 }
 
 // SetMeshDelivery configures the admitted mesh delivery parameters returned in
@@ -157,11 +163,22 @@ func (s *EnrollmentService) admit(w http.ResponseWriter, r *http.Request) {
 		enrollmentRepositoryError(w, err)
 		return
 	}
+	s.setEnrolledName(w, r, result.DeviceID)
 	if s.meshDelivery != nil {
 		result.MeshDelivery = s.meshDelivery
 	}
 	w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.FormatCapabilitiesHeader(contracts.ControllerCapabilities()...))
 	writeJSON(w, http.StatusCreated, result)
+}
+
+func (s *EnrollmentService) setEnrolledName(w http.ResponseWriter, r *http.Request, deviceID string) {
+	// Admission has committed. A failed display-name lookup must never turn
+	// that success into an uncertain response or change the saved receipt.
+	var name string
+	if err := s.repository.db.QueryRowContext(r.Context(), `SELECT name FROM device_names
+		WHERE deployment_id=$1 AND device_id=$2`, s.repository.deploymentID, deviceID).Scan(&name); err == nil {
+		w.Header().Set(contracts.EnrolledDeviceNameHeader, name)
+	}
 }
 
 // readMeshDelivery serves the mesh parameters that admission returns, so an
@@ -199,7 +216,7 @@ func enrollmentRepositoryError(w http.ResponseWriter, err error) {
 	switch rejection.Reason {
 	case contracts.EnvelopeRejectionInvalidPayload:
 		status = http.StatusBadRequest
-	case contracts.EnvelopeRejectionChallengeReused, contracts.EnvelopeRejectionEnrollmentConflict:
+	case contracts.EnvelopeRejectionChallengeReused, contracts.EnvelopeRejectionEnrollmentConflict, contracts.EnrollmentRejectionDeviceNameTaken:
 		status = http.StatusConflict
 	case contracts.EnvelopeRejectionStorageUnavailable:
 		status = http.StatusServiceUnavailable

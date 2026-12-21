@@ -28,6 +28,7 @@ func (s *InventoryService) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/devices/{id}/inventory", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.read)))
 	mux.Handle("PUT /console/api/devices/{id}/inventory", s.auth.RequireFreshAdmin(http.HandlerFunc(s.update)))
 	mux.Handle("POST /console/api/device-groups", s.auth.RequireFreshAdmin(http.HandlerFunc(s.assignGroup)))
+	mux.Handle("PUT /console/api/devices/{id}/name", s.auth.RequireFreshAdmin(http.HandlerFunc(s.renameDevice)))
 }
 
 // assignGroup moves up to 1,000 devices into one group, or out of every group.

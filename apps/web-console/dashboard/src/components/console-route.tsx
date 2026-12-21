@@ -12,6 +12,7 @@ import { SectionCards } from "@/components/section-cards";
 import { formatCount } from "@/lib/format";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { EnrollDevice } from "@/components/enroll-device";
+import { RenameDevice } from "@/components/device-name";
 import { MoveToGroup } from "@/components/move-to-group";
 import {
   DeviceFixturesView, DeviceInventoryView, DiagnosticsView, HistoryView, InventorySummary, PredictionsView,
@@ -30,6 +31,8 @@ type ConsolePage = {
   Subject: string;
   Role: string;
   Message?: string;
+  // The memorable name of the device a per-device page shows, when it has one.
+  DeviceName?: string;
   Bindings?: { Subject: string; Role: string }[] | null;
   Devices?: DeviceFixtures;
   Inventory?: DeviceInventory;
@@ -65,8 +68,12 @@ function PageActions({ data, csrf, admin, screen, device }: {
   if (data.Inventory && screen === "devices") {
     return admin && data.Inventory.State !== "not-configured" ? <div className="flex gap-2"><MoveToGroup /><EnrollDevice csrf={csrf} /></div> : null;
   }
-  if (data.Inventory?.Detail?.FleetDeviceURL) {
-    return <ActionLink href={data.Inventory.Detail.FleetDeviceURL} label="Fleet trends" compact="Fleet" />;
+  if (data.Inventory?.Detail) {
+    const detail = data.Inventory.Detail;
+    return <>
+      <RenameDevice key={detail.ID} id={detail.ID} name={detail.Name} />
+      {detail.FleetDeviceURL && <ActionLink href={detail.FleetDeviceURL} label="Fleet trends" compact="Fleet" />}
+    </>;
   }
   if (data.Fleet?.State === "ready") return <FleetFilters fleet={data.Fleet} />;
   if (data.Lifecycle && device && !data.Lifecycle.AccessDenied && !data.Lifecycle.FatalError) {
@@ -187,8 +194,14 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   const fleet = page?.Fleet;
   const navigation = useMemo(() => fleet?.State === "ready" ? <FleetScopeTabs fleet={fleet} /> : null, [fleet]);
   const inventory = page?.Inventory;
+  // A named device's pages lead with the name, so keep the permanent ID in view.
+  const deviceName = page?.DeviceName;
+  const namedID = inventory?.Detail?.Name ? inventory.Detail.ID : deviceName ? device : undefined;
   const summary = useMemo(() => screen === "devices" && inventory?.State === "ready" && !inventory.IsDetail
-    ? <InventorySummary inventory={inventory} /> : null, [screen, inventory]);
+    ? <InventorySummary inventory={inventory} />
+    : namedID ? <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      Device ID <code className="select-all">{namedID}</code>
+    </p> : null, [screen, inventory, namedID]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -241,7 +254,7 @@ export function ConsoleRoute({ screen, device }: { screen: ConsoleScreen; device
   const assistantHref = device && !page?.Devices ? "/console/assistant?" + new URLSearchParams({ device }) : undefined;
 
   return <div className="relative z-10 flex min-w-0 flex-1 flex-col" aria-busy={state.kind === "loading" || pending || saving}>
-    <ConsoleHeader title={device ?? page?.Title ?? screenTitles[screen]} parents={parentsFor(screen, device)} summary={summary} navigation={navigation} actions={actions} assistantHref={assistantHref} />
+    <ConsoleHeader title={inventory?.Detail?.Name || page?.DeviceName || device || page?.Title || screenTitles[screen]} parents={parentsFor(screen, device)} summary={summary} navigation={navigation} actions={actions} assistantHref={assistantHref} />
     {applied?.error && <div className="px-4 pt-4 lg:px-6"><Alert role="alert" variant="destructive"><AlertDescription>{applied.error}</AlertDescription></Alert></div>}
     {page ? <PageBody page={page} screen={screen} onSubmit={submit} saving={saving} /> : state.kind === "loading" ?
       <div className="flex flex-col gap-4 py-4 md:gap-5 md:py-5" role="status" aria-label="Loading view">

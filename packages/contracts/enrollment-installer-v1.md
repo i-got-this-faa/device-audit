@@ -36,7 +36,13 @@ checks and a sign-in from the last five minutes.
    `enrollment-config.v1` exactly once. The controller stores the SHA-256 of
    the 256-bit `installer_key`, never the key. Issuance uses the same default
    and merges the deployment CA. Without saved settings or a valid default,
-   the answer is 409 `enrollment_settings_required`.
+   the answer is 409 `enrollment_settings_required`. When the config carries a
+   CA, the response also has optional `tls_pin_sha256`: the base64 SHA-256 of
+   the controller certificate's public key. curl cannot use that CA before it
+   downloads the onboarding script, so the console's command pins this key.
+   `GET /v1/enrollment/install.sh` with the key as a bearer credential returns
+   the Linux and macOS onboarding script for the installer. Reading it spends
+   no use; a revoked, expired or used-up installer has no script.
 3. `GET /admin/enrollment-installers` returns `enrollment-installer-list.v1`,
    newest first, without keys. Each new signing-key reservation spends one
    use. Each successful legacy v1 exchange also spends one use.
@@ -59,10 +65,13 @@ checks and a sign-in from the last five minutes.
    with `Authorization: Bearer <installer_key>`. The strict request requires
    `schema_version`, `deployment_id`, `installer_id` (32 lowercase hex digits),
    `device_id`, `public_key` (Ed25519), `network_public_key` (X25519) and
-   `signature`. The keys follow enrollment-start.v1. Sign the first six fields
-   in that order using the [envelope framing](envelopes-v1.md) and encode the
-   Ed25519 signature as lowercase hex. The controller derives the **full**
-   signing key ID from the verified public key. Only the display ID is short,
+   `signature`. The keys follow enrollment-start.v1. When discovery advertises
+   `installer_device_name_v1`, a custom [device name](device-name-v1.md)
+   can be requested in the optional `device_name` field. Omit it for automatic
+   numbering. Sign the first six fields in order, appending the device name
+   as a seventh field only when present. Use the [envelope framing](envelopes-v1.md)
+   and encode the Ed25519 signature as lowercase hex. The controller derives
+   the full signing key ID from the verified public key. The permanent device ID is
    `<prefix>-<first 20 hex digits of the signing key ID>`.
    Missing or invalid proof fails the v2 request.
 
@@ -89,7 +98,8 @@ checks and a sign-in from the last five minutes.
    `installer_exhausted`. An unknown key or mismatched installer gets 403
    `bootstrap_invalid`, another deployment gets 403 `deployment_mismatch`,
    invalid proof gets 403 `invalid_signature` and malformed requests or
-   incorrect device IDs get 400 `invalid_payload`.
+   incorrect device IDs get 400 `invalid_payload`. A name outside the installer
+   prefix gets 400. A name already assigned or reserved gets 409 `device_name_taken`.
 
    During rollout the same route accepts the deprecated
    `installer-token-request.v1` with exactly `schema_version` and `device_id`

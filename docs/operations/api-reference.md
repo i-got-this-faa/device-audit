@@ -52,12 +52,12 @@ signer, metrics token) are absent otherwise and answer `404` from the mux.
 
 | Name | Used by | How it is presented | Rules |
 | --- | --- | --- | --- |
-| None | `/healthz`, `/readyz`, `/v1/enrollment/discovery`, fixture API, `/auth/login`, `/auth/callback`, `/signed-out`, dashboard shell and console assets | — | Loopback only for the fixture API. |
+| None | `/healthz`, `/readyz`, `/v1/enrollment/discovery`, `/v1/enrollment/agents/{file}`, fixture API, `/auth/login`, `/auth/callback`, `/signed-out`, dashboard shell and console assets | — | Loopback only for the fixture API. |
 | Session | `/auth/session`, `/console/*`, `/console/api/*`, `/admin/role-bindings` | Cookie `__Host-device-audit-session` set by GitHub sign-in | Idle and absolute expiry. The stored role must still match; a revoked or changed role ends the session. Roles are `viewer` and `admin`; `admin` also satisfies `viewer`. GitHub sign-in grants `admin` to active members of the configured team and denies everyone else. |
 | CSRF and Origin | Every `POST`, `PUT` | Header `Origin` equal to the configured public origin, and `X-CSRF-Token` equal to the `csrf_token` from `GET /auth/session` (form posts may send `_csrf`) | A mismatch is `403 forbidden`. |
 | Fresh administrator | Every state-changing console route and the evidence and assessment reads that create records | Session role `admin` authenticated within the last 5 minutes | An older session is `403 forbidden`; sign in again. |
 | Bootstrap bearer | `POST /v1/enrollment/challenges`, `POST /v1/enrollment` | `Authorization: Bearer <64 hex digits>`, issued once by `POST /admin/bootstrap-tokens` or `POST /v1/enrollment/installer-tokens` | Expiring and one use. Always over TLS. |
-| Installer bearer | `POST /v1/enrollment/installer-tokens`, `GET /v1/enrollment/mesh-delivery` | `Authorization: Bearer <64 hex digits>`, the `installer_key` of an installer config | Expires within 30 days, has a use limit and can be revoked. The controller stores only its SHA-256. Always over TLS. |
+| Installer bearer | `POST /v1/enrollment/installer-tokens`, `GET /v1/enrollment/mesh-delivery`, `GET /v1/enrollment/install.sh` | `Authorization: Bearer <64 hex digits>`, the `installer_key` of an installer config | Expires within 30 days, has a use limit and can be revoked. The controller stores only its SHA-256. Always over TLS. |
 | Mesh peer | Every `mesh` route | The tunnel's WireGuard peer key, resolved to an enrolled device and deployment | Unknown or revoked peers are refused and disconnected. A body's `device_id`, key or deployment is a claim checked against the peer, never the credential. |
 | Metrics bearer | `/metrics` | `Authorization: Bearer <metrics token>` | Route exists only when a token is configured. |
 
@@ -132,7 +132,7 @@ text and the device must keep its signed envelope and retry.
 - Every JSON body names a `schema_version` such as `device-audit.device-state.v1`.
   The suffix is the major version. A reader accepts only versions it knows and
   refuses the rest. Controllers advertise additive capabilities such as
-  `component_part_number` and `installer_token_request_v2` in the
+  `component_part_number`, `installer_token_request_v2` and `installer_device_name_v1` in the
   comma-separated `X-Device-Audit-Capabilities` response header on enrollment
   discovery, enrollment admission, and accepted evidence responses. Their JSON
   bodies stay unchanged for strict existing readers.
@@ -303,6 +303,7 @@ the reason. A stopped run reports a provider reason, `busy`,
 | GET | `/console/api/devices/{id}/forecast` | console | viewer | 200 | 400; 403; 404; 503 | executed: 200 401 |
 | GET | `/console/api/devices/{id}/inventory` | console | viewer | 200 inventory record; optional `revision` | 400; 403; 404; 503 | executed: 200 401 404 |
 | PUT | `/console/api/devices/{id}/inventory` | console | fresh admin | 201 record | 400; 404; 409 revision conflict or revoked device; 503 | executed: 400 401 403 |
+| PUT | `/console/api/devices/{id}/name` | console | fresh admin | 200 [device name](../../packages/contracts/device-name-v1.md) | 400 invalid name; 404 unknown device; 409 name taken; 503 | executed: 200 400 401 403 404 409 |
 | POST | `/console/api/device-groups` | console | fresh admin | 200 changed and unchanged counts | 400; 404 unknown device; 409 revoked device; 503 | executed: 400 401 403 |
 | GET | `/console/api/devices/{id}/lifecycle-history` | console | viewer | 200 | 400; 404; 503 | executed: 200 401 404 |
 | GET | `/console/api/devices/{id}/forecast-diagnostics` | console | viewer | 200 trace | 400; 403; 404; 503 | executed: 200 401 |
@@ -387,13 +388,15 @@ Installer onboarding is described in the
 | POST | `/v1/enrollment/challenges` | console | bootstrap bearer | 200 challenge | 400 `invalid_payload`; 403 `bootstrap_invalid` and other rejections, including a device ID that does not match an installer token's key; 409; 503 | executed: 403 |
 | POST | `/v1/enrollment` | console | bootstrap bearer | 201 accepted | 400 `invalid_payload`; 403 including `challenge_expired` and signature failures; 409 `challenge_reused` or `enrollment_conflict`; 503 | executed: 403 |
 | GET | `/v1/enrollment/discovery` | console | none | 200 `enrollment-discovery.v1` with the deployment's SHA-256 and `X-Device-Audit-Capabilities` header | 400 query string; 403 `tls_required` | executed: 200 |
-| POST | `/v1/enrollment/installer-tokens` | console | installer bearer and signed v2 key proof, or deprecated v1 with bearer only unless disabled | 201 one-use `bootstrap-token.v1` or (v2 only) 200 recovered `enrollment-accepted.v1` | 400 `invalid_payload`, 403 `bootstrap_invalid`, `invalid_signature`, `deployment_mismatch`, `installer_revoked`, `installer_expired` or `installer_exhausted`, 409 `enrollment_conflict`, 503 | executed: 403 |
+| POST | `/v1/enrollment/installer-tokens` | console | installer bearer and signed v2 key proof, or deprecated v1 with bearer only unless disabled | 201 one-use `bootstrap-token.v1` or (v2 only) 200 recovered `enrollment-accepted.v1` | 400 `invalid_payload`, 403 `bootstrap_invalid`, `invalid_signature`, `deployment_mismatch`, `installer_revoked`, `installer_expired` or `installer_exhausted`, 409 `enrollment_conflict` or `device_name_taken`, 503 | executed: 403 |
+| GET | `/v1/enrollment/install.sh` | console | installer bearer | 200 `text/x-shellscript`: the Linux and macOS onboarding script with this installer's config, the current controller addresses and CA, and the SHA-256 of each agent the controller serves. Spends no use | 401 no bearer; 403 `bootstrap_invalid`, `installer_revoked`, `installer_expired` or `installer_exhausted`; 409 `enrollment_settings_required`; 503 | executed: 401 |
+| GET | `/v1/enrollment/agents/{file}` | console | none | 200 the `endpoint-agent-<os>-<arch>` binary from `--agent-dir` (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`); the script checks it against the SHA-256 it was rendered with | 404 a platform the controller does not serve | executed: 404 |
 | GET | `/v1/enrollment/mesh-delivery` | console | installer bearer | 200 the `mesh_delivery` object that `enrollment-accepted.v1` carries, for an identity admitted without it. Its address holds the mesh PSK | 403 `bootstrap_invalid`, `installer_revoked` or `installer_expired` (spends no use, so a used-up installer still answers); 404 `mesh_delivery_unavailable` when the controller runs without a mesh server; 503 | executed: 403 |
 | GET | `/admin/enrollment-progress` | console | admin | 200 JSON booleans `mesh_configured`, `endpoint_reported`, `deployment_ca_included` | 503 storage unavailable | executed: 200 401 403 |
 | GET | `/admin/enrollment-settings` | console | admin | 200 `enrollment-settings.v1` | 404 `enrollment_settings_required` without saved settings or a valid `--public-origin` (default sole origin, null CA) | executed: 401 403 404 |
 | PUT | `/admin/enrollment-settings` | console | fresh admin | 200 saved settings | 400 `invalid_payload` or `ca_pem_too_large` (combined CA over 16 KiB); 503 | executed: 400 401 403 |
 | GET | `/admin/enrollment-installers` | console | admin | 200 `enrollment-installer-list.v1`, newest first, without keys | 503 | executed: 200 401 403 |
-| POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key | 400 `invalid_payload` or `ca_pem_too_large`; 409 `enrollment_settings_required` without saved settings or a valid `--public-origin`; 503 | executed: 400 401 403 |
+| POST | `/admin/enrollment-installers` | console | fresh admin | 201 `enrollment-installer-issued.v1`; the only response that carries the key. With a private deployment CA it adds `tls_pin_sha256`, the base64 SHA-256 of the controller certificate's public key, which the console's `curl --pinnedpubkey` command pins | 400 `invalid_payload` or `ca_pem_too_large`; 409 `enrollment_settings_required` without saved settings or a valid `--public-origin`; 503 | executed: 400 401 403 |
 | POST | `/admin/enrollment-installers/{id}/revocation` | console | fresh admin | 200 revoked installer; repeating keeps the first revocation | 400 malformed ID; 404; 503 | executed: 401 403 404 |
 | GET | `/admin/enrollment-setup/windows` | console | admin | 200 `DeviceAuditSetup.exe` (when local file is configured) or 302 redirect to the configured release URL | 404 local file missing | executed: 302 401 403 |
 

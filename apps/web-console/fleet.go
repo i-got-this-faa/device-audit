@@ -83,7 +83,9 @@ type FleetMetadataSummary struct {
 
 // FleetDeviceSummary represents one enrolled device in a hierarchy query.
 type FleetDeviceSummary struct {
-	DeviceID               string                  `json:"device_id"`
+	DeviceID string `json:"device_id"`
+	// Name is the device's memorable name, omitted for a device without one.
+	Name                   string                  `json:"name,omitempty"`
 	SigningKeyID           string                  `json:"signing_key_id"`
 	EnrolledAt             string                  `json:"enrolled_at"`
 	RevokedAt              string                  `json:"revoked_at,omitempty"`
@@ -129,8 +131,10 @@ type FleetDiagnosticEvidenceRef struct {
 
 // FleetDiagnosticEntry summarizes one durable diagnostic assignment across the fleet.
 type FleetDiagnosticEntry struct {
-	AssignmentID             string                       `json:"assignment_id"`
-	DeviceID                 string                       `json:"device_id"`
+	AssignmentID string `json:"assignment_id"`
+	DeviceID     string `json:"device_id"`
+	// DeviceName is the device's memorable name, omitted when it has none.
+	DeviceName               string                       `json:"device_name,omitempty"`
 	GroupID                  string                       `json:"group_id,omitempty"`
 	NetworkSegmentID         string                       `json:"network_segment_id,omitempty"`
 	ProbeID                  string                       `json:"probe_id"`
@@ -175,6 +179,7 @@ type FleetConsole interface {
 // FleetDeviceViewRow renders one device inside the fleet hierarchy table/list.
 type FleetDeviceViewRow struct {
 	DeviceID               string
+	Name                   string
 	SigningKeyID           string
 	EnrolledAt             string
 	RevokedAt              string
@@ -203,6 +208,7 @@ type FleetDeviceViewRow struct {
 type FleetDiagnosticViewRow struct {
 	AssignmentID             string
 	DeviceID                 string
+	DeviceName               string
 	GroupID                  string
 	NetworkSegmentID         string
 	ProbeID                  string
@@ -564,6 +570,7 @@ func Fleet(ctx context.Context, store FleetConsole, query url.Values, admin bool
 		devURL := "/console/devices/" + url.PathEscape(d.DeviceID)
 		row := FleetDeviceViewRow{
 			DeviceID:               d.DeviceID,
+			Name:                   d.Name,
 			SigningKeyID:           d.SigningKeyID,
 			EnrolledAt:             d.EnrolledAt,
 			RevokedAt:              d.RevokedAt,
@@ -611,6 +618,7 @@ func Fleet(ctx context.Context, store FleetConsole, query url.Values, admin bool
 		row := FleetDiagnosticViewRow{
 			AssignmentID:             entry.AssignmentID,
 			DeviceID:                 entry.DeviceID,
+			DeviceName:               entry.DeviceName,
 			GroupID:                  entry.GroupID,
 			NetworkSegmentID:         entry.NetworkSegmentID,
 			ProbeID:                  entry.ProbeID,

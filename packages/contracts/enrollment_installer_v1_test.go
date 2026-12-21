@@ -209,3 +209,44 @@ func TestInstallerProofBindsScopeAndKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallerProofBindsRequestedName(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(make([]byte, 32))
+	start := EnrollmentStartV1{SchemaVersion: EnrollmentStartV1Version, DeploymentID: "deployment:test", DeviceID: "device:test", PublicKey: hex.EncodeToString(key.Public().(ed25519.PublicKey)), NetworkPublicKey: "09" + strings.Repeat("00", 31)}
+	unnamed, err := NewInstallerTokenRequestV2(start, strings.Repeat("ab", 16), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(mustJSON(t, unnamed), "device_name") {
+		t.Fatal("an unnamed request must keep the original wire shape")
+	}
+	named, err := NewNamedInstallerTokenRequestV2(start, strings.Repeat("ab", 16), "lab-a-014", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded InstallerTokenRequestV2
+	if err := json.Unmarshal([]byte(mustJSON(t, named)), &decoded); err != nil || decoded.DeviceName == nil || *decoded.DeviceName != "lab-a-014" {
+		t.Fatalf("named request did not round-trip: %v", err)
+	}
+	if _, err := decoded.VerifiedSigningKeyID(); err != nil {
+		t.Fatal(err)
+	}
+	other := "lab-a-015"
+	decoded.DeviceName = &other
+	if _, err := decoded.VerifiedSigningKeyID(); err == nil {
+		t.Fatal("a changed name kept a valid signature")
+	}
+	decoded.DeviceName = nil
+	if _, err := decoded.VerifiedSigningKeyID(); err == nil {
+		t.Fatal("a removed name kept a valid signature")
+	}
+	for _, bad := range []string{`""`, `null`, `"Lab-A"`} {
+		wire := strings.Replace(mustJSON(t, named), `"lab-a-014"`, bad, 1)
+		if json.Unmarshal([]byte(wire), &decoded) == nil && decoded.Validate() == nil {
+			t.Errorf("device_name %s accepted", bad)
+		}
+	}
+	if _, err := NewNamedInstallerTokenRequestV2(start, strings.Repeat("ab", 16), "-bad", key); err == nil {
+		t.Error("invalid name signed")
+	}
+}

@@ -2787,6 +2787,39 @@ path. The installer path of the Windows service, `Install-DeviceAudit.ps1
 -EnrollmentConfig` and the Inno Setup build were not run on Windows. The Inno
 script was not compiled.
 
+## Memorable device names
+
+On 21 December 2026 the owner chose the installer prefix for device names,
+automatic numbering for a blank ID, and terminal prompts on Linux and macOS.
+Windows uses the existing Setup wizard. The signed installer request can
+reserve a custom name. Administrators can change the complete name later.
+Keeping the [label](../packages/contracts/device-name-v1.md) separate from the
+key-derived ID preserves admission proofs, URLs and the device's history.
+The inventory group remains independent of the prefix.
+
+## Controller-served onboarding script
+
+On 21 December 2026 the owner asked for one curl command per installer on Linux
+and macOS that elevates itself. The controller now renders the script at
+`GET /v1/enrollment/install.sh`, authenticated by the installer key, and
+serves the endpoint agents built into its image. This replaces the script the
+console generated in the browser. The command needs no file copy, carries the
+current controller addresses and CA, and checks a controller-served agent
+against a SHA-256 the script was rendered with. GitHub Releases remain the
+fallback.
+
+- The key is sent as a header, not in the URL, so it stays out of proxy and
+  shell-history URL logs. It is still visible in the pasted command, as it was
+  in the downloaded file.
+- `curl … | sh` cannot verify a private CA before the CA arrives. The console
+  pins the controller's public key (`tls_pin_sha256`, base64 SHA-256 of the
+  SPKI) with `--pinnedpubkey`, which curl checks even with `-k`. A publicly
+  trusted controller gets a plain `curl -fsSL`.
+- The script writes its body to a private temp file and reruns that file
+  through `sudo` when not root, so the same command works for any user. A
+  piped script cannot re-execute itself from standard input.
+- Reading the script spends no installer use; only redemption does.
+
 ## Endpoint-reported subsystem health and component inventory
 
 The console's subsystem strip, failure signals and device pages had been

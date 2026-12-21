@@ -236,6 +236,11 @@ func (s *PostgresRepository) AdmitEnrollment(ctx context.Context, token string, 
 		}
 		return result, repositoryUnavailable(err)
 	}
+	if authorization.Issuer == contracts.InstallerTokenIssuerV1 {
+		if err := s.lockDeviceNames(ctx, tx); err != nil {
+			return result, err
+		}
+	}
 	now := s.now().UTC()
 	if !now.Before(authorization.ExpiresAt) || now.Before(authorization.CreatedAt) {
 		return result, &RepositoryRejection{Reason: contracts.EnvelopeRejectionBootstrapInvalid}
@@ -268,7 +273,7 @@ func (s *PostgresRepository) AdmitEnrollment(ctx context.Context, token string, 
 		first = &record
 	}
 	if authorization.Issuer == contracts.InstallerTokenIssuerV1 {
-		if err := s.joinInstallerGroup(ctx, tx, authorization.ID, request.Enrollment.DeviceID, now, first, decodeRepositoryDigest(enrollmentDigest)); err != nil {
+		if err := s.applyInstallerDefaults(ctx, tx, authorization.ID, request.Enrollment.DeviceID, now, first, decodeRepositoryDigest(enrollmentDigest)); err != nil {
 			return result, err
 		}
 	}
@@ -279,19 +284,19 @@ func (s *PostgresRepository) AdmitEnrollment(ctx context.Context, token string, 
 	return contracts.EnrollmentAcceptedV1{SchemaVersion: contracts.EnrollmentAcceptedV1Version, DeploymentID: s.deploymentID, DeviceID: request.Enrollment.DeviceID, SigningKeyID: request.Enrollment.SigningKeyID, NetworkPublicKey: request.NetworkPublicKey, LastSequence: contracts.EnrollmentSequenceV1}, nil
 }
 
-// joinInstallerGroup records the group of the installer that issued the
+// applyInstallerDefaults assigns the name and records the group of the installer that issued the
 // bootstrap token as its own revision after first, so the device's hardware
 // report stays attributed to the device and the group to the installer.
-func (s *PostgresRepository) joinInstallerGroup(ctx context.Context, tx *sql.Tx, bootstrapID, deviceID string, now time.Time, first *contracts.InventoryRecordV1, enrollmentDigest []byte) error {
-	var installerID, group string
-	err := tx.QueryRowContext(ctx, `SELECT i.id, COALESCE(i.group_id,'') FROM bootstrap_tokens t
+func (s *PostgresRepository) applyInstallerDefaults(ctx context.Context, tx *sql.Tx, bootstrapID, deviceID string, now time.Time, first *contracts.InventoryRecordV1, enrollmentDigest []byte) error {
+	var installerID, group, prefix, name string
+	err := tx.QueryRowContext(ctx, `SELECT i.id, COALESCE(i.group_id,''), i.device_prefix, COALESCE(t.requested_device_name,'') FROM bootstrap_tokens t
 		JOIN enrollment_installers i ON i.deployment_id=t.deployment_id AND i.id=t.issued_by_subject
-		WHERE t.deployment_id=$1 AND t.id=$2`, s.deploymentID, bootstrapID).Scan(&installerID, &group)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && group == "" {
-		return nil
-	}
+		WHERE t.deployment_id=$1 AND t.id=$2`, s.deploymentID, bootstrapID).Scan(&installerID, &group, &prefix, &name)
 	if err != nil {
 		return repositoryUnavailable(err)
+	}
+	if err := s.nameInstallerDevice(ctx, tx, installerID, deviceID, prefix, name, now); err != nil || group == "" {
+		return err
 	}
 	record := contracts.InventoryRecordV1{
 		SchemaVersion: contracts.InventoryRecordV1Version, DeploymentID: s.deploymentID, DeviceID: deviceID,

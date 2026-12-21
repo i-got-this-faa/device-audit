@@ -18,6 +18,7 @@ import (
 
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
+	"github.com/i-got-this-faa/device-audit/internal/controller/onboard"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/health"
@@ -49,6 +50,7 @@ type doctorConfig struct {
 	chainIndependentRPCURL  string
 	metricsTokenFile        string
 	windowsSetupFile        string
+	agentDir                string
 	windowsSetupURL         string
 	predictionMinInterval   time.Duration
 	predictionMinSet        bool
@@ -233,6 +235,23 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 				fix: "point --windows-setup-file (DEVICE_AUDIT_WINDOWS_SETUP_FILE) to a readable DeviceAuditSetup.exe, or unset it to redirect to releases"})
 		} else {
 			add(doctorCheck{name: "Windows setup file", detail: cfg.windowsSetupFile})
+		}
+	}
+	if cfg.agentDir != "" {
+		agents, err := onboard.LoadAgents(cfg.agentDir)
+		switch {
+		case err != nil:
+			add(doctorCheck{name: "Endpoint agents", problem: err.Error(),
+				fix: "point --agent-dir (DEVICE_AUDIT_AGENT_DIR) to a readable directory of endpoint-agent-<os>-<arch> files, or unset it so onboarding downloads GitHub releases"})
+		case len(agents) == 0:
+			add(doctorCheck{name: "Endpoint agents", problem: "no endpoint-agent-<os>-<arch> files in " + cfg.agentDir,
+				fix: "build them with go build -o " + cfg.agentDir + "/endpoint-agent-linux-amd64 ./apps/endpoint-agent (GOOS and GOARCH per platform), or unset --agent-dir"})
+		default:
+			targets := make([]string, 0, len(agents))
+			for _, agent := range agents {
+				targets = append(targets, agent.Target)
+			}
+			add(doctorCheck{name: "Endpoint agents", detail: strings.Join(targets, ", ")})
 		}
 	}
 	if cfg.windowsSetupURL != "" {

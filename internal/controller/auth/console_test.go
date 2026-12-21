@@ -78,7 +78,7 @@ func TestConsoleNavigationAuthorization(t *testing.T) {
 			t.Fatalf("unsafe return path %q", target)
 		}
 	}
-	for _, target := range []string{"/console/recommendations", "/console/insights", "/console/devices/fixture-laptop"} {
+	for _, target := range []string{"/console/recommendations", "/console/insights", "/console/onboarding", "/console/devices/fixture-laptop"} {
 		if !allowedReturnTo(target) {
 			t.Fatalf("console page %q refused as a return path", target)
 		}

@@ -35,6 +35,7 @@ param(
     # An installer's enrollment-config.v1 from the console. It carries its own
     # origins and CA, so it replaces -EnrollmentOrigin, -CAFile and -BootstrapFile.
     [string]$EnrollmentConfig,
+    [string]$NameSuffix,
     [string]$SamplingConfig,
     [ValidateRange(1048576, 1073741824)][long]$MaxEvidenceBytes = 64MB,
     [ValidateRange(1, 65536)][int]$MaxEvidenceRecords = 4096,
@@ -69,6 +70,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw "$name is already installed; run Uninstall-EndpointService.ps1 first." }
 if (($EnrollmentOrigin -or $BootstrapFile) -and -not ($EnrollmentOrigin -and $BootstrapFile)) { throw 'Enrollment needs both -EnrollmentOrigin and -BootstrapFile.' }
 if ($EnrollmentConfig -and ($EnrollmentOrigin -or $BootstrapFile -or $CAFile)) { throw '-EnrollmentConfig replaces -EnrollmentOrigin, -CAFile and -BootstrapFile.' }
+if ($NameSuffix -and (-not $EnrollmentConfig -or $NameSuffix -cnotmatch '\A[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?\z')) {
+    throw '-NameSuffix requires -EnrollmentConfig and 1 to 31 lowercase letters, digits or inner hyphens.'
+}
 $credential = if ($EnrollmentConfig) { $EnrollmentConfig } else { $BootstrapFile }
 # Only Program Files keeps ordinary users from replacing the service image.
 $programFiles = [IO.Path]::GetFullPath([Environment]::GetFolderPath('ProgramFiles')).TrimEnd('\') + '\'
@@ -130,6 +134,7 @@ try {
     } elseif ($EnrollmentConfig) {
         $credentialPath = Join-Path $enrollment 'installer.json'
         $enrollmentSection = [ordered]@{ ca_file = $null; config_file = $credentialPath }
+        if ($NameSuffix) { $enrollmentSection['name_suffix'] = $NameSuffix }
     }
     $samplingPath = $null
     if ($SamplingConfig) {

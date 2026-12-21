@@ -91,8 +91,9 @@ func (s *PostgresRepository) FleetDevices(ctx context.Context, q webconsole.Flee
 
 	rows, err := tx.QueryContext(ctx, `
 SELECT d.device_id, d.signing_key_id, d.enrolled_at, d.revoked_at,
-       ir.revision, ir.observed_at, ir.inventory
+       ir.revision, ir.observed_at, ir.inventory, COALESCE(n.name, '')
 FROM device_enrollments d
+LEFT JOIN device_names n ON n.deployment_id = d.deployment_id AND n.device_id = d.device_id
 LEFT JOIN LATERAL (
 	SELECT revision, observed_at, inventory
 	FROM inventory_revisions
@@ -116,6 +117,7 @@ ORDER BY d.device_id COLLATE "C" ASC`, s.deploymentID)
 	for rows.Next() {
 		var (
 			deviceID, signingKeyID string
+			name                   string
 			enrolledAt             time.Time
 			revokedAt              *time.Time
 			invRev                 *uint64
@@ -123,13 +125,14 @@ ORDER BY d.device_id COLLATE "C" ASC`, s.deploymentID)
 			invRaw                 []byte
 		)
 		if err := rows.Scan(&deviceID, &signingKeyID, &enrolledAt, &revokedAt,
-			&invRev, &invObs, &invRaw,
+			&invRev, &invObs, &invRaw, &name,
 		); err != nil {
 			return webconsole.FleetDevicesResponse{}, repositoryUnavailable(err)
 		}
 
 		item := webconsole.FleetDeviceSummary{
 			DeviceID:     deviceID,
+			Name:         name,
 			SigningKeyID: signingKeyID,
 			EnrolledAt:   enrolledAt.UTC().Format(time.RFC3339),
 			Components:   []webconsole.InventoryComponentRow{},
@@ -397,10 +400,11 @@ func (s *PostgresRepository) FleetDiagnostics(ctx context.Context, q webconsole.
 	rows, err := tx.QueryContext(ctx, `
 SELECT da.assignment_id, da.device_id, da.probe_id, da.arguments, da.status,
        da.issued_at, da.terminal_at, dr.state, dr.reason,
-       ir.inventory
+       ir.inventory, COALESCE(n.name, '')
 FROM diagnostic_assignments da
 LEFT JOIN diagnostic_results dr
   ON dr.deployment_id = da.deployment_id AND dr.assignment_id = da.assignment_id
+LEFT JOIN device_names n ON n.deployment_id = da.deployment_id AND n.device_id = da.device_id
 LEFT JOIN LATERAL (
 	SELECT inventory
 	FROM inventory_revisions
@@ -418,6 +422,7 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 	for rows.Next() {
 		var (
 			assignmentID, deviceID, probeID, status string
+			deviceName                              string
 			argsRaw, invRaw                         []byte
 			issuedAt                                time.Time
 			terminalAt                              *time.Time
@@ -425,7 +430,7 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 		)
 		if err := rows.Scan(&assignmentID, &deviceID, &probeID, &argsRaw, &status,
 			&issuedAt, &terminalAt, &resState, &resReason,
-			&invRaw); err != nil {
+			&invRaw, &deviceName); err != nil {
 			return webconsole.FleetDiagnosticsResponse{}, repositoryUnavailable(err)
 		}
 
@@ -457,6 +462,7 @@ ORDER BY da.issued_at DESC, da.assignment_id DESC`, s.deploymentID)
 		entry := webconsole.FleetDiagnosticEntry{
 			AssignmentID:     assignmentID,
 			DeviceID:         deviceID,
+			DeviceName:       deviceName,
 			GroupID:          groupID,
 			NetworkSegmentID: segmentID,
 			ProbeID:          probeID,

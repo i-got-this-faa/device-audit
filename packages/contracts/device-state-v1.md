@@ -7,6 +7,8 @@ the Go types are the source of truth.
 - `DeviceStateV1` holds deployment, device, signing key ID, enrollment time,
   `revoked_at` (null unless revoked) and `last_sequence`, the committed replay
   mark.
+- `name` holds the current [device name](device-name-v1.md) when assigned.
+  Unnamed devices omit it. Pagination and lookup always use `device_id`.
 - `latest` is the sample stored at `last_sequence`: sequence, payload `source`
   (`fixture` or `endpoint`), `collected_at`, controller `received_at`, the
   signed request SHA-256, the telemetry v2 metrics with explicit units and

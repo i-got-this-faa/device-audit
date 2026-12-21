@@ -111,7 +111,8 @@ func enrollWithCapabilities(ctx context.Context, s *identityStore, client *http.
 	if err != nil {
 		return contracts.EnrollmentAcceptedV1{}, nil, err
 	}
-	return enrollIdentityWithCapabilities(ctx, s, i, client, origin, token, false)
+	accepted, headers, err := enrollIdentityWithHeaders(ctx, s, i, client, origin, token, false)
+	return accepted, contracts.ParseCapabilitiesHeader(headers.Values(contracts.ControllerCapabilitiesHeader)...), err
 }
 
 // pendingIdentity loads the identity to enroll, creating keys on first use.
@@ -151,13 +152,13 @@ func (s *identityStore) pinScope(start contracts.EnrollmentStartV1) error {
 }
 
 func enrollIdentity(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1) (contracts.EnrollmentAcceptedV1, error) {
-	accepted, _, err := enrollIdentityWithCapabilities(ctx, s, i, client, origin, token, false)
+	accepted, _, err := enrollIdentityWithHeaders(ctx, s, i, client, origin, token, false)
 	return accepted, err
 }
 
 const admissionPendingFile = "admission.pending"
 
-func enrollIdentityWithCapabilities(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1, installer bool) (contracts.EnrollmentAcceptedV1, []string, error) {
+func enrollIdentityWithHeaders(ctx context.Context, s *identityStore, i *identity, client *http.Client, origin string, token contracts.BootstrapTokenV1, installer bool) (contracts.EnrollmentAcceptedV1, http.Header, error) {
 	var accepted contracts.EnrollmentAcceptedV1
 	start := i.start(token.DeploymentID, token.DeviceID)
 	if err := start.Validate(); err != nil {
@@ -199,8 +200,7 @@ func enrollIdentityWithCapabilities(ctx context.Context, s *identityStore, i *id
 	if err != nil {
 		return saved, nil, err
 	}
-	caps := contracts.ParseCapabilitiesHeader(headers.Values(contracts.ControllerCapabilitiesHeader)...)
-	return saved, caps, nil
+	return saved, headers, nil
 }
 
 func (s *identityStore) saveAcceptance(start contracts.EnrollmentStartV1, accepted contracts.EnrollmentAcceptedV1) (contracts.EnrollmentAcceptedV1, error) {

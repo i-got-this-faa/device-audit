@@ -17,7 +17,7 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
-import { acceptsInstallers, agentReleasesURL, download, linuxScript, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
+import { acceptsInstallers, download, installCommand, installScriptPath, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
 import { adminRequest } from "@/lib/admin-request";
 import { groupIDPattern } from "@/lib/format";
 import { isRecord, useConsoleData, type RequestState } from "@/lib/use-console-data";
@@ -27,7 +27,7 @@ type Installer = {
   id: string; label: string; device_prefix: string; max_uses: number; uses: number;
   created_by: string; created_at: string; expires_at: string; revoked_at: string | null; group_id?: string;
 };
-type Issued = { installer: Installer; config: EnrollmentConfig };
+type Issued = { installer: Installer; config: EnrollmentConfig; tlsPin?: string };
 
 const maxOrigins = 8;
 const lifetimes = [{ hours: 24, label: "1 day" }, { hours: 72, label: "3 days" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
@@ -54,7 +54,9 @@ function readInstallers(raw: unknown): InstallerList | undefined {
 
 function readIssued(raw: unknown): Issued | undefined {
   if (!isRecord(raw) || !isInstaller(raw.installer) || !isRecord(raw.config) || raw.config.schema_version !== "device-audit.enrollment-config.v1") return;
-  return { installer: raw.installer, config: raw.config as EnrollmentConfig };
+  const pin = raw.tls_pin_sha256;
+  if (pin !== undefined && (typeof pin !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(pin))) return;
+  return { installer: raw.installer, config: raw.config as EnrollmentConfig, tlsPin: pin };
 }
 
 // canonicalOrigin returns https://host[:port] for an address, or undefined.
@@ -271,6 +273,7 @@ function SettingsForm({ initial, deploymentCA, saved, csrf, onSaved }: { initial
 }
 
 function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boolean; onIssued: (issued: Issued) => void }) {
+  const [prefix, setPrefix] = useState("device");
   const { sessionExpired } = useConsoleWorkspace();
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -296,6 +299,7 @@ function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boole
       return;
     }
     form.reset();
+    setPrefix("device");
     onIssued(issued);
   }
 
@@ -307,20 +311,34 @@ function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boole
       </CardHeader>
       <CardContent className="grid gap-4 @xl/main:grid-cols-2">
         <div className="grid gap-2 @xl/main:col-span-2">
-          <Label htmlFor="installer-label">Name</Label>
+          <Label htmlFor="installer-label">Installer name</Label>
           <Input id="installer-label" name="label" required maxLength={64} placeholder="Lab A laptops" autoComplete="off" />
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="installer-prefix">Device ID prefix</Label>
-          <Input id="installer-prefix" name="device_prefix" required maxLength={32} pattern="[a-z0-9][a-z0-9\-]*" defaultValue="device"
+          <Label htmlFor="installer-prefix">Device prefix</Label>
+          <Input id="installer-prefix" name="device_prefix" required maxLength={32} pattern="[a-z0-9][a-z0-9\-]*" value={prefix}
+            onChange={(event) => setPrefix(event.target.value.toLowerCase())} aria-describedby="prefix-guidance" autoCapitalize="none"
             autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />
-          <p className="text-xs text-muted-foreground">Devices are named prefix-&lt;key fingerprint&gt;.</p>
+          <p id="prefix-guidance" className="text-xs text-muted-foreground">Use lowercase letters, numbers and hyphens. Start with a letter or number.</p>
         </div>
         <div className="grid gap-2">
           <Label htmlFor="installer-group">Group (optional)</Label>
           <Input id="installer-group" name="group_id" maxLength={128} pattern={groupIDPattern} placeholder="crie.lab-1"
             autoComplete="off" spellCheck={false} className="font-mono text-[13px]" />
           <p className="text-xs text-muted-foreground">The lab or area its devices join. Letters, digits, . _ : and -.</p>
+        </div>
+        <div className="grid min-w-0 gap-1.5 border-y py-3 text-sm @xl/main:col-span-2">
+          <p className="font-medium">Example device names</p>
+          <p className="text-xs text-muted-foreground">Leave the ID blank for the next number or type a custom ID. Admins can rename devices later.</p>
+          <dl className="grid min-w-0 gap-x-4 gap-y-2 text-xs @xl/main:grid-cols-2">
+            {[["Next number", "001"], ["Custom ID", "front-desk"]].map(([label, id]) =>
+              <div key={id} className="grid min-w-0 gap-1">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="font-mono text-[13px] [overflow-wrap:anywhere]">
+                  <span className="text-muted-foreground">{prefix || "device"}-</span><strong>{id}</strong>
+                </dd>
+              </div>)}
+          </dl>
         </div>
         <div className="grid gap-2">
           <Label htmlFor="installer-uses">Device limit</Label>
@@ -344,29 +362,54 @@ function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boole
 }
 
 function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => void }) {
-  const { config, installer } = issued;
+  const { config, installer, tlsPin } = issued;
   const [copied, setCopied] = useState(false);
+  const [scriptProblem, setScriptProblem] = useState<string>();
+  const command = installCommand(config, tlsPin);
   const script = linuxScriptName(config.device_prefix);
-  const unixCommand = `sudo sh ${script}`;
+  async function copy() {
+    await navigator.clipboard?.writeText(command);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+  // The controller renders the same script the command runs.
+  async function downloadScript() {
+    setScriptProblem(undefined);
+    try {
+      const response = await fetch(installScriptPath, { headers: { Authorization: `Bearer ${config.installer_key}` }, cache: "no-store" });
+      if (!response.ok) throw new Error(String(response.status));
+      download(script, await response.text(), "text/x-shellscript");
+    } catch {
+      setScriptProblem("The controller did not return the script. Copy the command instead, or try again.");
+    }
+  }
   return <Alert role="status">
-    <AlertTitle>{installer.label} is ready to download</AlertTitle>
-    <AlertDescription className="grid gap-3">
-      <span>These files hold the installer key. The controller shows it only now, so download what you need before you close this.</span>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" onClick={() => download(script, linuxScript(config, installer.label), "text/x-shellscript")}>Download for Linux / macOS</Button>
-        <Button type="button" size="sm" onClick={() => download(windowsConfigName, windowsConfig(config), "application/json")}>Download Windows config</Button>
-        <Button asChild size="sm" variant="secondary"><a href="/admin/enrollment-setup/windows" download="DeviceAuditSetup.exe">Download Setup EXE</a></Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => { void navigator.clipboard?.writeText(unixCommand); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? "Copied" : "Copy command"}</Button>
-        <Button type="button" size="sm" variant="outline" onClick={onDone}>Done</Button>
-      </div>
-      <dl className="grid gap-x-6 gap-y-2 text-sm @xl/main:grid-cols-[auto_1fr]">
-        <dt className="text-xs text-muted-foreground">Linux / macOS</dt>
-        <dd><code className="font-mono text-xs break-all text-foreground">{unixCommand}</code> <span className="text-xs text-muted-foreground">Installs the latest endpoint-agent, enrolls, and starts the reporting service. On macOS it enrolls only.</span>
-          <span className="mt-1 block text-xs text-muted-foreground">GitHub downloads blocked? On a network that can reach <a className="underline" href={agentReleasesURL} target="_blank" rel="noreferrer">GitHub Releases</a>, get the matching endpoint-agent archive and its SHA256SUMS. Copy both to the endpoint and run <code className="font-mono break-all text-foreground">{unixCommand} --archive &lt;archive&gt; &lt;SHA256SUMS&gt;</code>. The endpoint still needs to reach the controller.</span>
-        </dd>
-        <dt className="text-xs text-muted-foreground">Windows</dt>
-        <dd>Put <code className="font-mono text-xs text-foreground">{windowsConfigName}</code> next to <code className="font-mono text-xs text-foreground">DeviceAuditSetup.exe</code> and run the setup, or browse to the file in the wizard.</dd>
-      </dl>
+    <AlertTitle>{installer.label} is ready</AlertTitle>
+    <AlertDescription className="grid min-w-0 gap-4">
+      <span>The command and files hold the installer key. The controller shows it only now, so copy or download what you need before you close this.</span>
+      <section aria-labelledby="issued-unix" className="grid min-w-0 gap-2">
+        <h3 id="issued-unix" className="text-sm font-medium text-foreground">Linux and macOS</h3>
+        <div className="flex min-w-0 items-start gap-2 rounded-md border bg-muted/40 p-2">
+          <code className="min-w-0 flex-1 font-mono text-xs leading-5 text-foreground select-all [overflow-wrap:anywhere]">{command}</code>
+          <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. To skip the name prompt and number it automatically, change the final <code className="font-mono text-foreground">sh</code> to <code className="font-mono text-foreground">sh -s -- --automatic</code>.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="secondary" onClick={() => void downloadScript()}>Download script</Button>
+          <span className="text-xs text-muted-foreground">Or copy <code className="font-mono">{script}</code> to the machine and run <code className="font-mono">sh {script}</code>.</span>
+        </div>
+        {scriptProblem && <Problem message={scriptProblem} />}
+      </section>
+      <section aria-labelledby="issued-windows" className="grid gap-2">
+        <h3 id="issued-windows" className="text-sm font-medium text-foreground">Windows</h3>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="secondary" onClick={() => download(windowsConfigName, windowsConfig(config), "application/json")}>Download Windows config</Button>
+          <Button asChild size="sm" variant="secondary"><a href="/admin/enrollment-setup/windows" download="DeviceAuditSetup.exe">Download Setup EXE</a></Button>
+        </div>
+        <p className="text-xs text-muted-foreground">Put <code className="font-mono text-foreground">{windowsConfigName}</code> next to <code className="font-mono text-foreground">DeviceAuditSetup.exe</code> and run the setup, or browse to the file in the wizard.</p>
+      </section>
+      <p className="text-xs text-muted-foreground">Leave the ID blank for the next number, or enter an ID such as <code className="font-mono text-foreground">front-desk</code> for <code className="font-mono break-all text-foreground">{config.device_prefix}-front-desk</code>.</p>
+      <div><Button type="button" size="sm" onClick={onDone}>Done</Button></div>
     </AlertDescription>
   </Alert>;
 }

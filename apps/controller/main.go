@@ -59,6 +59,8 @@ type environment struct {
 	ChainIndependentRPCURL string
 	WindowsSetupFile       string
 	WindowsSetupURL        string
+	// AgentDir holds endpoint-agent binaries the onboarding script downloads.
+	AgentDir string
 	// CheckConfig lets `docker compose run` reuse the service's flags for --check-config.
 	CheckConfig bool
 }
@@ -92,6 +94,7 @@ func environmentFromOS() environment {
 		ChainIndependentRPCURL: os.Getenv("DEVICE_AUDIT_CHAIN_INDEPENDENT_RPC_URL"),
 		WindowsSetupFile:       os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_FILE"),
 		WindowsSetupURL:        os.Getenv("DEVICE_AUDIT_WINDOWS_SETUP_URL"),
+		AgentDir:               os.Getenv("DEVICE_AUDIT_AGENT_DIR"),
 		CheckConfig:            os.Getenv("DEVICE_AUDIT_CHECK_CONFIG") == "true",
 	}
 	return env
@@ -131,6 +134,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	refuseLegacyInstallerTokens := flags.Bool("refuse-legacy-installer-tokens", false, "reject deprecated unsigned installer-token-request.v1 exchanges")
 	windowsSetupFile := flags.String("windows-setup-file", defaults.WindowsSetupFile, "optional local DeviceAuditSetup.exe file served at /admin/enrollment-setup/windows")
 	windowsSetupURL := flags.String("windows-setup-url", defaults.WindowsSetupURL, "optional HTTPS URL redirected from /admin/enrollment-setup/windows when no local file is set")
+	agentDir := flags.String("agent-dir", defaults.AgentDir, "optional directory of endpoint-agent-<os>-<arch> binaries served to the Linux and macOS onboarding script")
 	auditRetentionInterval := flags.Duration("audit-retention-interval", time.Hour, "how often expired raw audit evidence is purged and tombstoned (SEC10); 0 disables the scheduled run")
 	predictionMinInterval := flags.Duration("prediction-min-interval", controller.DefaultPredictionMinInterval, "minimum interval between recorded health predictions per device (positive, at most 1h)")
 	predictionSweepInterval := flags.Duration("prediction-sweep-interval", controller.DefaultPredictionSweepInterval, "how often the controller sweeps enrolled active devices for due health predictions (positive, at most 1h)")
@@ -180,6 +184,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			chainIndependentRPCURL:  defaults.ChainIndependentRPCURL,
 			metricsTokenFile:        *metricsTokenFile,
 			windowsSetupFile:        *windowsSetupFile,
+			agentDir:                *agentDir,
 			windowsSetupURL:         *windowsSetupURL,
 			predictionMinInterval:   *predictionMinInterval,
 			predictionMinSet:        provided["prediction-min-interval"],
@@ -464,6 +469,16 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		}
 		if err := enrollment.SetWindowsSetup(*windowsSetupFile, *windowsSetupURL); err != nil {
 			return err
+		}
+		if *agentDir != "" {
+			if err := enrollment.SetAgentDir(*agentDir); err != nil {
+				return err
+			}
+		}
+		if tlsConfig != nil {
+			if leaf, err := x509.ParseCertificate(tlsConfig.Certificates[0].Certificate[0]); err == nil {
+				enrollment.SetServingCertificate(leaf)
+			}
 		}
 		inventory, err = controller.NewInventoryService(repository, consoleAuth)
 		if err != nil {

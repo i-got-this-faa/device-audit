@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { acceptsInstallers, linuxScript, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
+import { acceptsInstallers, installCommand, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
 import { adminRejectionFix, adminRejectionFixes } from "../dashboard/src/lib/admin-request";
 import {
   defaultMarketFor, formatPartPriceError, partPriceErrorFixes, partPriceReadinessFixes,
@@ -14,26 +14,58 @@ import { formatHardwareLabel, formatHardwareName } from "../dashboard/src/lib/fo
 const config: EnrollmentConfig = {
   schema_version: "device-audit.enrollment-config.v1",
   deployment_id: "test",
-  installer_id: "test",
+  installer_id: "0123456789abcdef0123456789abcdef",
   origins: ["https://controller.example"],
   ca_pem: null,
   device_prefix: "test",
-  installer_key: "fixture",
+  installer_key: "ab".repeat(32),
   expires_at: "2027-01-01T00:00:00Z",
 };
 
-function fixture(run: (root: string, script: string, archive: string, sha: string, env: Record<string, string>) => void) {
+// The controller renders the script (internal/controller/onboard); build its
+// renderer once and run the same code here.
+const repoRoot = join(import.meta.dir, "../../..");
+let renderer: string | undefined;
+function linuxScript(value: EnrollmentConfig, label: string, agentDir?: string) {
+  if (!renderer) {
+    const path = join(mkdtempSync(join(tmpdir(), "device-audit-onboard-render-")), "onboard-script");
+    const build = Bun.spawnSync(["go", "build", "-o", path, "./tools/onboard-script"], { cwd: repoRoot });
+    if (build.exitCode !== 0) throw new Error(build.stderr.toString());
+    renderer = path;
+  }
+  const result = Bun.spawnSync([renderer, "-label", label, ...(agentDir ? ["-agent-dir", agentDir] : [])], { stdin: Buffer.from(JSON.stringify(value)) });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  return result.stdout.toString();
+}
+
+async function fixture(run: (root: string, script: string, archive: string, sha: string, env: Record<string, string>) => void | Promise<void>,
+  options: { controllerAgent?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "device-audit-installer-test-"));
   try {
     const bin = join(root, "commands");
     mkdirSync(bin);
-    writeFileSync(join(bin, "id"), "#!/bin/sh\necho 0\n", { mode: 0o755 });
+    // FAKE_USER=1000 runs the script as a normal user; the fake sudo grants root.
+    writeFileSync(join(bin, "id"), '#!/bin/sh\necho "${FAKE_USER:-0}"\n', { mode: 0o755 });
+    writeFileSync(join(bin, "sudo"), '#!/bin/sh\necho "$*" >> "$MOCK_SUDO"\nFAKE_USER=0 exec "$@"\n', { mode: 0o755 });
     writeFileSync(join(bin, "uname"), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n', { mode: 0o755 });
     writeFileSync(join(bin, "curl"), '#!/bin/sh\necho attempted >> "$MOCK_DOWNLOADS"\nexit 22\n', { mode: 0o755 });
+    // The fake agent refuses the ID "taken" the way the controller does, and
+    // otherwise logs the assigned name like the real agent.
     writeFileSync(join(root, "endpoint-agent"), `#!/bin/sh
 state="$3"
+case " $* " in
+  *" --name-suffix taken "*) echo "endpoint identity operation failed: HTTP 409: device name taken. Choose another ID or leave it blank for automatic numbering." >&2; exit 1 ;;
+esac
 mkdir -p "$state"
 echo fixture > "$state/admission.json"
+printf '%s\\n' "$@" > "$state/args"
+name=001
+previous=
+for arg in "$@"; do
+  [ "$previous" = --name-suffix ] && name="$arg"
+  previous="$arg"
+done
+echo "Enrolled as test-$name" >&2
 echo '{"device_id":"test-device"}'
 `, { mode: 0o755 });
     const asset = "device-audit-endpoint-agent-v1.0.3-darwin-arm64.tar.gz";
@@ -41,12 +73,20 @@ echo '{"device_id":"test-device"}'
     expect(Bun.spawnSync(["tar", "-czf", archive, "-C", root, "endpoint-agent"]).exitCode).toBe(0);
     const sha = join(root, "SHA256SUMS");
     writeFileSync(sha, `${createHash("sha256").update(readFileSync(archive)).digest("hex")}  ${asset}\n`);
+    let agentDir: string | undefined;
+    if (options.controllerAgent) {
+      // The controller serves this fake agent for the fake Darwin arm64 host.
+      agentDir = join(root, "served");
+      mkdirSync(agentDir);
+      writeFileSync(join(agentDir, "endpoint-agent-darwin-arm64"), readFileSync(join(root, "endpoint-agent")));
+    }
     const script = join(root, "onboard.sh");
-    writeFileSync(script, linuxScript(config, "Test")
+    writeFileSync(script, linuxScript(config, "Test", agentDir)
       .replace('bin_dir="/usr/local/bin"', `bin_dir="${root}/installed"`));
-    run(root, script, archive, sha, {
+    await run(root, script, archive, sha, {
       PATH: `${bin}:${process.env.PATH}`,
       MOCK_DOWNLOADS: join(root, "downloads"),
+      MOCK_SUDO: join(root, "sudo-calls"),
       TMPDIR: root,
       DEVICE_AUDIT_STATE_ROOT: join(root, "state"),
     });
@@ -56,9 +96,11 @@ echo '{"device_id":"test-device"}'
 }
 
 test("installs and enrolls from a verified local archive without a GitHub request", () => {
-  fixture((root, script, archive, sha, env) => {
+  return fixture((root, script, archive, sha, env) => {
     const result = Bun.spawnSync(["sh", script, "--archive", archive, sha], { env });
-    expect(result.stderr.toString()).toContain("enrolled as test-device");
+    expect(result.stderr.toString()).toContain("device ID: test-device");
+    expect(result.stderr.toString()).toContain("next number");
+    expect(result.stderr.toString()).not.toContain("Name this device");
     expect(result.exitCode).toBe(0);
     expect(existsSync(join(root, "installed/endpoint-agent"))).toBe(true);
     expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
@@ -67,8 +109,134 @@ test("installs and enrolls from a verified local archive without a GitHub reques
   });
 });
 
+test("passes a custom ID to enrollment only once, including for an offline archive", () => {
+  return fixture((root, script, archive, sha, env) => {
+    const args = join(root, "state/identity/args");
+    const command = ["sh", script, "--name-suffix", "front-desk", "--archive", archive, sha];
+    const first = Bun.spawnSync(command, { env });
+    expect(first.exitCode).toBe(0);
+    expect(first.stderr.toString()).toContain("test-front-desk");
+    expect(readFileSync(args, "utf8")).toEndWith("--name-suffix\nfront-desk\n");
+    const again = Bun.spawnSync(command, { env });
+    expect(again.exitCode).toBe(0);
+    expect(again.stderr.toString()).toContain("already enrolled");
+    expect(readFileSync(args, "utf8")).not.toContain("--name-suffix");
+  });
+});
+
+test("rejects unsafe prefixes and incorrect custom IDs before download or installation", () => {
+  expect(() => linuxScript({ ...config, device_prefix: "a'bad" }, "Test")).toThrow("invalid enrollment config");
+  expect(linuxScript(config, "Lab\nrm -rf /")).toContain("# Device Audit onboarding: Lab rm -rf /\n");
+  return fixture((root, script, _archive, _sha, env) => {
+    for (const suffix of ["", " ", "1-", "-1", "a b", "a_b", "a".repeat(32), "$(id)"]) {
+      const result = Bun.spawnSync(["sh", script, "--name-suffix", suffix], { env });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain("1 to 31");
+    }
+    expect(existsSync(env.MOCK_DOWNLOADS)).toBe(false);
+    expect(existsSync(join(root, "installed"))).toBe(false);
+  });
+});
+
+test.each([
+  ["file", "-bad\n  Cart-7 \n", "cart-7"],
+  ["file", "taken\nrack-9\n", "rack-9"],
+  ["pipe", "rack-2\n", "rack-2"],
+  ["pipe-user", "rack-3\n", "rack-3"],
+  ["file", "\n", ""],
+  ["automatic", "", ""],
+])("chooses a name in a terminal (%s, input %j)", (mode, input, suffix) => {
+  return fixture(async (root, script, _archive, _sha, env) => {
+    const agent = join(root, "endpoint-agent");
+    const command = mode.startsWith("pipe")
+      ? ["sh", "-c", 'cat "$1" | sh -s -- "$2"', "sh", script, agent]
+      : ["sh", script, ...(mode === "automatic" ? ["--automatic"] : []), agent];
+    let output = "";
+    const proc = Bun.spawn(command, {
+      env: mode === "pipe-user" ? { ...env, FAKE_USER: "1000" } : env, timeout: 3000,
+      terminal: { data(_term, bytes) { output += bytes.toString(); } },
+    });
+    try {
+      if (input) proc.terminal.write(input);
+      expect(await proc.exited).toBe(0);
+      if (mode === "automatic") {
+        expect(output).not.toContain("Name this device");
+      } else {
+        expect(output).toContain("Device name    test-");
+        expect(output).toContain("test-001");
+      }
+      if (input.includes("-bad")) expect(output).toContain("1 to 31");
+      if (input.includes("taken")) expect(output).toContain("test-taken is already used by another device");
+      if (mode === "pipe-user") expect(readFileSync(env.MOCK_SUDO, "utf8")).toStartWith("sh ");
+      expect(output).toContain(`device name: test-${suffix || "001"}`);
+      const args = readFileSync(join(root, "state/identity/args"), "utf8");
+      if (suffix) expect(args).toEndWith(`--name-suffix\n${suffix}\n`);
+      else expect(args).not.toContain("--name-suffix");
+    } finally {
+      proc.terminal.close();
+    }
+  });
+});
+
+test("names the fix when a name passed without a terminal is taken", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    const result = Bun.spawnSync(["sh", script, "--name-suffix", "TAKEN", join(root, "endpoint-agent")], { env });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain("test-taken is already used by another device. Rerun with --name-suffix <another-id> or --automatic");
+  });
+});
+
+test("reruns itself through sudo for a normal user and removes its private copy", () => {
+  return fixture((root, script, archive, sha, env) => {
+    const result = Bun.spawnSync(["sh", script, "--archive", archive, sha], { env: { ...env, FAKE_USER: "1000" } });
+    expect(result.stderr.toString()).toContain("needs root; asking sudo");
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(env.MOCK_SUDO, "utf8")).toMatch(/^sh .*device-audit-onboard\.\S+ --archive /);
+    expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
+    expect(Bun.spawnSync(["sh", "-c", `ls "${root}" | grep -c '^device-audit-onboard\\.' || true`]).stdout.toString().trim()).toBe("0");
+  });
+});
+
+test("installs the agent the controller serves after checking its SHA-256, without GitHub", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    // curl writes the served agent for the controller URL and fails anything else.
+    writeFileSync(join(root, "commands", "curl"), `#!/bin/sh
+echo "$*" >> "$MOCK_DOWNLOADS"
+out=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac
+  shift
+done
+[ "$url" = "https://controller.example/v1/enrollment/agents/endpoint-agent-darwin-arm64" ] || exit 22
+cp "$MOCK_SERVED" "$out"
+`, { mode: 0o755 });
+    const served = join(root, "served/endpoint-agent-darwin-arm64");
+    const ok = Bun.spawnSync(["sh", script, "--automatic"], { env: { ...env, MOCK_SERVED: served } });
+    expect(ok.stderr.toString()).toContain("downloaded endpoint-agent from https://controller.example (darwin/arm64)");
+    expect(ok.exitCode).toBe(0);
+    expect(readFileSync(env.MOCK_DOWNLOADS, "utf8")).not.toContain("github.com");
+    expect(existsSync(join(root, "installed/endpoint-agent"))).toBe(true);
+
+    // A tampered download is refused and GitHub is tried instead.
+    rmSync(join(root, "state"), { recursive: true });
+    writeFileSync(join(root, "tampered"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const bad = Bun.spawnSync(["sh", script, "--automatic"], { env: { ...env, MOCK_SERVED: join(root, "tampered") } });
+    expect(bad.stderr.toString()).toContain("did not match its checksum");
+    expect(bad.stderr.toString()).toContain("trying GitHub Releases");
+    expect(bad.exitCode).not.toBe(0);
+    expect(existsSync(join(root, "state/identity/admission.json"))).toBe(false);
+  }, { controllerAgent: true });
+});
+
+test("the copied command downloads the script from the first controller and pins a private CA", () => {
+  expect(installCommand(config)).toBe(`curl -fsSL -H 'Authorization: Bearer ${"ab".repeat(32)}' https://controller.example/v1/enrollment/install.sh | sh`);
+  const pin = "A".repeat(43) + "=";
+  expect(installCommand(config, pin)).toBe(`curl -fsSL -k --pinnedpubkey 'sha256//${pin}' -H 'Authorization: Bearer ${"ab".repeat(32)}' https://controller.example/v1/enrollment/install.sh | sh`);
+});
+
 test("rejects a checksum mismatch before installing or enrolling", () => {
-  fixture((root, script, archive, sha, env) => {
+  return fixture((root, script, archive, sha, env) => {
     writeFileSync(archive, "corrupt");
     const result = Bun.spawnSync(["sh", script, "--archive", archive, sha], { env });
     expect(result.stderr.toString()).toContain("checksum mismatch");
@@ -80,7 +248,7 @@ test("rejects a checksum mismatch before installing or enrolling", () => {
 });
 
 test("explains the local archive option when release downloads are unavailable", () => {
-  fixture((root, script, _archive, _sha, env) => {
+  return fixture((root, script, _archive, _sha, env) => {
     const result = Bun.spawnSync(["sh", script], { env: { ...env, DEVICE_AUDIT_RELEASE_TAG: "v1.0.3" } });
     expect(result.stderr.toString()).toContain("--archive <archive> <SHA256SUMS>");
     expect(result.exitCode).not.toBe(0);
@@ -90,19 +258,19 @@ test("explains the local archive option when release downloads are unavailable",
 });
 
 test("piped download failures tell the operator to save a script and run that file", () => {
-  fixture((root, script, _archive, _sha, env) => {
+  return fixture((root, script, _archive, _sha, env) => {
     const result = Bun.spawnSync(["sh"], { stdin: readFileSync(script), env: { ...env, DEVICE_AUDIT_RELEASE_TAG: "v1.0.3" } });
     const message = result.stderr.toString();
     expect(result.exitCode).not.toBe(0);
     expect(message).toContain("save this onboarding script first");
-    expect(message).toContain("sudo sh device-audit-onboard-test.sh --archive");
+    expect(message).toContain("sh device-audit-onboard-test.sh --archive");
     expect(message).not.toContain("sudo sh sh --archive");
     expect(existsSync(join(root, "installed"))).toBe(false);
   });
 });
 
 test("uses a persistent fallback, keeps custom state permissions and accepts a restarted invocation", () => {
-  fixture((root, script, _archive, _sha, env) => {
+  return fixture((root, script, _archive, _sha, env) => {
     const put = (name: string, content: string) =>
       writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
     put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
@@ -135,9 +303,10 @@ test("uses a persistent fallback, keeps custom state permissions and accepts a r
       .replaceAll("/etc/systemd/system", join(root, "missing-system"))
       .replaceAll("/usr/local/lib/systemd/system", join(root, "fallback/units"))
       .replaceAll("/usr/lib/systemd/system", join(root, "other-units")));
-    const result = Bun.spawnSync(["sh", script, agent], { env: { ...env, MOCK_ROOT: root } });
+    const result = Bun.spawnSync(["sh", script, "--name-suffix", "lab-8", agent], { env: { ...env, MOCK_ROOT: root } });
     expect(result.stderr.toString()).toContain("reports every minute");
     expect(result.exitCode).toBe(0);
+    expect(readFileSync(join(state, "identity/args"), "utf8")).toEndWith("--name-suffix\nlab-8\n");
     expect(readFileSync(join(root, "fallback/units/device-audit-endpoint.service"), "utf8"))
       .toContain(`ReadWritePaths=${state}/identity`);
     expect(statSync(state).mode & 0o777).toBe(0o751);
@@ -156,7 +325,7 @@ test("discovery must advertise installer redemption", () => {
 });
 
 test("names a missing download tool instead of blaming the network", () => {
-  fixture((root, script, _archive, _sha, env) => {
+  return fixture((root, script, _archive, _sha, env) => {
     // Only the basic tools the script needs before downloading; no curl or wget.
     const bare = join(root, "bare");
     mkdirSync(bare);
@@ -191,7 +360,7 @@ test.each([
   ["ack_verification_failed", "acknowledgement key differs"],
   ["unknown_future_code", "unknown_future_code"],
 ] satisfies Array<[string, string]>)("maps delivery failure code %s to its cause and fix on Linux", (code, expected) => {
-  fixture((root, script, _archive, _sha, env) => {
+  return fixture((root, script, _archive, _sha, env) => {
     const put = (name: string, content: string) =>
       writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
     put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
