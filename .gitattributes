@@ -4,3 +4,6 @@
 # Baseline and evaluation JSON are hashed as file bytes. Git for Windows
 # otherwise rewrites the trailing LF to CRLF and the canonical check fails.
 models/**/*.json text eol=lf
+# Shell scripts run on Linux and macOS; the controller embeds onboard.sh and
+# serves its bytes, so a CRLF checkout would break every rendered script.
+*.sh text eol=lf
