@@ -73,7 +73,7 @@ export function measuredValue(sensor: Sensor | undefined) {
   return Number.isFinite(value) ? value : undefined;
 }
 
-const compactPercent = new Intl.NumberFormat("en-US", {
+const compactReading = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
   useGrouping: false,
 });
@@ -83,8 +83,8 @@ const compactPercent = new Intl.NumberFormat("en-US", {
 export function sensorDisplayValue(sensor: Sensor) {
   if (sensor.Display && sensor.Measured) return sensor.Display;
   const numeric = measuredValue(sensor);
-  return sensor.Unit === "percent" && numeric !== undefined
-    ? compactPercent.format(numeric === 0 ? 0 : numeric)
+  return numeric !== undefined
+    ? compactReading.format(numeric === 0 ? 0 : numeric)
     : sensor.Value;
 }
 
