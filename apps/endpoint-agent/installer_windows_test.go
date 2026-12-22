@@ -59,7 +59,7 @@ func testWindowsReleaseInstall(t *testing.T, mode string) {
 	sc := filepath.Join(os.Getenv("SystemRoot"), "System32", "sc.exe")
 	requireClean := func() {
 		t.Helper()
-		for _, path := range []string{program, state} {
+		for _, path := range []string{program, state, program + "PeripheralSurvey"} {
 			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("qualification requires a clean machine or rollback left %s: %v", path, err)
 			}
@@ -271,6 +271,15 @@ $cpu = Get-CimInstance Win32_Processor
 	}
 	if _, err := os.Stat(filepath.Join(root, "enrollment", "bootstrap.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("provisioned bootstrap remained: %v", err)
+	}
+	// Users are asked for a rating from this task, in their own session.
+	if !upgrade {
+		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+			`(Get-ScheduledTask -TaskName DeviceAuditPeripheralSurvey -ErrorAction Stop).Actions.Arguments`).CombinedOutput()
+		prompt := filepath.Join(program+"PeripheralSurvey", "Show-PeripheralSurvey.ps1")
+		if _, statErr := os.Stat(prompt); err != nil || statErr != nil || !strings.Contains(string(out), prompt) {
+			t.Fatalf("rating prompt was not installed: %s (%v, %v)", out, err, statErr)
+		}
 	}
 	publisher, err := os.ReadFile(filepath.Join(program, "model", "publisher.pem"))
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(publisher)) != modelPin {

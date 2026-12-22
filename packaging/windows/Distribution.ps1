@@ -651,6 +651,9 @@ function Read-VerifiedDistribution {
     $files.Add('endpoint-agent.exe', 64MB)
     $files.Add('Install-EndpointService.ps1', 64KB)
     $files.Add('Uninstall-EndpointService.ps1', 64KB)
+    # Releases before the rating prompt do not carry these two.
+    $promptFiles = 'Install-PeripheralSurveyPrompt.ps1', 'Show-PeripheralSurvey.ps1'
+    foreach ($file in $promptFiles) { $files.Add($file, 64KB) }
     if ($release.model_included) {
         $null = New-Item -ItemType Directory -Path (Join-Path $stage 'model')
         $files.Add('model/artifact.json', 16MB)
@@ -666,12 +669,22 @@ function Read-VerifiedDistribution {
             $null = $files.Remove($entry.FullName)
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $stage $entry.FullName))
         }
-        if ($files.Count -ne 0) { throw 'The signed archive is missing required files.' }
+        if (@($files.Keys | Where-Object { $_ -notin $promptFiles }).Count -ne 0) { throw 'The signed archive is missing required files.' }
     } finally { $bundle.Dispose() }
     if ($release.model_included -and (Get-FileHash -LiteralPath (Join-Path $stage 'model/publisher.pem')).Hash -ine $ModelPublisherSHA256) {
         throw 'The bundled model publisher key differs from the deployment pin.'
     }
     return $release
+}
+
+# Installs the window that asks signed-in users for a rating. Telemetry does
+# not depend on it, so a failure here must not undo a working service.
+function Install-RatingPrompt([string]$Source) {
+    $installer = Join-Path $Source 'Install-PeripheralSurveyPrompt.ps1'
+    if (-not (Test-Path -LiteralPath $installer)) { return }
+    try { & $installer | Out-Null } catch {
+        Write-Warning "The rating prompt was not installed. Telemetry is not affected. $($_.Exception.Message)"
+    }
 }
 
 # The parent state directory grants Administrators access, but the service's

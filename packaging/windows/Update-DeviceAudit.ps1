@@ -235,8 +235,6 @@ try {
         $fileHandle = [IO.File]::Open($destination, 'Open', 'ReadWrite', 'Read')
         try { $fileHandle.Flush($true) } finally { $fileHandle.Dispose() }
     }
-    Remove-Item -LiteralPath $stage -Recurse -Force
-    $stageOwned = $false
 
     $transaction = @{ schema = 'device-audit.windows-upgrade.v1'; prior = $prior; candidate = $candidate }
     Publish-Text $journal ($transaction | ConvertTo-Json -Compress)
@@ -271,6 +269,9 @@ try {
         }
         throw
     }
+    Install-RatingPrompt $stage
+    # The uninstaller of an older release does not know how to remove the prompt.
+    Copy-Item -LiteralPath (Join-Path $stage 'Uninstall-EndpointService.ps1') -Destination $installDir -Force
     Write-Host "Upgraded $name to $($release.source_commit) using endpoint state version 1."
 } finally {
     try {
