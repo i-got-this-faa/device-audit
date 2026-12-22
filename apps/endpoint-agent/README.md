@@ -274,6 +274,18 @@ changes the device's inventory, and never replaces administrator assertions
 
 ## Component condition (condition.v1)
 
+On Linux, battery capacities and cycle count come from
+`/sys/class/power_supply`, which needs no privileges. The kernel answers drive
+health requests only with `CAP_SYS_ADMIN` (NVMe) or `CAP_SYS_RAWIO` (SATA), so
+`endpoint-agent --write-storage-health` runs as root every hour from
+`device-audit-storage.timer`. It sends only read commands: NVMe log page 02h,
+ATA SMART READ DATA and SMART RETURN STATUS. It writes
+`/run/device-audit/storage-health.json`, which the daemon adds to its samples.
+When that file is missing or older than three hours, the drives report
+`permission_denied`. SAS, USB and virtual drives are not reported, and Linux
+sends no memory error counts. Component IDs are the inventory IDs, such as
+`storage:nvme0` and `battery:BAT0`. macOS sends no condition block.
+
 On Windows, `--collect-telemetry`, `--sample` and `--service` add the optional
 [`condition`](../../packages/contracts/condition-v1.md) block. It is read with
 read-only IOCTLs only, under its own 5 s deadline, by

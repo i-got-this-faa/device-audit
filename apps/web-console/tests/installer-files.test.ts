@@ -426,6 +426,13 @@ test("runs the Linux agent as an unprivileged user it creates once", () => {
     expect(hardware).toContain("--write-hardware-identity\n");
     expect(hardware).toContain("CapabilityBoundingSet=\n");
     expect(hardware).toContain("PrivateNetwork=yes\n");
+    // Only the hourly drive health command holds device capabilities.
+    const storage = host.read("units/device-audit-storage.service");
+    expect(storage).toContain("--write-storage-health\n");
+    expect(storage).toContain("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO\n");
+    expect(storage).toContain("PrivateNetwork=yes\n");
+    expect(unit).toContain("device-audit-storage.service device-audit-storage.timer\n");
+    expect(host.read("units/device-audit-storage.timer")).toContain("OnUnitInactiveSec=1h\n");
     // The rating prompt runs in each user's session, now and after a login.
     expect(host.read("user/device-audit-prompt.service")).toContain("--session-prompt\n");
     expect(host.read("user/timers.target.wants/device-audit-prompt.timer")).toContain("WantedBy=timers.target");

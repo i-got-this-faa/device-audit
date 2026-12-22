@@ -66,6 +66,7 @@ esac
 state_dir="$state_root/identity"
 unit="device-audit-endpoint.service"
 hardware_unit="device-audit-hardware.service"
+storage_unit="device-audit-storage"
 prompt_unit="device-audit-prompt"
 uninstaller="$bin_dir/device-audit-uninstall"
 svc_user="device-audit"
@@ -251,7 +252,7 @@ set -eu
 agent='$agent'
 uninstaller='$uninstaller'
 state_root='$state_root'
-units='$unit $hardware_unit'
+units='$unit $storage_unit.timer $storage_unit.service $hardware_unit'
 prompt_unit='$prompt_unit'
 svc_user='$svc_user'
 created_user=$created_user
@@ -415,13 +416,55 @@ RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 UNIT
+  # The kernel accepts drive health requests only with these two capabilities:
+  # CAP_SYS_ADMIN for NVMe and CAP_SYS_RAWIO for SATA. The daemon must not hold
+  # them, so this command reads the drives, writes one file and exits.
+  put_file "$unit_dir/$storage_unit.service" 0644 <<UNIT
+[Unit]
+Description=Device Audit drive health
+
+[Service]
+Type=oneshot
+ExecStart=$agent --write-storage-health
+TimeoutStartSec=1min
+Group=$svc_gid
+RuntimeDirectory=device-audit
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO
+DevicePolicy=closed
+DeviceAllow=char-nvme r
+DeviceAllow=block-sd r
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UNIT
+  put_file "$unit_dir/$storage_unit.timer" 0644 <<UNIT
+[Unit]
+Description=Read Device Audit drive health every hour
+PartOf=$unit
+
+[Timer]
+OnActiveSec=1h
+OnUnitInactiveSec=1h
+UNIT
   # A custom state directory may be under /home.
   case "$state_root/" in /home/*|/root/*|/run/user/*) protect_home=read-only ;; *) protect_home=yes ;; esac
   put_file "$unit_dir/$unit" 0644 <<UNIT
 [Unit]
 Description=Device Audit endpoint agent
-Wants=network-online.target $hardware_unit
-After=network-online.target $hardware_unit
+Wants=network-online.target $hardware_unit $storage_unit.service $storage_unit.timer
+After=network-online.target $hardware_unit $storage_unit.service
 
 [Service]
 User=$svc_user
