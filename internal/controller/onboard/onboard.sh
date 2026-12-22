@@ -105,11 +105,13 @@ tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/device-audit.XXXXXX")"
 bin_stage=
 unit_stage=
 config_stage=
+resume_service=
 cleanup() {
   [ -z "$bin_stage" ] || rm -f "$bin_stage"
   [ -z "$config_stage" ] || rm -f "$config_stage"
   [ -z "$unit_stage" ] || rm -f "$unit_stage"
   rm -rf "$tmpdir"
+  [ -z "$resume_service" ] || systemctl start "$unit" || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -435,11 +437,8 @@ claim_state() {
     # An earlier version ran the service as root. Change the owner and the
     # unit together, so a failure later in this run leaves a working service.
     say "moving the service from root to the $svc_user user"
-    active="$(systemctl is-active "$unit" 2>/dev/null || true)"
-    systemctl stop "$unit" 2>/dev/null || true
     chown -R -h "$svc_uid:$svc_gid" "$state_dir"
     write_units
-    case "$active" in active|activating) systemctl start "$unit" ;; esac
   fi
   as_service test -w "$state_dir" ||
     die "the $svc_user user cannot reach $state_dir; allow it to enter every parent directory, then rerun"
@@ -621,6 +620,14 @@ cat > "$config" <<'DEVICE_AUDIT_ENROLLMENT_CONFIG'
 @@CONFIG_JSON@@
 DEVICE_AUDIT_ENROLLMENT_CONFIG
 if [ "$os" = "Linux" ]; then
+  # A running service holds the identity lock that enrollment needs. If this
+  # run fails, cleanup starts the service again.
+  case "$(systemctl is-active "$unit" 2>/dev/null || true)" in
+    active|activating)
+      resume_service=1
+      systemctl stop "$unit"
+      ;;
+  esac
   claim_state
   # The service user cannot read root's temporary directory.
   config_stage="$(mktemp "$state_root/.enrollment.XXXXXX")"
@@ -673,6 +680,7 @@ else
 fi
 previous_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
 systemctl restart "$unit"
+resume_service=
 
 # 4. Confirm a new service invocation's first accepted report. Follow
 # automatic restarts (for example after briefly waiting for an identity lock)

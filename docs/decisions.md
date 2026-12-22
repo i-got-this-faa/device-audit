@@ -2875,3 +2875,27 @@ The fleet reliability causes add `thermal_throttle`,
 `corrected_memory_errors` and `uncorrected_memory_errors`. Cross-builds and
 unit tests cover the Windows readers; none was run on the target laptop, so the
 capability matrix rows stay unqualified.
+
+## Unprivileged Linux agent, uninstall and agent versions (WP31 and WP35, 22 December 2026)
+
+The owner asked for a dedicated Linux user with only the access the agent
+needs, for uninstall on Linux and macOS, and for agent versions in the
+console.
+
+- **The daemon runs as `device-audit`.** Everything the daemon samples is
+  world-readable in `/proc` and `/sys`. Only the DMI serials need root. A
+  capability such as `CAP_DAC_READ_SEARCH` would let the network-facing
+  process read every file on the host, so a separate root oneshot with no
+  network and no capabilities copies those serials to a group-readable file.
+- **Reruns migrate.** The script changes the owner of an existing identity
+  directory. The parent directory stays root-owned, so the service user
+  cannot replace the directory with a link that a later root run would follow.
+- **The uninstaller is written at install time.** It works after the
+  controller is gone or the installer is revoked, and holds no installer key.
+  It removes the user only if the script created it.
+- **Agent version is operational metadata.** The endpoint sends its build
+  version in `X-Device-Audit-Agent-Version` on evidence requests. The
+  controller stores it after it accepts the evidence. It is not signed, not
+  evidence and not part of any report. A failure to store it does not reject
+  the evidence. The console flags an agent as outdated only when both versions
+  are a release tag or a commit count from one, and the agent's is lower.

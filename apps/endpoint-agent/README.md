@@ -61,9 +61,11 @@ device and both public keys to obtain a one-use bootstrap token. It pins
 its keys and device ID before it uses the network, so rerunning after an
 outage or after success is safe. A rerun after success prints the stored
 receipt and spends no installer use. The Linux and macOS script that the
-controller serves at `/v1/enrollment/install.sh` runs this command as root with `/var/lib/device-audit/identity` as the state
-directory. On Linux the script starts reporting through systemd. On macOS
-it enrolls only.
+controller serves at `/v1/enrollment/install.sh` uses
+`/var/lib/device-audit/identity` as the state directory. On Linux it runs this
+command and the reporting service as the unprivileged `device-audit` user, and
+stops a running service first because enrollment needs the identity lock. On
+macOS it runs the command as root and enrolls only.
 
 The parent directory must already exist and be protected against replacement
 by unrelated users. The endpoint creates only its own final directory. The

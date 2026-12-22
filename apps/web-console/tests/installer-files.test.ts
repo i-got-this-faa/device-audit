@@ -431,6 +431,23 @@ test("runs the Linux agent as an unprivileged user it creates once", () => {
   });
 });
 
+test("a rerun stops the service for enrollment and a failed rerun starts it again", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    const host = linuxHost(root, script, env);
+    // The daemon holds the identity lock for as long as it runs.
+    writeFileSync(host.agent, readFileSync(host.agent, "utf8").replace('mkdir -p "$state"',
+      `[ ! -f "${root}/active" ] || { echo "identity in use" >&2; exit 1; }\n[ ! -f "${root}/offline" ] || { echo offline >&2; exit 1; }\nmkdir -p "$state"`));
+    expect(host.run(host.agent).exitCode).toBe(0);
+    expect(host.run(host.agent).exitCode).toBe(0);
+
+    writeFileSync(join(root, "offline"), "");
+    const failed = host.run(host.agent);
+    expect(failed.exitCode).not.toBe(0);
+    expect(failed.stderr.toString()).toContain("offline");
+    expect(host.read("active")).toBe("active\n");
+  });
+});
+
 test("uninstall removes the service, agent, identity and the user it created", () => {
   return fixture((root, script, _archive, _sha, env) => {
     const host = linuxHost(root, script, env);

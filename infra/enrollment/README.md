@@ -127,8 +127,18 @@ lets an administrator prepare one download that enrolls many machines.
    enrolls into `/var/lib/device-audit/identity`, and starts
    `device-audit-endpoint.service`. It exits only after the controller accepts
    the first report, or with an error. Where `/etc/systemd/system` is
-   read-only, as on NixOS, the unit goes in `/usr/local/lib/systemd/system`.
-   Rerun the script to upgrade the agent; the identity is kept. Set
+   read-only, as on NixOS, the units go in `/usr/local/lib/systemd/system`.
+
+   The service runs as `device-audit`, a system user that the script creates
+   with no login shell, home directory or capabilities. It can write only to
+   the identity directory. Linux shows the system, board and memory serial
+   numbers to root alone, so `device-audit-hardware.service` runs as root
+   before the agent starts, writes them to
+   `/run/device-audit/hardware-identity.json` and exits. It has no network
+   access. The file is readable by root and the `device-audit` group.
+
+   Rerun the script to upgrade the agent; the identity is kept, and an install
+   that ran as root moves to the `device-audit` user. Set
    `DEVICE_AUDIT_RELEASE_TAG` to pin a GitHub release, or pass a local agent binary
    as the first argument. If GitHub release downloads are blocked, download the
    matching endpoint-agent archive and `SHA256SUMS` from the same official
@@ -137,6 +147,14 @@ lets an administrator prepare one download that enrolls many machines.
    The archive is checked before extraction. The endpoint still needs access
    to the controller and configured mesh/relay endpoints for reporting. On
    macOS the script enrolls only.
+
+   To remove the agent from Linux or macOS, run
+   `sudo device-audit-uninstall`. It asks before it removes the services, the
+   agent, the identity and the user that the script created. Use `--yes` to
+   skip the question and `--keep-identity` to let a later install resume as
+   the same device. For an install that predates this command, run the
+   downloaded onboarding script with `--uninstall`. Uninstalling does not
+   revoke the device; do that in **Devices**.
    To rename a device after enrollment, select the pencil beside its name
    in **Devices** as a recently signed-in administrator.
 4. Revoke the installer when the rollout ends. Revocation also expires any

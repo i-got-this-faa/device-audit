@@ -20,7 +20,7 @@ commit and the same optional model files. Run a second build to a new directory
 and compare the ZIP and provenance JSON before signing.
 
 ```sh
-python3 packaging/windows/build.py --revision <40-character-commit> --output dist
+python3 packaging/windows/build.py --revision <40-character-commit> --version <release-tag> --output dist
 ```
 
 To bundle an approved model, pass `--model-dir <directory>` containing
