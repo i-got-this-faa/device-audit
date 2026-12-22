@@ -126,11 +126,11 @@ export function FleetPartPrices({ device, supportedMarkets, onLookup }: {
   const notice = marketWarning ? { kind: "error" as const, text: marketWarning } : feedback;
   return <Card>
     <CardHeader>
-      <CardTitle>
-        {device ? <span className="inline-flex flex-wrap items-center gap-x-2">
-          <span>Parts in</span>
+      <CardTitle className="flex flex-wrap items-center gap-x-1.5">
+        {device ? <>
+          Parts in{" "}
           <DeviceLink id={device} name={fleet?.device_name} href={"/console/devices/" + encodeURIComponent(device)} />
-        </span> : "Parts in your fleet"}
+        </> : "Parts in your fleet"}
       </CardTitle>
     </CardHeader>
     <CardContent className="space-y-3">

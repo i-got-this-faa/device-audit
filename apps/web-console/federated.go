@@ -157,10 +157,10 @@ var ErrFederatedCursorInvalid = errors.New("invalid page cursor")
 type FederatedParticipantRow struct {
 	DeviceID, DeviceName, Eligibility, Reason string
 	State, StateLabel                         string
-	AdmittedAt                    string
-	Sequence                      uint64
-	SampleCount                   uint32
-	HasUpdate                     bool
+	AdmittedAt                                string
+	Sequence                                  uint64
+	SampleCount                               uint32
+	HasUpdate                                 bool
 }
 
 type FederatedTransitionRow struct{ From, To, Reason, At, By string }
