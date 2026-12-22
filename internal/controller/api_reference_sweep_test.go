@@ -422,6 +422,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		{"POST /v1/identity/network-rotation/challenges", "POST", "/v1/identity/network-rotation/challenges"},
 		{"POST /v1/identity/network-rotation", "POST", "/v1/identity/network-rotation"},
 		{"POST /v1/federated/updates", "POST", "/v1/federated/updates"},
+		{"POST /v1/hardware-identity", "POST", "/v1/hardware-identity"},
 		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey"},
 		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey"},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll"},
@@ -442,6 +443,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		want                        int
 	}{
 		{"POST /v1/evidence", "POST", "/v1/evidence", `not json`, 400},
+		{"POST /v1/hardware-identity", "POST", "/v1/hardware-identity", `not json`, 400},
 		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey", ``, 204},
 		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey", `not json`, 400},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll", `not json`, 400},

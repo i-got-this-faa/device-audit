@@ -409,6 +409,7 @@ Installer onboarding is described in the
 | POST | `/v1/identity/network-rotation/challenges` | mesh | mesh peer | 200 | 400; 403; 503 | executed: 403 |
 | POST | `/v1/identity/network-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | executed: 400 |
 | POST | `/v1/federated/updates` | mesh | mesh peer, signed update | 201 new; 200 repeat | 400; 403; 409 `update_conflict`, `incompatible_update`, `replay`, `expired`; 413; 503 | executed: 400 403 |
+| POST | `/v1/hardware-identity` | mesh | mesh peer | 204 accepted or identical snapshot | 400 invalid; 403; 413 oversized; 503 unavailable | executed: 400 403 |
 | GET | `/v1/peripheral-survey` | mesh | mesh peer | 200 open survey; 204 none | 400 query; 403; 503 | executed: 204 403 |
 | POST | `/v1/peripheral-survey` | mesh | mesh peer | 201 accepted; 204 identical retry | 400 input; 403; 404 unavailable; 409 answered; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | executed: 400 403 |

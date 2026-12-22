@@ -158,6 +158,7 @@ var reviewedRoutes = map[string]string{
 	"mesh POST /v1/identity/network-rotation":                          classMeshPeer,
 	"mesh POST /v1/evidence":                                           classMeshPeer,
 	"mesh POST /v1/federated/updates":                                  classMeshPeer,
+	"mesh POST /v1/hardware-identity":                                  classMeshPeer,
 	"mesh GET /v1/peripheral-survey":                                   classMeshPeer,
 	"mesh POST /v1/peripheral-survey":                                  classMeshPeer,
 	"mesh POST /v1/diagnostics/poll":                                   classMeshPeer,
