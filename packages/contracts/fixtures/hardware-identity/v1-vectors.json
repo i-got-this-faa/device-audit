@@ -1,0 +1,89 @@
+{
+  "schema_version": "device-audit.hardware-identity-vectors.v1",
+  "vectors": [
+    {
+      "name": "no firmware access",
+      "valid": true,
+      "schema_valid": true,
+      "payload": {
+        "schema_version": "device-audit.hardware-identity.v1",
+        "system": {
+          "manufacturer": "Example",
+          "model": "Workstation",
+          "serial": {
+            "value": null,
+            "reason": "not_collected"
+          },
+          "board_serial": {
+            "value": null,
+            "reason": "placeholder"
+          },
+          "chassis_serial": {
+            "value": null,
+            "reason": "not_reported"
+          }
+        },
+        "components": [],
+        "incomplete_types": [
+          "memory"
+        ]
+      }
+    },
+    {
+      "name": "firmware default",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.hardware-identity.v1",
+        "system": {
+          "manufacturer": "Example",
+          "model": "Workstation",
+          "serial": {
+            "value": "Default string",
+            "reason": ""
+          },
+          "board_serial": {
+            "value": null,
+            "reason": "placeholder"
+          },
+          "chassis_serial": {
+            "value": null,
+            "reason": "not_reported"
+          }
+        },
+        "components": [],
+        "incomplete_types": [
+          "memory"
+        ]
+      }
+    },
+    {
+      "name": "missing null reason",
+      "valid": false,
+      "schema_valid": false,
+      "payload": {
+        "schema_version": "device-audit.hardware-identity.v1",
+        "system": {
+          "manufacturer": "Example",
+          "model": "Workstation",
+          "serial": {
+            "value": null,
+            "reason": ""
+          },
+          "board_serial": {
+            "value": null,
+            "reason": "placeholder"
+          },
+          "chassis_serial": {
+            "value": null,
+            "reason": "not_reported"
+          }
+        },
+        "components": [],
+        "incomplete_types": [
+          "memory"
+        ]
+      }
+    }
+  ]
+}

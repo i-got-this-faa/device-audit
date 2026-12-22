@@ -68,6 +68,7 @@ type ExportEvidenceRef struct {
 	ReferenceID        string `json:"reference_id"`
 	Kind               string `json:"kind"`
 	DeviceID           string `json:"device_id,omitempty"`
+	DeviceName         string `json:"device_name,omitempty"`
 	SchemaVersion      string `json:"schema_version,omitempty"`
 	SHA256             string `json:"sha256"`
 	SizeBytes          uint32 `json:"size_bytes,omitempty"`
@@ -115,6 +116,7 @@ type ExportSection struct {
 // the browser renders so the two cannot drift.
 type ExportDevice struct {
 	DeviceID       string              `json:"device_id"`
+	DeviceName     string              `json:"device_name,omitempty"`
 	SavedInputs    bool                `json:"saved_inputs"`
 	SavedAt        string              `json:"saved_at,omitempty"`
 	Recommendation ExportSection       `json:"recommendation"`
@@ -280,7 +282,7 @@ func BuildDeviceLifecycleExport(ctx context.Context, store LifecycleConsole, dev
 	doc.Methodology.LongevityMethod = view.LongevityMethod
 	doc.Methodology.LongevityCoverage = view.LongevityCoverage
 
-	device := ExportDevice{DeviceID: deviceID, SavedInputs: view.HasSavedInputs, SavedAt: view.SavedAt,
+	device := ExportDevice{DeviceID: deviceID, DeviceName: view.DeviceName, SavedInputs: view.HasSavedInputs, SavedAt: view.SavedAt,
 		Recommendation: ExportSection{Status: view.RecommendationStatus, Action: view.RecommendationAction,
 			Items: exportMetrics(view.RecommendationInputs), Error: view.RecommendationErr},
 		Sustainability: ExportSection{Status: view.SustainabilityStatus, Items: exportMetrics(view.SustainabilityItems),
@@ -394,7 +396,7 @@ func exportManifest(ctx context.Context, store LifecycleConsole, row LifecycleMa
 			continue
 		}
 		out.References = append(out.References, ExportEvidenceRef{
-			ReferenceID: ref.ReferenceID, Kind: ref.Kind, DeviceID: ref.DeviceID, SchemaVersion: ref.SchemaVersion,
+			ReferenceID: ref.ReferenceID, Kind: ref.Kind, DeviceID: ref.DeviceID, DeviceName: ref.DeviceName, SchemaVersion: ref.SchemaVersion,
 			SHA256: ref.SHA256, SizeBytes: ref.SizeBytes, ModelVersion: ref.ModelVersion,
 			MethodologyVersion: ref.MethodologyVersion, CheckStatus: ref.CheckStatus, CheckReason: ref.CheckReason,
 			Expired: exportExpiredStatus(ref.CheckStatus),

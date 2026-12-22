@@ -8,6 +8,7 @@ import { cn } from "cn";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { DeviceLink } from "@/components/device-name";
 import { DeviceLifecycle } from "@/components/device-lifecycle";
+import { HardwareIdentity } from "./hardware-identity";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +53,9 @@ type EnrolledDevice = {
   EnrolledAt: string;
   RevokedAt: string;
   SigningKeyID: string;
+  AgentVersion: string;
+  ControllerVersion: string;
+  AgentOutdated: boolean;
   RequestSHA256: string;
   Sequence: number | string;
   LastSequence: number | string;
@@ -344,7 +348,8 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
       {
         label: "Status",
         value: <DeviceStatus state={stateOf(device)}>{labelOf(device)}</DeviceStatus>,
-        summary: device.HasSample ? device.Source : "No sample",
+        summary: device.AgentVersion ? <>Agent <span className="font-mono">{device.AgentVersion}</span></>
+          : device.HasSample ? device.Source : "No sample",
       },
       {
         label: "Last sample",
@@ -366,6 +371,9 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
     {device.Freshness === "offline" && <Warning>Offline: the endpoint has not reported recently. These values are historical; current device condition is unknown. Check the agent connection.</Warning>}
     {device.Freshness === "no-sample" && <Warning>
       {lastSequence ? `The sample for sequence ${lastSequence} is no longer retained.` : "No sample has been accepted since enrollment."} Check that the endpoint agent is running.
+    </Warning>}
+    {device.AgentOutdated && !device.RevokedAt && <Warning>
+      This device runs agent {device.AgentVersion}; the controller is {device.ControllerVersion}. Rerun the installer on the device to update it. It keeps its name and identity.
     </Warning>}
     <DeviceSubsystems sensors={device.Sensors} components={components} condition={device.Condition} />
     {!device.RevokedAt && device.Source !== "fixture" && <DevicePartsEstimate device={device.ID} />}
@@ -389,9 +397,11 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         : <p className="text-sm text-muted-foreground">Durable inventory contains zero component entries.</p>
         : <p className="text-sm text-muted-foreground">{device.InventoryError ? "Inventory could not be loaded; try again" : "No durable inventory revision recorded"}</p>}
     </div> : <p className="text-sm text-muted-foreground">Component inventory metadata is read through the inventory API and is not shown here.</p>}
+    {device.Source !== "fixture" && <HardwareIdentity key={device.ID} deviceId={device.ID} />}
     <DeviceDisclosure label="Signature and digest">
       <FactGrid className="@xl/main:grid-cols-2">
         <Fact label="Enrolled"><time>{utc(device.EnrolledAt)}</time></Fact>
+        <Fact label="Agent version">{device.AgentVersion || "Not reported by this agent"}</Fact>
         {device.HasSample && <Fact label="Received"><time>{utc(device.ReceivedAt)}</time></Fact>}
         <Fact label="Sequence">
           {device.HasSample ? device.Sequence : lastSequence ?? "—"}
@@ -401,7 +411,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         {device.RequestSHA256 && <Fact label="Request SHA-256" valueClass="font-mono text-[13px] break-all">{device.RequestSHA256}</Fact>}
       </FactGrid>
     </DeviceDisclosure>
-    <DeviceLifecycle deviceId={device.ID} />
+    <DeviceLifecycle deviceId={device.ID} deviceName={device.Name} />
   </Page>;
 }
 
@@ -421,6 +431,7 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
   const shown = useMemo(() => view === "all" ? data : data.filter((row) => stateOf(row) === view), [data, view]);
   const hasModel = useMemo(() => rows.some((row) => Boolean(row.Manufacturer || row.HardwareModel)), [rows]);
   const hasGroup = useMemo(() => rows.some((row) => Boolean(row.GroupID)), [rows]);
+  const hasAgent = useMemo(() => rows.some((row) => Boolean(row.AgentVersion)), [rows]);
   const columns = useMemo(() => {
     const present = readingColumns.filter(([, , name]) => rows.some((row) => measuredValue(row.Sensors?.find((sensor) => sensor.Name === name)) !== undefined));
     return [
@@ -465,6 +476,14 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
             : <span>{row.original.GroupID}</span>
           : <span className="text-muted-foreground">—</span>,
       })] : []),
+      ...(hasAgent ? [rowColumn.accessor((row) => row.AgentVersion, {
+        id: "agent", header: "Agent", sortFn: "alphanumeric", sortDescFirst: false,
+        cell: ({ row }) => !row.original.AgentVersion ? <span className="text-muted-foreground">Not reported</span>
+          : <span className="flex flex-col">
+            <span className="font-mono text-[13px] whitespace-nowrap">{row.original.AgentVersion}</span>
+            {row.original.AgentOutdated && !row.original.RevokedAt && <span className="text-xs text-muted-foreground">Update available</span>}
+          </span>,
+      })] : []),
       rowColumn.accessor((row) => row.ageSeconds, {
         id: "lastSample", header: "Last sample", sortFn: "basic", sortDescFirst: true, sortUndefined: "last", enableHiding: false,
         cell: ({ row }) => !row.original.HasSample ? <span className="text-muted-foreground">Never</span>
@@ -479,13 +498,14 @@ function EnrolledTable({ rows, evaluatedAt }: { rows: EnrolledDevice[]; evaluate
         },
       })),
     ];
-  }, [rows, hasModel, hasGroup]);
+  }, [rows, hasModel, hasGroup, hasAgent]);
   const count = (state: string) => data.filter((row) => stateOf(row) === state).length;
   const align = Object.fromEntries(readingColumns.map(([id]) => [id, "right" as const]));
   const labels = {
     condition: "Condition",
     model: "Model",
     group: "Group",
+    agent: "Agent",
     ...Object.fromEntries(readingColumns.map(([id, header]) => [id, header])),
   };
   return <DataTable label="Enrolled devices" className="device-list" data={shown} columns={columns} getRowId={(row) => row.ID}

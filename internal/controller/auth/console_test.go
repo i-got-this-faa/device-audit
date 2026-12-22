@@ -480,7 +480,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	provider := &fixtureProvider{callback: app.URL + "/auth/callback"}
 	provider.use("viewer:browser", RoleViewer)
 	s, err := NewService(Config{Issuer: GitHubIssuer, PublicOrigin: app.URL, Store: newMemoryStore(), Provider: provider, RequiredAMR: "mfa",
-		Pricing: pricing.NewCatalogue(browserPartPrices{}, nil), FleetParts: browserFleetParts{},
+		Pricing: pricing.NewCatalogue(browserPartPrices{}, nil), FleetParts: browserFleetParts{}, Components: &manualTestStore{},
 		Surveys: &assistantSurveyRepo{campaigns: []peripherals.Campaign{
 			{Assignment: peripherals.Assignment{OpensAt: time.Now().AddDate(0, 0, -8), ClosesAt: time.Now().AddDate(0, 0, -1)},
 				Trend: peripherals.CycleTrend{EligibleDevices: 8, RespondedDevices: 5, Monitor: peripherals.Breakdown{NotWorking: 2}}},
@@ -502,6 +502,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.UseLifecycle(budgetLifecycle)
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
+	alertsFixture := registerBrowserAlertsFixture(s, mux)
 	s.UseInsights(browserInsights{})
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {
@@ -574,6 +575,16 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			budgetLifecycle.mu.Lock()
 			budgetLifecycle.empty, budgetLifecycle.fail = false, false
 			budgetLifecycle.mu.Unlock()
+		case "alerts-empty":
+			alertsFixture.mu.Lock()
+			alertsFixture.empty, alertsFixture.fail = true, false
+			alertsFixture.mu.Unlock()
+		case "alerts-outage":
+			alertsFixture.mu.Lock()
+			alertsFixture.empty, alertsFixture.fail = false, true
+			alertsFixture.mu.Unlock()
+		case "alerts-restore":
+			alertsFixture.reset()
 		default:
 			http.NotFound(w, r)
 			return
@@ -598,6 +609,8 @@ func TestConsoleBrowser(t *testing.T) {
 		{"browser", "../../../apps/web-console/tests/browser.mjs"},
 		{"fleet browser", "../../../apps/web-console/tests/fleet_browser.mjs"},
 		{"insights browser", "../../../apps/web-console/tests/insights_browser.mjs"},
+		{"components browser", "../../../apps/web-console/tests/components_browser.mjs"},
+		{"feedback browser", "../../../apps/web-console/tests/feedback_browser.mjs"},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 		output, err := exec.CommandContext(ctx, bun, script.path, app.URL).CombinedOutput()

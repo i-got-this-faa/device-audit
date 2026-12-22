@@ -49,6 +49,16 @@ try {
   await signIn();
   await queueDevice().waitFor();
   assert.equal(page.url(), dashboard);
+  // Viewer header bell shows device open-alert count (excluding admin-only controller_ops),
+  // and the overview "Needs attention" card shows device name with device ID as secondary text.
+  const viewerBell = page.locator("main > header").getByRole("link", { name: "Alerts (2 open)", exact: true });
+  await viewerBell.waitFor();
+  const needsAttentionCard = page.locator('[data-dashboard-alerts="true"]');
+  await needsAttentionCard.waitFor();
+  await needsAttentionCard.getByRole("link", { name: "lab-b-002", exact: true }).first().waitFor();
+  await needsAttentionCard.getByText("endpoint:browser-b", { exact: true }).first().waitFor();
+  assert.equal(await needsAttentionCard.getByRole("button", { name: "Acknowledge", exact: true }).count(), 0);
+  assert.doesNotMatch(await needsAttentionCard.innerText(), /Controller ops/);
   assert.equal(await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Admin", exact: true }).count(), 0);
   // The landing table is the action queue: the offline device, not the two
   // healthy current ones, which stay one search or click away.
@@ -222,9 +232,20 @@ try {
   const inventorySearch = page.getByRole("searchbox", { name: "Filter enrolled devices" });
   await inventorySearch.fill("browser-b");
   assert.equal(await page.getByRole("table", { name: "Enrolled devices" }).getByRole("row").count(), 2);
+  await page.route("**/console/api/hardware-identity?*", route => route.fulfill({ json: {
+    serials_withheld: true, received_at: "2026-11-01T10:00:00Z", system: { manufacturer: "Example", model: "Desktop" },
+    components: [{ id: "storage:disk-0", manufacturer: "Example", model: "Fixture SSD", part_number: "" }],
+    incomplete_types: [], changes: [{ component_id: "storage:disk-0", kind: "replaced", seen_at: "2026-11-01T10:00:00Z" }],
+  } }), { times: 1 });
   await inventorySearch.clear();
   await page.getByRole("link", { name: "endpoint:browser-b", exact: true }).click();
   assert.doesNotMatch(await summaryCards().innerText(), /\bSequence\b/, "Sequence must be demoted from top-level KPIs");
+  await heading("Serial numbers and hardware changes").waitFor();
+  const hardware = page.getByRole("table", { name: "Reported hardware" });
+  await hardware.getByText("Fixture SSD").waitFor();
+  assert.equal(await hardware.getByRole("columnheader", { name: "Serial number" }).count(), 0);
+  await page.getByText("Recent hardware changes (1)").click();
+  await page.getByText("storage:disk-0 replaced").waitFor();
   await page.getByRole("button", { name: "Signature and digest" }).click();
   await page.getByText("Request SHA-256", { exact: true }).waitFor();
   await page.getByText("Sequence", { exact: true }).waitFor();
@@ -554,6 +575,79 @@ try {
   assert.ok(revocations[1].csrf);
   assert.deepEqual(revocations[1].body, { schema_version: "device-audit.device-revocation-request.v1", device_id: "endpoint:browser-b", reason_reference: "INC-42" });
   await page.unrouteAll();
+  // Alerts page: loading, filters, keyboard use, viewer vs admin, acknowledge,
+  // empty, error, and narrow screens (390px and 320px).
+  await control("alerts-restore");
+  const alertsLoadGate = Promise.withResolvers();
+  await page.route(`${origin}/console/api/alerts*`, async (route) => {
+    await alertsLoadGate.promise;
+    await route.continue();
+  }, { times: 1 });
+  await page.locator("main > header").getByRole("link", { name: "Alerts (3 open)", exact: true }).click();
+  await page.getByRole("status", { name: "Loading alerts" }).waitFor();
+  alertsLoadGate.resolve();
+  await heading("Alerts").waitFor();
+  const alertsTable = page.getByRole("table", { name: "Alerts" });
+  await alertsTable.waitFor();
+  assert.equal(await alertsTable.getByRole("row").count(), 4); // header + 3 open alerts (including controller_ops for admin)
+  await alertsTable.getByText("Controller ops", { exact: true }).waitFor();
+  await alertsTable.getByRole("link", { name: "lab-b-002", exact: true }).first().waitFor();
+  await alertsTable.getByText("endpoint:browser-b", { exact: true }).first().waitFor();
+  await page.screenshot({ path: resolve(artifacts, "alerts-desktop-admin.png"), fullPage: true });
+
+  // Filter by severity and kind via keyboard-labeled controls.
+  await page.getByLabel("Severity", { exact: true }).selectOption("warning");
+  await page.waitForFunction(() => document.querySelectorAll('table[aria-label="Alerts"] tbody tr').length === 1);
+  await page.getByLabel("Severity", { exact: true }).selectOption("");
+  await page.getByLabel("Kind", { exact: true }).selectOption("controller_ops");
+  await page.waitForFunction(() => document.querySelectorAll('table[aria-label="Alerts"] tbody tr').length === 1);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('table[aria-label="Alerts"] tbody tr').length === 3);
+
+  // Filter by device ID using keyboard Enter.
+  const deviceFilter = page.getByLabel("Device ID", { exact: true });
+  await deviceFilter.fill("endpoint:browser-b");
+  await deviceFilter.press("Enter");
+  await page.waitForFunction(() => document.querySelectorAll('table[aria-label="Alerts"] tbody tr').length === 2);
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('table[aria-label="Alerts"] tbody tr').length === 3);
+
+  // Admin acknowledges an alert -> state flips to Acknowledged with actor subject.
+  await alertsTable.getByRole("button", { name: "Acknowledge", exact: true }).first().click();
+  await alertsTable.getByText("by admin:browser", { exact: true }).waitFor();
+
+  // Narrow screens on Alerts keep zero horizontal overflow.
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await fits();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: resolve(artifacts, "alerts-mobile.png"), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 960 });
+
+  // Empty and error states on Alerts page.
+  await control("alerts-empty");
+  await refresh();
+  await heading("No open alerts").waitFor();
+  await control("alerts-outage");
+  await refresh();
+  await heading("Alerts could not be loaded").waitFor();
+  await control("alerts-restore");
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await alertsTable.waitFor();
+
+  // Viewer on Alerts page sees no controller_ops option and no Acknowledge buttons.
+  await control("expire");
+  await control("viewer");
+  await refresh();
+  await heading("Session expired").waitFor();
+  await page.locator('a[href^="/auth/login"]').filter({ visible: true }).click();
+  await alertsTable.waitFor();
+  assert.equal(await alertsTable.getByRole("row").count(), 3); // header + 2 device alerts
+  assert.equal(await alertsTable.getByRole("button", { name: "Acknowledge", exact: true }).count(), 0);
+  assert.equal(await page.getByLabel("Kind", { exact: true }).locator('option[value="controller_ops"]').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.dashboardPolicyViolations), []);
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("dialog", { name: "Sidebar" }).waitFor();

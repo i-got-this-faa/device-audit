@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	c "github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -121,5 +123,83 @@ func TestInstallerNameAcrossConcurrentInstallers(t *testing.T) {
 	var uses int
 	if err := b.db.QueryRow("SELECT sum(uses) FROM enrollment_installers").Scan(&uses); err != nil || successes != 1 || uses != 1 {
 		t.Fatalf("successes=%d uses=%d err=%v", successes, uses, err)
+	}
+}
+
+func TestDeviceNamesBatchLookupAndAuditManifestDigestInvariance(t *testing.T) {
+	b := newForecastDiagnosticBed(t, "device:named", "device:unnamed")
+	ctx := t.Context()
+	actor := c.ModelActorV1{Issuer: "https://id.example.test", Subject: "admin:names"}
+
+	// Create and verify a signed audit manifest before naming the device.
+	auditKey := make([]byte, 32)
+	for i := range auditKey {
+		auditKey[i] = 0x55
+	}
+	// Query stored telemetry evidence to build a real signed manifest.
+	var seq uint64
+	if err := b.db.QueryRow(`SELECT max(sequence) FROM device_evidence WHERE deployment_id=$1 AND device_id='device:named'`, b.repo.deploymentID).Scan(&seq); err != nil {
+		t.Fatal(err)
+	}
+	retention := b.clock.Now().Add(30 * 24 * time.Hour)
+	ev, _, err := b.repo.StoreAuditEvidence(ctx, c.AuditEvidenceStoreRequestV1{
+		SchemaVersion:      c.AuditEvidenceStoreV1Version,
+		EvidenceID:         "ev:named:tel",
+		Kind:               c.AuditEvidenceTelemetry,
+		DeviceID:           "device:named",
+		Sequence:           seq,
+		RetentionExpiresAt: retention,
+	}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signKey := ed25519.NewKeyFromSeed(auditKey)
+	recBefore, _, err := b.repo.CreateAuditManifest(ctx, c.AuditManifestRequestV1{
+		SchemaVersion: c.AuditManifestRequestV1Version,
+		ManifestID:    "man:names:1",
+		PolicyVersion: c.AuditManifestPolicyV1,
+		ExpiresAt:     retention,
+		EvidenceIDs:   []string{ev.EvidenceID},
+	}, signKey, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Name one device and keep the other unnamed.
+	if _, err := b.repo.RenameDevice(ctx, "device:named", "lab-alpha-07", actor.Issuer, actor.Subject); err != nil {
+		t.Fatal(err)
+	}
+	names, err := b.repo.DeviceNames(ctx, []string{"device:named", "device:unnamed", "device:named", ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 1 || names["device:named"] != "lab-alpha-07" {
+		t.Fatalf("DeviceNames = %+v, want only device:named -> lab-alpha-07", names)
+	}
+
+	// Console audit manifest detail includes DeviceNames as display data while
+	// preserving the signed manifest commitment, SHA-256 and verification status.
+	lc := b.repo.ConsoleLifecycle(signKey.Public().(ed25519.PublicKey), nil)
+	detail, err := lc.AuditManifest(ctx, "man:names:1", b.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.DeviceNames["device:named"] != "lab-alpha-07" {
+		t.Fatalf("AuditManifest DeviceNames = %+v, want lab-alpha-07", detail.DeviceNames)
+	}
+	if detail.Record.ManifestSHA256 != recBefore.ManifestSHA256 ||
+		detail.Record.Commitment.CommitmentSHA256 != recBefore.Commitment.CommitmentSHA256 ||
+		detail.Verification.EvidenceStatus != "verified" {
+		t.Fatalf("naming a device must not alter signed manifest digests or verification: before=%+v after=%+v ver=%+v",
+			recBefore, detail.Record, detail.Verification)
+	}
+	// Device lifecycle snapshot & export carry DeviceName without changing digests.
+	exportDoc, status, err := webconsole.BuildDeviceLifecycleExport(ctx, lc, "device:named", 30, true, b.clock.Now())
+	if err != nil || status != http.StatusOK || len(exportDoc.Devices) != 1 || exportDoc.Devices[0].DeviceName != "lab-alpha-07" {
+		t.Fatalf("BuildDeviceLifecycleExport status=%d err=%v doc=%+v", status, err, exportDoc)
+	}
+	if len(exportDoc.Devices[0].Manifests) != 1 || len(exportDoc.Devices[0].Manifests[0].References) != 1 ||
+		exportDoc.Devices[0].Manifests[0].References[0].DeviceName != "lab-alpha-07" {
+		t.Fatalf("export manifest ref missing DeviceName: %+v", exportDoc.Devices[0].Manifests)
 	}
 }

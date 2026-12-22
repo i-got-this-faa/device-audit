@@ -94,7 +94,7 @@ var tableGroups = map[string]string{
 	"device_enrollments": "identity", "bootstrap_tokens": "identity", "enrollment_network_challenges": "identity",
 	"device_network_bindings": "identity", "enrollment_settings": "identity", "enrollment_installers": "identity",
 	"device_revocation_events": "identity", "device_key_history": "identity",
-	"device_lifecycle_events": "identity", "device_evidence_cleanup": "identity", "devices": "identity", "device_names": "identity",
+	"device_lifecycle_events": "identity", "device_evidence_cleanup": "identity", "devices": "identity", "device_names": "identity", "device_agents": "identity", "hardware_identity": "identity", "hardware_changes": "identity",
 
 	"device_evidence": "evidence", "audit_evidence": "evidence", "audit_evidence_tombstones": "evidence",
 	"telemetry_samples": "evidence", "inventory_revisions": "evidence", "device_lifecycle_inputs": "evidence",
@@ -106,6 +106,8 @@ var tableGroups = map[string]string{
 	"audit_anchor_receipts": "records", "device_predictions": "records", "forecast_diagnostic_triggers": "records",
 	"diagnostic_controller_sequences": "records", "diagnostic_assignments": "records", "diagnostic_results": "records",
 	"diagnostic_assignment_events": "records", "model_evaluations": "records", "model_promotions": "records",
+	"manual_component_prices": "records", "alerts": "records", "alert_events": "records", "alert_event_sequences": "records",
+	"feedback_schedules": "records", "feedback_schedule_devices": "records", "feedback_answers": "records",
 
 	"model_artifacts": "models", "model_approvals": "models", "model_references": "models",
 }

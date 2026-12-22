@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
@@ -75,8 +73,8 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	if err != nil {
 		return err
 	}
-	receipt, err := store.status()
-	store.close()
+	defer store.close()
+	id, receipt, err := store.admitted()
 	if err != nil {
 		return err
 	}
@@ -92,37 +90,23 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		}
 	}
 
-	var meshTransport sync.Mutex
-	if os.Getenv("DEVICE_AUDIT_SURVEY_GROUP") != "" {
-		stop, err := startDaemonSurveyBridge(ctx, func(query context.Context, in surveyBridgeRequest) surveyBridgeReply {
-			if !meshTransport.TryLock() {
-				return surveyBridgeReply{Status: "retry"}
-			}
-			defer meshTransport.Unlock()
-			if query.Err() != nil {
-				return surveyBridgeReply{Status: "retry"}
-			}
-			st, err := openIdentityStore(stateDir, false)
-			if err != nil {
-				return surveyBridgeReply{Status: "retry"}
-			}
-			defer st.close()
-			if err := st.requireNoDiagnosticJob(); err != nil {
-				return surveyBridgeReply{Status: "retry"}
-			}
-			id, _, err := st.admitted()
-			if err != nil {
-				return surveyBridgeReply{Status: "retry"}
-			}
-			sender, err := newMeshEvidenceSender(st, id, delivery.MeshServerKey, delivery.DERPRegionFile, ackKey)
-			if err != nil {
-				return surveyBridgeReply{Status: "retry"}
-			}
-			defer sender.close()
-			return sender.peripheralSurvey(query, in)
-		})
+	sender, err := newMeshEvidenceSender(store, id, delivery.MeshServerKey, delivery.DERPRegionFile, ackKey)
+	if err != nil {
+		return err
+	}
+	defer sender.close()
+	hardware := startHardwareReporter(ctx, store, sender, nil)
+	var observedCaps []string
+	sender.onCapabilities = func(caps []string) {
+		observedCaps = caps
+		hardware.observe(caps)
+	}
+	// The service manager names this directory when it is set up for prompts.
+	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" {
+		sender.sessionReady = func() bool { return store.requireNoDiagnosticJob() == nil }
+		stop, err := startDaemonSurveyBridge(ctx, dir, sessionBridge(ctx, sender, os.Getenv("DEVICE_AUDIT_PERIPHERAL_SURVEYS") == "1"))
 		if err != nil {
-			logf("peripheral survey prompt unavailable: %s", err)
+			logf("desktop prompts unavailable: %s", err)
 		} else {
 			defer stop()
 		}
@@ -137,10 +121,12 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		if err != nil {
 			return contracts.AcknowledgementV1{}, nil, fmt.Errorf("encode signed evidence: %w", err)
 		}
-		meshTransport.Lock()
-		ack, caps, err := sendMeshEvidenceWithCaps(sampleCtx, stateDir, delivery.MeshServerKey, ackKey, delivery.DERPRegionFile, bytes.NewReader(encoded))
-		meshTransport.Unlock()
-		return ack, caps, err
+		if err := store.requireNoDiagnosticJob(); err != nil {
+			return contracts.AcknowledgementV1{}, nil, err
+		}
+		observedCaps = nil
+		ack, err := sender.send(sampleCtx, encoded, envelope)
+		return ack, observedCaps, err
 	}
 	inventoryReader := telemetry.NewInventoryReader()
 	var pendingInventory bool
@@ -159,13 +145,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			logf("encode telemetry payload failed: %v", err)
 			return
 		}
-		s, err := openIdentityStore(stateDir, false)
-		if err != nil {
-			logf("open identity store failed: %v", err)
-			return
-		}
-		envelope, err := s.signEvidence(rawPayload, time.Now())
-		s.close()
+		envelope, err := store.signEvidence(rawPayload, time.Now())
 		if err != nil {
 			logf("sign evidence failed: %v", err)
 			return
@@ -174,14 +154,10 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		if err != nil && isComponentDowngradeRejection(ack, caps) && ack.VerifyForEvidence(ackKey, envelope) == nil {
 			allowPartNumber = false
 			if _, hasPartNumber := stripComponentPartNumbers(envelope); hasPartNumber {
-				s, openErr := openIdentityStore(stateDir, false)
-				if openErr == nil {
-					replacement, replaced, reSignErr := reSignWithoutComponents(s, envelope, time.Now())
-					s.close()
-					if reSignErr == nil && replaced {
-						logf("controller rejected component part_number (invalid_payload); retrying sequence %d as %d without components", envelope.Sequence, replacement.Sequence)
-						ack, caps, err = sendOnce(sampleCtx, replacement)
-					}
+				replacement, replaced, reSignErr := reSignWithoutComponents(store, envelope, time.Now())
+				if reSignErr == nil && replaced {
+					logf("controller rejected component part_number (invalid_payload); retrying sequence %d as %d without components", envelope.Sequence, replacement.Sequence)
+					ack, caps, err = sendOnce(sampleCtx, replacement)
 				}
 			}
 		}

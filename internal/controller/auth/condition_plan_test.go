@@ -197,3 +197,19 @@ func (l *savedCostsLifecycle) SavedLifecycleCosts(_ context.Context, ids []strin
 	l.asked = ids
 	return l.costs, l.err
 }
+
+func TestModelOnlyManualConditionBudget(t *testing.T) {
+	now := time.Now().UTC()
+	inv := contracts.InventoryV2{Components: []contracts.ComponentV2{{ID: "storage:0", Type: "storage", Manufacturer: "hp", Model: "disk series"}}}
+	stored := []pricing.FleetPart{{PublicPart: pricing.PublicPart{Manufacturer: "HP"}, Type: "storage", Model: "disk series", Manual: &pricing.ManualPrice{Market: "US", AmountMinor: 4200, SetAt: now}}}
+	prices := storedPartPrices(inv, stored, "USD", now)
+	plan := contracts.ConditionPlanV1{Devices: []contracts.ConditionRecommendationV1{{DeviceID: "device:a", Action: contracts.ConditionActionUpgrade, Parts: []contracts.ConditionPartActionV1{{ComponentID: "storage:0", Kind: "storage", Action: contracts.ConditionPartReplace}}}}}
+	lifecycle.PriceConditionPlan(&plan, "USD", true, map[string]lifecycle.ConditionCosts{"device:a": {Parts: prices}})
+	if err := plan.Devices[0].Cost.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	line := plan.Devices[0].Cost.Lines[0]
+	if line.Source != "manual_part_price" || line.ManualSetAt == nil || !line.ManualSetAt.Equal(now) || plan.Budget.Total.LowMinor != 4200 {
+		t.Fatal(line)
+	}
+}

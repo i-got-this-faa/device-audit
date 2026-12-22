@@ -37,6 +37,8 @@ func readContractWire(vector contractWireVector) (string, error) {
 	}
 	var value interface{ Validate() error }
 	switch vector.ReaderVersion {
+	case HardwareIdentityV1Version:
+		value = &HardwareIdentityV1{}
 	case FleetReliabilityRequestV1Version:
 		value = &FleetReliabilityRequestV1{}
 	case FleetReliabilityV1Version:

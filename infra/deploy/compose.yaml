@@ -26,7 +26,11 @@ services:
 
   controller:
     image: ${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}controller:${DEVICE_AUDIT_IMAGE_TAG:-local}
-    build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: controller}
+    build:
+      context: ../..
+      dockerfile: infra/deploy/Dockerfile
+      target: controller
+      args: {DEVICE_AUDIT_VERSION: "${DEVICE_AUDIT_VERSION:-}"}
     restart: unless-stopped
     user: *run-as
     labels:
@@ -48,6 +52,8 @@ services:
       - --diagnostic-signing-key-file=/secrets/diagnostic.key
       - --revocation-journal-dir=/journal
       - --relay-admission-file=/config/relay-admission.json
+      # Empty serves no GET /v1/notifications.
+      - --notifications-token-file=${DEVICE_AUDIT_NOTIFICATIONS_TOKEN_FILE:-}
     environment:
       DEVICE_AUDIT_DATABASE_URL: postgres://device_audit:${DEVICE_AUDIT_POSTGRES_PASSWORD:?set a URL-safe database password}@postgres:5432/device_audit?sslmode=disable
       DEVICE_AUDIT_DEPLOYMENT_ID: ${DEVICE_AUDIT_DEPLOYMENT_ID:?name this deployment}

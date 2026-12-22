@@ -142,6 +142,9 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	journalCheckpoint := flags.Duration("revocation-journal-checkpoint", 15*time.Minute, "how often the journal gets a checkpoint entry, which bounds how stale it can look to the DR drill")
 	relayAdmissionFile := flags.String("relay-admission-file", "", "relay admission JSON this controller writes: its own mesh key plus every enrolled device network key that is not revoked or retired, republished after each enrollment, rotation, revocation, retirement and removal. The relay reads it and nothing else (SEC13 #312). Needs --deployment-id and --mesh-state-dir")
 	metricsTokenFile := flags.String("metrics-token-file", "", "file holding a bearer token (at least 24 bytes) that enables GET /metrics; without it /metrics is not served")
+	notificationsTokenFile := flags.String("notifications-token-file", "", "file holding a bearer token (at least 24 bytes) that enables GET /v1/notifications; without it /v1/notifications is not served")
+	alertSilentAfter := flags.Duration("alert-silent-after", controller.DefaultAlertSilentAfter, "how long an enrolled device may go without reporting before device_silent alerts open (default 24h)")
+	alertEvalInterval := flags.Duration("alert-eval-interval", controller.DefaultAlertEvalInterval, "how often the controller evaluates fleet and operational alerts (default 1m)")
 	admissionDefaults := map[string]controller.AdmissionConfig{}
 	for _, class := range controller.AdmissionClasses {
 		admissionDefaults[class] = controller.DefaultAdmission(class)
@@ -183,6 +186,11 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			chainSignerURL:          defaults.ChainSignerURL,
 			chainIndependentRPCURL:  defaults.ChainIndependentRPCURL,
 			metricsTokenFile:        *metricsTokenFile,
+			notificationsTokenFile:  *notificationsTokenFile,
+			alertSilentAfter:        *alertSilentAfter,
+			alertSilentSet:          provided["alert-silent-after"],
+			alertEvalInterval:       *alertEvalInterval,
+			alertEvalSet:            provided["alert-eval-interval"],
 			windowsSetupFile:        *windowsSetupFile,
 			agentDir:                *agentDir,
 			windowsSetupURL:         *windowsSetupURL,
@@ -218,6 +226,12 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	if err := controller.ValidatePredictionInterval("--prediction-sweep-interval", *predictionSweepInterval, health.MaxEvidenceAge); err != nil {
 		return err
+	}
+	if *alertSilentAfter <= 0 {
+		return errors.New("--alert-silent-after must be positive")
+	}
+	if *alertEvalInterval <= 0 {
+		return errors.New("--alert-eval-interval must be positive")
 	}
 	var deploymentCA string
 	if *deploymentCAFile != "" {
@@ -538,11 +552,20 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	// OPS04 #135: live readiness, bounded metrics and alerts need the durable store.
 	var ops *controller.OpsHealthService
+	var alerts *controller.AlertService
+	var alertEvaluator *controller.AlertEvaluator
 	if repository != nil {
 		metricsToken := ""
 		if *metricsTokenFile != "" {
 			var err error
 			if metricsToken, err = loadMetricsToken(*metricsTokenFile); err != nil {
+				return err
+			}
+		}
+		notificationsToken := ""
+		if *notificationsTokenFile != "" {
+			var err error
+			if notificationsToken, err = loadNotificationsToken(*notificationsTokenFile); err != nil {
 				return err
 			}
 		}
@@ -559,6 +582,16 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			if err := ops.AddProbe(controller.OpsDependencyChain, auditAnchors.ChainProbe); err != nil {
 				return err
 			}
+		}
+		if alerts, err = controller.NewAlertService(repository, consoleAuth, notificationsToken); err != nil {
+			return err
+		}
+		if alertEvaluator, err = controller.NewAlertEvaluator(repository, controller.AlertEvaluatorConfig{
+			Ops:          ops,
+			SilentAfter:  *alertSilentAfter,
+			EvalInterval: *alertEvalInterval,
+		}); err != nil {
+			return err
 		}
 		opsCtx, stopOps := context.WithCancel(ctx)
 		defer stopOps()
@@ -600,6 +633,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		AuditAnchors:        auditAnchors,
 		MeshStatus:          *transport,
 		Ops:                 ops,
+		Alerts:              alerts,
 	})
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
@@ -619,6 +653,18 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		defer func() {
 			stopPredictions()
 			<-predDone
+		}()
+	}
+	if alertEvaluator != nil {
+		alertCtx, stopAlerts := context.WithCancel(ctx)
+		alertDone := make(chan struct{})
+		go func() {
+			defer close(alertDone)
+			alertEvaluator.Run(alertCtx)
+		}()
+		defer func() {
+			stopAlerts()
+			<-alertDone
 		}()
 	}
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
@@ -857,9 +903,6 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 	if catalogue != nil {
 		authConfig.Pricing = catalogue
 		authConfig.PriceSchedule = schedule
-		if repository != nil {
-			authConfig.FleetParts = repository
-		}
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"
@@ -867,7 +910,10 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 	// Assign only a non-nil repository: a typed nil would look configured.
 	if repository != nil {
 		authConfig.Devices = repository.ConsoleDevices()
+		authConfig.Components = repository
+		authConfig.FleetParts = repository
 		authConfig.Surveys = repository
+		authConfig.Feedback = repository
 		authConfig.Federated = repository.ConsoleFederated()
 	}
 	return auth.NewService(authConfig)

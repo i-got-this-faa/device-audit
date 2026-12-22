@@ -225,6 +225,9 @@ grep -q 'did not become ready within two minutes' "$tmp/out" || bad "generic rea
 ready_code=200 ready_body='{"status":"ready"}'
 ready_case >"$tmp/out" 2>&1 || bad "wait_ready refused a ready controller: $(cat "$tmp/out")"
 [ ! -e "$tmp/readyz.json" ] || bad "wait_ready kept its readiness file"
+# Compose passes this path to the controller, so only the generated file is valid.
+valid DEVICE_AUDIT_NOTIFICATIONS_TOKEN_FILE /secrets/notifications.token || bad "notifications token path refused"
+valid DEVICE_AUDIT_NOTIFICATIONS_TOKEN_FILE /config/relay-admission.json && bad "accepted another file as the notifications token"
 # Only a clean checkout of a release tag counts as that release.
 valid DEVICE_AUDIT_IMAGE_REPO ghcr.io/i-got-this-faa/device-audit- && valid DEVICE_AUDIT_IMAGE_REPO device-audit/ || bad "image registry refused"
 valid DEVICE_AUDIT_IMAGE_REPO registry.example/device-audit- && bad "accepted another registry"

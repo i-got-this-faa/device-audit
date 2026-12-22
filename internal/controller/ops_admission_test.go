@@ -112,7 +112,11 @@ func TestAPIAdmissionCoversOnlyEnrollmentAndConsoleReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := NewAPI(Config{MaxDevices: 1, Auth: b.admin, Ops: ops, EnrollmentAdmission: enrollment, QueryAdmission: query}).Handler()
+	alerts, err := NewAlertService(b.repo, b.admin, alertsTestToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewAPI(Config{MaxDevices: 1, Auth: b.admin, Ops: ops, Alerts: alerts, EnrollmentAdmission: enrollment, QueryAdmission: query}).Handler()
 	holdEnrollment, _ := enrollment.Acquire(context.Background())
 	holdQuery, _ := query.Acquire(context.Background())
 	defer holdEnrollment()
@@ -126,6 +130,7 @@ func TestAPIAdmissionCoversOnlyEnrollmentAndConsoleReads(t *testing.T) {
 		{http.MethodPost, "/v1/enrollment"}, {http.MethodPost, "/v1/enrollment/challenges"},
 		{http.MethodGet, "/v1/enrollment/install.sh"},
 		{http.MethodGet, "/console/api/devices"}, {http.MethodGet, "/console/api/devices/x/history"},
+		{http.MethodGet, "/console/api/alerts"}, {http.MethodGet, "/v1/notifications"},
 	} {
 		if got := status(c.method, c.path); got != http.StatusServiceUnavailable {
 			t.Errorf("%s %s with a full limiter: %d, want 503", c.method, c.path, got)
@@ -133,13 +138,13 @@ func TestAPIAdmissionCoversOnlyEnrollmentAndConsoleReads(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{
 		{http.MethodGet, "/readyz"}, {http.MethodGet, "/healthz"}, {http.MethodGet, "/console/api/ops/health"},
-		{http.MethodPost, "/console/api/audit-evidence"},
+		{http.MethodPost, "/console/api/audit-evidence"}, {http.MethodPost, "/console/api/alerts/1/acknowledge"},
 	} {
 		if got := status(c.method, c.path); got == http.StatusServiceUnavailable {
 			t.Errorf("%s %s was refused for load", c.method, c.path)
 		}
 	}
-	if s, _ := query.Stats(); s.RejectedFull != 2 {
-		t.Errorf("query refusals %d, want 2", s.RejectedFull)
+	if s, _ := query.Stats(); s.RejectedFull != 4 {
+		t.Errorf("query refusals %d, want 4", s.RejectedFull)
 	}
 }

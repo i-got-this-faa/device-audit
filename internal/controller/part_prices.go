@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
@@ -20,12 +21,21 @@ func (s *PostgresRepository) PartPriceStore() pricing.Store { return partPriceSt
 
 type partPriceStore struct{ repository *PostgresRepository }
 
+func priceMaker(name string) string {
+	if canonical := contracts.ComponentMaker(name); canonical != "" {
+		return strings.ToUpper(canonical)
+	}
+	return strings.ToUpper(name)
+}
+
 func (p partPriceStore) LoadPartPrice(ctx context.Context, part pricing.PublicPart, market string) (pricing.SearchResult, bool, error) {
 	var raw []byte
 	err := p.repository.db.QueryRowContext(ctx, `
 SELECT result FROM part_price_results
-WHERE deployment_id = $1 AND manufacturer = $2 AND part_number = $3 AND market = $4`,
-		p.repository.deploymentID, strings.ToUpper(part.Manufacturer), strings.ToUpper(part.PartNumber), market).Scan(&raw)
+WHERE deployment_id = $1 AND part_number = $3 AND market = $4
+    AND (manufacturer = $2 OR upper($5::jsonb ->> lower(manufacturer)) = $2)
+ORDER BY checked_at DESC, manufacturer LIMIT 1`,
+		p.repository.deploymentID, priceMaker(part.Manufacturer), strings.ToUpper(part.PartNumber), market, contracts.ComponentMakerAliases()).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pricing.SearchResult{}, false, nil
 	}
@@ -49,7 +59,7 @@ INSERT INTO part_price_results (deployment_id, manufacturer, part_number, market
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (deployment_id, manufacturer, part_number, market)
 DO UPDATE SET checked_at = EXCLUDED.checked_at, result = EXCLUDED.result`,
-		p.repository.deploymentID, strings.ToUpper(part.Manufacturer), strings.ToUpper(part.PartNumber), market,
+		p.repository.deploymentID, priceMaker(part.Manufacturer), strings.ToUpper(part.PartNumber), market,
 		result.CheckedAt.UTC(), raw)
 	if err != nil {
 		return repositoryUnavailable(err)
@@ -57,10 +67,9 @@ DO UPDATE SET checked_at = EXCLUDED.checked_at, result = EXCLUDED.result`,
 	return nil
 }
 
-// FleetParts lists distinct (manufacturer, part number) pairs from the latest
-// inventory of each active device, counting devices (not DIMMs or drives),
-// with the stored lookup for market. Parts the providers cannot search are
-// left out. truncated reports that the fleet has more than MaxFleetParts.
+// FleetParts groups current inventory by type, maker and part number or model.
+// A repeated part contributes one device and multiple units. Model-only keys
+// appear when manually priced. The view is limited to MaxFleetParts.
 func (s *PostgresRepository) FleetParts(ctx context.Context, market string) (parts []pricing.FleetPart, truncated bool, err error) {
 	return s.PartsForDevice(ctx, market, "")
 }
@@ -82,29 +91,35 @@ WITH latest AS (
     FROM latest, jsonb_array_elements(CASE WHEN jsonb_typeof(inventory->'components') = 'array'
                                           THEN inventory->'components' ELSE '[]'::jsonb END) c
 ), parts AS (
-	SELECT upper(btrim(c->>'manufacturer')) AS manufacturer, upper(btrim(c->>'part_number')) AS part_number,
-	       min(coalesce(c->>'type', '')) AS type, count(DISTINCT device_id) AS devices,
-           count(*) AS quantity, max(inventory_count) AS inventory_count
+	SELECT upper(coalesce($4::jsonb ->> lower(btrim(c->>'manufacturer')), btrim(c->>'manufacturer'))) AS manufacturer,
+        upper(btrim(coalesce(c->>'part_number',''))) AS part_number,
+        CASE WHEN coalesce(c->>'part_number','')='' THEN lower(btrim(coalesce(c->>'model',''))) ELSE '' END AS model,
+        lower(coalesce(c->>'type', '')) AS type, count(DISTINCT device_id) AS devices,
+        count(*) AS quantity, max(inventory_count) AS inventory_count
 	FROM components
-	WHERE coalesce(btrim(c->>'manufacturer'), '') <> '' AND coalesce(btrim(c->>'part_number'), '') <> ''
-	GROUP BY 1, 2
+	WHERE coalesce(btrim(c->>'manufacturer'), '') <> '' AND coalesce(c->>'part_number', c->>'model', '') <> ''
+	GROUP BY 1, 2, 3, 4
 )
-SELECT p.manufacturer, p.part_number, p.type, p.devices, p.quantity, p.inventory_count, r.result
+SELECT p.manufacturer, p.part_number, p.model, p.type, p.devices, p.quantity, p.inventory_count, r.result
 FROM parts p
-LEFT JOIN part_price_results r ON r.deployment_id = $1 AND r.manufacturer = p.manufacturer
-	AND r.part_number = p.part_number AND r.market = $2
-ORDER BY p.devices DESC, p.manufacturer, p.part_number`, s.deploymentID, market, device)
+LEFT JOIN LATERAL (
+    SELECT result FROM part_price_results
+    WHERE deployment_id = $1 AND part_number = p.part_number AND market = $2
+        AND (manufacturer = p.manufacturer OR upper($4::jsonb ->> lower(manufacturer)) = p.manufacturer)
+    ORDER BY checked_at DESC, manufacturer LIMIT 1
+) r ON true
+ORDER BY p.devices DESC, p.manufacturer, p.part_number, p.model, p.type`, s.deploymentID, market, device, contracts.ComponentMakerAliases())
 	if err != nil {
 		return nil, false, repositoryUnavailable(err)
 	}
 	defer rows.Close()
 	parts = []pricing.FleetPart{}
-	// Searchability is checked in Go, so the limit is applied while reading:
-	// unsearchable groups must not use it up.
+	var ids []string
+	searchable := 0
 	for rows.Next() {
 		var part pricing.FleetPart
 		var raw []byte
-		if err := rows.Scan(&part.Manufacturer, &part.PartNumber, &part.Type, &part.Devices, &part.Quantity, &part.InventoryCount, &raw); err != nil {
+		if err := rows.Scan(&part.Manufacturer, &part.PartNumber, &part.Model, &part.Type, &part.Devices, &part.Quantity, &part.InventoryCount, &raw); err != nil {
 			return nil, false, repositoryUnavailable(err)
 		}
 		if raw != nil {
@@ -114,19 +129,40 @@ ORDER BY p.devices DESC, p.manufacturer, p.part_number`, s.deploymentID, market,
 			}
 			part.Result = &result
 		}
-		if !pricing.Searchable(part.PublicPart) {
+		key, valid := contracts.LibraryKey(contracts.ComponentV2{Type: part.Type, Manufacturer: part.Manufacturer, PartNumber: part.PartNumber, Model: part.Model})
+		if pricing.Searchable(part.PublicPart) {
+			searchable++
+			if searchable > MaxFleetParts {
+				truncated = true
+				break
+			}
+		} else if !valid {
 			continue
 		}
-		if len(parts) == MaxFleetParts {
-			truncated = true
-			break
-		}
+		ids = append(ids, key.ID())
 		parts = append(parts, part)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, repositoryUnavailable(err)
 	}
-	return parts, truncated, nil
+	rows.Close()
+	manual, err := s.manualPrices(ctx, market, ids)
+	if err != nil {
+		return nil, false, err
+	}
+	visible := parts[:0]
+	for i, part := range parts {
+		part.Manual = manual[ids[i]]
+		if part.Manual == nil && !pricing.Searchable(part.PublicPart) {
+			continue
+		}
+		if len(visible) == MaxFleetParts {
+			truncated = true
+			break
+		}
+		visible = append(visible, part)
+	}
+	return visible, truncated, nil
 }
 
 // ReservePriceAttempt commits before the provider call. Concurrent replicas

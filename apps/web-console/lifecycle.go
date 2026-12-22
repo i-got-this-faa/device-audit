@@ -91,6 +91,7 @@ type AuditManifestSummary struct {
 	CreatedAt     time.Time
 	ExpiresAt     time.Time
 	DeviceIDs     []string
+	DeviceNames   map[string]string
 	EvidenceCount int
 	Verification  contracts.AuditManifestVerificationV1
 	VerifyError   string
@@ -100,6 +101,7 @@ type AuditManifestSummary struct {
 // AuditManifestDetail holds a full audit manifest record and its live verification.
 type AuditManifestDetail struct {
 	Record        contracts.AuditManifestRecordV1
+	DeviceNames   map[string]string
 	Verification  contracts.AuditManifestVerificationV1
 	VerifyError   string
 	AnchorSummary string
@@ -122,6 +124,7 @@ type DeviceLifecycleSnapshot struct {
 	PeripheralHistory         []PeripheralConditionSnapshot
 	PeripheralRecommendations *contracts.PeripheralRecommendationsV1
 	DeviceID                  string
+	DeviceName                string
 	EnrolledAt                time.Time
 	Saved                     SavedLifecycleInputs
 	AvailableEvidence         []contracts.AuditEvidenceV1
@@ -204,6 +207,7 @@ type AuditManifestReferenceRow struct {
 	ReferenceID        string
 	Kind               string
 	DeviceID           string
+	DeviceName         string
 	DeviceLifecycleURL string
 	SchemaVersion      string
 	SHA256             string
@@ -222,6 +226,7 @@ type LifecycleView struct {
 	PeripheralHistory              []PeripheralConditionSnapshot
 	PeripheralRecommendations      *contracts.PeripheralRecommendationsV1
 	DeviceID                       string
+	DeviceName                     string
 	DeviceURL                      string
 	URL                            string
 	CSRFToken                      string
@@ -678,6 +683,7 @@ func BuildLifecycleActionFailureView(
 }
 
 func populateLifecycleView(v *LifecycleView, snap DeviceLifecycleSnapshot, form LifecycleFormState) {
+	v.DeviceName = snap.DeviceName
 	v.PeripheralCondition = snap.PeripheralCondition
 	v.PeripheralConditionUnavailable = snap.PeripheralConditionUnavailable
 	v.PeripheralHistory = snap.PeripheralHistory
@@ -931,6 +937,7 @@ func BuildAuditManifestDetailView(ctx context.Context, store LifecycleConsole, m
 			ReferenceID:        b.ReferenceID,
 			Kind:               string(b.Kind),
 			DeviceID:           b.DeviceID,
+			DeviceName:         detail.DeviceNames[b.DeviceID],
 			DeviceLifecycleURL: "/console/devices/" + url.PathEscape(b.DeviceID) + "/lifecycle",
 			SchemaVersion:      b.EvidenceSchemaVersion,
 			SHA256:             b.SHA256,

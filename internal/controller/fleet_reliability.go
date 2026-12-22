@@ -252,6 +252,14 @@ func (s *PostgresRepository) readFleetReliabilityDays(ctx context.Context, reque
 		return nil, repositoryUnavailable(err)
 	}
 	defer tx.Rollback()
+	days, err := s.reliabilityDays(ctx, tx, request)
+	if err != nil {
+		return nil, err
+	}
+	return days, repositoryCommit(tx)
+}
+
+func (s *PostgresRepository) reliabilityDays(ctx context.Context, tx *sql.Tx, request contracts.FleetReliabilityRequestV1) ([]lifecycle.ReliabilityDay, error) {
 	current := request.ReliabilityWindowV1
 	baseline := contracts.ReliabilityWindowV1{Start: current.Start, End: current.Start}
 	if request.BaselineWindow != nil {
@@ -331,7 +339,7 @@ func (s *PostgresRepository) readFleetReliabilityDays(ctx context.Context, reque
 	if err := rows.Err(); err != nil {
 		return nil, repositoryUnavailable(err)
 	}
-	return days, repositoryCommit(tx)
+	return days, nil
 }
 
 // fleetReliabilityDeviceDays expands each enrollment to its device-days in

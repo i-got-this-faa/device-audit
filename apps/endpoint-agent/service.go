@@ -388,17 +388,19 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			relayHost = relay.HostName
 		}
 		logf("delivery relay %q", net.JoinHostPort(relayHost, strconv.Itoa(relay.DERPPort)))
+		hardware := startHardwareReporter(ctx, store, sender, startupCaps)
 		sender.onCapabilities = func(caps []string) {
+			hardware.observe(caps)
 			supported := slices.Contains(caps, contracts.CapabilityComponentPartNumber)
 			if prev := emitComponents.Swap(supported); prev != supported {
 				logf("controller component_part_number capability=%v", supported)
 			}
 		}
 		recoverDowngrade := newSpoolDowngradeRecovery(store, &sequenceMu, sink, sender.controllerKey, &emitComponents, time.Now, logf)
-		if cfg.PeripheralSurveys && cfg.upgradeToken == "" {
-			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender)
+		if cfg.upgradeToken == "" {
+			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender, cfg.PeripheralSurveys)
 			if err != nil {
-				logf("peripheral survey prompt unavailable: %s", err)
+				logf("desktop prompts unavailable: %s", err)
 			} else {
 				defer stopSurvey()
 			}

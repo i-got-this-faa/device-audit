@@ -50,7 +50,7 @@ func (s *Service) listPeripheralSurveys(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func decodeSurveyJSON(w http.ResponseWriter, r *http.Request, limit int64, into any) bool {
+func decodeConsoleJSON(w http.ResponseWriter, r *http.Request, limit int64, into any) bool {
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
@@ -72,7 +72,7 @@ func (s *Service) createPeripheralSurvey(w http.ResponseWriter, r *http.Request)
 		DeferHours   int      `json:"defer_hours,omitempty"`
 		CooldownDays int      `json:"cooldown_days,omitempty"`
 	}
-	if !decodeSurveyJSON(w, r, 16<<10, &input) {
+	if !decodeConsoleJSON(w, r, 16<<10, &input) {
 		http.Error(w, "invalid survey request", 400)
 		return
 	}
@@ -114,7 +114,7 @@ func (s *Service) reviewPeripheralSurvey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var in contracts.PeripheralReviewV1
-	if !decodeSurveyJSON(w, r, 2048, &in) || in.Validate() != nil || !surveyDeviceID.MatchString(in.DeviceID) {
+	if !decodeConsoleJSON(w, r, 2048, &in) || in.Validate() != nil || !surveyDeviceID.MatchString(in.DeviceID) {
 		http.Error(w, "invalid peripheral review", 400)
 		return
 	}

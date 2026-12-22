@@ -12,6 +12,7 @@ type PartsEstimate struct {
 	Low, High   *int64
 	Providers   []string
 	OldestCheck *time.Time
+	ManualDates []string `json:",omitempty"`
 	Partial     bool
 	Guidance    string
 }
@@ -46,12 +47,12 @@ func (e *PartsEstimate) AddDevice(parts []FleetPart, truncated bool, now time.Ti
 			n = 1
 		}
 		quantity += n
-		if part.Result == nil {
+		b := part.Estimate(MarketForCurrency(e.Currency), now)
+		if b == nil {
 			e.Missing("Look up missing prices in Part prices.")
 			continue
 		}
-		b := MakeBracket(*part.Result)
-		if b.Stale || b.CheckedAt.After(now) || now.Sub(b.CheckedAt) >= EstimateAge {
+		if b.Stale {
 			e.Missing("Refresh outdated listings in Part prices.")
 			continue
 		}
@@ -66,6 +67,12 @@ func (e *PartsEstimate) AddDevice(parts []FleetPart, truncated bool, now time.Ti
 		*e.High += n * *b.HighMinor
 		if !slices.Contains(e.Providers, b.Provider) {
 			e.Providers = append(e.Providers, b.Provider)
+		}
+		if b.Provider == ManualProvider {
+			date := b.CheckedAt.UTC().Format(time.DateOnly)
+			if !slices.Contains(e.ManualDates, date) {
+				e.ManualDates = append(e.ManualDates, date)
+			}
 		}
 		if e.OldestCheck == nil || b.CheckedAt.Before(*e.OldestCheck) {
 			e.OldestCheck = &b.CheckedAt

@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// AgentVersionHeader is an additive HTTP request header an endpoint sends with
+// mesh evidence. It names the agent build. Controllers without it ignore it.
+const AgentVersionHeader = "X-Device-Audit-Agent-Version"
+
 const (
 	// ControllerCapabilitiesHeader is an additive HTTP response header the
 	// controller includes on discovery, enrollment acceptance, and accepted
@@ -29,12 +33,14 @@ const (
 	// device_name on installer-token-request.v2 and names devices it admits.
 	// Endpoints send a chosen name only after observing this token.
 	CapabilityInstallerDeviceNameV1 = "installer_device_name_v1"
+
+	CapabilityHardwareIdentityV1 = "hardware_identity_v1"
 )
 
 // ControllerCapabilities returns the additive capabilities advertised by this
 // controller build.
 func ControllerCapabilities() []string {
-	return []string{CapabilityComponentPartNumber, CapabilityInstallerTokenRequestV2, CapabilityInstallerDeviceNameV1}
+	return []string{CapabilityComponentPartNumber, CapabilityInstallerTokenRequestV2, CapabilityInstallerDeviceNameV1, CapabilityHardwareIdentityV1}
 }
 
 // FormatCapabilitiesHeader formats a canonical comma-separated header value.

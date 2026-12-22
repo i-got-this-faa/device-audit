@@ -2875,3 +2875,86 @@ The fleet reliability causes add `thermal_throttle`,
 `corrected_memory_errors` and `uncorrected_memory_errors`. Cross-builds and
 unit tests cover the Windows readers; none was run on the target laptop, so the
 capability matrix rows stay unqualified.
+
+## Unprivileged Linux agent, uninstall and agent versions (WP31 and WP35, 22 December 2026)
+
+The owner asked for a dedicated Linux user with only the access the agent
+needs, for uninstall on Linux and macOS, and for agent versions in the
+console.
+
+- **The daemon runs as `device-audit`.** Almost everything the daemon samples
+  is world-readable in `/proc` and `/sys`. Only the DMI table with the serials
+  and the memory modules needs root. A capability such as
+  `CAP_DAC_READ_SEARCH` would let the network-facing process read every file
+  on the host, so a separate root oneshot with no network and no capabilities
+  copies those values to group-readable files. Serials and memory modules go
+  to separate files, because telemetry must stay free of serials.
+- **Reruns migrate.** The script changes the owner of an existing identity
+  directory. The parent directory stays root-owned, so the service user
+  cannot replace the directory with a link that a later root run would follow.
+- **The uninstaller is written at install time.** It works after the
+  controller is gone or the installer is revoked, and holds no installer key.
+  It removes the user only if the script created it. With `--keep-identity`
+  the uninstaller stays, so that it can remove the identity and user later.
+- **Agent version is operational metadata.** The endpoint sends its build
+  version in `X-Device-Audit-Agent-Version` on evidence requests. The
+  controller stores it after it accepts the evidence. It is not signed, not
+  evidence and not part of any report. A failure to store it does not reject
+  the evidence. The console flags an agent as outdated only when both versions
+  are a release tag or a commit count from one, and the agent's is lower.
+
+## Private hardware identity for device lifecycle management (WP32, 22 December 2026)
+
+The owner's request to collect serials during onboarding, boot and regular
+checks reverses the earlier blanket exclusion of serial reads in the hardware
+profile and component inventory decisions. The exception is confined to
+[hardware identity v1](../packages/contracts/hardware-identity-v1.md). The
+enrollment profile and telemetry v2 remain serial-free. Collect only the
+system, board, chassis, populated DIMMs, storage and system batteries.
+UUIDs, asset tags, device paths and battery unique IDs remain excluded.
+
+A capability-gated worker compares the canonical snapshot with the last
+accepted digest at startup and every six hours. The separate route binds
+the report to the enrolled mesh peer. This is inventory reported by that
+peer, without signed evidence or physical attestation. Controller receipt
+time records when a difference was seen. Enumeration IDs can move and
+changes between checks can be missed. A distinct known serial at the same
+ID indicates replacement. When a serial is unavailable, a changed known
+model or part number can indicate replacement. Partial scans preserve the
+comparison state for absent parts.
+
+PostgreSQL holds the current snapshot and private comparison data, including
+a serial digest for gaps in access. History stores the component ID, action
+and time without serials. Console administrators can read current serials.
+Viewers receive models and history. This data persists with inventory across
+revocation. Restrict database and backup access accordingly. Keep serials
+out of logs, errors, metrics, evidence, audit reports, federated updates,
+anchors, pricing requests and assistant prompts.
+
+## User performance feedback (WP36, 22 December 2026)
+
+The owner asked for a periodic prompt that does not interrupt users, on
+Windows and Linux, which administrators can also send at once or set for
+times of day.
+
+- **The endpoint decides when to ask.** The controller lists open questions;
+  only the endpoint knows its local time. "Not now" and an unanswered prompt
+  both wait 4 hours. Repeating questions stay 12 hours apart.
+- **The prompt takes no focus.** Linux shows a desktop notification first.
+  Windows shows a small window in the corner and stays away while a program
+  is full screen or the session is locked.
+- **The prompt needs an active desktop session.** On Linux the agent asks
+  logind and refuses SSH, lingering and background sessions. One user at a
+  time is asked on a shared computer.
+- **The helper is not trusted.** It runs as the signed-in user, can reach only
+  the agent's local socket or pipe, and can send only a rating, one reason
+  from a fixed list, or "later". It never sees a schedule or device ID.
+- **No names and no free text.** Answers belong to a device. A user with
+  access to the socket could still answer for a colleague on a shared
+  computer, and a small team can guess who answered. Do not use ratings to
+  assess people.
+- **A rating is an opinion.** It stays out of signed evidence, audit reports,
+  federated updates, lifecycle decisions and anchors.
+- **Setup installs the Windows prompt.** This reverses the earlier separate
+  opt-in for the desktop task. The task shows nothing until an administrator
+  asks. A failure to install it does not undo the endpoint installation.

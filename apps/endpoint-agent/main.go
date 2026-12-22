@@ -71,7 +71,25 @@ func main() {
 	applyRetention := flag.String("apply-local-retention", "", "keep or purge local keys, model and queued evidence")
 	planReinstallMode := flag.Bool("plan-reinstall", false, "print resume_retained or enroll_new for the installed identity")
 	rotateIdentity := flag.String("rotate-identity", "", "rotate the device signing or network key once (signing or network) with the service stopped; run again to resume an interrupted rotation")
+	sessionPromptMode := flag.Bool("session-prompt", false, "ask the user of this Linux desktop session for a performance rating if one is due")
+	writeIdentity := flag.Bool("write-hardware-identity", false, "publish the Linux root hardware snapshot")
 	flag.Parse()
+	if *sessionPromptMode {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			fail(fmt.Errorf("--session-prompt runs alone"))
+		}
+		runSessionPrompt(context.Background())
+		return
+	}
+	if *writeIdentity {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			fail(fmt.Errorf("--write-hardware-identity runs alone"))
+		}
+		if err := telemetry.WriteHardwareIdentity(); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if *nameSuffix != "" && (!*enrollMode || *enrollmentConfig == "" || !contracts.ValidDeviceNameSuffixV1(*nameSuffix)) {
 		fail(fmt.Errorf("--name-suffix requires --enroll with --enrollment-config and 1–31 lowercase letters, digits or inner hyphens"))
 	}

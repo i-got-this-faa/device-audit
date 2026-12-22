@@ -1,6 +1,7 @@
 #Requires -RunAsAdministrator
-# Copy the verified helper to a location readable by ordinary desktop users.
-# This opts in to the user-interface task only, not fleet survey campaigns.
+# Copy the verified helper to a location readable by ordinary desktop users and
+# run it in each signed-in session. Setup runs this. It shows nothing until an
+# administrator asks for a rating or opens a peripheral survey in the console.
 [CmdletBinding()]
 param([switch] $Remove)
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,7 @@ if ($Remove) {
         Unregister-ScheduledTask -TaskName $task -Confirm:$false
     }
     if (Test-Path -LiteralPath $prompt) { Remove-Item -LiteralPath $prompt -Force }
+    if ((Test-Path -LiteralPath $directory) -and -not (Get-ChildItem -LiteralPath $directory -Force)) { Remove-Item -LiteralPath $directory }
     return
 }
 $source = Join-Path $PSScriptRoot 'Show-PeripheralSurvey.ps1'
@@ -23,17 +25,24 @@ if ((Test-Path -LiteralPath $prompt) -and ((Get-Item -LiteralPath $prompt -Force
 }
 Copy-Item -LiteralPath $source -Destination $prompt -Force
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-# A logon trigger supports repetition in the Task Scheduler schema. No
-# repetition duration means keep checking for the signed-in session.
-$commandXml = [Security.SecurityElement]::Escape($powerShell)
-$argumentsXml = [Security.SecurityElement]::Escape(('-NoProfile -STA -WindowStyle Hidden -File "' + $prompt + '"'))
+# The registration trigger covers users who are signed in during Setup. No
+# repetition duration means keep checking. Several users can be signed in, so
+# instances run in parallel and the helper allows one for each session.
+# A headless console host keeps a console window from flashing on each check.
+# RemoteSigned applies to this process only, because Windows refuses all
+# scripts by default. A policy set by the organization still wins.
+$commandXml = [Security.SecurityElement]::Escape((Join-Path $env:SystemRoot 'System32\conhost.exe'))
+$argumentsXml = [Security.SecurityElement]::Escape(('--headless "' + $powerShell + '" -NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -File "' + $prompt + '"'))
 $taskXml = @"
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Opt-in Device Audit peripheral condition prompt for interactive users.</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Repetition><Interval>PT15M</Interval></Repetition><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <RegistrationInfo><Description>Asks the signed-in user for a Device Audit rating or peripheral check when IT requests one.</Description></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><Repetition><Interval>PT10M</Interval></Repetition><Enabled>true</Enabled></LogonTrigger>
+    <RegistrationTrigger><Repetition><Interval>PT10M</Interval></Repetition><Enabled>true</Enabled></RegistrationTrigger>
+  </Triggers>
   <Principals><Principal id="Interactive"><GroupId>S-1-5-4</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT6M</ExecutionTimeLimit>

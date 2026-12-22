@@ -11,7 +11,7 @@ import (
 
 const surveyPipe = `\\.\pipe\DeviceAuditPeripheralSurvey.v1`
 
-func startPeripheralSurveyBridge(ctx context.Context, s *meshEvidenceSender) (func(), error) {
+func startPeripheralSurveyBridge(ctx context.Context, s *meshEvidenceSender, peripheralSurveys bool) (func(), error) {
 	// The listener rejects remote clients. Only SYSTEM and an interactive
 	// desktop session can talk to it. The user never reads enrollment files.
 	listener, err := winio.ListenPipe(surveyPipe, &winio.PipeConfig{
@@ -21,9 +21,9 @@ func startPeripheralSurveyBridge(ctx context.Context, s *meshEvidenceSender) (fu
 	if err != nil {
 		return nil, err
 	}
-	return servePeripheralSurveyBridge(ctx, listener, s.peripheralSurvey), nil
+	return servePeripheralSurveyBridge(ctx, listener, sessionBridge(ctx, s, peripheralSurveys)), nil
 }
 
-func startDaemonSurveyBridge(context.Context, func(context.Context, surveyBridgeRequest) surveyBridgeReply) (func(), error) {
+func startDaemonSurveyBridge(context.Context, string, func(context.Context, surveyBridgeRequest) surveyBridgeReply) (func(), error) {
 	return nil, errors.New("Unix desktop survey broker unavailable")
 }

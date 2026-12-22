@@ -11,7 +11,7 @@ RUN bun install --frozen-lockfile
 COPY apps/web-console/dashboard/ ./
 RUN bun run build
 
-FROM golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS source
+FROM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS source
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -19,13 +19,16 @@ RUN go mod download
 COPY . .
 
 FROM source AS controller-build
-RUN go build -ldflags="-s -w" -o /out/controller ./apps/controller
+ARG DEVICE_AUDIT_VERSION=
+RUN go build -ldflags="-s -w -X github.com/i-got-this-faa/device-audit/internal/version.stamped=$DEVICE_AUDIT_VERSION" -o /out/controller ./apps/controller
 
 # The endpoint agents the Linux and macOS onboarding script downloads from the
 # controller, so endpoints run the agent version that matches it.
 FROM source AS agents-build
+ARG DEVICE_AUDIT_VERSION=
 RUN for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do \
-      GOOS=${target%/*} GOARCH=${target#*/} go build -ldflags="-s -w" \
+      GOOS=${target%/*} GOARCH=${target#*/} go build \
+        -ldflags="-s -w -X github.com/i-got-this-faa/device-audit/internal/version.stamped=$DEVICE_AUDIT_VERSION" \
         -o "/out/agents/endpoint-agent-${target%/*}-${target#*/}" ./apps/endpoint-agent || exit 1; \
     done
 

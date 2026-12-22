@@ -664,13 +664,23 @@ func decodeUTF16LE(b []byte) string {
 	return strings.TrimSpace(string(utf16.Decode(u16)))
 }
 
+// collectLinuxMemory reads the DMI table, which standard kernels show only to
+// root. It returns an empty list when the table is unreadable or absent.
+func collectLinuxMemory(sysRoot string) []contracts.ComponentV2 {
+	if dmi, err := readBoundedFile(filepath.Join(sysRoot, "firmware", "dmi", "tables", "DMI"), maxDMITableBytes); err == nil && len(dmi) > 0 {
+		if mems, err := ParseSMBIOSMemoryModules(dmi); err == nil {
+			return append([]contracts.ComponentV2{}, ComponentsFromSMBIOSMemory(mems)...)
+		}
+	}
+	return []contracts.ComponentV2{}
+}
+
 // CollectLinuxComponents reads unprivileged sysfs attributes under sysRoot
 // (normally "/sys"): /class/nvme/*/{model,device/vendor},
 // /block/*/device/{vendor,model}, and
 // /class/power_supply/*/{type,scope,manufacturer,model_name}. Serial numbers
 // and EDID are never read; PCI vendor IDs are resolved only through the curated
-// vendor table and are never emitted raw. RAM is left empty when DMI is
-// root-only or absent.
+// vendor table and are never emitted raw.
 func CollectLinuxComponents(sysRoot string) []contracts.ComponentV2 {
 	var out []contracts.ComponentV2
 	appendComponent := func(c contracts.ComponentV2) {
@@ -679,15 +689,8 @@ func CollectLinuxComponents(sysRoot string) []contracts.ComponentV2 {
 		}
 	}
 
-	// RAM: only if DMI table happens to be readable unprivileged. Standard Linux
-	// kernels expose /sys/firmware/dmi/tables/DMI as 0400 root:root, so EACCES
-	// or ENOENT leaves RAM empty.
-	if dmi, err := readBoundedFile(filepath.Join(sysRoot, "firmware", "dmi", "tables", "DMI"), maxDMITableBytes); err == nil && len(dmi) > 0 {
-		if mems, err := ParseSMBIOSMemoryModules(dmi); err == nil {
-			for _, c := range ComponentsFromSMBIOSMemory(mems) {
-				appendComponent(c)
-			}
-		}
+	for _, c := range collectLinuxMemory(sysRoot) {
+		appendComponent(c)
 	}
 
 	// NVMe controllers: /sys/class/nvme/*/model and optional PCI device/vendor

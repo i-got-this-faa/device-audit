@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/internal/version"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
@@ -135,27 +136,31 @@ type InventoryRow struct {
 	ObservedAt, ReceivedAt      string
 	EnrolledAt, RevokedAt       string
 	SigningKeyID, RequestSHA256 string
-	Sequence, LastSequence      uint64
-	HasSample                   bool
-	Sensors                     []Sensor
-	Measured                    string
-	InventoryAware              bool
-	InventoryError              bool
-	HasInventory                bool
-	GroupID                     string
-	NetworkSegmentID            string
-	InventoryRevision           uint64
-	InventoryObservedAt         string
-	Components                  []InventoryComponentRow
-	MissingModelCount           int
-	Manufacturer                string
-	HardwareModel               string
-	ManufactureYear             int
-	HardwareClass               string
-	InsightsURL                 string
-	FleetDeviceURL              string
-	FleetGroupURL               string
-	FleetSegmentURL             string
+	// AgentVersion is empty for an agent too old to report one. AgentOutdated
+	// means it is an earlier release than ControllerVersion.
+	AgentVersion, ControllerVersion string
+	AgentOutdated                   bool
+	Sequence, LastSequence          uint64
+	HasSample                       bool
+	Sensors                         []Sensor
+	Measured                        string
+	InventoryAware                  bool
+	InventoryError                  bool
+	HasInventory                    bool
+	GroupID                         string
+	NetworkSegmentID                string
+	InventoryRevision               uint64
+	InventoryObservedAt             string
+	Components                      []InventoryComponentRow
+	MissingModelCount               int
+	Manufacturer                    string
+	HardwareModel                   string
+	ManufactureYear                 int
+	HardwareClass                   string
+	InsightsURL                     string
+	FleetDeviceURL                  string
+	FleetGroupURL                   string
+	FleetSegmentURL                 string
 	// Condition is the server's condition-rules.v1 summary of the latest
 	// sample: active signals, battery health, SSD wear, memory error counts
 	// and per-subsystem grades.
@@ -353,7 +358,9 @@ func inventoryRow(state contracts.DeviceStateV1, now time.Time) InventoryRow {
 	freshness := ClassifyFreshness(state.Latest, now)
 	row := InventoryRow{ID: state.DeviceID, Name: state.Name, URL: "/console/devices/" + url.PathEscape(state.DeviceID),
 		Freshness: freshness, FreshnessLabel: freshnessLabels[freshness], SigningKeyID: state.SigningKeyID,
-		EnrolledAt: utc(state.EnrolledAt), LastSequence: state.LastSequence}
+		EnrolledAt: utc(state.EnrolledAt), LastSequence: state.LastSequence,
+		AgentVersion: state.AgentVersion, ControllerVersion: version.Current(),
+		AgentOutdated: version.Older(state.AgentVersion, version.Current())}
 	if state.RevokedAt != nil {
 		row.RevokedAt = utc(*state.RevokedAt)
 	}

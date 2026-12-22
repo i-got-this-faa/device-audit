@@ -16,10 +16,11 @@ import zipfile
 REPOSITORY = "https://github.com/i-got-this-faa/device-audit"
 SCHEMA = "device-audit.windows-release.v1"
 ARCHIVE = "device-audit-windows-amd64.zip"
+VERSION_VARIABLE = "github.com/i-got-this-faa/device-audit/internal/version.stamped"
 MODEL_FILES = ("artifact.json", "evaluation.json", "manifest.json", "publisher.pem")
 
 
-def build(revision, output, model):
+def build(revision, output, model, version=None):
     repo = Path(__file__).resolve().parents[2]
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", f"{revision}^{{commit}}"], cwd=repo, text=True
@@ -29,15 +30,15 @@ def build(revision, output, model):
         exported = subprocess.check_output(["git", "archive", commit], cwd=repo)
         with tarfile.open(fileobj=io.BytesIO(exported)) as archive:
             archive.extractall(source, filter="data")
-        version = re.search(r"^go (\d+\.\d+\.\d+)$", (source / "go.mod").read_text(), re.M)
-        if not version:
+        go_version = re.search(r"^go (\d+\.\d+\.\d+)$", (source / "go.mod").read_text(), re.M)
+        if not go_version:
             raise ValueError("go.mod must pin a Go patch version")
-        toolchain = f"go{version[1]}"
+        toolchain = f"go{go_version[1]}"
         env = dict(os.environ, GOENV="off", GOFLAGS="", GOEXPERIMENT="", GOWORK="off",
                    GOTOOLCHAIN=toolchain, GOOS="windows", GOARCH="amd64",
                    GOAMD64="v1", CGO_ENABLED="0", GODEBUG="")
         subprocess.run(
-            ["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-ldflags=-buildid=",
+            ["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", f"-ldflags=-buildid= -X {VERSION_VARIABLE}={version or commit[:12]}",
              "-o", "endpoint-agent.exe", "./apps/endpoint-agent"],
             cwd=source, env=env, check=True,
         )
@@ -45,6 +46,10 @@ def build(revision, output, model):
         files = {"endpoint-agent.exe": source / "endpoint-agent.exe"}
         for name in ("Install-EndpointService.ps1", "Uninstall-EndpointService.ps1"):
             files[name] = source / "tools" / "service" / name
+        # Commits before the rating prompt was packaged may lack these.
+        for name in ("Install-PeripheralSurveyPrompt.ps1", "Show-PeripheralSurvey.ps1"):
+            if (source / "tools" / "service" / name).exists():
+                files[name] = source / "tools" / "service" / name
         if model:
             files.update({f"model/{name}": model / name for name in MODEL_FILES})
 
@@ -84,5 +89,8 @@ if __name__ == "__main__":
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", required=True, type=Path, help="new output directory")
     parser.add_argument("--model-dir", type=Path, help="directory with the approved inference bundle")
+    parser.add_argument("--version", help="release tag the agent reports; default is the short commit")
     args = parser.parse_args()
-    build(args.revision, args.output, args.model_dir)
+    if args.version and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}", args.version):
+        parser.error("--version must be a release tag")
+    build(args.revision, args.output, args.model_dir, args.version)

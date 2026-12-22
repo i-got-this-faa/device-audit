@@ -295,7 +295,7 @@ covers the organization's OAuth app approval and the fresh-administrator limit.
 
 ## Reproduce the local build
 
-Use the exact Go toolchain declared by `go.mod`, currently 1.27.4. From a clean
+Use the exact Go toolchain declared by `go.mod`, currently 1.27.5. From a clean
 checkout, install the pinned Python schema-test dependencies in an isolated
 environment:
 

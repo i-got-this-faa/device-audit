@@ -305,7 +305,7 @@ func (s *Service) dashboardBudgetSummary(ctx context.Context, liveDeviceIDs []st
 	}
 	items := make([]lifecycle.BudgetDevice, 0, len(records))
 	for _, rec := range records {
-		items = append(items, budgetInput(rec.id, replacementBudgetScope{Currency: currency}, rec.saved, rec.action))
+		items = append(items, budgetInput(rec.id, "", replacementBudgetScope{Currency: currency}, rec.saved, rec.action))
 	}
 	budget, err := lifecycle.EstimateReplacementBudget(currency, items)
 	if err != nil {

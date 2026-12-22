@@ -20,7 +20,7 @@ commit and the same optional model files. Run a second build to a new directory
 and compare the ZIP and provenance JSON before signing.
 
 ```sh
-python3 packaging/windows/build.py --revision <40-character-commit> --output dist
+python3 packaging/windows/build.py --revision <40-character-commit> --version <release-tag> --output dist
 ```
 
 To bundle an approved model, pass `--model-dir <directory>` containing
@@ -184,6 +184,11 @@ enrolls, removes the provisioned credential and queues the first report. The sig
 `%ProgramFiles%\DeviceAudit`. The package release signer, model publisher,
 mesh identity, application signing and chain commitments have separate
 trust roles.
+
+Setup also installs the task that shows signed-in users a question when an
+administrator [asks for feedback](../../docs/operations/user-feedback.md). An
+upgrade adds it to an older installation, and uninstall removes it. A failure
+to install the task is a warning and leaves the service in place.
 
 ## Failed or interrupted install
 

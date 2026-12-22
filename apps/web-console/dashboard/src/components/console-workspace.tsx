@@ -4,7 +4,8 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useState, 
 import { flushSync } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { MessageCircleIcon, RotateCwIcon } from "lucide-react";
+import { BellIcon, MessageCircleIcon, RotateCwIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
@@ -12,8 +13,10 @@ import { ConsoleAccess, type AccessState } from "@/components/console-access";
 import { HardwareBackdrop } from "@/components/hardware-backdrop";
 import { LinkTabs } from "@/components/link-tabs";
 import { SiteHeader, type Crumb } from "@/components/site-header";
+import { readAlertPage } from "@/lib/alerts";
 import { consoleScreen, screenTitles, visibleNavGroups } from "@/lib/console-routes";
 import { dashboardRequest, type Session } from "@/lib/dashboard";
+import { formatCount } from "@/lib/format";
 
 type Auth = { state: AccessState } | { state: "ready"; session: Session; expiry: number };
 type Header = { path: string; title: string; parents?: Crumb[]; summary?: ReactNode; navigation?: ReactNode; actions?: ReactNode; assistantHref?: string };
@@ -54,6 +57,7 @@ export function ConsoleWorkspace({ children }: { children: ReactNode }) {
   const [revision, setRevision] = useState(0);
   const [header, setHeader] = useState<Header>();
   const [signingOut, setSigningOut] = useState(false);
+  const [alertCounts, setAlertCounts] = useState<{ open: number; critical: number }>({ open: 0, critical: 0 });
   const requestRefresh = useCallback(() => setRevision((version) => version + 1), []);
   const sessionExpired = useCallback(() => setAuth({ state: "expired" }), []);
 
@@ -111,11 +115,38 @@ export function ConsoleWorkspace({ children }: { children: ReactNode }) {
   }, [revision, path]);
 
   const expiry = auth.state === "ready" ? auth.expiry : undefined;
+  const sessionKey = auth.state === "ready" ? `${auth.session.subject}:${auth.session.role}` : "";
   useEffect(() => {
     if (expiry === undefined) return;
     const timer = window.setTimeout(sessionExpired, Math.max(0, expiry - Date.now()));
     return () => window.clearTimeout(timer);
   }, [expiry, sessionExpired]);
+
+  useEffect(() => {
+    if (!sessionKey) {
+      setAlertCounts({ open: 0, critical: 0 });
+      return;
+    }
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await dashboardRequest("/console/api/alerts?state=open&limit=1", controller.signal);
+        if (controller.signal.aborted) return;
+        if (response.status === 401) {
+          sessionExpired();
+          return;
+        }
+        if (!response.ok) return;
+        const raw: unknown = await response.json().catch(() => undefined);
+        if (controller.signal.aborted) return;
+        const page = readAlertPage(raw);
+        if (page) setAlertCounts({ open: page.open_count, critical: page.critical_count });
+      } catch {
+        // Keep the last known count; the Alerts page surfaces detailed errors.
+      }
+    })();
+    return () => controller.abort();
+  }, [sessionKey, revision, path, sessionExpired]);
 
   if (auth.state !== "ready") return <ConsoleAccess state={auth.state} returnTo={path} retry={requestRefresh} />;
   const { session } = auth;
@@ -152,6 +183,24 @@ export function ConsoleWorkspace({ children }: { children: ReactNode }) {
         <SiteHeader title={activeHeader?.title ?? (screen ? screenTitles[screen] : "Needs action")} parents={activeHeader?.parents} summary={activeHeader?.summary} navigation={activeHeader?.navigation}
           actions={<>
             {activeHeader?.actions}
+            <Button asChild variant="outline" size="sm">
+              <Link
+                href="/console/alerts"
+                aria-label={alertCounts.open > 0 ? `Alerts (${formatCount(alertCounts.open)} open)` : "Alerts"}
+                aria-current={section === "alerts" ? "page" : undefined}
+              >
+                <BellIcon aria-hidden="true" />
+                <span className="hidden sm:inline">Alerts</span>
+                {alertCounts.open > 0 && (
+                  <Badge
+                    variant={alertCounts.critical > 0 ? "destructive" : "secondary"}
+                    className="h-4.5 min-w-4.5 rounded-full px-1.5 text-[11px] tabular-nums"
+                  >
+                    {alertCounts.open > 99 ? "99+" : formatCount(alertCounts.open)}
+                  </Badge>
+                )}
+              </Link>
+            </Button>
             {section !== "assistant" && <Button asChild variant="outline" size="sm">
               <Link href={activeHeader?.assistantHref ?? "/console/assistant"} aria-label="Fleet assistant"><MessageCircleIcon /><span className="hidden sm:inline">Fleet assistant</span></Link>
             </Button>}

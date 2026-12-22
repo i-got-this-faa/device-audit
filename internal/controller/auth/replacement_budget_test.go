@@ -243,3 +243,24 @@ func TestBudgetStoredListings(t *testing.T) {
 		})
 	}
 }
+
+func TestReplacementBudgetManualWithoutProvider(t *testing.T) {
+	s, store, clock, _ := newMiddlewareService(t)
+	s.UseDevices(&browserDevices{})
+	s.UseLifecycle(testBudgetLifecycle{})
+	s.fleetParts = &budgetInventory{parts: []pricing.FleetPart{{Model: "disk", Manual: &pricing.ManualPrice{Market: "IN", AmountMinor: 1200, SetAt: clock.Now()}}}}
+	server := newTestServer(t, s)
+	admin, _ := addSession(t, store, clock, "admin:manual", RoleAdmin)
+	for _, url := range []string{"/console/api/replacement-budget?currency=INR", "/console/api/part-prices/fleet?market=IN&device_id=endpoint:browser-a"} {
+		r := request(t, noRedirectClient(), server.URL+url, "GET", "", map[string]string{"Accept": "application/json"}, admin)
+		var reply struct {
+			Parts pricing.PartsEstimate `json:"parts_estimate"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&reply)
+		r.Body.Close()
+		p := reply.Parts
+		if err != nil || p.Low == nil || *p.Low <= 0 || *p.Low != *p.High || !slices.Equal(p.Providers, []string{"manual"}) || len(p.ManualDates) != 1 {
+			t.Fatalf("%s %+v %v", url, p, err)
+		}
+	}
+}

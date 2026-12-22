@@ -26,23 +26,25 @@ import (
 // A new or reclassified route fails TestSecurityReviewRouteInventory until it is
 // reviewed here, so a route cannot ship with an accidental weaker class.
 const (
-	classPublic         = "public"          // no credential; carries no tenant data
-	classFixture        = "fixture"         // loopback fixture API, closed by adminOnly on the public listener
-	classSession        = "session"         // any signed-in console session
-	classViewer         = "viewer"          // viewer or admin session
-	classAdmin          = "admin"           // admin session, read only
-	classFreshAdmin     = "fresh_admin"     // admin session re-authenticated within five minutes
-	classEnrollment     = "enrollment_tls"  // TLS plus a signed enrollment proof; no session
-	classMeshPeer       = "mesh_peer"       // admitted, non-revoked network peer bound to one device
-	classMetricsToken   = "metrics_token"   // bearer token, only registered when configured
-	classOpsReadiness   = "ops_readiness"   // unauthenticated readiness without tenant data
-	classLoginTransient = "login_transient" // sign-in transaction (state, nonce, PKCE)
+	classPublic             = "public"              // no credential; carries no tenant data
+	classFixture            = "fixture"             // loopback fixture API, closed by adminOnly on the public listener
+	classSession            = "session"             // any signed-in console session
+	classViewer             = "viewer"              // viewer or admin session
+	classAdmin              = "admin"               // admin session, read only
+	classFreshAdmin         = "fresh_admin"         // admin session re-authenticated within five minutes
+	classEnrollment         = "enrollment_tls"      // TLS plus a signed enrollment proof; no session
+	classMeshPeer           = "mesh_peer"           // admitted, non-revoked network peer bound to one device
+	classMetricsToken       = "metrics_token"       // bearer token, only registered when configured
+	classNotificationsToken = "notifications_token" // bearer token, only registered when configured
+	classOpsReadiness       = "ops_readiness"       // unauthenticated readiness without tenant data
+	classLoginTransient     = "login_transient"     // sign-in transaction (state, nonce, PKCE)
 )
 
 var reviewedRoutes = map[string]string{
 	"GET /healthz":                                                     classPublic,
 	"GET /readyz":                                                      classOpsReadiness,
 	"GET /metrics":                                                     classMetricsToken,
+	"GET /v1/notifications":                                            classNotificationsToken,
 	"POST /v1/telemetry":                                               classFixture,
 	"GET /v1/devices/{id}":                                             classFixture,
 	"GET /auth/login":                                                  classLoginTransient,
@@ -56,7 +58,11 @@ var reviewedRoutes = map[string]string{
 	"GET /favicon.ico":                                                 classPublic,
 	"GET /console/api/assistant":                                       classViewer,
 	"POST /console/api/assistant":                                      classViewer,
+	"GET /console/api/component-library":                               classViewer,
+	"POST /console/api/component-library/price":                        classFreshAdmin,
+	"POST /console/api/component-library/price/remove":                 classFreshAdmin,
 	"GET /console/api/part-prices":                                     classViewer,
+	"GET /console/api/hardware-identity":                               classViewer,
 	"GET /console/api/condition-plan":                                  classViewer,
 	"POST /console/api/part-prices":                                    classViewer,
 	"POST /console/api/fleet/reliability":                              classViewer,
@@ -67,6 +73,9 @@ var reviewedRoutes = map[string]string{
 	"GET /console/api/peripheral-surveys":                              classAdmin,
 	"POST /console/api/peripheral-surveys":                             classFreshAdmin,
 	"POST /console/api/peripheral-surveys/reviews":                     classFreshAdmin,
+	"GET /console/api/performance-feedback":                            classAdmin,
+	"POST /console/api/performance-feedback":                           classFreshAdmin,
+	"POST /console/api/performance-feedback/stop":                      classFreshAdmin,
 	"GET /console/api/dashboard/overview":                              classViewer,
 	"GET /console/api/views":                                           classViewer,
 	"GET /console/api/views/devices":                                   classViewer,
@@ -153,13 +162,18 @@ var reviewedRoutes = map[string]string{
 	"GET /console/api/model-references":                                classViewer,
 	"PUT /console/api/model-references/{slot}":                         classFreshAdmin,
 	"GET /console/api/ops/health":                                      classAdmin,
+	"GET /console/api/alerts":                                          classViewer,
+	"POST /console/api/alerts/{id}/acknowledge":                        classFreshAdmin,
 	"mesh POST /v1/identity/signing-rotation":                          classMeshPeer,
 	"mesh POST /v1/identity/network-rotation/challenges":               classMeshPeer,
 	"mesh POST /v1/identity/network-rotation":                          classMeshPeer,
 	"mesh POST /v1/evidence":                                           classMeshPeer,
 	"mesh POST /v1/federated/updates":                                  classMeshPeer,
+	"mesh POST /v1/hardware-identity":                                  classMeshPeer,
 	"mesh GET /v1/peripheral-survey":                                   classMeshPeer,
 	"mesh POST /v1/peripheral-survey":                                  classMeshPeer,
+	"mesh GET /v1/performance-feedback":                                classMeshPeer,
+	"mesh POST /v1/performance-feedback":                               classMeshPeer,
 	"mesh POST /v1/diagnostics/poll":                                   classMeshPeer,
 	"mesh POST /v1/diagnostics/results":                                classMeshPeer,
 	"mesh GET " + contracts.ModelDownloadMetadataPathV1:                classMeshPeer,
@@ -255,7 +269,7 @@ func TestSecurityReviewRouteInventory(t *testing.T) {
 		}
 		got := classOfWrapper(route, wrapper)
 		switch want {
-		case classPublic, classFixture, classOpsReadiness, classMetricsToken, classLoginTransient:
+		case classPublic, classFixture, classOpsReadiness, classMetricsToken, classNotificationsToken, classLoginTransient:
 			if got != "" {
 				problems = append(problems, route+" is wrapped as "+got+" but reviewed as "+want)
 			}
@@ -358,10 +372,14 @@ func (b *forecastDiagnosticBed) reviewHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
+	alerts, err := NewAlertService(b.repo, b.admin, strings.Repeat("n", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return NewAPI(Config{
 		MaxDevices: 10, Auth: b.admin, Enrollment: enrollmentSvc, Inventory: inventorySvc,
 		DeviceState: deviceStateSvc, Revocation: revocationSvc, ModelRegistry: modelSvc,
-		Diagnostics: diagSvc, AuditManifests: manifestSvc, AuditAnchors: anchorSvc, Ops: ops,
+		Diagnostics: diagSvc, AuditManifests: manifestSvc, AuditAnchors: anchorSvc, Ops: ops, Alerts: alerts,
 	}).Handler()
 }
 
@@ -546,7 +564,7 @@ func TestSecurityReviewMeshRoutesRefuseUnadmittedPeers(t *testing.T) {
 	// Console, admin and enrollment routes are not reachable through the device listener.
 	node := &meshTestNode{peer: "unadmitted-peer"}
 	srv := newMeshTestServer(t, MeshConfig{Node: node, Repository: b.repo, ModelDownloads: b.repo, Now: b.clock.Now})
-	for _, path := range []string{"/console/api/devices", "/console/api/models/x/artifact", "/admin/role-bindings", "/admin/bootstrap-tokens", "/v1/enrollment", "/auth/session", "/console/api/ops/health", "/metrics", "/v1/telemetry", "/v1/devices/x"} {
+	for _, path := range []string{"/console/api/devices", "/console/api/alerts", "/console/api/models/x/artifact", "/admin/role-bindings", "/admin/bootstrap-tokens", "/v1/enrollment", "/auth/session", "/console/api/ops/health", "/metrics", "/v1/notifications", "/v1/telemetry", "/v1/devices/x"} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			r := httptest.NewRequest(method, path, strings.NewReader(`{}`))
 			r = r.WithContext(context.WithValue(r.Context(), meshPeerContextKey{}, node.peer))

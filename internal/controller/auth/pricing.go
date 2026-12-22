@@ -122,6 +122,7 @@ func (s *Service) partPrices(w http.ResponseWriter, r *http.Request) {
 // fleetPart is one row of the fleet parts view. Bracket is null until an
 // administrator prices the part.
 type fleetPart struct {
+	Model        string           `json:"model,omitempty"`
 	Manufacturer string           `json:"manufacturer"`
 	PartNumber   string           `json:"part_number"`
 	Type         string           `json:"type"`
@@ -133,7 +134,7 @@ type fleetPart struct {
 // fleetPartPrices lists the fleet's catalog part numbers with stored market
 // estimates. It never calls a price provider.
 func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
-	if s.pricing == nil || s.fleetParts == nil {
+	if s.fleetParts == nil {
 		writePartPriceError(w, http.StatusServiceUnavailable, pricing.ErrorDisabled, nil)
 		return
 	}
@@ -143,7 +144,10 @@ func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
 	if device != "" && len(query["device_id"]) == 1 {
 		query.Del("device_id")
 	}
-	supported := s.pricing.SupportedMarkets()
+	var supported []string
+	if s.pricing != nil {
+		supported = s.pricing.SupportedMarkets()
+	}
 	if len(query) != 1 || len(query["market"]) != 1 || (device != "" && !assistantDeviceID.MatchString(device)) {
 		writePartPriceError(w, http.StatusBadRequest, pricing.ErrorInvalidPart, nil)
 		return
@@ -160,6 +164,7 @@ func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	reply := struct {
 		Estimate         *pricing.PartsEstimate `json:"parts_estimate,omitempty"`
+		DeviceName       string                 `json:"device_name,omitempty"`
 		Market           string                 `json:"market"`
 		SupportedMarkets []string               `json:"supported_markets,omitempty"`
 		Parts            []fleetPart            `json:"parts"`
@@ -167,18 +172,16 @@ func (s *Service) fleetPartPrices(w http.ResponseWriter, r *http.Request) {
 		Truncated        bool                   `json:"truncated"`
 	}{Market: market, SupportedMarkets: supported, Parts: make([]fleetPart, 0, len(parts)), Truncated: truncated}
 	if device != "" {
+		reply.DeviceName = s.deviceName(r, device)
 		estimate := pricing.NewPartsEstimate(market)
 		estimate.AddDevice(parts, truncated, now)
 		reply.Estimate = &estimate
 	}
 	for _, part := range parts {
-		row := fleetPart{Manufacturer: part.Manufacturer, PartNumber: part.PartNumber, Type: part.Type, Devices: part.Devices}
-		if part.Result != nil {
-			bracket := pricing.MakeBracket(*part.Result)
-			row.Bracket = &bracket
-			row.Outdated = now.Sub(part.Result.CheckedAt) >= pricing.EstimateAge
-		}
-		if pricing.NeedsPrice(part, now) {
+		row := fleetPart{Model: part.Model, Manufacturer: part.Manufacturer, PartNumber: part.PartNumber, Type: part.Type, Devices: part.Devices}
+		row.Bracket = part.Estimate(market, now)
+		row.Outdated = row.Bracket != nil && row.Bracket.Stale
+		if s.pricing != nil && pricing.NeedsPrice(part, now) {
 			reply.Unpriced++
 		}
 		reply.Parts = append(reply.Parts, row)

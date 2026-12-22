@@ -122,6 +122,11 @@ rollout compatibility. Currently defined capability tokens:
   recovery on `POST /v1/enrollment/installer-tokens`. Upgraded endpoints
   require this token on discovery before sending an installer key.
 
+An endpoint sends its build version in the request header
+`X-Device-Audit-Agent-Version` on `POST /v1/evidence` (up to 64 characters,
+see `internal/version`). It is unsigned operational metadata. A controller
+ignores a missing or invalid value, and never rejects evidence because of it.
+
 ## Federated rounds, updates and promotion v1, #77
 
 [The federated specification](federated-v1.md) defines authorized round records,
@@ -169,6 +174,8 @@ provenance alongside nullable risk/horizon states.
 [Condition plan v1](condition-plan-v1.md) gives each unrevoked device a provisional action and part actions from measured wear, cooling, age and daily wear trends projected to a financial-year horizon, without an approved prediction model; fixture samples and missing condition give `insufficient_evidence`. With a currency it prices each action from saved lifecycle costs and stored part prices and totals the budget by priority, group, vendor and component.
 
 [Peripheral recommendations v1](peripheral-recommendations-v1.md) defines the survey submission versions, the administrator review request and the per-device monitor, keyboard and mouse view built from self-reports and reviews; an unreported peripheral is `unknown`, never healthy (`#379`).
+
+[Performance feedback v1](performance-feedback-v1.md) defines the questions an administrator asks about computer performance and the rating a user returns.
 
 [Sustainability assessment v1](sustainability-v1.md) records methodology `device-sustainability.v1`: carbon and e-waste against replacement, with operator factors, explicit units, conservative bounds and `insufficient_evidence` for any missing factor or input (`LIF02 #121`).
 
@@ -395,3 +402,13 @@ component failures by durable `(component_type, component_model)` and optional
 group or network segment over bounded non-overlapping windows, preserving
 nullable rates and unattributed denominator tallies, plus projection onto
 `lifecycle-v2` `ComponentTrendV2` slices. Go only; no Python reader yet.
+
+## Alerts and notifications v1, WP30
+
+[Alerts and notifications v1](alerts-v1.md) defines the console alerts page
+(`device-audit.alerts.v1`), administrator acknowledgement response
+(`device-audit.alert-acknowledge.v1`), the single `AlertKindV1` enum, and the
+pull-based notification feed (`device-audit.notifications.v1`). Notification
+events omit hardware serials, raw evidence contents, and user identities.
+
+* [Hardware identity v1](hardware-identity-v1.md) covers private system and part serials on the mesh.

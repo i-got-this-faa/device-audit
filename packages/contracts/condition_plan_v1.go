@@ -91,6 +91,7 @@ type ConditionPartActionV1 struct {
 // the inventory has neither an acquisition nor a manufacture year.
 type ConditionRecommendationV1 struct {
 	DeviceID     string                  `json:"device_id"`
+	DeviceName   string                  `json:"device_name,omitempty"`
 	GroupID      string                  `json:"group_id,omitempty"`
 	Manufacturer string                  `json:"manufacturer,omitempty"`
 	Model        string                  `json:"model,omitempty"`
@@ -116,6 +117,7 @@ const (
 	ConditionCostSavedReplacement = "saved_replacement_cost"
 	ConditionCostSavedRepair      = "saved_repair_cost"
 	ConditionCostSavedUpgrade     = "saved_upgrade_cost"
+	ConditionCostManualPartPrice  = "manual_part_price"
 	ConditionCostStoredPartPrice  = "stored_part_price"
 )
 
@@ -132,13 +134,14 @@ const (
 // replacement, "upgrade" for a saved all-in upgrade cost, or the part kind.
 // A priced line has Source and both amounts; an unpriced line has Unpriced.
 type ConditionCostLineV1 struct {
-	ComponentID string `json:"component_id,omitempty"`
-	Kind        string `json:"kind"`
-	Source      string `json:"source,omitempty"`
-	PartNumber  string `json:"part_number,omitempty"`
-	LowMinor    *int64 `json:"low_minor"`
-	HighMinor   *int64 `json:"high_minor"`
-	Unpriced    string `json:"unpriced,omitempty"`
+	ManualSetAt *time.Time `json:"manual_set_at,omitempty"`
+	ComponentID string     `json:"component_id,omitempty"`
+	Kind        string     `json:"kind"`
+	Source      string     `json:"source,omitempty"`
+	PartNumber  string     `json:"part_number,omitempty"`
+	LowMinor    *int64     `json:"low_minor"`
+	HighMinor   *int64     `json:"high_minor"`
+	Unpriced    string     `json:"unpriced,omitempty"`
 }
 
 // ConditionCostV1 is one device's planned spend in minor units of the plan
@@ -281,6 +284,9 @@ func (c ConditionCostV1) Validate() error {
 	for _, l := range c.Lines {
 		priced := l.Source != "" && l.LowMinor != nil && l.HighMinor != nil && l.Unpriced == ""
 		unpriced := l.Source == "" && l.LowMinor == nil && l.HighMinor == nil && l.Unpriced != ""
+		if (l.Source == ConditionCostManualPartPrice) != (l.ManualSetAt != nil) || l.ManualSetAt != nil && (l.ManualSetAt.IsZero() || !priced || *l.LowMinor <= 0 || *l.LowMinor != *l.HighMinor) {
+			return fmt.Errorf("manual price requires an edit date and a single positive amount")
+		}
 		if l.Kind == "" || priced == unpriced || (priced && (*l.LowMinor < 0 || *l.HighMinor < *l.LowMinor)) {
 			return fmt.Errorf("invalid device cost line")
 		}

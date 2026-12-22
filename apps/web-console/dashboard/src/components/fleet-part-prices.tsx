@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
+import { DeviceLink } from "@/components/device-name";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -18,8 +19,8 @@ const batch = 6;
 // The most common parts come first; the rest stay one click away.
 const shown = 20;
 
-type Part = { manufacturer: string; part_number: string; type: string; devices: number; bracket: Bracket | null; outdated: boolean };
-type Fleet = { market: string; supported_markets?: string[]; parts: Part[]; unpriced: number; truncated: boolean };
+type Part = { model?: string; manufacturer: string; part_number: string; type: string; devices: number; bracket: Bracket | null; outdated: boolean };
+type Fleet = { device_name?: string; market: string; supported_markets?: string[]; parts: Part[]; unpriced: number; truncated: boolean };
 type Feedback = { kind: "status" | "error"; text: string };
 
 function isPart(value: unknown): value is Part {
@@ -29,7 +30,8 @@ function isPart(value: unknown): value is Part {
 }
 
 function isFleet(value: unknown): value is Fleet {
-  return isRecord(value) && typeof value.market === "string" && Array.isArray(value.parts) && value.parts.every(isPart) &&
+  return isRecord(value) && (value.device_name === undefined || typeof value.device_name === "string") &&
+    typeof value.market === "string" && Array.isArray(value.parts) && value.parts.every(isPart) &&
     Number.isSafeInteger(value.unpriced) && typeof value.truncated === "boolean";
 }
 
@@ -124,7 +126,12 @@ export function FleetPartPrices({ device, supportedMarkets, onLookup }: {
   const notice = marketWarning ? { kind: "error" as const, text: marketWarning } : feedback;
   return <Card>
     <CardHeader>
-      <CardTitle>{device ? "Parts in " + device : "Parts in your fleet"}</CardTitle>
+      <CardTitle className="flex flex-wrap items-center gap-x-1.5">
+        {device ? <>
+          Parts in{" "}
+          <DeviceLink id={device} name={fleet?.device_name} href={"/console/devices/" + encodeURIComponent(device)} />
+        </> : "Parts in your fleet"}
+      </CardTitle>
     </CardHeader>
     <CardContent className="space-y-3">
       <div className="max-w-xs space-y-2"><Label htmlFor="fleet-market">Estimate market</Label>
@@ -136,14 +143,15 @@ export function FleetPartPrices({ device, supportedMarkets, onLookup }: {
           Send these parts’ manufacturer and part number to the configured price provider. No device or user information is sent.</label>
         <Button type="button" disabled={!confirmed || working || marketUnsupported} onClick={() => void price()}>{working ? "Checking prices…" : fleet.unpriced > next ? `Price ${next} of ${fleet.unpriced} unpriced parts` : `Price ${next} part${next === 1 ? "" : "s"}`}</Button>
       </div>}
+      <a className="block text-sm underline" href="/console/components">View components and manual prices</a>
       {device && <a className="text-sm underline" href="/console/part-prices">View and price fleet parts</a>}
       {notice && <p role={notice.kind === "error" ? "alert" : "status"} className={notice.kind === "error" ? "text-sm text-destructive" : "text-sm"}>{notice.text}</p>}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : !fleet ? <p role="status">Loading fleet parts…</p> :
         fleet.parts.length === 0 ? <p>No searchable catalog part numbers reported yet.</p> :
         <Table>
           <TableHeader><TableRow><TableHead>Part</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Devices</TableHead><TableHead>Market estimate</TableHead></TableRow></TableHeader>
-          <TableBody>{(showAll ? fleet.parts : fleet.parts.slice(0, shown)).map(part => <TableRow key={`${part.manufacturer}|${part.part_number}`}>
-            <TableCell className="[overflow-wrap:anywhere]">{part.manufacturer} {part.part_number}</TableCell>
+          <TableBody>{(showAll ? fleet.parts : fleet.parts.slice(0, shown)).map(part => <TableRow key={JSON.stringify([part.type, part.manufacturer, part.part_number, part.model])}>
+            <TableCell className="[overflow-wrap:anywhere]">{part.manufacturer} {part.part_number || part.model}</TableCell>
             <TableCell>{part.type}</TableCell>
             <TableCell className="text-right tabular-nums">{part.devices}</TableCell>
             <TableCell>{!part.bracket ? <span className="text-muted-foreground">Not priced</span> :

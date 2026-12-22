@@ -92,6 +92,13 @@ func (c consoleFederated) FederatedRound(ctx context.Context, roundID string) (w
 		snapshot.Updates = append(snapshot.Updates, webconsole.FederatedUpdateSummary{DeviceID: u.DeviceID, Sequence: u.Sequence,
 			SampleCount: u.SampleCount, AcceptedAt: u.AcceptedAt})
 	}
+	participantIDs := make([]string, 0, len(record.Round.Participants))
+	for _, p := range record.Round.Participants {
+		participantIDs = append(participantIDs, p.DeviceID)
+	}
+	if names, err := s.DeviceNames(ctx, participantIDs); err == nil {
+		snapshot.DeviceNames = names
+	}
 	aggregation, err := s.Aggregation(ctx, roundID)
 	switch {
 	case errors.Is(err, ErrRepositoryNotFound):
