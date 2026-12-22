@@ -6,9 +6,13 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 )
 
 func TestHardwareIdentityCapabilityRetryAndDigest(t *testing.T) {
@@ -58,4 +62,43 @@ func TestHardwareIdentityCapabilityRetryAndDigest(t *testing.T) {
 	r.observe(nil)
 	h.Components[0].Serial = contracts.NewHardwareSerial("another")
 	check(3)
+}
+
+func TestHardwareReporterCadence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var reads atomic.Int32
+		r := hardwareReporter{wake: make(chan struct{}, 1), collect: func(context.Context) (contracts.HardwareIdentityV1, error) {
+			reads.Add(1)
+			return contracts.HardwareIdentityV1{}, telemetry.ErrHardwareIdentityUnsupported
+		}}
+		go r.run(ctx)
+		synctest.Wait()
+		if reads.Load() != 0 {
+			t.Fatal("read before negotiation")
+		}
+		r.observe(contracts.ControllerCapabilities())
+		synctest.Wait()
+		if reads.Load() != 1 {
+			t.Fatal("missing start check")
+		}
+		r.observe(contracts.ControllerCapabilities())
+		time.Sleep(6*time.Hour - time.Second)
+		synctest.Wait()
+		if reads.Load() != 1 {
+			t.Fatal("early repeat check")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if reads.Load() != 2 {
+			t.Fatal("missing six-hour retry")
+		}
+		r.observe(nil)
+		time.Sleep(6 * time.Hour)
+		synctest.Wait()
+		if reads.Load() != 2 {
+			t.Fatal("kept reading after downgrade")
+		}
+	})
 }
