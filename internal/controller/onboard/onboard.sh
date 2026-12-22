@@ -66,6 +66,7 @@ esac
 state_dir="$state_root/identity"
 unit="device-audit-endpoint.service"
 hardware_unit="device-audit-hardware.service"
+prompt_unit="device-audit-prompt"
 uninstaller="$bin_dir/device-audit-uninstall"
 svc_user="device-audit"
 created_user=no
@@ -251,6 +252,7 @@ agent='$agent'
 uninstaller='$uninstaller'
 state_root='$state_root'
 units='$unit $hardware_unit'
+prompt_unit='$prompt_unit'
 svc_user='$svc_user'
 created_user=$created_user
 UNINSTALL_VARS
@@ -258,6 +260,14 @@ UNINSTALL_VARS
 
 say() { printf 'device-audit: %s\n' "$*" >&2; }
 die() { say "error: $*"; exit 1; }
+
+# user_units runs systemctl in the service manager of every logged-in user.
+user_units() {
+  for user in /run/systemd/users/*; do
+    [ -f "$user" ] || continue
+    systemctl --user --machine="${user##*/}@.host" "$@" >/dev/null 2>&1 || true
+  done
+}
 
 main() {
 yes=false
@@ -295,6 +305,12 @@ if [ "$(uname -s)" = "Linux" ]; then
     case "$(systemctl is-active "$unit" 2>/dev/null || true)" in
       active|deactivating) die "$unit did not stop; nothing else was removed. Stop it, then rerun" ;;
     esac
+  done
+  for dir in /etc/systemd/user /usr/local/lib/systemd/user /usr/lib/systemd/user; do
+    [ -f "$dir/$prompt_unit.timer" ] || continue
+    user_units stop "$prompt_unit.timer" "$prompt_unit.service"
+    rm -f "$dir/timers.target.wants/$prompt_unit.timer" "$dir/$prompt_unit.timer" "$dir/$prompt_unit.service"
+    user_units daemon-reload
   done
   systemctl daemon-reload || true
   # Forget the state of units that no longer exist.
@@ -346,6 +362,14 @@ ensure_user() {
   svc_uid="$(id -u "$svc_user")"
   svc_gid="$(id -g "$svc_user")"
   [ "$svc_uid" -ne 0 ] && [ "$svc_gid" -ne 0 ] || die "the $svc_user user is root; the agent must run without root"
+}
+
+# user_units runs systemctl in the service manager of every logged-in user.
+user_units() {
+  for user in /run/systemd/users/*; do
+    [ -f "$user" ] || continue
+    systemctl --user --machine="${user##*/}@.host" "$@" >/dev/null 2>&1 || true
+  done
 }
 
 as_service() {
@@ -405,6 +429,8 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=$protect_home
 ReadWritePaths=$state_dir
+RuntimeDirectory=device-audit-survey
+RuntimeDirectoryMode=0755
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
@@ -421,6 +447,33 @@ SystemCallArchitectures=native
 [Install]
 WantedBy=multi-user.target
 UNIT
+  # Asks a desktop user for a performance rating when the controller wants one.
+  # It runs as that user and reaches the agent only through its local socket.
+  user_dir="$(dirname "$unit_dir")/user"
+  install -d -m 0755 "$user_dir/timers.target.wants"
+  put_file "$user_dir/$prompt_unit.service" 0644 <<UNIT
+[Unit]
+Description=Device Audit performance question
+ConditionEnvironment=|DISPLAY
+ConditionEnvironment=|WAYLAND_DISPLAY
+
+[Service]
+Type=oneshot
+ExecStart=$agent --session-prompt
+TimeoutStartSec=30min
+UNIT
+  put_file "$user_dir/$prompt_unit.timer" 0644 <<UNIT
+[Unit]
+Description=Check for a Device Audit performance question
+
+[Timer]
+OnActiveSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+  ln -sf "../$prompt_unit.timer" "$user_dir/timers.target.wants/$prompt_unit.timer"
   systemctl daemon-reload
 }
 
@@ -683,6 +736,9 @@ fi
 previous_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
 systemctl restart "$unit"
 resume_service=
+# People who are already logged in get the timer without a new login.
+user_units daemon-reload
+user_units start "$prompt_unit.timer"
 
 # 4. Confirm a new service invocation's first accepted report. Follow
 # automatic restarts (for example after briefly waiting for an identity lock)
