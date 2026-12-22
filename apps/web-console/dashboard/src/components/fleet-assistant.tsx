@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
+import { DeviceLink } from "@/components/device-name";
+import { useDeviceChoices } from "@/components/device-picker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,7 +18,7 @@ const suggested = ["What needs attention today?", "How many devices are offline?
 const deviceSuggested = ["Why should this device be repaired?", "What should I do next with this device?", "What evidence is missing for this device?"];
 const deviceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 type Source = { label: string; path: string; kind: "observed" | "estimate"; asOf?: string };
-type Answer = { question: string; text: string; asOf: string; partial: boolean; evidencePath: string; device: string; sources: Source[]; missing: string[] };
+type Answer = { question: string; text: string; asOf: string; partial: boolean; evidencePath: string; device: string; deviceName?: string; sources: Source[]; missing: string[] };
 
 function readSources(value: unknown, evidencePath: string): Source[] {
   if (!Array.isArray(value)) return [];
@@ -58,8 +60,42 @@ export function FleetAssistant() {
   const [useContext, setUseContext] = useState(true);
   const [includeReliability, setIncludeReliability] = useState(false);
   const [includeSurveys, setIncludeSurveys] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [resolvedDevice, setResolvedDevice] = useState<{ id: string; name: string }>();
+  const choices = useDeviceChoices({ allowViewer: true, enabled: pickerOpen });
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+
+  // Resolve the selected device's display name in the console only; never sent to the LLM.
+  const trimmedDevice = device.trim();
+  const choiceName = choices.devices?.find(d => d.id === trimmedDevice)?.name;
+  useEffect(() => {
+    if (!trimmedDevice || !deviceIdPattern.test(trimmedDevice)) {
+      setResolvedDevice(undefined);
+      return;
+    }
+    if (choiceName !== undefined) {
+      setResolvedDevice({ id: trimmedDevice, name: choiceName });
+      return;
+    }
+    const controller = new AbortController();
+    fetch("/console/api/views/devices/" + encodeURIComponent(trimmedDevice), {
+      cache: "no-store", credentials: "same-origin", signal: controller.signal, headers: { Accept: "application/json" },
+    })
+      .then(res => res.ok ? res.json() : null)
+      .then((raw: unknown) => {
+        if (controller.signal.aborted || !isRecord(raw)) return;
+        const inv = isRecord(raw.Inventory) && isRecord(raw.Inventory.Detail) ? raw.Inventory.Detail : undefined;
+        const name = (typeof inv?.Name === "string" && inv.Name) || (typeof raw.DeviceName === "string" && raw.DeviceName) || "";
+        setResolvedDevice({ id: trimmedDevice, name });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResolvedDevice(undefined);
+      });
+    return () => controller.abort();
+  }, [trimmedDevice, choiceName]);
+  const selectedDeviceName = resolvedDevice?.id === trimmedDevice ? resolvedDevice.name : "";
 
   function editQuestion(value: string) {
     setQuestion(value);
@@ -106,7 +142,8 @@ export function FleetAssistant() {
       }
       if (controller.signal.aborted) return;
       const { text, evidence_as_of: asOf, evidence_partial: partial, evidence_path: evidencePath } = body;
-      setAnswers(current => [...current.slice(-9), { question: prompt, text, asOf, partial, evidencePath, device: selectedDevice, sources: readSources(body.sources, evidencePath), missing: readMissing(body.missing) }]);
+      const responseDeviceName = typeof body.device_name === "string" && body.device_name ? body.device_name : selectedDeviceName;
+      setAnswers(current => [...current.slice(-9), { question: prompt, text, asOf, partial, evidencePath, device: selectedDevice, deviceName: responseDeviceName || undefined, sources: readSources(body.sources, evidencePath), missing: readMissing(body.missing) }]);
       setQuestion("");
     } catch {
       if (!controller.signal.aborted) setError("The assistant couldn’t connect. Try again.");
@@ -138,6 +175,10 @@ export function FleetAssistant() {
             </div>
             <div className="space-y-3" aria-live="polite">
               {answers.map((answer, index) => <article key={index} className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+                {answer.device && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>Device:</span>
+                  <DeviceLink id={answer.device} name={answer.deviceName} href={answer.evidencePath} />
+                </div>}
                 <p className="font-medium">{answer.question}</p>
                 <p className="whitespace-pre-wrap">{answer.text}</p>
                 {answer.missing.length > 0 && <div className="text-xs">
@@ -156,6 +197,32 @@ export function FleetAssistant() {
             <form onSubmit={ask} className="grid gap-2">
               <Label htmlFor="assistant-device">Device ID (optional)</Label>
               <Input id="assistant-device" maxLength={128} value={device} onChange={e => editDevice(e.target.value)} disabled={pending} placeholder="Copy an ID from Devices to ask about it." />
+              {selectedDeviceName && trimmedDevice && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span>Selected device:</span>
+                <DeviceLink id={trimmedDevice} name={selectedDeviceName} href={"/console/devices/" + encodeURIComponent(trimmedDevice)} />
+              </div>}
+              <details className="text-sm" open={pickerOpen} onToggle={e => setPickerOpen(e.currentTarget.open)}>
+                <summary className="cursor-pointer text-xs text-muted-foreground underline underline-offset-4">Choose an enrolled device by name</summary>
+                {pickerOpen && <div className="mt-2 space-y-2 rounded-md border p-2.5">
+                  {choices.devices === undefined ? <p role="status" className="text-xs text-muted-foreground">Loading devices…</p> :
+                    choices.devices === null ? <p role="alert" className="text-xs">Couldn’t load devices. <button type="button" className="underline" onClick={choices.reload}>Retry</button></p> :
+                    choices.devices.length === 0 ? <p className="text-xs text-muted-foreground">No active enrolled devices found.</p> : <>
+                      <Input aria-label="Search enrolled devices" placeholder="Search by name, ID or model" value={pickerSearch}
+                        onChange={e => setPickerSearch(e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
+                      <div className="max-h-40 divide-y overflow-auto">
+                        {choices.devices.filter(d => d.label.toLowerCase().includes(pickerSearch.trim().toLowerCase())).slice(0, 20).map(d => (
+                          <button key={d.id} type="button" disabled={pending} onClick={() => { editDevice(d.id); setPickerOpen(false); }}
+                            className="flex w-full items-start justify-between gap-2 py-1.5 text-left text-xs hover:bg-muted/60">
+                            {d.name ? <span className="grid min-w-0">
+                              <span className="font-mono text-[13px] font-medium text-foreground">{d.name}</span>
+                              <span className="font-mono text-[11px] text-muted-foreground">{d.id}{d.model ? " · " + d.model : ""}</span>
+                            </span> : <span className="font-mono text-[13px] text-foreground">{d.label}</span>}
+                          </button>
+                        ))}
+                      </div>
+                    </>}
+                </div>}
+              </details>
               <Label htmlFor="fleet-question">Question</Label>
               <Textarea id="fleet-question" rows={3} maxLength={2000} required value={question} onChange={e => editQuestion(e.target.value)} disabled={pending} />
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={useContext} onChange={e => setUseContext(e.target.checked)} disabled={pending} /> Use my previous question for follow-ups</label>

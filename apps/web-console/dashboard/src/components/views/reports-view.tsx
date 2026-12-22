@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, ErrorBar, LabelList, XAxis, YAxis } from "recharts";
 import { columnsFor, DataTable } from "@/components/data-table";
+import { DeviceLink } from "@/components/device-name";
 import { SectionCards } from "@/components/section-cards";
 import { StatusText, type Tone } from "@/components/status-text";
 import { Button } from "@/components/ui/button";
@@ -196,9 +197,9 @@ const refColumns = [
     </span>,
   }),
   refColumn.accessor("Kind", { header: "Kind", sortFn: "alphanumeric", cell: ({ row }) => humanize(row.original.Kind) }),
-  refColumn.accessor("DeviceID", {
-    header: "Device", enableSorting: false,
-    cell: ({ row }) => <Link className={`${monoClass} ${linkClass}`} href={row.original.DeviceLifecycleURL}>{row.original.DeviceID}</Link>,
+  refColumn.accessor((row) => [row.DeviceName, row.DeviceID].filter(Boolean).join(" "), {
+    id: "DeviceID", header: "Device", enableSorting: false,
+    cell: ({ row }) => <DeviceLink id={row.original.DeviceID} name={row.original.DeviceName} href={row.original.DeviceLifecycleURL} />,
   }),
   refColumn.accessor("CheckStatus", {
     id: "verification", header: "Verification", enableSorting: false,
@@ -400,7 +401,7 @@ function FederatedRoundsList({ data }: { data: FederatedListData }) {
 }
 
 export type FederatedParticipantRow = {
-  DeviceID: string; Eligibility: string; Reason: string; State: string; StateLabel: string;
+  DeviceID: string; DeviceName?: string; Eligibility: string; Reason: string; State: string; StateLabel: string;
   AdmittedAt: string; Sequence: number; SampleCount: number; HasUpdate: boolean;
 };
 export type FederatedTransitionRow = { From: string; To: string; Reason: string; At: string; By: string };
@@ -422,9 +423,11 @@ export type FederatedRoundData = {
 
 const participantColumn = columnsFor<FederatedParticipantRow>();
 const participantColumns = [
-  participantColumn.accessor("DeviceID", {
-    header: "Device", filterFn: "includesString", sortFn: "alphanumeric", enableHiding: false,
-    cell: ({ row }) => <span className={`${monoClass} font-medium`} data-device={row.original.DeviceID} data-state={row.original.State}>{row.original.DeviceID}</span>,
+  participantColumn.accessor((row) => [row.DeviceName, row.DeviceID].filter(Boolean).join(" "), {
+    id: "DeviceID", header: "Device", filterFn: "includesString", sortFn: "alphanumeric", enableHiding: false,
+    cell: ({ row }) => <span data-device={row.original.DeviceID} data-state={row.original.State}>
+      <DeviceLink id={row.original.DeviceID} name={row.original.DeviceName} href={`/console/devices/${encodeURIComponent(row.original.DeviceID)}`} />
+    </span>,
   }),
   participantColumn.accessor("State", {
     header: "State", enableSorting: false,
@@ -462,7 +465,11 @@ const sampleConfig = { samples: { label: "Samples", color: colors.primary } } sa
 // Sample counts declared with accepted updates. Participants without an
 // accepted update have no count and are not drawn.
 function SampleChart({ participants, total }: { participants: FederatedParticipantRow[]; total: number }) {
-  const rows = participants.filter((participant) => participant.HasUpdate).map((participant) => ({ device: participant.DeviceID, samples: participant.SampleCount }));
+  const rows = participants.filter((participant) => participant.HasUpdate).map((participant) => ({
+    device: participant.DeviceName || participant.DeviceID,
+    deviceID: participant.DeviceID,
+    samples: participant.SampleCount,
+  }));
   if (rows.length < 2) return null;
   return <Card className="flex flex-col gap-2 py-3.5">
     <CardHeader>
@@ -474,7 +481,11 @@ function SampleChart({ participants, total }: { participants: FederatedParticipa
           <CartesianGrid horizontal={false} />
           <YAxis dataKey="device" type="category" tickLine={false} axisLine={false} width={150} tick={{ fontSize: 11 }} tickMargin={8} />
           <XAxis type="number" allowDecimals={false} hide />
-          <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
+          <ChartTooltip cursor={false} content={<ChartTooltipContent labelFormatter={(_label, payload) => {
+            const row = payload?.[0]?.payload as { device?: string; deviceID?: string } | undefined;
+            if (!row) return "";
+            return row.device && row.deviceID && row.device !== row.deviceID ? `${row.device} (${row.deviceID})` : (row.device || row.deviceID || "");
+          }} />} />
           <Bar dataKey="samples" fill="var(--color-samples)" radius={5} barSize={18} isAnimationActive={false}>
             <LabelList dataKey="samples" position="right" offset={8} formatter={(value) => typeof value === "number" ? formatCount(value) : value} className="fill-foreground" fontSize={12} />
           </Bar>

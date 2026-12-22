@@ -22,7 +22,7 @@ export type LifecycleRationaleRow = { Code: string; EvidenceIDs: string };
 export type LifecycleEvidenceOption = { ID: string; Label: string; SHA256: string; Checked: boolean };
 
 export type AuditManifestReferenceRow = {
-  ReferenceID: string; Kind: string; DeviceID: string; DeviceLifecycleURL: string; SchemaVersion: string;
+  ReferenceID: string; Kind: string; DeviceID: string; DeviceName?: string; DeviceLifecycleURL: string; SchemaVersion: string;
   SHA256: string; SizeBytes: number; ModelVersion: string; ModelSHA256: string; MethodologyVersion: string;
   CheckStatus: string; CheckReason: string; CheckClass: string;
 };
@@ -46,7 +46,7 @@ export type LifecycleData = {
   PeripheralConditionUnavailable?: boolean;
   PeripheralHistory?: PeripheralSnapshot[] | null;
   PeripheralRecommendations?: PeripheralRecommendations | null;
-  DeviceID: string; DeviceURL: string; URL: string; CSRFToken: string; Admin: boolean;
+  DeviceID: string; DeviceName?: string; DeviceURL: string; URL: string; CSRFToken: string; Admin: boolean;
   AccessDenied: boolean; DeniedTitle: string; DeniedMessage: string;
   Notice: string; ErrorBanner: string; FatalError: boolean; ValidationErrors: List<string>;
   HasSavedInputs: boolean; SavedAt: string; SavedBy: string; WindowDays: number;

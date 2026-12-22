@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
+import { DeviceLink } from "@/components/device-name";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -31,7 +31,7 @@ type Budget = {
   by_priority: Total[]; by_group: Total[]; by_manufacturer: Total[]; by_kind: Total[];
 };
 type Recommendation = {
-  device_id: string; group_id?: string; manufacturer?: string; model?: string;
+  device_id: string; device_name?: string; group_id?: string; manufacturer?: string; model?: string;
   age_months: number | null; age_source?: string; observed_at: string | null;
   action: Action; priority: "urgent" | "planned" | "watch" | "none"; score: number; reasons: string[]; parts: Part[];
   projections: Projection[]; cost?: Cost;
@@ -205,7 +205,7 @@ export function Recommendations() {
     {plan && plan.devices.length > 0 && <Card className={stale ? "opacity-60" : undefined}><CardContent className="pt-6">
       <ul className="divide-y" aria-label="Device recommendations">{plan.devices.map(d => <li key={d.device_id} className="grid gap-1 py-3 text-sm sm:grid-cols-[2fr_3fr] [overflow-wrap:anywhere]">
         <span>
-          <Link href={"/console/devices/" + encodeURIComponent(d.device_id)} className="font-medium underline">{d.device_id}</Link>
+          <DeviceLink id={d.device_id} name={d.device_name} href={"/console/devices/" + encodeURIComponent(d.device_id)} />
           <span className="block text-muted-foreground">
             {[d.group_id, [d.manufacturer, d.model].filter(Boolean).join(" "), d.age_months !== null ? Math.floor(d.age_months / 12) + " y " + (d.age_months % 12) + " m old" : ""].filter(Boolean).join(" · ")}
           </span>
@@ -216,10 +216,10 @@ export function Recommendations() {
           {d.parts.length > 0 && <ul className="mt-1 space-y-0.5">{d.parts.map(p => <li key={p.component_id + "/" + p.signal} title={p.rule}>
             {partLabels[p.action]}{p.status === "projected" ? " before " + day(plan.horizon) : ""} {p.component_id}: {p.label}{reading(p)}
           </li>)}</ul>}
-          {d.projections.length > 0 && <ul className="mt-1 space-y-0.5 text-muted-foreground" aria-label={"Wear trends for " + d.device_id}>
+          {d.projections.length > 0 && <ul className="mt-1 space-y-0.5 text-muted-foreground" aria-label={"Wear trends for " + (d.device_name || d.device_id)}>
             {d.projections.map(p => <li key={p.gauge}>{trend(p, plan.horizon)}</li>)}
           </ul>}
-          {d.cost && d.cost.lines.length > 0 && <ul className="mt-1 space-y-0.5" aria-label={"Cost for " + d.device_id}>
+          {d.cost && d.cost.lines.length > 0 && <ul className="mt-1 space-y-0.5" aria-label={"Cost for " + (d.device_name || d.device_id)}>
             {d.cost.lines.map(l => <li key={l.kind + (l.component_id ?? "")}>{costLine(l, plan.budget?.currency ?? currency)}</li>)}
           </ul>}
         </span>
