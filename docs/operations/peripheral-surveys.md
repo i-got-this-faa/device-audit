@@ -1,5 +1,7 @@
 # Peripheral surveys on enrolled desktops
 
+To ask how a computer performs instead, see [user feedback](user-feedback.md).
+
 Peripheral surveys are off until explicitly configured on enrolled Windows,
 Linux, or macOS desktops. Headless machines do not show a popup. The service never shows a dialog in
 Session 0. The prompt asks about monitor, keyboard and mouse, sends short
@@ -17,14 +19,14 @@ workstations the first accepted response counts. Identical retries are safe.
    `"peripheral_surveys": true`. Keep the existing identity, signing keys and
    config ACLs. Check the service configuration using the ordinary endpoint
    tooling and restart the service.
-3. As an administrator on the endpoint, run `Install-PeripheralSurveyPrompt.ps1`
-   from the same verified source distribution as
-   `Show-PeripheralSurvey.ps1`. It registers a limited user-session logon task
-   that checks every 15 minutes during the signed-in session and uses
-   Windows PowerShell/WinForms. Follow organizational script signing
-   policy; the installer does not weaken it. To remove the task and helper,
-   rerun the installer with `-Remove`, then remove the service setting if
-   survey IPC should also be disabled.
+3. Setup already installs the prompt for signed-in users. For an endpoint
+   that was installed by an older release, run
+   `Install-PeripheralSurveyPrompt.ps1` as an administrator from the same
+   verified source distribution as `Show-PeripheralSurvey.ps1`. It registers a
+   limited user-session logon task that checks every 10 minutes. The task
+   allows the local script for its own process only; a script policy set by
+   the organization still applies. To remove the task and helper, rerun the
+   installer with `-Remove`.
 4. In the console, open **Peripheral surveys**, enter enrolled desktop
    device IDs, and choose the campaign duration. The task checks for a
    survey on the next eligible sign-in or periodic check. Only an admitted endpoint assigned
@@ -81,12 +83,10 @@ the service through this protocol. Do not add privileged operations to it.
 Both use the same enrolled daemon and survey API. Do not make mesh or signing
 keys readable by desktop users.
 
-1. Run the enrolled agent's daemon as a protected service with root
-   privileges. Create a dedicated non-root group for users allowed to answer
-   on that device. Set `DEVICE_AUDIT_SURVEY_GROUP` to that group in the daemon's
-   service environment, then restart the daemon. It exposes only the local
-   group-restricted survey socket. Log out and back in after changing group
-   membership.
+1. Run the enrolled agent's daemon as the installed service. On Linux the
+   console's install command sets this up. The daemon opens a local socket that
+   serves only a user who is signed in: on Linux a user with a login session,
+   on macOS the user at the console. No group membership is needed.
 2. Install the verified `tools/service/show_peripheral_survey.py` at
    `/opt/device-audit-survey/show_peripheral_survey.py` in a root-owned
    directory, readable by desktop users. The helper needs Python 3.10 or later.

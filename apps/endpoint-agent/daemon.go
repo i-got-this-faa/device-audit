@@ -101,15 +101,17 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		observedCaps = caps
 		hardware.observe(caps)
 	}
-	if os.Getenv("DEVICE_AUDIT_SURVEY_GROUP") != "" {
-		stop, err := startDaemonSurveyBridge(ctx, func(query context.Context, in surveyBridgeRequest) surveyBridgeReply {
+	// The service manager names this directory when it is set up for prompts.
+	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" {
+		bridge := sessionBridge(sender, true)
+		stop, err := startDaemonSurveyBridge(ctx, dir, func(query context.Context, in surveyBridgeRequest) surveyBridgeReply {
 			if store.requireNoDiagnosticJob() != nil {
 				return surveyBridgeReply{Status: "retry"}
 			}
-			return sender.peripheralSurvey(query, in)
+			return bridge(query, in)
 		})
 		if err != nil {
-			logf("peripheral survey prompt unavailable: %s", err)
+			logf("desktop prompts unavailable: %s", err)
 		} else {
 			defer stop()
 		}

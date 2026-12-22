@@ -121,6 +121,7 @@ try {
     } else {
         Start-Service -Name $name
     }
+    Install-RatingPrompt $stage
     Write-Host "Reinstalled $name with the retained local identity."
 } catch {
     $message = $_.Exception.Message

@@ -14,8 +14,11 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/peripherals"
 )
 
+// surveyBridgeRequest is one line from a desktop helper. Empty asks for an open
+// peripheral survey.
 type surveyBridgeRequest struct {
-	Submit *peripherals.Submission `json:"submit,omitempty"`
+	Submit   *peripherals.Submission `json:"submit,omitempty"`
+	Feedback *feedbackBridgeRequest  `json:"feedback,omitempty"`
 }
 
 type surveyBridgeReply struct {
@@ -23,13 +26,15 @@ type surveyBridgeReply struct {
 	Assignment *peripherals.Assignment `json:"assignment,omitempty"`
 }
 
-func (s *meshEvidenceSender) peripheralSurvey(ctx context.Context, in surveyBridgeRequest) surveyBridgeReply {
+// sessionCall makes one mesh request for a desktop helper. It gives way to
+// evidence delivery: ok is false when the transport is busy or unreachable.
+func (s *meshEvidenceSender) sessionCall(ctx context.Context, path string, payload []byte) (code int, body []byte, ok bool) {
 	if !s.mu.TryLock() {
-		return surveyBridgeReply{Status: "retry"}
+		return 0, nil, false
 	}
 	defer s.mu.Unlock()
 	if ctx.Err() != nil || s.connect(ctx) != nil {
-		return surveyBridgeReply{Status: "retry"}
+		return 0, nil, false
 	}
 	defer func() {
 		if ctx.Err() != nil {
@@ -37,28 +42,55 @@ func (s *meshEvidenceSender) peripheralSurvey(ctx context.Context, in surveyBrid
 		}
 	}()
 	method := http.MethodGet
-	var payload []byte
-	if in.Submit != nil {
-		if in.Submit.Validate() != nil {
-			return surveyBridgeReply{Status: "invalid"}
-		}
+	if payload != nil {
 		method = http.MethodPost
-		payload, _ = json.Marshal(in.Submit)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+mesh.ApplicationHost+"/v1/peripheral-survey", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+mesh.ApplicationHost+path, bytes.NewReader(payload))
 	if err != nil {
-		return surveyBridgeReply{Status: "retry"}
+		return 0, nil, false
 	}
-	if in.Submit != nil {
+	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := s.client.HTTPClient().Do(req)
 	if err != nil {
 		s.resetOnRetry(errDeliveryRetry)
-		return surveyBridgeReply{Status: "retry"}
+		return 0, nil, false
 	}
 	defer resp.Body.Close()
-	return surveyBridgeStatus(in.Submit != nil, resp.StatusCode, resp.Body)
+	body, err = io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	return resp.StatusCode, body, err == nil
+}
+
+// sessionBridge routes one helper request. Peripheral surveys stay opt-in.
+func sessionBridge(s *meshEvidenceSender, peripheralSurveys bool) func(context.Context, surveyBridgeRequest) surveyBridgeReply {
+	feedback := newFeedbackPrompter(s.sessionCall)
+	return func(ctx context.Context, in surveyBridgeRequest) surveyBridgeReply {
+		switch {
+		case in.Feedback != nil && in.Submit != nil:
+			return surveyBridgeReply{Status: "invalid"}
+		case in.Feedback != nil:
+			return feedback.handle(ctx, *in.Feedback)
+		case !peripheralSurveys:
+			return surveyBridgeReply{Status: "none"}
+		}
+		return s.peripheralSurvey(ctx, in)
+	}
+}
+
+func (s *meshEvidenceSender) peripheralSurvey(ctx context.Context, in surveyBridgeRequest) surveyBridgeReply {
+	var payload []byte
+	if in.Submit != nil {
+		if in.Submit.Validate() != nil {
+			return surveyBridgeReply{Status: "invalid"}
+		}
+		payload, _ = json.Marshal(in.Submit)
+	}
+	code, body, ok := s.sessionCall(ctx, "/v1/peripheral-survey", payload)
+	if !ok {
+		return surveyBridgeReply{Status: "retry"}
+	}
+	return surveyBridgeStatus(in.Submit != nil, code, bytes.NewReader(body))
 }
 
 // surveyBridgeStatus maps a controller reply to the helper protocol. Only

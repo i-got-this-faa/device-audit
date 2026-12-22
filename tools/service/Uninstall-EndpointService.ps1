@@ -11,6 +11,8 @@ classes and then removes the endpoint state directory when it contains only
 the endpoint's own entries. A mistyped -Root that holds anything else is
 refused before any file is deleted.
 
+The rating prompt shown to signed-in users is removed in both cases.
+
 Uninstall does not contact the controller. Repeating it is safe: a second
 run finds no service and no worker. A keep after a purge is refused by the
 agent, because deleted keys cannot be restored. Reinstall is
@@ -102,7 +104,20 @@ function Remove-EndpointRegistration {
     }
 }
 
+function Remove-RatingPrompt {
+    $task = 'DeviceAuditPeripheralSurvey'
+    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $task
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    }
+    $directory = Join-Path $env:ProgramFiles 'DeviceAuditPeripheralSurvey'
+    $prompt = Join-Path $directory 'Show-PeripheralSurvey.ps1'
+    if (Test-Path -LiteralPath $prompt) { Remove-Item -LiteralPath $prompt -Force }
+    if ((Test-Path -LiteralPath $directory) -and -not (Get-ChildItem -LiteralPath $directory -Force)) { Remove-Item -LiteralPath $directory }
+}
+
 Stop-EndpointWorker
+Remove-RatingPrompt
 $classified = (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)
 if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     $foreign = @(Get-ChildItem -LiteralPath $Root -Force -Name | Where-Object { $_ -notin $owned })

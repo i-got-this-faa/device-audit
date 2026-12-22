@@ -107,6 +107,7 @@ var tableGroups = map[string]string{
 	"diagnostic_controller_sequences": "records", "diagnostic_assignments": "records", "diagnostic_results": "records",
 	"diagnostic_assignment_events": "records", "model_evaluations": "records", "model_promotions": "records",
 	"manual_component_prices": "records", "alerts": "records", "alert_events": "records", "alert_event_sequences": "records",
+	"feedback_schedules": "records", "feedback_schedule_devices": "records", "feedback_answers": "records",
 
 	"model_artifacts": "models", "model_approvals": "models", "model_references": "models",
 }

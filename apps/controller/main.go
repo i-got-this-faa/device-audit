@@ -913,6 +913,7 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		authConfig.Components = repository
 		authConfig.FleetParts = repository
 		authConfig.Surveys = repository
+		authConfig.Feedback = repository
 		authConfig.Federated = repository.ConsoleFederated()
 	}
 	return auth.NewService(authConfig)

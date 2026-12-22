@@ -397,10 +397,10 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			}
 		}
 		recoverDowngrade := newSpoolDowngradeRecovery(store, &sequenceMu, sink, sender.controllerKey, &emitComponents, time.Now, logf)
-		if cfg.PeripheralSurveys && cfg.upgradeToken == "" {
-			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender)
+		if cfg.upgradeToken == "" {
+			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender, cfg.PeripheralSurveys)
 			if err != nil {
-				logf("peripheral survey prompt unavailable: %s", err)
+				logf("desktop prompts unavailable: %s", err)
 			} else {
 				defer stopSurvey()
 			}

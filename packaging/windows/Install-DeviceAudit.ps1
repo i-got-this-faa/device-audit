@@ -152,6 +152,7 @@ try {
     Invoke-Sc @('failureflag', $name, '1')
     Set-Service -Name $name -StartupType Automatic
     if ((Get-Service -Name $name).Status -ne 'Running') { throw 'The endpoint stopped before install completed.' }
+    Install-RatingPrompt $stage
     if ($null -ne $enrollmentCopy) {
         $report = Format-EnrollmentCompletionReport $report $enrollmentCopy.RemovableMedia
     }

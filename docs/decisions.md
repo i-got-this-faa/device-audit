@@ -2927,3 +2927,28 @@ Viewers receive models and history. This data persists with inventory across
 revocation. Restrict database and backup access accordingly. Keep serials
 out of logs, errors, metrics, evidence, audit reports, federated updates,
 anchors, pricing requests and assistant prompts.
+
+## User performance feedback (WP36, 22 December 2026)
+
+The owner asked for a periodic prompt that does not interrupt users, on
+Windows and Linux, which administrators can also send at once or set for
+times of day.
+
+- **The endpoint decides when to ask.** The controller lists open questions;
+  only the endpoint knows its local time. "Not now" and an unanswered prompt
+  both wait 4 hours. Repeating questions stay 12 hours apart.
+- **The prompt takes no focus.** Linux shows a desktop notification first.
+  Windows shows a small window in the corner and stays away while a program
+  is full screen or the session is locked.
+- **The helper is not trusted.** It runs as the signed-in user, can reach only
+  the agent's local socket or pipe, and can send only a rating, one reason
+  from a fixed list, or "later". It never sees a schedule or device ID.
+- **No names and no free text.** Answers belong to a device. A user with
+  access to the socket could still answer for a colleague on a shared
+  computer, and a small team can guess who answered. Do not use ratings to
+  assess people.
+- **A rating is an opinion.** It stays out of signed evidence, audit reports,
+  federated updates, lifecycle decisions and anchors.
+- **Setup installs the Windows prompt.** This reverses the earlier separate
+  opt-in for the desktop task. The task shows nothing until an administrator
+  asks. A failure to install it does not undo the endpoint installation.

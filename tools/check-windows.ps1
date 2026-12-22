@@ -49,6 +49,8 @@ try {
         $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
         if ($parseErrors) { throw ('Invalid survey helper syntax: ' + $script) }
     }
+    # Setup runs the prompt in Windows PowerShell, so test it there.
+    Invoke-Checked powershell.exe @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot/Test-RatingPrompt.ps1")
     # The Darwin cross-build above changes GOOS. Restore the native Windows
     # toolchain before timing the synthetic sampler. This is not a physical
     # target or LocalService measurement.

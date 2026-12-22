@@ -46,6 +46,10 @@ def build(revision, output, model, version=None):
         files = {"endpoint-agent.exe": source / "endpoint-agent.exe"}
         for name in ("Install-EndpointService.ps1", "Uninstall-EndpointService.ps1"):
             files[name] = source / "tools" / "service" / name
+        # Commits before the rating prompt was packaged may lack these.
+        for name in ("Install-PeripheralSurveyPrompt.ps1", "Show-PeripheralSurvey.ps1"):
+            if (source / "tools" / "service" / name).exists():
+                files[name] = source / "tools" / "service" / name
         if model:
             files.update({f"model/{name}": model / name for name in MODEL_FILES})
 

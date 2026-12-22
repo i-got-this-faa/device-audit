@@ -391,13 +391,16 @@ case "$*" in
   *FragmentPath*) for unit; do :; done; [ ! -f "${root}/units/$unit" ] || echo "${root}/units/$unit" ;;
   *InvocationID*) printf '%032d\\n' "$(cat "${root}/started" 2>/dev/null | wc -l)" ;;
 esac`);
-  for (const dir of ["systemd-running", "units"]) mkdirSync(join(root, dir));
+  for (const dir of ["systemd-running", "units", "users"]) mkdirSync(join(root, dir));
+  writeFileSync(join(root, "users/1000"), "");
   const agent = join(root, "endpoint-agent");
   writeFileSync(agent, readFileSync(agent, "utf8").replace('mkdir -p "$state"',
     'mkdir -p "$state"\nfor f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done'));
   writeFileSync(script, readFileSync(script, "utf8")
     .replaceAll("/run/systemd/system", join(root, "systemd-running"))
     .replaceAll("/run/device-audit", join(root, "run"))
+    .replaceAll("/run/systemd/users", join(root, "users"))
+    .replaceAll("/etc/systemd/user", join(root, "user"))
     .replaceAll("/etc/systemd/system", join(root, "units")));
   const read = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : "";
   return { agent, read, run: (...args: string[]) => Bun.spawnSync(["sh", script, ...args], { env }) };
@@ -423,6 +426,10 @@ test("runs the Linux agent as an unprivileged user it creates once", () => {
     expect(hardware).toContain("--write-hardware-identity\n");
     expect(hardware).toContain("CapabilityBoundingSet=\n");
     expect(hardware).toContain("PrivateNetwork=yes\n");
+    // The rating prompt runs in each user's session, now and after a login.
+    expect(host.read("user/device-audit-prompt.service")).toContain("--session-prompt\n");
+    expect(host.read("user/timers.target.wants/device-audit-prompt.timer")).toContain("WantedBy=timers.target");
+    expect(host.read("systemctl")).toContain("--user --machine=1000@.host start device-audit-prompt.timer");
     // The enrollment config holds the installer key and must not stay behind.
     expect(readdirSync(join(root, "state"))).toEqual(["identity"]);
 
@@ -465,6 +472,9 @@ test("uninstall removes the service, agent, identity and the user it created", (
     const kept = Bun.spawnSync(["sh", uninstaller, "--yes", "--keep-identity"], { env });
     expect(kept.exitCode).toBe(0);
     expect(readdirSync(join(root, "units"))).toEqual([]);
+    expect(readdirSync(join(root, "user"))).toEqual(["timers.target.wants"]);
+    expect(readdirSync(join(root, "user/timers.target.wants"))).toEqual([]);
+    expect(host.read("systemctl")).toContain("--user --machine=1000@.host stop device-audit-prompt.timer");
     expect(readdirSync(join(root, "installed"))).toEqual([]);
     expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
     expect(host.read("userdel")).toBe("");
