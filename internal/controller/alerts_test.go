@@ -735,6 +735,75 @@ func TestAlertConsoleAndNotificationHTTPBoundaries(t *testing.T) {
 	}
 }
 
+func TestAlertEvaluatorMixedCasePagingUsesConsistentCollation(t *testing.T) {
+	if !strings.Contains(alertListDevicePageQuery, `d.device_id COLLATE "C" > $2 COLLATE "C"`) ||
+		!strings.Contains(alertListDevicePageQuery, `ORDER BY d.device_id COLLATE "C" ASC`) {
+		t.Fatalf("listDevicePage query must use COLLATE \"C\" in both predicate and ORDER BY:\n%s", alertListDevicePageQuery)
+	}
+
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+
+	// Under en_US.utf8, 'dev-B' > 'dev-a' is true, whereas under C collation
+	// 'dev-B' < 'dev-a'. Enroll mixed-case IDs so a collation mismatch across
+	// page boundaries skips or repeats devices.
+	ids := []string{"device:dev-a", "device:dev-B", "device:dev-c", "device:dev-A"}
+	for _, id := range ids {
+		enrollTestDevice(t, b, id)
+	}
+	b.clock.Advance(2 * time.Hour)
+
+	eval, err := NewAlertEvaluator(b.repo, AlertEvaluatorConfig{PageSize: 1, MaxPerPass: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify listDevicePage itself walks all 4 IDs in exact C collation order without skipping or repeating.
+	wantOrder := []string{"device:dev-A", "device:dev-B", "device:dev-a", "device:dev-c"}
+	var gotOrder []string
+	cursor := ""
+	for {
+		rows, hasMore, err := eval.listDevicePage(ctx, cursor, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("expected 1 device per page, got %d", len(rows))
+		}
+		gotOrder = append(gotOrder, rows[0].DeviceID)
+		cursor = rows[0].DeviceID
+		if !hasMore || len(gotOrder) > len(wantOrder) {
+			break
+		}
+	}
+	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("mixed-case keyset order = %v, want %v", gotOrder, wantOrder)
+	}
+
+	// Two bounded passes (MaxPerPass=2, PageSize=1) must open alerts for all 4 devices.
+	res1, err := eval.EvaluateOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res1.DevicesEvaluated != 2 || !res1.HasMore || res1.Opened != 2 {
+		t.Fatalf("pass 1 = %+v, want evaluated=2 hasMore=true opened=2", res1)
+	}
+	res2, err := eval.EvaluateOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.DevicesEvaluated != 2 || res2.HasMore || res2.Opened != 2 {
+		t.Fatalf("pass 2 = %+v, want evaluated=2 hasMore=false opened=2", res2)
+	}
+	page, err := b.repo.ListAlerts(ctx, AlertListFilter{State: "open", IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.OpenCount != 4 || len(page.Alerts) != 4 {
+		t.Fatalf("expected 4 open alerts across mixed-case devices, got %+v", page)
+	}
+}
+
 func TestAlertEvaluatorRejectsInvalidConfig(t *testing.T) {
 	if _, err := NewAlertEvaluator(nil, AlertEvaluatorConfig{}); err == nil {
 		t.Fatal("nil repository accepted")

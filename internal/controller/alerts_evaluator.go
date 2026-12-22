@@ -307,8 +307,7 @@ func (e *AlertEvaluator) setCursor(cursor string) {
 	e.mu.Unlock()
 }
 
-func (e *AlertEvaluator) listDevicePage(ctx context.Context, after string, limit int) ([]alertEvalDeviceRow, bool, error) {
-	rows, err := e.repo.db.QueryContext(ctx, `SELECT d.device_id, d.enrolled_at, d.revoked_at,
+const alertListDevicePageQuery = `SELECT d.device_id, d.enrolled_at, d.revoked_at,
 		ev.received_at,
 		EXISTS (
 			SELECT 1 FROM alerts a
@@ -322,9 +321,12 @@ func (e *AlertEvaluator) listDevicePage(ctx context.Context, after string, limit
 			WHERE deployment_id = d.deployment_id AND device_id = d.device_id
 			ORDER BY sequence DESC LIMIT 1
 		) ev ON true
-		WHERE d.deployment_id = $1 AND ($2 = '' OR d.device_id > $2)
+		WHERE d.deployment_id = $1 AND ($2 = '' OR d.device_id COLLATE "C" > $2 COLLATE "C")
 		ORDER BY d.device_id COLLATE "C" ASC
-		LIMIT $3`, e.repo.deploymentID, after, limit+1)
+		LIMIT $3`
+
+func (e *AlertEvaluator) listDevicePage(ctx context.Context, after string, limit int) ([]alertEvalDeviceRow, bool, error) {
+	rows, err := e.repo.db.QueryContext(ctx, alertListDevicePageQuery, e.repo.deploymentID, after, limit+1)
 	if err != nil {
 		return nil, false, repositoryUnavailable(err)
 	}
