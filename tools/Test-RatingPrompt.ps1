@@ -1,10 +1,12 @@
-# Click through the rating window that Show-PeripheralSurvey.ps1 opens. No
-# service or scheduled task is involved.
+# Click through the rating window that Show-PeripheralSurvey.ps1 opens, and
+# exchange one message over a pipe like the service's. No service or scheduled
+# task is involved.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'service/Show-PeripheralSurvey.ps1'), [ref]$null, [ref]$null)
-$function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Read-PerformanceRating' }, $true)
-. ([scriptblock]::Create($function.Extent.Text))
+foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+    . ([scriptblock]::Create($function.Extent.Text))
+}
 Add-Type -AssemblyName System.Windows.Forms
 
 function Find-Button($Parent, [string]$Text) {
@@ -46,4 +48,27 @@ foreach ($case in @(
     $got = $sorted | ConvertTo-Json -Compress
     if ($got -cne $case.Want) { throw "After clicking $($case.Clicks -join ', ') the window sent $got instead of $($case.Want)." }
 }
-Write-Host 'PASS: rating window'
+
+$service = Start-Job {
+    $server = New-Object IO.Pipes.NamedPipeServerStream('DeviceAuditPeripheralSurvey.v1')
+    $server.WaitForConnection()
+    $got = (New-Object IO.StreamReader($server)).ReadLine()
+    $reply = [Text.Encoding]::UTF8.GetBytes('{"status":"ask"}' + "`n")
+    $server.Write($reply, 0, $reply.Length)
+    $server.WaitForPipeDrain()
+    $server.Dispose()
+    $got
+}
+try {
+    $reply = $null
+    foreach ($attempt in 1..20) {
+        $reply = Invoke-SurveyBridge @{ feedback = @{} }
+        if ($reply) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (@($reply).Count -ne 1 -or $reply.status -cne 'ask') { throw 'The helper did not read the reply of the service.' }
+    $got = $service | Wait-Job -Timeout 30 | Receive-Job
+    if ($got -cne '{"feedback":{}}') { throw "The helper sent $got" }
+} finally { $service | Remove-Job -Force }
+$null = Test-UserAvailable
+Write-Host 'PASS: rating window and service exchange'

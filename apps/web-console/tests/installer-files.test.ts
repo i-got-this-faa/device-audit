@@ -475,7 +475,9 @@ test("uninstall removes the service, agent, identity and the user it created", (
     expect(readdirSync(join(root, "user"))).toEqual(["timers.target.wants"]);
     expect(readdirSync(join(root, "user/timers.target.wants"))).toEqual([]);
     expect(host.read("systemctl")).toContain("--user --machine=1000@.host stop device-audit-prompt.timer");
-    expect(readdirSync(join(root, "installed"))).toEqual([]);
+    // The uninstaller stays and still knows that the script created the user.
+    expect(readdirSync(join(root, "installed"))).toEqual(["device-audit-uninstall"]);
+    expect(readFileSync(uninstaller, "utf8")).toContain("created_user=yes\n");
     expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
     expect(host.read("userdel")).toBe("");
 
@@ -486,6 +488,27 @@ test("uninstall removes the service, agent, identity and the user it created", (
     expect(existsSync(join(root, "state"))).toBe(false);
     expect(readdirSync(join(root, "units"))).toEqual([]);
     expect(readdirSync(join(root, "installed"))).toEqual([]);
+  });
+});
+
+test("uninstall removes nothing while a service is still starting", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    const host = linuxHost(root, script, env);
+    expect(host.run(host.agent).exitCode).toBe(0);
+    const systemctl = join(root, "commands/systemctl");
+    const fake = readFileSync(systemctl, "utf8");
+    writeFileSync(systemctl, fake.replace('case "$*" in', 'case "$*" in\n  "is-active "*) echo activating; exit 3 ;;'));
+    const before = [readdirSync(join(root, "units")), readdirSync(join(root, "installed"))];
+    const refused = host.run("--uninstall", "--yes");
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr.toString()).toContain("nothing was removed");
+    expect([readdirSync(join(root, "units")), readdirSync(join(root, "installed"))]).toEqual(before);
+    expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
+    expect(host.read("systemctl")).not.toContain("disable device-audit");
+
+    writeFileSync(systemctl, fake);
+    expect(host.run("--uninstall", "--yes").exitCode).toBe(0);
+    expect(existsSync(join(root, "state"))).toBe(false);
   });
 });
 

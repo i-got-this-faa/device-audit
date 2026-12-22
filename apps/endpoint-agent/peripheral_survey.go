@@ -29,7 +29,7 @@ type surveyBridgeReply struct {
 // sessionCall makes one mesh request for a desktop helper. It gives way to
 // evidence delivery: ok is false when the transport is busy or unreachable.
 func (s *meshEvidenceSender) sessionCall(ctx context.Context, path string, payload []byte) (code int, body []byte, ok bool) {
-	if !s.mu.TryLock() {
+	if s.sessionReady != nil && !s.sessionReady() || !s.mu.TryLock() {
 		return 0, nil, false
 	}
 	defer s.mu.Unlock()
@@ -63,8 +63,9 @@ func (s *meshEvidenceSender) sessionCall(ctx context.Context, path string, paylo
 }
 
 // sessionBridge routes one helper request. Peripheral surveys stay opt-in.
-func sessionBridge(s *meshEvidenceSender, peripheralSurveys bool) func(context.Context, surveyBridgeRequest) surveyBridgeReply {
+func sessionBridge(ctx context.Context, s *meshEvidenceSender, peripheralSurveys bool) func(context.Context, surveyBridgeRequest) surveyBridgeReply {
 	feedback := newFeedbackPrompter(s.sessionCall)
+	go feedback.retry(ctx)
 	return func(ctx context.Context, in surveyBridgeRequest) surveyBridgeReply {
 		switch {
 		case in.Feedback != nil && in.Submit != nil:

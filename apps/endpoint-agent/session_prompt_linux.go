@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+// notificationTime replaces the few seconds that some desktops show a
+// notification by default. GNOME and KDE keep it in their list after that.
+const notificationTime = 5 * time.Minute
+
 const sessionPromptSocket = "/run/device-audit-survey/submit.sock"
 
 var (
@@ -41,7 +45,11 @@ func runSessionPrompt(ctx context.Context) {
 		bridge: func(in feedbackBridgeRequest) string { return callSessionBridge(sessionPromptSocket, in) },
 		have:   func(tool string) bool { _, err := exec.LookPath(tool); return err == nil },
 		run: func(ctx context.Context, tool string, args ...string) (string, int) {
-			out, err := exec.CommandContext(ctx, tool, args...).Output()
+			cmd := exec.CommandContext(ctx, tool, args...)
+			// notify-send takes its notification down when it is interrupted.
+			cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
 			var exit *exec.ExitError
 			switch {
 			case errors.As(err, &exit):
@@ -98,7 +106,7 @@ func (p sessionPrompt) ask(ctx context.Context) feedbackBridgeRequest {
 	// error; the window is then the first thing shown.
 	if p.have("notify-send") {
 		waiting, stop := context.WithTimeout(ctx, 10*time.Minute)
-		choice, code := p.run(waiting, "notify-send", "--app-name=Device Audit", "--icon=computer", "--action=rate=Rate", "--action=later=Not now",
+		choice, code := p.run(waiting, "notify-send", "--app-name=Device Audit", "--icon=computer", "--expire-time="+strconv.Itoa(int(notificationTime.Milliseconds())), "--action=rate=Rate", "--action=later=Not now",
 			"How is this computer performing?", "One quick question from IT. The answer is linked to this computer, not your name.")
 		expired := waiting.Err() != nil
 		stop()

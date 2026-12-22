@@ -21,7 +21,7 @@ func startPeripheralSurveyBridge(ctx context.Context, s *meshEvidenceSender, per
 	if err != nil {
 		return nil, err
 	}
-	return servePeripheralSurveyBridge(ctx, listener, sessionBridge(s, peripheralSurveys)), nil
+	return servePeripheralSurveyBridge(ctx, listener, sessionBridge(ctx, s, peripheralSurveys)), nil
 }
 
 func startDaemonSurveyBridge(context.Context, string, func(context.Context, surveyBridgeRequest) surveyBridgeReply) (func(), error) {

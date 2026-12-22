@@ -103,13 +103,8 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	}
 	// The service manager names this directory when it is set up for prompts.
 	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" {
-		bridge := sessionBridge(sender, true)
-		stop, err := startDaemonSurveyBridge(ctx, dir, func(query context.Context, in surveyBridgeRequest) surveyBridgeReply {
-			if store.requireNoDiagnosticJob() != nil {
-				return surveyBridgeReply{Status: "retry"}
-			}
-			return bridge(query, in)
-		})
+		sender.sessionReady = func() bool { return store.requireNoDiagnosticJob() == nil }
+		stop, err := startDaemonSurveyBridge(ctx, dir, sessionBridge(ctx, sender, os.Getenv("DEVICE_AUDIT_PERIPHERAL_SURVEYS") == "1"))
 		if err != nil {
 			logf("desktop prompts unavailable: %s", err)
 		} else {

@@ -296,14 +296,17 @@ fi
 
 if [ "$(uname -s)" = "Linux" ]; then
   for unit in $units; do
+    systemctl stop "$unit" >/dev/null 2>&1 || true
+    case "$(systemctl is-active "$unit" 2>/dev/null || true)" in
+      active|activating|deactivating) die "$unit did not stop; nothing was removed. Stop it, then rerun" ;;
+    esac
+  done
+  for unit in $units; do
     path="$(systemctl show --value --property=FragmentPath "$unit" 2>/dev/null || true)"
-    systemctl disable --now "$unit" >/dev/null 2>&1 || true
+    systemctl disable "$unit" >/dev/null 2>&1 || true
     # A read-only unit directory keeps the enable link beside the unit file.
     case "$path" in
       */"$unit") rm -f "${path%/*}/multi-user.target.wants/$unit" "$path" ;;
-    esac
-    case "$(systemctl is-active "$unit" 2>/dev/null || true)" in
-      active|deactivating) die "$unit did not stop; nothing else was removed. Stop it, then rerun" ;;
     esac
   done
   for dir in /etc/systemd/user /usr/local/lib/systemd/user /usr/lib/systemd/user; do
@@ -319,13 +322,14 @@ fi
 rm -f "$agent"
 rm -rf /run/device-audit
 if [ "$keep" = true ]; then
-  say "kept the identity in $state_root/identity"
-else
-  rm -rf "$state_root/identity"
-  rmdir "$state_root" 2>/dev/null || true
-  if [ "$created_user" = yes ] && id -u "$svc_user" >/dev/null 2>&1; then
-    userdel "$svc_user" 2>/dev/null || say "could not remove the $svc_user user; remove it with: userdel $svc_user"
-  fi
+  # The uninstaller stays, so it can remove the identity and the user later.
+  say "removed the endpoint agent and kept its identity in $state_root/identity. To remove that too, run: device-audit-uninstall"
+  exit 0
+fi
+rm -rf "$state_root/identity"
+rmdir "$state_root" 2>/dev/null || true
+if [ "$created_user" = yes ] && id -u "$svc_user" >/dev/null 2>&1; then
+  userdel "$svc_user" 2>/dev/null || say "could not remove the $svc_user user; remove it with: userdel $svc_user"
 fi
 rm -f "$uninstaller"
 say "removed the endpoint agent. To stop the controller expecting reports, retire the device in Devices > Manage device."
@@ -343,8 +347,9 @@ put_file() {
   unit_stage=
 }
 
-# ensure_user creates the account the agent runs as. The agent reads only
-# world-readable /proc and /sys files, so the account needs no privileges.
+# ensure_user creates the account the agent runs as. The agent reads
+# world-readable /proc and /sys files and what the hardware unit writes for it,
+# so the account needs no privileges.
 ensure_user() {
   # A rerun must remember that an earlier run created the account.
   if grep -qx 'created_user=yes' "$uninstaller" 2>/dev/null; then created_user=yes; fi
@@ -382,8 +387,9 @@ as_service() {
 
 write_units() {
   # The daemon runs without root. Only this short command reads the serial
-  # numbers that Linux shows to root alone. It has no network and no
-  # capabilities, and writes one file that the daemon's group can read.
+  # numbers and memory modules that Linux shows to root alone. It has no
+  # network and no capabilities, and writes files that the daemon's group can
+  # read.
   put_file "$unit_dir/$hardware_unit" 0644 <<UNIT
 [Unit]
 Description=Device Audit hardware serial numbers

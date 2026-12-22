@@ -1,10 +1,12 @@
 package telemetry
 
 import (
-	"github.com/i-got-this-faa/device-audit/packages/contracts"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 func TestLinuxHardwareIdentity(t *testing.T) {
@@ -54,5 +56,35 @@ func TestHardwareSnapshotTrust(t *testing.T) {
 	}
 	if _, err := readSnapshot(path); err == nil {
 		t.Fatal("oversized")
+	}
+}
+
+func TestMemorySnapshotFillsInventoryWithoutRoot(t *testing.T) {
+	ram := ComponentsFromSMBIOSMemory([]SMBIOSMemoryModule{{Manufacturer: "Samsung", PartNumber: "M471A1K43DB1", MemoryType: "DDR4", SizeMiB: 8192}})[0]
+	disk := contracts.ComponentV2{ID: "storage:nvme0", Type: "storage", Manufacturer: "samsung", Model: "ssd 980"}
+	encode := func(c ...contracts.ComponentV2) []byte {
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	modules := decodeMemorySnapshot(encode(ram))
+	if len(modules) != 1 {
+		t.Fatalf("modules = %+v", modules)
+	}
+	if got := withMemory([]contracts.ComponentV2{disk}, modules); len(got) != 2 || got[0].Type != "memory" || got[1].Type != "storage" {
+		t.Fatalf("inventory = %+v", got)
+	}
+	// An agent that can read the table itself must not count modules twice.
+	if got := withMemory([]contracts.ComponentV2{ram, disk}, modules); len(got) != 2 {
+		t.Fatalf("inventory with root = %+v", got)
+	}
+	for name, bad := range map[string][]byte{
+		"empty": nil, "null": []byte("null"), "not JSON": []byte("{"), "other type": encode(ram, disk),
+	} {
+		if got := decodeMemorySnapshot(bad); got != nil {
+			t.Errorf("%s: modules = %+v", name, got)
+		}
 	}
 }

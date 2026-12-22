@@ -16,20 +16,12 @@ function Invoke-SurveyBridge($Message) {
         [IO.HandleInheritability]::None)
     try {
         $pipe.Connect(1500)
-        $utf8 = [Text.UTF8Encoding]::new($false)
-        $writer = [IO.StreamWriter]::new($pipe, $utf8, 1024, $true)
-        $reader = [IO.StreamReader]::new($pipe, $utf8, $false, 1024, $true)
-        try {
-            $writer.WriteLine(($Message | ConvertTo-Json -Compress -Depth 4))
-            $writer.Flush()
-            $line = $reader.ReadLineAsync()
-            if (-not $line.Wait(8500) -or -not $line.Result -or $line.Result.Length -gt 2048) { return $null }
-            return $line.Result | ConvertFrom-Json
-        } finally {
-            $pipe.Dispose()
-            $reader.Dispose()
-            $writer.Dispose()
-        }
+        # No StreamWriter: disposing one after its pipe is closed throws.
+        $request = [Text.Encoding]::UTF8.GetBytes(($Message | ConvertTo-Json -Compress -Depth 4) + "`n")
+        $pipe.Write($request, 0, $request.Length)
+        $line = [IO.StreamReader]::new($pipe).ReadLineAsync()
+        if (-not $line.Wait(8500) -or -not $line.Result -or $line.Result.Length -gt 2048) { return $null }
+        return $line.Result | ConvertFrom-Json
     } catch {
         return $null
     } finally {
@@ -150,6 +142,10 @@ function Test-UserAvailable {
     $state = 0
     return [DeviceAudit.Shell]::SHQueryUserNotificationState([ref]$state) -eq 0 -and $state -eq 5
 }
+
+# Two triggers can start this helper in one session.
+$single = [Threading.Mutex]::new($false, 'Local\DeviceAuditPrompt')
+try { if (-not $single.WaitOne(0)) { return } } catch [Threading.AbandonedMutexException] { }
 
 if (-not (Test-UserAvailable)) { return }
 if ((Invoke-SurveyBridge @{ feedback = @{} }).status -eq 'ask') {

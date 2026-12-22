@@ -17,6 +17,12 @@ import (
 // the same question away from this device.
 const feedbackDeferral = 4 * time.Hour
 
+const (
+	// feedbackOpen is longer than any helper keeps its prompt open.
+	feedbackOpen  = 20 * time.Minute
+	feedbackRetry = 5 * time.Minute
+)
+
 // feedbackBridgeRequest is what a user's desktop helper may send. Empty asks
 // whether to show the prompt. The helper never sees or chooses identifiers.
 type feedbackBridgeRequest struct {
@@ -44,6 +50,7 @@ type feedbackPrompter struct {
 
 	mu          sync.Mutex
 	shown       *contracts.PerformanceFeedbackAskV1
+	shownUntil  time.Time
 	unsent      *contracts.PerformanceFeedbackAnswerV1
 	unsentUntil time.Time
 	deferred    map[string]time.Time // schedule ID to the end of its deferral
@@ -69,6 +76,11 @@ func (p *feedbackPrompter) handle(ctx context.Context, in feedbackBridgeRequest)
 		}
 		return surveyBridgeReply{Status: "accepted"}
 	case in.Rating == 0:
+		// One prompt at a time, so two users of a shared computer are not
+		// both asked and an answer always belongs to the open question.
+		if p.shown != nil && p.now().Before(p.shownUntil) {
+			return surveyBridgeReply{Status: "none"}
+		}
 		return surveyBridgeReply{Status: p.next(ctx)}
 	}
 	if p.shown == nil {
@@ -82,7 +94,7 @@ func (p *feedbackPrompter) handle(ctx context.Context, in feedbackBridgeRequest)
 		ScheduleID: p.shown.ScheduleID, Round: p.shown.Round, AnswerID: hex.EncodeToString(id[:]), Rating: in.Rating, Issue: in.Issue}
 	p.unsentUntil = p.shown.ClosesAt
 	p.shown = nil
-	// An answer that cannot leave now is sent before the next question.
+	// An answer that cannot leave now is sent by retry, or before the next question.
 	p.deliver(ctx)
 	return surveyBridgeReply{Status: "accepted"}
 }
@@ -107,6 +119,25 @@ func (p *feedbackPrompter) deliver(ctx context.Context) bool {
 	return true
 }
 
+// retry sends an answer that was given offline, without waiting for the next
+// time a user is signed in.
+func (p *feedbackPrompter) retry(ctx context.Context) {
+	ticker := time.NewTicker(feedbackRetry)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			call, stop := context.WithTimeout(ctx, 8*time.Second)
+			p.mu.Lock()
+			p.deliver(call)
+			p.mu.Unlock()
+			stop()
+		}
+	}
+}
+
 func (p *feedbackPrompter) next(ctx context.Context) string {
 	if !p.deliver(ctx) {
 		return "none"
@@ -123,7 +154,7 @@ func (p *feedbackPrompter) next(ctx context.Context) string {
 	now := p.now()
 	for _, ask := range list.Asks {
 		if ask.DueAt(now.Local()) && !now.Before(p.deferred[ask.ScheduleID]) {
-			p.shown = &ask
+			p.shown, p.shownUntil = &ask, now.Add(feedbackOpen)
 			return "ask"
 		}
 	}

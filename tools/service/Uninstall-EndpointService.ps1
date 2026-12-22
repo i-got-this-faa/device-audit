@@ -105,10 +105,11 @@ function Remove-EndpointRegistration {
 }
 
 function Remove-RatingPrompt {
-    $task = 'DeviceAuditPeripheralSurvey'
-    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
-        Stop-ScheduledTask -TaskName $task
-        Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    $task = Get-ScheduledTask -TaskName 'DeviceAuditPeripheralSurvey' -ErrorAction SilentlyContinue
+    if ($task) {
+        # An open prompt closes by itself, so a failed stop does not matter.
+        $task | Stop-ScheduledTask -ErrorAction SilentlyContinue
+        $task | Unregister-ScheduledTask -Confirm:$false
     }
     $directory = Join-Path $env:ProgramFiles 'DeviceAuditPeripheralSurvey'
     $prompt = Join-Path $directory 'Show-PeripheralSurvey.ps1'
@@ -117,7 +118,9 @@ function Remove-RatingPrompt {
 }
 
 Stop-EndpointWorker
-Remove-RatingPrompt
+try { Remove-RatingPrompt } catch {
+    Write-Warning "The rating prompt was not removed completely. Delete the scheduled task DeviceAuditPeripheralSurvey. $($_.Exception.Message)"
+}
 $classified = (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)
 if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     $foreign = @(Get-ChildItem -LiteralPath $Root -Force -Name | Where-Object { $_ -notin $owned })

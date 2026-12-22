@@ -84,9 +84,13 @@ Both use the same enrolled daemon and survey API. Do not make mesh or signing
 keys readable by desktop users.
 
 1. Run the enrolled agent's daemon as the installed service. On Linux the
-   console's install command sets this up. The daemon opens a local socket that
-   serves only a user who is signed in: on Linux a user with a login session,
-   on macOS the user at the console. No group membership is needed.
+   console's install command sets this up. Peripheral surveys are off by
+   default: set `DEVICE_AUDIT_PERIPHERAL_SURVEYS=1` in the daemon's
+   environment. On Linux run `sudo systemctl edit device-audit-endpoint`, add
+   `Environment=DEVICE_AUDIT_PERIPHERAL_SURVEYS=1` under `[Service]`, and
+   restart the service. The daemon's local socket serves only the user with
+   the active desktop session: on Linux as logind reports it, on macOS the
+   user at the console. No group membership is needed.
 2. Install the verified `tools/service/show_peripheral_survey.py` at
    `/opt/device-audit-survey/show_peripheral_survey.py` in a root-owned
    directory, readable by desktop users. The helper needs Python 3.10 or later.

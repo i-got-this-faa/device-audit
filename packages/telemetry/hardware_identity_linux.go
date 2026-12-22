@@ -3,10 +3,12 @@ package telemetry
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -14,7 +16,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const identitySnapshot = "/run/device-audit/hardware-identity.json"
+const (
+	identitySnapshot = "/run/device-audit/hardware-identity.json"
+	// memorySnapshot holds the telemetry catalog entries for memory modules,
+	// without serials. The kernel shows both only to root.
+	memorySnapshot = "/run/device-audit/memory-components.json"
+)
 
 var errSnapshot = errors.New("hardware identity snapshot unavailable")
 
@@ -53,34 +60,69 @@ func WriteHardwareIdentity() error {
 	if err != nil {
 		return errSnapshot
 	}
-	f, err := os.CreateTemp(filepath.Dir(identitySnapshot), ".identity-*")
+	memory, err := json.Marshal(collectLinuxMemory("/sys"))
+	if err != nil {
+		return errSnapshot
+	}
+	return errors.Join(publishSnapshot(memorySnapshot, memory), publishSnapshot(identitySnapshot, data))
+}
+
+func publishSnapshot(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".snapshot-*")
 	if err != nil {
 		return errSnapshot
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if _, err = f.Write(data); err != nil || f.Chown(0, os.Getegid()) != nil || f.Chmod(0640) != nil || f.Sync() != nil || f.Close() != nil || os.Rename(f.Name(), identitySnapshot) != nil {
+	if _, err = f.Write(data); err != nil || f.Chown(0, os.Getegid()) != nil || f.Chmod(0640) != nil || f.Sync() != nil || f.Close() != nil || os.Rename(f.Name(), path) != nil {
 		return errSnapshot
 	}
 	return nil
 }
 
 func readSnapshot(path string) (contracts.HardwareIdentityV1, error) {
-	var empty contracts.HardwareIdentityV1
+	b, err := readRootFile(path)
+	if err != nil {
+		return contracts.HardwareIdentityV1{}, err
+	}
+	return contracts.DecodeHardwareIdentityV1(b)
+}
+
+// readMemorySnapshot returns no modules when the snapshot is missing or not
+// what the privileged command writes.
+func readMemorySnapshot(path string) []contracts.ComponentV2 {
+	b, err := readRootFile(path)
+	if err != nil {
+		return nil
+	}
+	return decodeMemorySnapshot(b)
+}
+
+func decodeMemorySnapshot(b []byte) []contracts.ComponentV2 {
+	var modules []contracts.ComponentV2
+	if json.Unmarshal(b, &modules) != nil || modules == nil || (contracts.InventoryV2{Components: modules}).Validate() != nil ||
+		slices.ContainsFunc(modules, func(c contracts.ComponentV2) bool { return c.Type != "memory" }) {
+		return nil
+	}
+	return modules
+}
+
+// readRootFile reads a small file that only root can change.
+func readRootFile(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return empty, errSnapshot
+		return nil, errSnapshot
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() || st.Sys().(*syscall.Stat_t).Uid != 0 || st.Mode().Perm()&022 != 0 || st.Size() > contracts.MaxHardwareIdentityBytes {
-		return empty, errSnapshot
+		return nil, errSnapshot
 	}
 	b, err := io.ReadAll(io.LimitReader(f, contracts.MaxHardwareIdentityBytes+1))
 	if err != nil {
-		return empty, errSnapshot
+		return nil, errSnapshot
 	}
-	return contracts.DecodeHardwareIdentityV1(b)
+	return b, nil
 }
 
 func systemLabels(h *contracts.HardwareIdentityV1, root string) {

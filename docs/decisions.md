@@ -2882,17 +2882,20 @@ The owner asked for a dedicated Linux user with only the access the agent
 needs, for uninstall on Linux and macOS, and for agent versions in the
 console.
 
-- **The daemon runs as `device-audit`.** Everything the daemon samples is
-  world-readable in `/proc` and `/sys`. Only the DMI serials need root. A
-  capability such as `CAP_DAC_READ_SEARCH` would let the network-facing
-  process read every file on the host, so a separate root oneshot with no
-  network and no capabilities copies those serials to a group-readable file.
+- **The daemon runs as `device-audit`.** Almost everything the daemon samples
+  is world-readable in `/proc` and `/sys`. Only the DMI table with the serials
+  and the memory modules needs root. A capability such as
+  `CAP_DAC_READ_SEARCH` would let the network-facing process read every file
+  on the host, so a separate root oneshot with no network and no capabilities
+  copies those values to group-readable files. Serials and memory modules go
+  to separate files, because telemetry must stay free of serials.
 - **Reruns migrate.** The script changes the owner of an existing identity
   directory. The parent directory stays root-owned, so the service user
   cannot replace the directory with a link that a later root run would follow.
 - **The uninstaller is written at install time.** It works after the
   controller is gone or the installer is revoked, and holds no installer key.
-  It removes the user only if the script created it.
+  It removes the user only if the script created it. With `--keep-identity`
+  the uninstaller stays, so that it can remove the identity and user later.
 - **Agent version is operational metadata.** The endpoint sends its build
   version in `X-Device-Audit-Agent-Version` on evidence requests. The
   controller stores it after it accepts the evidence. It is not signed, not
@@ -2940,6 +2943,9 @@ times of day.
 - **The prompt takes no focus.** Linux shows a desktop notification first.
   Windows shows a small window in the corner and stays away while a program
   is full screen or the session is locked.
+- **The prompt needs an active desktop session.** On Linux the agent asks
+  logind and refuses SSH, lingering and background sessions. One user at a
+  time is asked on a shared computer.
 - **The helper is not trusted.** It runs as the signed-in user, can reach only
   the agent's local socket or pipe, and can send only a rating, one reason
   from a fixed list, or "later". It never sees a schedule or device ID.

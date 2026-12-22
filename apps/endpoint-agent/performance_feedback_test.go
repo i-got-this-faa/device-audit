@@ -52,6 +52,12 @@ func TestFeedbackPrompter(t *testing.T) {
 
 	// The first ask is set for 15:00, so the second one is shown.
 	do(feedbackBridgeRequest{}, "ask")
+	// A second user is not asked while the first one's prompt is open. A
+	// prompt that never reports back does not block for good.
+	do(feedbackBridgeRequest{}, "none")
+	now = now.Add(feedbackOpen)
+	do(feedbackBridgeRequest{}, "ask")
+	now = now.Add(-feedbackOpen)
 	do(feedbackBridgeRequest{Later: true}, "accepted")
 	do(feedbackBridgeRequest{}, "none")
 	// "Not now" for one schedule does not hold back another.

@@ -81,6 +81,8 @@ type meshEvidenceSender struct {
 	keys           [][]byte
 	keyIndex       int
 	onCapabilities func([]string)
+	// sessionReady, when set, can hold back desktop helper requests.
+	sessionReady func() bool
 }
 
 func newMeshEvidenceSender(store *identityStore, id *identity, serverKey, regionFile string, controllerKey ed25519.PublicKey) (*meshEvidenceSender, error) {

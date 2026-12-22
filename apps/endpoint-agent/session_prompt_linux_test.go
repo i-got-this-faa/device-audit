@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,9 +74,17 @@ func TestDaemonBridgeServesOnlyLoggedInUsers(t *testing.T) {
 	if err := os.Chmod(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	saved := loginUsers
-	loginUsers = t.TempDir()
-	defer func() { loginUsers = saved }()
+	saved := loginState
+	loginState = t.TempDir()
+	defer func() { loginState = saved }()
+	login := func(name, state string) {
+		t.Helper()
+		path := filepath.Join(loginState, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0755), os.WriteFile(path, []byte(state), 0644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uid := strconv.Itoa(os.Geteuid())
 	stop, err := startDaemonSurveyBridge(t.Context(), dir, func(_ context.Context, in surveyBridgeRequest) surveyBridgeReply {
 		if in.Feedback == nil {
 			return surveyBridgeReply{Status: "none"}
@@ -90,9 +99,25 @@ func TestDaemonBridgeServesOnlyLoggedInUsers(t *testing.T) {
 	if got := callSessionBridge(socket, feedbackBridgeRequest{}); got != "retry" {
 		t.Fatalf("a user without a session got %q", got)
 	}
-	if err := os.WriteFile(filepath.Join(loginUsers, strconv.Itoa(os.Geteuid())), nil, 0644); err != nil {
-		t.Fatal(err)
+	for name, session := range map[string]string{
+		"ssh":        "ACTIVE=1\nREMOTE=1\nTYPE=tty\n",
+		"background": "ACTIVE=0\nTYPE=wayland\nSEAT=seat0\n",
+		"lingering":  "",
+	} {
+		login("sessions/1", session)
+		login("users/"+uid, map[bool]string{true: "STATE=lingering\nSESSIONS=\n", false: "SESSIONS=1\n"}[session == ""])
+		if atDesktop(uid) {
+			t.Fatalf("%s session counted as a desktop", name)
+		}
 	}
+	login("users/"+uid, "SESSIONS=1\n")
+	login("sessions/1", "ACTIVE=1\nREMOTE=1\nTYPE=x11\n")
+	if !atDesktop(uid) {
+		t.Fatal("refused a remote desktop")
+	}
+	login("sessions/1", "ACTIVE=1\nTYPE=unspecified\nCLASS=manager\n")
+	login("sessions/3", "ACTIVE=1\nTYPE=tty\nSEAT=seat0\n")
+	login("users/"+uid, "SESSIONS=1 3\n")
 	if got := callSessionBridge(socket, feedbackBridgeRequest{}); got != "ask" {
 		t.Fatalf("a logged-in user got %q", got)
 	}

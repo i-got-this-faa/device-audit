@@ -30,10 +30,12 @@ Only the first answer from a computer counts in each round.
 | Linux | A desktop notification with **Rate** and **Not now**. The rating window opens only after **Rate**. Without notification actions, the window opens directly. | 5 minutes |
 | macOS | No prompt yet. | |
 
+Only one user at a time is asked on a shared computer.
+
 **Not now**, closing the prompt and leaving it unanswered all wait 4 hours. If
-the computer is offline, the agent keeps the answer in memory and sends it
-later. A restart of the agent before then loses it, and the question can
-appear again.
+the computer is offline, the agent keeps the answer in memory and tries to
+send it every 5 minutes. A restart of the agent before then loses it, and the
+question can appear again.
 
 ## Requirements
 
@@ -43,8 +45,10 @@ appear again.
   user sessions, and `zenity` or `kdialog`. A `notify-send` with `--action`
   support adds the notification. The timer is `device-audit-prompt.timer` in the user's
   systemd instance.
-- A user who is signed in to a desktop. A server without one is never asked
-  and counts as not answered.
+- A user who is signed in to a desktop. On Linux this must be the active
+  session on the computer's own screen; an SSH or background session is not
+  enough. A server without a desktop is never asked and counts as not
+  answered.
 
 If no prompt appears on Linux, run this as the desktop user:
 
@@ -54,7 +58,8 @@ journalctl --user -u device-audit-prompt.service
 ```
 
 On Windows, check the task's last result in Task Scheduler. An organization
-policy that blocks all PowerShell scripts also blocks the prompt.
+policy that blocks PowerShell scripts, or puts them in Constrained Language
+Mode with AppLocker or App Control, also blocks the prompt.
 
 ## Read the results
 

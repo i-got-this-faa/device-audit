@@ -25,8 +25,9 @@ if ((Test-Path -LiteralPath $prompt) -and ((Get-Item -LiteralPath $prompt -Force
 }
 Copy-Item -LiteralPath $source -Destination $prompt -Force
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-# A logon trigger supports repetition in the Task Scheduler schema. No
-# repetition duration means keep checking for the signed-in session.
+# The registration trigger covers users who are signed in during Setup. No
+# repetition duration means keep checking. Several users can be signed in, so
+# instances run in parallel and the helper allows one for each session.
 # A headless console host keeps a console window from flashing on each check.
 # RemoteSigned applies to this process only, because Windows refuses all
 # scripts by default. A policy set by the organization still wins.
@@ -35,10 +36,13 @@ $argumentsXml = [Security.SecurityElement]::Escape(('--headless "' + $powerShell
 $taskXml = @"
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Asks the signed-in user for a Device Audit rating or peripheral check when IT requests one.</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Repetition><Interval>PT10M</Interval></Repetition><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Triggers>
+    <LogonTrigger><Repetition><Interval>PT10M</Interval></Repetition><Enabled>true</Enabled></LogonTrigger>
+    <RegistrationTrigger><Repetition><Interval>PT10M</Interval></Repetition><Enabled>true</Enabled></RegistrationTrigger>
+  </Triggers>
   <Principals><Principal id="Interactive"><GroupId>S-1-5-4</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT6M</ExecutionTimeLimit>
