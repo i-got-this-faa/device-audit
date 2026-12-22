@@ -368,6 +368,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		// that the view cannot describe answers 503.
 		get("GET /console/api/assistant", "/console/api/assistant", "viewer", 200),
 		post("POST /console/api/assistant", "/console/api/assistant", "viewer", `{"question":"What is offline?"}`, 503),
+		get("GET /console/api/component-library", "/console/api/component-library", "viewer", 503),
+		get("GET /console/api/component-library", "/console/api/component-library?limit=101", "viewer", 400),
 		get("GET /console/api/part-prices", "/console/api/part-prices", "viewer", 200),
 		post("POST /console/api/part-prices", "/console/api/part-prices", "viewer", `{}`, 503),
 		get("GET /console/api/part-prices/fleet", "/console/api/part-prices/fleet?market=US", "viewer", 503),

@@ -56,6 +56,7 @@ var reviewedRoutes = map[string]string{
 	"GET /favicon.ico":                                                 classPublic,
 	"GET /console/api/assistant":                                       classViewer,
 	"POST /console/api/assistant":                                      classViewer,
+	"GET /console/api/component-library":                               classViewer,
 	"GET /console/api/part-prices":                                     classViewer,
 	"GET /console/api/condition-plan":                                  classViewer,
 	"POST /console/api/part-prices":                                    classViewer,
