@@ -983,6 +983,12 @@ func (s *Service) RequireFreshAdmin(next http.Handler) http.Handler {
 	}))
 }
 
+// SessionIsAdmin checks the current role after route middleware verifies the binding.
+func SessionIsAdmin(ctx context.Context) bool {
+	current, ok := sessionFrom(ctx)
+	return ok && current.Role == RoleAdmin
+}
+
 // SessionIdentity returns the authenticated issuer/subject for off-chain action
 // provenance. It does not authorize an action; use the route middleware first.
 func SessionIdentity(ctx context.Context) (issuer, subject string, ok bool) {

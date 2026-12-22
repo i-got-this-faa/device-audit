@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -117,5 +118,36 @@ func TestHardwareIdentityHistory(t *testing.T) {
 	send(403)
 	if !errors.Is(b.repo.AcceptHardwareIdentity(t.Context(), d.id, h), errHardwareDenied) {
 		t.Fatal("storage allowed revoked device")
+	}
+}
+
+func TestHardwareIdentityConsole(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	d := enrollMeshTestDevice(t, b, "device:console")
+	h := hardwareFixture(t)
+	h.System.BoardSerial = contracts.NewHardwareSerial("TEST-board")
+	h.System.ChassisSerial = contracts.NewHardwareSerial("TEST-chassis")
+	h.Components[0].Manufacturer = "TEST-456"
+	if err := b.repo.AcceptHardwareIdentity(t.Context(), d.id, h); err != nil {
+		t.Fatal(err)
+	}
+	viewer, _ := b.addSession(t, "viewer:hardware", auth.RoleViewer, 0)
+	for _, tc := range []struct {
+		session string
+		admin   bool
+	}{{viewer, false}, {b.session, true}} {
+		req := httptest.NewRequest("GET", "/console/api/hardware-identity?device_id="+d.id, nil)
+		req.AddCookie(&http.Cookie{Name: "__Host-device-audit-session", Value: tc.session})
+		w := httptest.NewRecorder()
+		b.handler.ServeHTTP(w, req)
+		body := w.Body.String()
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, "SSD") || !strings.Contains(body, "installed") || strings.Contains(body, `"serials_withheld":true`) == tc.admin {
+			t.Fatal("incorrect hardware response")
+		}
+		for _, v := range []string{"TEST-123", "TEST-456", "TEST-board", "TEST-chassis"} {
+			if strings.Contains(body, v) != tc.admin || strings.Contains(b.logs.String(), v) {
+				t.Fatal("incorrect serial disclosure")
+			}
+		}
 	}
 }
