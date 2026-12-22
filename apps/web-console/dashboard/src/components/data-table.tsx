@@ -97,6 +97,7 @@ export function DataTable<T extends RowData>({
   toolbar,
   align = {},
   columnLabels = {},
+  server,
   pageSize = 10,
   empty = "No results.",
   className,
@@ -113,27 +114,39 @@ export function DataTable<T extends RowData>({
   toolbar?: React.ReactNode
   align?: Record<string, "right">
   columnLabels?: Record<string, string>
+  server?: {
+    total: number
+    sorting: SortingState
+    pagination: { pageIndex: number; pageSize: number }
+    onSortingChange: React.Dispatch<React.SetStateAction<SortingState>>
+    onPaginationChange: React.Dispatch<React.SetStateAction<{ pageIndex: number; pageSize: number }>>
+  }
   pageSize?: number
   empty?: React.ReactNode
   className?: string
 }) {
-  const [sorting, setSorting] = React.useState<SortingState>([])
+  const [localSorting, setSorting] = React.useState<SortingState>([])
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
   const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>({})
-  const [pagination, setPagination] = React.useState({ pageIndex: 0, pageSize })
+  const [localPagination, setPagination] = React.useState({ pageIndex: 0, pageSize })
 
+  const sorting = server?.sorting ?? localSorting
+  const pagination = server?.pagination ?? localPagination
   const table = useTable({
+    manualPagination: !!server,
+    manualSorting: !!server,
+    rowCount: server?.total,
     features: tableFeatureSet,
     data,
     columns,
     getRowId,
     state: { sorting, columnFilters, columnVisibility, pagination },
-    onSortingChange: setSorting,
+    onSortingChange: server?.onSortingChange ?? setSorting,
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
-    onPaginationChange: setPagination,
+    onPaginationChange: server?.onPaginationChange ?? setPagination,
     enableMultiSort: false,
-    autoResetPageIndex: true,
+    autoResetPageIndex: !server,
   })
 
   const searchColumn = search ? table.getColumn(search.column) : undefined

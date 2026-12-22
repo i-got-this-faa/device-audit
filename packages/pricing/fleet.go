@@ -11,6 +11,8 @@ import (
 type FleetPart struct {
 	PublicPart
 	Type           string
+	Model          string
+	Manual         *ManualPrice
 	Devices        int
 	Quantity       int64
 	InventoryCount int64
@@ -31,7 +33,7 @@ func ValidMarket(market string) bool {
 // MaxFleetParts bounds the fleet parts view.
 const MaxFleetParts = 500
 
-// FleetParts lists up to MaxFleetParts of the fleet's searchable public parts,
+// FleetParts lists up to MaxFleetParts searchable or manually priced parts,
 // most common first, and reports whether more exist. It never calls a price
 // provider.
 type FleetParts interface {
@@ -40,16 +42,16 @@ type FleetParts interface {
 	FleetParts(ctx context.Context, market string) (parts []FleetPart, truncated bool, err error)
 }
 
-// Searchable reports whether a provider can be asked about part; the fleet
-// view lists only these, so every listed part can get a price.
+// Searchable reports whether a provider can be asked about part.
 func Searchable(part PublicPart) bool {
 	part = normalizedPart(part)
 	return makerSyntax.MatchString(part.Manufacturer) && partSyntax.MatchString(part.PartNumber)
 }
 
-// NeedsPrice reports whether part has no estimate or an outdated one.
+// NeedsPrice reports whether a provider lookup is due. Manual values do not
+// suppress refreshes. Model-only keys are never sent to a provider.
 func NeedsPrice(part FleetPart, now time.Time) bool {
-	return part.Result == nil || now.Sub(part.Result.CheckedAt) >= EstimateAge
+	return Searchable(part.PublicPart) && (part.Result == nil || now.Sub(part.Result.CheckedAt) >= EstimateAge)
 }
 
 // EstimateAge is how long a stored market estimate is shown before the

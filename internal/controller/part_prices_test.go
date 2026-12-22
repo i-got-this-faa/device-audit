@@ -136,3 +136,84 @@ func TestSignedTelemetryFleetBracket(t *testing.T) {
 		t.Fatal("incorrect bracket")
 	}
 }
+
+func TestManualComponentPrices(t *testing.T) {
+	db, _ := openRepositoryTestDB(t)
+	repo := fixtureRepository(t, db)
+	enrolled := enrollRepositoryFixture(t, repo)
+	ctx := context.Background()
+	update := inventoryUpdate(enrolled.DeviceID, repo.now())
+	update.Inventory.Components = []contracts.ComponentV2{
+		{ID: "storage:0", Type: "storage", Manufacturer: "hewlett-packard", PartNumber: "SSD-42"},
+		{ID: "memory:0", Type: "memory", Manufacturer: "kingston", Model: "value ram"},
+		{ID: "memory:1", Type: "memory", Manufacturer: "kingston", Model: "value ram"},
+	}
+	if err := update.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.UpdateInventory(ctx, update, "test:issuer", "admin:one"); err != nil {
+		t.Fatal(err)
+	}
+	disk, _ := contracts.LibraryKey(update.Inventory.Components[0])
+	ram, _ := contracts.LibraryKey(update.Inventory.Components[1])
+	for _, key := range []contracts.ComponentKey{disk, ram} {
+		if err := repo.SetManualPrice(ctx, key.ID(), "US", 1000, "supplier", "issuer", "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.SetManualPrice(ctx, disk.ID(), "US", 1500, "updated", "issuer", "admin:two"); err != nil {
+		t.Fatal(err)
+	}
+	var actor string
+	if err := db.QueryRowContext(ctx, `SELECT set_by_subject FROM manual_component_prices WHERE deployment_id=$1 AND component_key=$2`, repo.deploymentID, disk.ID()).Scan(&actor); err != nil || actor != "admin:two" {
+		t.Fatal(actor, err)
+	}
+	check := func(want int64, provider string, now time.Time) {
+		t.Helper()
+		parts, truncated, err := repo.PartsForDevice(ctx, "US", enrolled.DeviceID)
+		if err != nil || len(parts) != 2 || truncated {
+			t.Fatal(parts, err)
+		}
+		estimate := pricing.NewPartsEstimate("US")
+		estimate.AddDevice(parts, truncated, now)
+		if estimate.Partial || estimate.Low == nil || *estimate.Low != want || *estimate.High != want || len(estimate.ManualDates) != 1 {
+			t.Fatalf("%+v", estimate)
+		}
+		detail, err := repo.ComponentPrice(ctx, disk, "US")
+		if err != nil || detail.Manual == nil || detail.Manual.Note != "updated" || detail.Estimate("US", now).Provider != provider {
+			t.Fatalf("%+v %v", detail, err)
+		}
+	}
+	now := repo.now()
+	check(3500, "manual", now)
+	if parts, _, err := repo.FleetParts(ctx, "GB"); err != nil || len(parts) != 1 || parts[0].Manual != nil {
+		t.Fatalf("wrong market %+v: %v", parts, err)
+	}
+	auto := pricing.SearchResult{Provider: "ebay", Market: "US", Currency: "USD", CheckedAt: now, Leads: []pricing.Lead{{PriceMinor: 3000, Currency: "USD"}}}
+	public := pricing.PublicPart{Manufacturer: disk.Manufacturer, PartNumber: disk.PartNumber}
+	if err := repo.PartPriceStore().SavePartPrice(ctx, public, "US", auto); err != nil {
+		t.Fatal(err)
+	}
+	check(5000, "ebay", now)
+	// Cached searches predating maker normalization remain usable.
+	if _, err := db.ExecContext(ctx, `UPDATE part_price_results SET manufacturer='HEWLETT-PACKARD' WHERE deployment_id=$1`, repo.deploymentID); err != nil {
+		t.Fatal(err)
+	}
+	check(5000, "ebay", now)
+	if _, err := db.ExecContext(ctx, `UPDATE part_price_results SET manufacturer='HP' WHERE deployment_id=$1`, repo.deploymentID); err != nil {
+		t.Fatal(err)
+	}
+	check(3500, "manual", now.Add(pricing.EstimateAge))
+	auto.Leads = nil
+	if err := repo.PartPriceStore().SavePartPrice(ctx, public, "US", auto); err != nil {
+		t.Fatal(err)
+	}
+	check(3500, "manual", now)
+	if err := repo.RemoveManualPrice(ctx, disk.ID(), "US"); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := repo.ComponentPrice(ctx, disk, "US")
+	if err != nil || detail.Manual != nil || detail.Result == nil {
+		t.Fatal(detail, err)
+	}
+}

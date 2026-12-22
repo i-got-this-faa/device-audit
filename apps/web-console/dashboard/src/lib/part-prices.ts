@@ -116,6 +116,7 @@ export const conditions: Record<string, string> = { new: "New", refurbished: "Re
 
 /** A low/typical/high bracket the controller derived from public listings of one condition. */
 export type Bracket = {
+  provider?: string; checked_at?: string;
   confidence: string; currency: string; condition: string; listings_used: number;
   low_minor: number | null; typical_minor: number | null; high_minor: number | null;
 };
@@ -137,6 +138,9 @@ export function money(minor: number, currency: string) {
 /** The headline price: "Typical" needs three or more listings; fewer is only what was listed. */
 export function estimate(bracket: Bracket) {
   if (bracket.typical_minor === null) return "";
+  if (bracket.provider === "manual" && bracket.checked_at) {
+    return "Manual price " + money(bracket.typical_minor, bracket.currency) + " · " + new Date(bracket.checked_at).toLocaleDateString();
+  }
   const range = bracket.low_minor !== null && bracket.high_minor !== null && bracket.low_minor !== bracket.high_minor ?
     ` (most listings ${money(bracket.low_minor, bracket.currency)}–${money(bracket.high_minor, bracket.currency)})` : "";
   return `${bracket.confidence === "high" ? "Typical" : "Listed"} price ${money(bracket.typical_minor, bracket.currency)}${range}`;

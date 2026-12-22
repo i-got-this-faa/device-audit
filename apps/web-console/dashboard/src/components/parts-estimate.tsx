@@ -19,6 +19,7 @@ export type PartsEstimate = {
   High: number | null;
   Providers: string[] | null;
   OldestCheck: string | null;
+  ManualDates?: string[];
   Partial: boolean;
   Guidance: string;
 };
@@ -61,8 +62,9 @@ export function PartsSummary({ estimate: e }: { estimate: PartsEstimate }) {
   return <details className="text-sm">
     <summary className="cursor-pointer">Replacement parts{e.Partial ? " subtotal" : ""} · {e.Currency} {money(e.Low, e.Currency)}
       {e.High !== e.Low && "–" + money(e.High, e.Currency)} · {e.Providers?.join(", ")} · oldest checked {new Date(e.OldestCheck).toLocaleString()}
+      {e.ManualDates?.length && " · Manual prices dated " + e.ManualDates.join(", ")}
       {e.Guidance && " · " + e.Guidance}</summary>
-    <p className="text-muted-foreground">Public listings for replacing all priced inventory components. Excludes labour, shipping and tax. Separate from installed quotes and whole-system costs.</p>
+    <p className="text-muted-foreground">Stored unit prices for replacing all priced inventory components. Excludes labour, shipping and tax. Separate from installed quotes and whole-system costs.</p>
   </details>;
 }
 

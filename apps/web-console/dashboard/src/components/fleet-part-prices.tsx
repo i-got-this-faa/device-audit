@@ -18,7 +18,7 @@ const batch = 6;
 // The most common parts come first; the rest stay one click away.
 const shown = 20;
 
-type Part = { manufacturer: string; part_number: string; type: string; devices: number; bracket: Bracket | null; outdated: boolean };
+type Part = { model?: string; manufacturer: string; part_number: string; type: string; devices: number; bracket: Bracket | null; outdated: boolean };
 type Fleet = { market: string; supported_markets?: string[]; parts: Part[]; unpriced: number; truncated: boolean };
 type Feedback = { kind: "status" | "error"; text: string };
 
@@ -136,14 +136,15 @@ export function FleetPartPrices({ device, supportedMarkets, onLookup }: {
           Send these parts’ manufacturer and part number to the configured price provider. No device or user information is sent.</label>
         <Button type="button" disabled={!confirmed || working || marketUnsupported} onClick={() => void price()}>{working ? "Checking prices…" : fleet.unpriced > next ? `Price ${next} of ${fleet.unpriced} unpriced parts` : `Price ${next} part${next === 1 ? "" : "s"}`}</Button>
       </div>}
+      <a className="block text-sm underline" href="/console/components">View components and manual prices</a>
       {device && <a className="text-sm underline" href="/console/part-prices">View and price fleet parts</a>}
       {notice && <p role={notice.kind === "error" ? "alert" : "status"} className={notice.kind === "error" ? "text-sm text-destructive" : "text-sm"}>{notice.text}</p>}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : !fleet ? <p role="status">Loading fleet parts…</p> :
         fleet.parts.length === 0 ? <p>No searchable catalog part numbers reported yet.</p> :
         <Table>
           <TableHeader><TableRow><TableHead>Part</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Devices</TableHead><TableHead>Market estimate</TableHead></TableRow></TableHeader>
-          <TableBody>{(showAll ? fleet.parts : fleet.parts.slice(0, shown)).map(part => <TableRow key={`${part.manufacturer}|${part.part_number}`}>
-            <TableCell className="[overflow-wrap:anywhere]">{part.manufacturer} {part.part_number}</TableCell>
+          <TableBody>{(showAll ? fleet.parts : fleet.parts.slice(0, shown)).map(part => <TableRow key={JSON.stringify([part.type, part.manufacturer, part.part_number, part.model])}>
+            <TableCell className="[overflow-wrap:anywhere]">{part.manufacturer} {part.part_number || part.model}</TableCell>
             <TableCell>{part.type}</TableCell>
             <TableCell className="text-right tabular-nums">{part.devices}</TableCell>
             <TableCell>{!part.bracket ? <span className="text-muted-foreground">Not priced</span> :

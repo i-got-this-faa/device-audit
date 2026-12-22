@@ -132,6 +132,7 @@ type Config struct {
 	Assistant     FleetAssistant
 	Pricing       PartPricing
 	PriceSchedule *pricing.Schedule
+	Components    ComponentStore
 	// FleetParts lists the fleet's catalog part numbers for market estimates.
 	FleetParts pricing.FleetParts
 	Surveys    SurveyAdmin
@@ -159,6 +160,7 @@ type Service struct {
 	assistant       FleetAssistant
 	pricing         PartPricing
 	priceSchedule   *pricing.Schedule
+	components      ComponentStore
 	fleetParts      pricing.FleetParts
 	surveys         SurveyAdmin
 }
@@ -234,6 +236,7 @@ func NewService(cfg Config) (*Service, error) {
 		assistant:       cfg.Assistant,
 		pricing:         cfg.Pricing,
 		priceSchedule:   cfg.PriceSchedule,
+		components:      cfg.Components,
 		fleetParts:      cfg.FleetParts,
 		surveys:         cfg.Surveys,
 	}, nil
@@ -251,6 +254,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/views", s.RequireRole(RoleViewer, http.HandlerFunc(s.console)))
 	mux.Handle("GET /console/api/assistant", s.RequireRole(RoleViewer, http.HandlerFunc(s.assistantStatus)))
 	mux.Handle("POST /console/api/assistant", s.RequireRole(RoleViewer, http.HandlerFunc(s.askAssistant)))
+	mux.Handle("GET /console/api/component-library", s.RequireRole(RoleViewer, http.HandlerFunc(s.componentLibrary)))
+	mux.Handle("POST /console/api/component-library/price", s.RequireFreshAdmin(http.HandlerFunc(s.saveComponentPrice)))
+	mux.Handle("POST /console/api/component-library/price/remove", s.RequireFreshAdmin(http.HandlerFunc(s.removeComponentPrice)))
 	mux.Handle("GET /console/api/part-prices", s.RequireRole(RoleViewer, http.HandlerFunc(s.partPricesStatus)))
 	mux.Handle("POST /console/api/part-prices", s.RequireRole(RoleViewer, http.HandlerFunc(s.partPrices)))
 	mux.Handle("GET /console/api/part-prices/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.fleetPartPrices)))
@@ -1146,7 +1152,7 @@ func allowedReturnTo(target string) bool {
 
 func isConsolePage(target string) bool {
 	switch target {
-	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/assistant", "/console/part-prices", "/console/replacement-budget", "/console/peripheral-surveys", "/console/workflows", "/console/access", "/console/onboarding", "/console/fleet", "/console/insights", "/console/recommendations":
+	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/assistant", "/console/components", "/console/part-prices", "/console/replacement-budget", "/console/peripheral-surveys", "/console/workflows", "/console/access", "/console/onboarding", "/console/fleet", "/console/insights", "/console/recommendations":
 		return true
 	}
 	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target) || webconsole.IsFleetPath(target)
