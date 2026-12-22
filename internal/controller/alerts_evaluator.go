@@ -436,14 +436,16 @@ func (e *AlertEvaluator) evaluateDevice(ctx context.Context, now time.Time, dev 
 // when non-initial hardware_changes rows record a replaced or removed part.
 // It summarizes only component_id and kind (never serial numbers) and keeps
 // the alert open until an administrator acknowledges it, resolving it on the
-// next evaluation pass (and opening a new alert if further changes arrived
-// after that acknowledgement).
+// next evaluation pass. Changes its summary did not include open a new alert.
 func (e *AlertEvaluator) evaluateHardwareChanged(ctx context.Context, now time.Time, deviceID string) (opened, refreshed, resolved int, err error) {
+	// last_seen_at is when the summary the administrator read was written. A
+	// part that changed after it, even before the acknowledgement, is news.
 	var openAckedAt sql.NullTime
+	var summarizedAt time.Time
 	var hasOpen bool
-	err = e.repo.db.QueryRowContext(ctx, `SELECT acknowledged_at FROM alerts
+	err = e.repo.db.QueryRowContext(ctx, `SELECT acknowledged_at, last_seen_at FROM alerts
 		WHERE deployment_id = $1 AND device_id = $2 AND kind = $3 AND resolved_at IS NULL
-		LIMIT 1`, e.repo.deploymentID, deviceID, string(contracts.AlertKindHardwareChanged)).Scan(&openAckedAt)
+		LIMIT 1`, e.repo.deploymentID, deviceID, string(contracts.AlertKindHardwareChanged)).Scan(&openAckedAt, &summarizedAt)
 	if err == nil {
 		hasOpen = true
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -453,7 +455,7 @@ func (e *AlertEvaluator) evaluateHardwareChanged(ctx context.Context, now time.T
 	var watermark time.Time
 	if hasOpen && openAckedAt.Valid {
 		// Administrator acknowledged the alert: resolve it now, then check for
-		// any newer hardware changes recorded after that acknowledgement.
+		// any hardware changes that its summary did not include.
 		devID := deviceID
 		o, rf, rs, rerr := e.repo.reconcileScopedAlerts(ctx, now, &devID, hardwareChangedAlertKinds, nil, true)
 		if rerr != nil {
@@ -462,18 +464,18 @@ func (e *AlertEvaluator) evaluateHardwareChanged(ctx context.Context, now time.T
 		opened += o
 		refreshed += rf
 		resolved += rs
-		watermark = openAckedAt.Time.UTC()
+		watermark = summarizedAt.UTC()
 		hasOpen = false
 	} else {
-		var lastAckOrResolved sql.NullTime
-		err = e.repo.db.QueryRowContext(ctx, `SELECT MAX(COALESCE(acknowledged_at, resolved_at)) FROM alerts
+		var lastSummarized sql.NullTime
+		err = e.repo.db.QueryRowContext(ctx, `SELECT MAX(last_seen_at) FROM alerts
 			WHERE deployment_id = $1 AND device_id = $2 AND kind = $3 AND resolved_at IS NOT NULL`,
-			e.repo.deploymentID, deviceID, string(contracts.AlertKindHardwareChanged)).Scan(&lastAckOrResolved)
+			e.repo.deploymentID, deviceID, string(contracts.AlertKindHardwareChanged)).Scan(&lastSummarized)
 		if err != nil {
 			return 0, 0, 0, repositoryUnavailable(err)
 		}
-		if lastAckOrResolved.Valid {
-			watermark = lastAckOrResolved.Time.UTC()
+		if lastSummarized.Valid {
+			watermark = lastSummarized.Time.UTC()
 		}
 	}
 

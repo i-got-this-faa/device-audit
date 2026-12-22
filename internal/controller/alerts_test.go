@@ -984,6 +984,29 @@ func TestAlertEvaluatorHardwareChangedLifecycleAndNoSerials(t *testing.T) {
 	if len(openPage.Alerts) != 1 || openPage.Alerts[0].ID == alert.ID || openPage.Alerts[0].State != contracts.AlertStateOpen {
 		t.Fatalf("expected fresh unacknowledged alert after new replacement, got %+v", openPage.Alerts)
 	}
+
+	// 8. A part removed after the last pass is not in the summary the
+	// administrator acknowledges, so it opens another alert.
+	hThird.Components = hThird.Components[:1]
+	b.clock.Advance(time.Second)
+	if err := b.repo.AcceptHardwareIdentity(ctx, dev, hThird); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Second)
+	if _, err := b.repo.AcknowledgeAlert(ctx, openPage.Alerts[0].ID, "https://id.example.test", "admin:hw"); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := eval.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	openPage, err = b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openPage.Alerts) != 1 || !strings.Contains(openPage.Alerts[0].Summary, "battery:bat0 removed") || strings.Contains(openPage.Alerts[0].Summary, "storage") {
+		t.Fatalf("a change made just before the acknowledgement was lost: %+v", openPage.Alerts)
+	}
 }
 
 func TestAlertEvaluatorRejectsInvalidConfig(t *testing.T) {
