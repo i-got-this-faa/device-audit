@@ -52,6 +52,9 @@ Alert kinds:
   than 1 hour after enrollment.
 - `component_critical` and `component_degraded`: graded from stored evidence by
   `condition-rules.v1`.
+- `hardware_changed`: non-initial part `replaced` or `removed` change (component
+  ID and kind only, never serials); remains open until acknowledged, then
+  resolves on the next evaluator pass.
 - `controller_ops`: operational health signals from `OpsThresholds`.
 
 Privacy boundary: responses never include hardware serial numbers, raw evidence

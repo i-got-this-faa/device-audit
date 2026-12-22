@@ -804,6 +804,188 @@ func TestAlertEvaluatorMixedCasePagingUsesConsistentCollation(t *testing.T) {
 	}
 }
 
+func TestAlertEvaluatorHardwareChangedLifecycleAndNoSerials(t *testing.T) {
+	b := newEnrollmentTestBed(t)
+	ctx := context.Background()
+
+	const dev = "device:alert-hw"
+	keys := enrollTestDevice(t, b, dev)
+	acceptTelemetrySample(t, b, dev, keys, 2, b.clock.Now().Add(time.Minute), nil)
+
+	eval, err := NewAlertEvaluator(b.repo, AlertEvaluatorConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Initial hardware identity snapshot must NOT open hardware_changed.
+	h0 := hardwareFixture(t)
+	h0.IncompleteTypes = []string{}
+	snOrig := "SN-SECRET-DISK-001"
+	snRam := "SN-SECRET-RAM-001"
+	h0.Components = []contracts.HardwarePart{
+		{ID: "storage:disk-0", Type: "storage", Manufacturer: "Samsung", Model: "PM9A3", Serial: contracts.HardwareSerial{Value: &snOrig}},
+		{ID: "memory:dimm-1", Type: "memory", Manufacturer: "Micron", Model: "DDR5", Serial: contracts.HardwareSerial{Value: &snRam}},
+	}
+	if err := b.repo.AcceptHardwareIdentity(ctx, dev, h0); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := eval.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Alerts) != 0 {
+		t.Fatalf("initial hardware snapshot opened alert: %+v", page.Alerts)
+	}
+
+	// 2. Installing a new part alone must NOT open hardware_changed.
+	hInstall := h0
+	snExtra := "SN-SECRET-BAT-001"
+	hInstall.Components = append(append([]contracts.HardwarePart(nil), h0.Components...),
+		contracts.HardwarePart{ID: "battery:bat0", Type: "battery", Manufacturer: "LGC", Model: "51Wh", Serial: contracts.HardwareSerial{Value: &snExtra}})
+	b.clock.Advance(time.Minute)
+	if err := b.repo.AcceptHardwareIdentity(ctx, dev, hInstall); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := eval.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err = b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Alerts) != 0 {
+		t.Fatalf("installed-only change opened alert: %+v", page.Alerts)
+	}
+
+	// 3. Replacing disk-0 and removing dimm-1 opens ONE hardware_changed warning
+	// alert naming only component IDs and kinds, never any serial number.
+	hChanged := h0
+	snReplacement := "SN-SECRET-DISK-002"
+	hChanged.Components = []contracts.HardwarePart{
+		{ID: "storage:disk-0", Type: "storage", Manufacturer: "Samsung", Model: "PM9A3", Serial: contracts.HardwareSerial{Value: &snReplacement}},
+		{ID: "battery:bat0", Type: "battery", Manufacturer: "LGC", Model: "51Wh", Serial: contracts.HardwareSerial{Value: &snExtra}},
+	}
+	b.clock.Advance(time.Minute)
+	if err := b.repo.AcceptHardwareIdentity(ctx, dev, hChanged); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := eval.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err = b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Alerts) != 1 {
+		t.Fatalf("expected 1 hardware_changed alert, got %+v", page.Alerts)
+	}
+	alert := page.Alerts[0]
+	if alert.Severity != contracts.AlertSeverityWarning || alert.Component != nil {
+		t.Fatalf("unexpected alert metadata: %+v", alert)
+	}
+	if !strings.Contains(alert.Summary, "storage:disk-0 replaced") || !strings.Contains(alert.Summary, "memory:dimm-1 removed") {
+		t.Fatalf("summary missing component ID/kind: %q", alert.Summary)
+	}
+	for _, secret := range []string{snOrig, snRam, snReplacement, snExtra} {
+		if strings.Contains(alert.Summary, secret) {
+			t.Fatalf("alert summary leaked serial %q: %q", secret, alert.Summary)
+		}
+	}
+
+	// 4. Stays open across multiple evaluator passes until an administrator acknowledges it.
+	for range 3 {
+		b.clock.Advance(time.Minute)
+		if _, err := eval.EvaluateOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err = b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Alerts) != 1 || page.Alerts[0].ID != alert.ID {
+		t.Fatalf("unacknowledged hardware_changed alert did not stay open: %+v", page.Alerts)
+	}
+
+	// Verify notification feed also never leaks serials.
+	notifs, err := b.repo.ListNotifications(ctx, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifJSON, err := json.Marshal(notifs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{snOrig, snRam, snReplacement, snExtra} {
+		if strings.Contains(string(notifJSON), secret) {
+			t.Fatalf("notification feed leaked serial %q: %s", secret, string(notifJSON))
+		}
+	}
+
+	// 5. Administrator acknowledges -> next evaluator pass resolves it.
+	b.clock.Advance(time.Minute)
+	acked, err := b.repo.AcknowledgeAlert(ctx, alert.ID, "https://id.example.test", "admin:hw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acked.State != contracts.AlertStateAcknowledged {
+		t.Fatalf("expected acknowledged state, got %+v", acked)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := eval.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	openPage, err := b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openPage.Alerts) != 0 {
+		t.Fatalf("acknowledged hardware_changed alert did not resolve: %+v", openPage.Alerts)
+	}
+
+	// 6. Another pass with no new hardware changes does NOT reopen.
+	b.clock.Advance(time.Minute)
+	if _, err := eval.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	openPage, err = b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openPage.Alerts) != 0 {
+		t.Fatalf("resolved hardware_changed reopened without new change: %+v", openPage.Alerts)
+	}
+
+	// 7. A subsequent replacement opens a fresh unacknowledged alert.
+	snThird := "SN-SECRET-DISK-003"
+	hThird := hChanged
+	hThird.Components = []contracts.HardwarePart{
+		{ID: "storage:disk-0", Type: "storage", Manufacturer: "Samsung", Model: "PM9A3", Serial: contracts.HardwareSerial{Value: &snThird}},
+		{ID: "battery:bat0", Type: "battery", Manufacturer: "LGC", Model: "51Wh", Serial: contracts.HardwareSerial{Value: &snExtra}},
+	}
+	b.clock.Advance(time.Minute)
+	if err := b.repo.AcceptHardwareIdentity(ctx, dev, hThird); err != nil {
+		t.Fatal(err)
+	}
+	b.clock.Advance(time.Minute)
+	if _, err := eval.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	openPage, err = b.repo.ListAlerts(ctx, AlertListFilter{State: "open", Kind: contracts.AlertKindHardwareChanged, IncludeOps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openPage.Alerts) != 1 || openPage.Alerts[0].ID == alert.ID || openPage.Alerts[0].State != contracts.AlertStateOpen {
+		t.Fatalf("expected fresh unacknowledged alert after new replacement, got %+v", openPage.Alerts)
+	}
+}
+
 func TestAlertEvaluatorRejectsInvalidConfig(t *testing.T) {
 	if _, err := NewAlertEvaluator(nil, AlertEvaluatorConfig{}); err == nil {
 		t.Fatal("nil repository accepted")

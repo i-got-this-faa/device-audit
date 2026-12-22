@@ -16,6 +16,10 @@ Wire contracts for the console alerts API (`device-audit.alerts.v1`,
   from stored evidence.
 - `component_degraded`: a component graded `degraded` by `condition-rules.v1`
   from stored evidence.
+- `hardware_changed`: a non-initial part `replaced` or `removed` change recorded
+  in `hardware_changes` (summarizes component ID and change kind only, never a
+  serial). Remains open until an administrator acknowledges it, then resolves on
+  the next evaluator pass.
 - `controller_ops`: an operational health alert from `OpsThresholds`. Visible to
   console administrators only on `/console/api/alerts`.
 

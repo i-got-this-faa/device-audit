@@ -36,6 +36,7 @@ const deviceKinds: readonly AlertKind[] = [
   "device_never_reported",
   "component_critical",
   "component_degraded",
+  "hardware_changed",
 ];
 
 function stateTone(state: AlertItem["state"]): Tone {

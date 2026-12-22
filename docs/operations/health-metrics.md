@@ -127,6 +127,10 @@ Evaluated kinds (`packages/contracts/alerts_v1.go`):
   more than 1 hour after enrollment.
 - `component_critical` and `component_degraded`: derived from the existing
   `condition-rules.v1` assessment on stored evidence.
+- `hardware_changed`: opened per device (`warning`) when `hardware_changes`
+  records a non-initial `replaced` or `removed` part. Summarizes only component
+  ID and change kind (never a serial), stays open until an administrator
+  acknowledges it, and resolves on the next evaluator pass.
 - `controller_ops`: derived from the firing `OpsThresholds` alerts above.
   Visible only to administrators on `/console/api/alerts`.
 

@@ -6,6 +6,7 @@ export type AlertKind =
   | "device_never_reported"
   | "component_critical"
   | "component_degraded"
+  | "hardware_changed"
   | "controller_ops";
 
 export type AlertSeverity = "warning" | "critical";
@@ -44,6 +45,7 @@ const kindLabels: Record<string, string> = {
   device_never_reported: "Never reported",
   component_critical: "Component critical",
   component_degraded: "Component degraded",
+  hardware_changed: "Hardware changed",
   controller_ops: "Controller ops",
 };
 

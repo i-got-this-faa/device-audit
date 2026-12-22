@@ -46,6 +46,16 @@ var (
 		contracts.AlertKindComponentCritical,
 		contracts.AlertKindComponentDegraded,
 	}
+	hardwareChangedAlertKinds = []contracts.AlertKindV1{
+		contracts.AlertKindHardwareChanged,
+	}
+	allDeviceAlertKinds = []contracts.AlertKindV1{
+		contracts.AlertKindDeviceSilent,
+		contracts.AlertKindDeviceNeverReported,
+		contracts.AlertKindComponentCritical,
+		contracts.AlertKindComponentDegraded,
+		contracts.AlertKindHardwareChanged,
+	}
 	opsManagedAlertKinds = []contracts.AlertKindV1{
 		contracts.AlertKindControllerOps,
 	}
@@ -373,7 +383,7 @@ func (e *AlertEvaluator) evaluateDevice(ctx context.Context, now time.Time, dev 
 			return 0, 0, 0, nil
 		}
 		devID := dev.DeviceID
-		return e.repo.reconcileScopedAlerts(devCtx, now, &devID, deviceManagedAlertKinds, nil, true)
+		return e.repo.reconcileScopedAlerts(devCtx, now, &devID, allDeviceAlertKinds, nil, true)
 	}
 
 	var desired []desiredAlert
@@ -401,11 +411,139 @@ func (e *AlertEvaluator) evaluateDevice(ctx context.Context, now time.Time, dev 
 		desired = append(desired, desiredComponentAlerts(assessment)...)
 	}
 
-	if len(desired) == 0 && !dev.HasOpenAlerts {
-		return 0, 0, 0, nil
+	if len(desired) > 0 || dev.HasOpenAlerts {
+		devID := dev.DeviceID
+		o, rf, rs, err := e.repo.reconcileScopedAlerts(devCtx, now, &devID, deviceManagedAlertKinds, desired, false)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		opened += o
+		refreshed += rf
+		resolved += rs
 	}
-	devID := dev.DeviceID
-	return e.repo.reconcileScopedAlerts(devCtx, now, &devID, deviceManagedAlertKinds, desired, false)
+
+	ho, hrf, hrs, err := e.evaluateHardwareChanged(devCtx, now, dev.DeviceID)
+	if err != nil {
+		return opened, refreshed, resolved, err
+	}
+	opened += ho
+	refreshed += hrf
+	resolved += hrs
+	return opened, refreshed, resolved, nil
+}
+
+// evaluateHardwareChanged opens one hardware_changed warning alert per device
+// when non-initial hardware_changes rows record a replaced or removed part.
+// It summarizes only component_id and kind (never serial numbers) and keeps
+// the alert open until an administrator acknowledges it, resolving it on the
+// next evaluation pass (and opening a new alert if further changes arrived
+// after that acknowledgement).
+func (e *AlertEvaluator) evaluateHardwareChanged(ctx context.Context, now time.Time, deviceID string) (opened, refreshed, resolved int, err error) {
+	var openAckedAt sql.NullTime
+	var hasOpen bool
+	err = e.repo.db.QueryRowContext(ctx, `SELECT acknowledged_at FROM alerts
+		WHERE deployment_id = $1 AND device_id = $2 AND kind = $3 AND resolved_at IS NULL
+		LIMIT 1`, e.repo.deploymentID, deviceID, string(contracts.AlertKindHardwareChanged)).Scan(&openAckedAt)
+	if err == nil {
+		hasOpen = true
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, 0, repositoryUnavailable(err)
+	}
+
+	var watermark time.Time
+	if hasOpen && openAckedAt.Valid {
+		// Administrator acknowledged the alert: resolve it now, then check for
+		// any newer hardware changes recorded after that acknowledgement.
+		devID := deviceID
+		o, rf, rs, rerr := e.repo.reconcileScopedAlerts(ctx, now, &devID, hardwareChangedAlertKinds, nil, true)
+		if rerr != nil {
+			return 0, 0, 0, rerr
+		}
+		opened += o
+		refreshed += rf
+		resolved += rs
+		watermark = openAckedAt.Time.UTC()
+		hasOpen = false
+	} else {
+		var lastAckOrResolved sql.NullTime
+		err = e.repo.db.QueryRowContext(ctx, `SELECT MAX(COALESCE(acknowledged_at, resolved_at)) FROM alerts
+			WHERE deployment_id = $1 AND device_id = $2 AND kind = $3 AND resolved_at IS NOT NULL`,
+			e.repo.deploymentID, deviceID, string(contracts.AlertKindHardwareChanged)).Scan(&lastAckOrResolved)
+		if err != nil {
+			return 0, 0, 0, repositoryUnavailable(err)
+		}
+		if lastAckOrResolved.Valid {
+			watermark = lastAckOrResolved.Time.UTC()
+		}
+	}
+
+	rows, err := e.repo.db.QueryContext(ctx, `SELECT component_id, kind FROM hardware_changes
+		WHERE deployment_id = $1 AND device_id = $2 AND NOT initial
+		  AND kind IN ('replaced', 'removed')
+		  AND ($3::timestamptz IS NULL OR seen_at > $3)
+		ORDER BY seen_at ASC, change_id ASC`,
+		e.repo.deploymentID, deviceID, nullableTime(watermark))
+	if err != nil {
+		return opened, refreshed, resolved, repositoryUnavailable(err)
+	}
+	defer rows.Close()
+
+	var changes []hardwareChange
+	for rows.Next() {
+		var c hardwareChange
+		if err := rows.Scan(&c.ComponentID, &c.Kind); err != nil {
+			return opened, refreshed, resolved, repositoryUnavailable(err)
+		}
+		changes = append(changes, c)
+	}
+	if err := rows.Err(); err != nil {
+		return opened, refreshed, resolved, repositoryUnavailable(err)
+	}
+	if len(changes) == 0 {
+		// Unacknowledged hardware_changed alerts stay open until acknowledged;
+		// do not auto-resolve here.
+		return opened, refreshed, resolved, nil
+	}
+
+	devID := deviceID
+	desired := []desiredAlert{{
+		Kind:     contracts.AlertKindHardwareChanged,
+		Severity: contracts.AlertSeverityWarning,
+		Summary:  formatHardwareChangeSummary(changes),
+	}}
+	o, rf, rs, err := e.repo.reconcileScopedAlerts(ctx, now, &devID, hardwareChangedAlertKinds, desired, false)
+	if err != nil {
+		return opened, refreshed, resolved, err
+	}
+	return opened + o, refreshed + rf, resolved + rs, nil
+}
+
+func nullableTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
+}
+
+// formatHardwareChangeSummary names only component IDs and change kinds
+// (replaced/removed), never serial numbers, and bounds total length.
+func formatHardwareChangeSummary(changes []hardwareChange) string {
+	const maxItems = 5
+	seen := map[string]bool{}
+	var parts []string
+	for _, c := range changes {
+		entry := c.ComponentID + " " + c.Kind
+		if seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		parts = append(parts, entry)
+	}
+	if len(parts) > maxItems {
+		extra := len(parts) - maxItems
+		parts = append(parts[:maxItems], fmt.Sprintf("and %d more", extra))
+	}
+	return "Hardware changed: " + strings.Join(parts, ", ") + "."
 }
 
 // desiredComponentAlerts derives component_critical and component_degraded

@@ -23,6 +23,7 @@ const (
 	AlertKindDeviceNeverReported AlertKindV1 = "device_never_reported"
 	AlertKindComponentCritical   AlertKindV1 = "component_critical"
 	AlertKindComponentDegraded   AlertKindV1 = "component_degraded"
+	AlertKindHardwareChanged     AlertKindV1 = "hardware_changed"
 	AlertKindControllerOps       AlertKindV1 = "controller_ops"
 )
 
@@ -35,6 +36,7 @@ var alertKindOrder = []AlertKindV1{
 	AlertKindDeviceNeverReported,
 	AlertKindComponentCritical,
 	AlertKindComponentDegraded,
+	AlertKindHardwareChanged,
 	AlertKindControllerOps,
 }
 
@@ -43,6 +45,7 @@ var alertKindDefs = map[AlertKindV1]alertKindMeta{
 	AlertKindDeviceNeverReported: {},
 	AlertKindComponentCritical:   {},
 	AlertKindComponentDegraded:   {},
+	AlertKindHardwareChanged:     {},
 	AlertKindControllerOps:       {adminOnly: true},
 }
 
