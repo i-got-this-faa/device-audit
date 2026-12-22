@@ -7,11 +7,11 @@ export const deviceViews = [
 ] as const;
 
 export type ConsoleScreen = "devices" | "device" | "history" | "predictions" | "diagnostics" | "lifecycle" |
-  "fleet" | "insights" | "federated" | "round" | "audit" | "manifest" | "access" | "workflows" | "onboarding" | "part-prices" | "replacement-budget" | "recommendations" | "assistant" | "peripheral-surveys";
+  "fleet" | "components" | "insights" | "federated" | "round" | "audit" | "manifest" | "access" | "workflows" | "onboarding" | "part-prices" | "replacement-budget" | "recommendations" | "assistant" | "peripheral-surveys";
 
 export const screenTitles: Record<ConsoleScreen, string> = {
   devices: "Devices", device: "Device detail", history: "Device history", predictions: "Device predictions",
-  diagnostics: "Device diagnostics", lifecycle: "Device lifecycle", fleet: "Fleet hierarchy", insights: "Hardware insights",
+  diagnostics: "Device diagnostics", lifecycle: "Device lifecycle", fleet: "Fleet hierarchy", components: "Components", insights: "Hardware insights",
   federated: "Federated rounds", round: "Federated round", audit: "Audit reports",
   manifest: "Audit report", access: "Console access", workflows: "Workflows", onboarding: "Onboarding", "part-prices": "Part prices", "replacement-budget": "Replacement budget", recommendations: "Recommendations", assistant: "Fleet assistant", "peripheral-surveys": "Peripheral surveys",
 };
@@ -32,7 +32,7 @@ export function consoleScreen(path: readonly string[]): ConsoleScreen | undefine
     if (path.length === 2) return "device";
     if (path.length === 3 && (tab === "history" || tab === "predictions" || tab === "diagnostics" || tab === "lifecycle")) return tab;
   }
-  if (path.length === 1 && (section === "fleet" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "recommendations" || section === "assistant" || section === "peripheral-surveys")) return section;
+  if (path.length === 1 && (section === "fleet" || section === "components" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "recommendations" || section === "assistant" || section === "peripheral-surveys")) return section;
   if (section === "federated" && path.length <= 2) return id ? "round" : "federated";
   if (section === "audit-manifests" && path.length <= 2) return id ? "manifest" : "audit";
 }
@@ -64,6 +64,7 @@ export const navGroups = [
   ] },
   { id: "insights", title: "Insights", tabs: [
     { section: "insights", title: "Hardware", url: "/console/insights" },
+    { section: "components", title: "Components", url: "/console/components" },
     { section: "fleet", title: "Cohorts", url: "/console/fleet" },
     { section: "peripheral-surveys", title: "Surveys", url: "/console/peripheral-surveys", adminOnly: true },
     { section: "federated", title: "Model rounds", url: "/console/federated" },
