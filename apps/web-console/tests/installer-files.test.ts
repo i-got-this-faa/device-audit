@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { acceptsInstallers, installCommand, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
@@ -42,7 +42,24 @@ async function fixture(run: (root: string, script: string, archive: string, sha:
     const bin = join(root, "commands");
     mkdirSync(bin);
     // FAKE_USER=1000 runs the script as a normal user; the fake sudo grants root.
-    writeFileSync(join(bin, "id"), '#!/bin/sh\necho "${FAKE_USER:-0}"\n', { mode: 0o755 });
+    // The service user exists once useradd ran, and has the test's own IDs, so
+    // the script's real chown, chgrp and install calls work without root.
+    writeFileSync(join(bin, "id"), `#!/bin/sh
+case "$*" in
+  "-u device-audit"|"-g device-audit") [ -f "${root}/useradd" ] || exit 1; exec ${Bun.which("id")} "$1" ;;
+esac
+echo "\${FAKE_USER:-0}"
+`, { mode: 0o755 });
+    // No test may reach the systemd of the machine it runs on.
+    writeFileSync(join(bin, "systemctl"), `#!/bin/sh\necho "$*" >> "${root}/systemctl"\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "useradd"), `#!/bin/sh\necho "$*" >> "${root}/useradd"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "userdel"), `#!/bin/sh\necho "$*" >> "${root}/userdel"\nrm -f "${root}/useradd"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "runuser"), `#!/bin/sh
+echo "$*" >> "${root}/runuser"
+[ "$1 $2 $3" = "-u device-audit --" ] || exit 1
+shift 3
+exec "$@"
+`, { mode: 0o755 });
     writeFileSync(join(bin, "sudo"), '#!/bin/sh\necho "$*" >> "$MOCK_SUDO"\nFAKE_USER=0 exec "$@"\n', { mode: 0o755 });
     writeFileSync(join(bin, "uname"), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n', { mode: 0o755 });
     writeFileSync(join(bin, "curl"), '#!/bin/sh\necho attempted >> "$MOCK_DOWNLOADS"\nexit 22\n', { mode: 0o755 });
@@ -355,6 +372,114 @@ test("uses a persistent fallback, keeps custom state permissions and accepts a r
     expect(statSync(state).mode & 0o777).toBe(0o751);
     expect(readFileSync(join(root, "journal-queries"), "utf8")).not.toContain("aaaaaaaa");
     expect(readFileSync(join(root, "journal-queries"), "utf8")).toContain("cccccccc");
+  });
+});
+
+// A Linux host whose systemd is a small fake: units live in root/units, and a
+// started service delivers one accepted report.
+function linuxHost(root: string, script: string, env: Record<string, string>) {
+  const put = (name: string, content: string) =>
+    writeFileSync(join(root, "commands", name), "#!/bin/sh\nset -eu\n" + content, { mode: 0o755 });
+  put("uname", 'case "$1" in -s) echo Linux;; -m) echo arm64;; esac');
+  put("sleep", ":");
+  put("journalctl", 'echo "telemetry delivered: status=accepted"');
+  put("systemctl", `echo "$*" >> "${root}/systemctl"
+case "$*" in
+  "restart device-audit-endpoint.service"|"start device-audit-endpoint.service") echo x >> "${root}/started"; echo active > "${root}/active" ;;
+  "stop "*|"disable --now device-audit-endpoint.service") rm -f "${root}/active" ;;
+  "is-active device-audit-endpoint.service") cat "${root}/active" 2>/dev/null || { echo inactive; exit 3; } ;;
+  *FragmentPath*) for unit; do :; done; [ ! -f "${root}/units/$unit" ] || echo "${root}/units/$unit" ;;
+  *InvocationID*) printf '%032d\\n' "$(cat "${root}/started" 2>/dev/null | wc -l)" ;;
+esac`);
+  for (const dir of ["systemd-running", "units"]) mkdirSync(join(root, dir));
+  const agent = join(root, "endpoint-agent");
+  writeFileSync(agent, readFileSync(agent, "utf8").replace('mkdir -p "$state"',
+    'mkdir -p "$state"\nfor f in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do echo fixture > "$state/$f"; done'));
+  writeFileSync(script, readFileSync(script, "utf8")
+    .replaceAll("/run/systemd/system", join(root, "systemd-running"))
+    .replaceAll("/run/device-audit", join(root, "run"))
+    .replaceAll("/etc/systemd/system", join(root, "units")));
+  const read = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : "";
+  return { agent, read, run: (...args: string[]) => Bun.spawnSync(["sh", script, ...args], { env }) };
+}
+
+test("runs the Linux agent as an unprivileged user it creates once", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    const host = linuxHost(root, script, env);
+    const first = host.run(host.agent);
+    expect(first.stderr.toString()).toContain("reports every minute");
+    expect(first.exitCode).toBe(0);
+    expect(host.read("useradd")).toContain("--system --user-group");
+    expect(host.read("useradd")).toContain("--no-create-home");
+    // Enrollment creates the signing key, so it must run as the service user.
+    expect(host.read("runuser")).toContain(`-- ${root}/installed/endpoint-agent --enroll`);
+
+    const unit = host.read("units/device-audit-endpoint.service");
+    expect(unit).toContain("User=device-audit\n");
+    expect(unit).toContain("CapabilityBoundingSet=\n");
+    expect(unit).toContain("ProtectSystem=strict\n");
+    expect(unit).not.toContain("--write-hardware-identity");
+    const hardware = host.read("units/device-audit-hardware.service");
+    expect(hardware).toContain("--write-hardware-identity\n");
+    expect(hardware).toContain("CapabilityBoundingSet=\n");
+    expect(hardware).toContain("PrivateNetwork=yes\n");
+    // The enrollment config holds the installer key and must not stay behind.
+    expect(readdirSync(join(root, "state"))).toEqual(["identity"]);
+
+    expect(host.run(host.agent).exitCode).toBe(0);
+    expect(host.read("useradd").trim().split("\n")).toHaveLength(1);
+  });
+});
+
+test("uninstall removes the service, agent, identity and the user it created", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    const host = linuxHost(root, script, env);
+    expect(host.run(host.agent).exitCode).toBe(0);
+    // A rerun must not forget that an earlier run created the user.
+    expect(host.run(host.agent).exitCode).toBe(0);
+    const uninstaller = join(root, "installed/device-audit-uninstall");
+    expect(readFileSync(uninstaller, "utf8")).not.toContain(config.installer_key);
+
+    const refused = Bun.spawnSync(["setsid", "sh", uninstaller], { env });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr.toString()).toContain("--yes");
+    expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
+
+    const kept = Bun.spawnSync(["sh", uninstaller, "--yes", "--keep-identity"], { env });
+    expect(kept.exitCode).toBe(0);
+    expect(readdirSync(join(root, "units"))).toEqual([]);
+    expect(readdirSync(join(root, "installed"))).toEqual([]);
+    expect(existsSync(join(root, "state/identity/admission.json"))).toBe(true);
+    expect(host.read("userdel")).toBe("");
+
+    expect(host.run(host.agent).stderr.toString()).toContain("already enrolled");
+    const removed = host.run("--uninstall", "--yes");
+    expect(removed.exitCode).toBe(0);
+    expect(removed.stderr.toString()).toContain("retire the device");
+    expect(existsSync(join(root, "state"))).toBe(false);
+    expect(readdirSync(join(root, "units"))).toEqual([]);
+    expect(readdirSync(join(root, "installed"))).toEqual([]);
+  });
+});
+
+test("uninstall leaves a service user it did not create", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    const host = linuxHost(root, script, env);
+    writeFileSync(join(root, "useradd"), "created by an administrator\n");
+    expect(host.run(host.agent).exitCode).toBe(0);
+    expect(host.run("--uninstall", "--yes").exitCode).toBe(0);
+    expect(host.read("userdel")).toBe("");
+  });
+});
+
+test("macOS uninstall removes the agent and identity without systemd", () => {
+  return fixture((root, script, _archive, _sha, env) => {
+    expect(Bun.spawnSync(["sh", script, "--automatic", join(root, "endpoint-agent")], { env }).exitCode).toBe(0);
+    expect(existsSync(join(root, "useradd"))).toBe(false);
+    expect(Bun.spawnSync(["sh", script, "--uninstall", "--yes"], { env }).exitCode).toBe(0);
+    expect(existsSync(join(root, "systemctl"))).toBe(false);
+    expect(existsSync(join(root, "state"))).toBe(false);
+    expect(readdirSync(join(root, "installed"))).toEqual([]);
   });
 });
 
