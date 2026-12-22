@@ -25,7 +25,9 @@ console can offer them as filters. The controller scans at most 20 pages of
 100 devices. `partial` is `true` when the fleet is larger.
 `inventory_unreadable` counts scanned devices whose stored inventory could not
 be read. Their group, vendor and age are unknown, so a plan filtered by group
-or manufacturer, and its budget, may leave them out.
+or manufacturer, and its budget, may leave them out. Each device entry carries
+`device_name` when the device has a memorable name in `device_names` (omitted
+when unnamed); display metadata only, never part of signed payloads.
 
 ## Evidence
 

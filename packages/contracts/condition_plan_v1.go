@@ -91,6 +91,7 @@ type ConditionPartActionV1 struct {
 // the inventory has neither an acquisition nor a manufacture year.
 type ConditionRecommendationV1 struct {
 	DeviceID     string                  `json:"device_id"`
+	DeviceName   string                  `json:"device_name,omitempty"`
 	GroupID      string                  `json:"group_id,omitempty"`
 	Manufacturer string                  `json:"manufacturer,omitempty"`
 	Model        string                  `json:"model,omitempty"`

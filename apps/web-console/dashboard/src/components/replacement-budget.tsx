@@ -1,9 +1,9 @@
 "use client";
 
 import { PartsSummary, type PartsEstimate } from "@/components/parts-estimate";
-import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
+import { DeviceLink } from "@/components/device-name";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { download } from "@/lib/installer-files";
 
 type Range = { Low: number; High: number };
 type Scenario = { KnownSubtotal: Range; Total: Range | null; UnpricedDeviceIDs: string[] | null };
-type Decision = { DeviceID: string; Action: string; ComponentIDs: string[] | null; ComponentCategory: string; PlannedOutlay: Range | null; Reasons: string[] | null };
+type Decision = { DeviceID: string; DeviceName?: string; Action: string; ComponentIDs: string[] | null; ComponentCategory: string; PlannedOutlay: Range | null; Reasons: string[] | null };
 type ListingDraft = {
   version: 1; manufacturer: string; part_number: string; source_url: string;
   currency: string; listed_minor: number; checked_at: string;
@@ -44,6 +44,7 @@ type Quote = {
 };
 type Result = {
   parts_estimate: PartsEstimate;
+  device_names?: Record<string, string>;
   reviewed_quotes: Quote[];
   quotes_expiring_before_cycle: { device_id: string; component_id: string; valid_through: string }[];
   generated_at: string;
@@ -94,10 +95,19 @@ function csvCell(value: unknown) {
   return '"' + (/^[=+@\-\t\r]/.test(text) ? "'" : "") + text.replaceAll('"', '""') + '"';
 }
 
+function deviceNameFor(result: Result, id: string) {
+  return result.device_names?.[id] || result.plan.Devices.find(d => d.DeviceID === id)?.DeviceName || "";
+}
+
+function deviceInlineLabel(id: string, name: string) {
+  return name ? `${name} (${id})` : id;
+}
+
 function exportPlan(result: Result) {
   const p = result.plan;
   const lo = (r: Range | null | undefined) => r?.Low;
   const hi = (r: Range | null | undefined) => r?.High;
+  const unpricedNames = (ids: string[] | null) => (ids ?? []).map(id => deviceNameFor(result, id)).filter(Boolean).join(" ");
   const rows: unknown[][] = [["Planning estimate, not an accounting figure. Amounts are in minor currency units; blank means unknown, not zero."],
     ["Currency", p.Currency], ["Calculated at", result.generated_at], ["Planned cycle date", result.cycle_date],
     ["Replacement cost override per system, low (minor units)", lo(result.system_cost_override)],
@@ -109,16 +119,16 @@ function exportPlan(result: Result) {
     ["Repair", p.Repair, p.RepairPercent], ["Upgrade", p.Upgrade, p.UpgradePercent], ["Keep", p.Keep, p.KeepPercent],
     ["Unknown recommendations", p.Unknown, p.UnknownPercent],
     ["Replacement percent", p.ReplacePercent],
-    ["Scenario", "Known subtotal low", "Known subtotal high", "Complete outlay low", "Complete outlay high", "Net after disposal and resale low", "Net after disposal and resale high", "Unpriced devices", "Unpriced device IDs"],
-    ["Replace all", lo(p.ReplaceAll.KnownSubtotal), hi(p.ReplaceAll.KnownSubtotal), lo(p.ReplaceAll.Total), hi(p.ReplaceAll.Total), lo(result.replace_all_net), hi(result.replace_all_net), p.ReplaceAll.UnpricedDeviceIDs?.length ?? 0, (p.ReplaceAll.UnpricedDeviceIDs ?? []).join(" ")],
-    ["Evidence led", lo(p.EvidenceLed.KnownSubtotal), hi(p.EvidenceLed.KnownSubtotal), lo(p.EvidenceLed.Total), hi(p.EvidenceLed.Total), lo(result.evidence_led_net), hi(result.evidence_led_net), p.EvidenceLed.UnpricedDeviceIDs?.length ?? 0, (p.EvidenceLed.UnpricedDeviceIDs ?? []).join(" ")],
+    ["Scenario", "Known subtotal low", "Known subtotal high", "Complete outlay low", "Complete outlay high", "Net after disposal and resale low", "Net after disposal and resale high", "Unpriced devices", "Unpriced device names", "Unpriced device IDs"],
+    ["Replace all", lo(p.ReplaceAll.KnownSubtotal), hi(p.ReplaceAll.KnownSubtotal), lo(p.ReplaceAll.Total), hi(p.ReplaceAll.Total), lo(result.replace_all_net), hi(result.replace_all_net), p.ReplaceAll.UnpricedDeviceIDs?.length ?? 0, unpricedNames(p.ReplaceAll.UnpricedDeviceIDs), (p.ReplaceAll.UnpricedDeviceIDs ?? []).join(" ")],
+    ["Evidence led", lo(p.EvidenceLed.KnownSubtotal), hi(p.EvidenceLed.KnownSubtotal), lo(p.EvidenceLed.Total), hi(p.EvidenceLed.Total), lo(result.evidence_led_net), hi(result.evidence_led_net), p.EvidenceLed.UnpricedDeviceIDs?.length ?? 0, unpricedNames(p.EvidenceLed.UnpricedDeviceIDs), (p.EvidenceLed.UnpricedDeviceIDs ?? []).join(" ")],
     ["Gross outlay avoided low", lo(p.CostAvoided)], ["Gross outlay avoided high", hi(p.CostAvoided)],
-    ["Device", "Recommendation", "Why", "Component category", "Components", "Planned outlay low", "Planned outlay high"]];
-  for (const d of p.Devices) rows.push([d.DeviceID, actions[d.Action] ?? "Needs review", (d.Reasons ?? []).map(reasonLabel).join("; "), d.ComponentCategory, (d.ComponentIDs ?? []).join(" "), lo(d.PlannedOutlay), hi(d.PlannedOutlay)]);
+    ["Device name", "Device ID", "Recommendation", "Why", "Component category", "Components", "Planned outlay low", "Planned outlay high"]];
+  for (const d of p.Devices) rows.push([d.DeviceName || deviceNameFor(result, d.DeviceID), d.DeviceID, actions[d.Action] ?? "Needs review", (d.Reasons ?? []).map(reasonLabel).join("; "), d.ComponentCategory, (d.ComponentIDs ?? []).join(" "), lo(d.PlannedOutlay), hi(d.PlannedOutlay)]);
   if (result.reviewed_quotes.length) {
     const lapsing = new Set(result.quotes_expiring_before_cycle.map(q => q.device_id + "/" + q.component_id));
-    rows.push(["Reviewed quote device", "Component", "Manufacturer part number", "Source", "Quoted on", "Valid through", "Installed cost (minor units)", "Full job reviewed", "Expires before cycle"]);
-    for (const q of result.reviewed_quotes) rows.push([q.device_id, q.component_id, q.part_number, q.source_url, q.quoted_on, q.valid_through, q.installed_minor, q.complete_plan ? "Yes" : "", lapsing.has(q.device_id + "/" + q.component_id) ? "Yes" : ""]);
+    rows.push(["Reviewed quote device name", "Reviewed quote device ID", "Component", "Manufacturer part number", "Source", "Quoted on", "Valid through", "Installed cost (minor units)", "Full job reviewed", "Expires before cycle"]);
+    for (const q of result.reviewed_quotes) rows.push([deviceNameFor(result, q.device_id), q.device_id, q.component_id, q.part_number, q.source_url, q.quoted_on, q.valid_through, q.installed_minor, q.complete_plan ? "Yes" : "", lapsing.has(q.device_id + "/" + q.component_id) ? "Yes" : ""]);
   }
   // Numeric cells keep their numeric value, including a net credit.
   download("device-audit-replacement-budget.csv", rows.map(row => row.map(v => typeof v === "number" ? String(v) : csvCell(v)).join(",")).join("\r\n") + "\r\n", "text/csv");
@@ -295,14 +305,14 @@ export function ReplacementBudget() {
           <section key={label} className="rounded-lg border p-3"><h3 className="font-semibold">{label}</h3>
             <p>Gross outlay: {show(scenario.Total)}</p>
             {!scenario.Total && <p className="text-sm text-muted-foreground">Known subtotal {show(scenario.KnownSubtotal)} · {scenario.UnpricedDeviceIDs?.length ?? 0} devices unresolved</p>}
-            {!!scenario.UnpricedDeviceIDs?.length && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">No price yet for: {scenario.UnpricedDeviceIDs.join(", ")}</p>}
+            {!!scenario.UnpricedDeviceIDs?.length && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">No price yet for: {scenario.UnpricedDeviceIDs.map(id => deviceInlineLabel(id, deviceNameFor(result, id))).join(", ")}</p>}
             {net && <p>Net after disposal and resale: {show(net)}</p>}
           </section>)}
       </div>
       <PartsSummary estimate={result.parts_estimate} />
       <p>Gross cost avoided by following recommendations: {show(p.CostAvoided)}</p>
       {result.quotes_expiring_before_cycle.length > 0 && <p role="status" className="text-sm text-destructive [overflow-wrap:anywhere]">
-        {result.quotes_expiring_before_cycle.length} reviewed quote{result.quotes_expiring_before_cycle.length === 1 ? "" : "s"} expire before {result.cycle_date}: {result.quotes_expiring_before_cycle.map(q => q.device_id + " · " + q.component_id + " (valid through " + q.valid_through + ")").join(", ")}. Renew {result.quotes_expiring_before_cycle.length === 1 ? "it" : "them"} before purchasing.
+        {result.quotes_expiring_before_cycle.length} reviewed quote{result.quotes_expiring_before_cycle.length === 1 ? "" : "s"} expire before {result.cycle_date}: {result.quotes_expiring_before_cycle.map(q => deviceInlineLabel(q.device_id, deviceNameFor(result, q.device_id)) + " · " + q.component_id + " (valid through " + q.valid_through + ")").join(", ")}. Renew {result.quotes_expiring_before_cycle.length === 1 ? "it" : "them"} before purchasing.
       </p>}
       <section aria-labelledby="budget-assumptions" className="space-y-1 rounded-lg border p-3 text-sm">
         <h3 id="budget-assumptions" className="font-semibold">Assumptions</h3>
@@ -316,7 +326,7 @@ export function ReplacementBudget() {
       </section>
       <p className="text-xs text-muted-foreground">This is a planning estimate, not an accounting loss. Ranges show the low and high estimates you entered.</p>
       <ul className="divide-y" aria-label="Device recommendations">{p.Devices.map(d => <li key={d.DeviceID} className="grid gap-1 py-2 text-sm sm:grid-cols-[2fr_2fr_1fr] [overflow-wrap:anywhere]">
-        <Link href={"/console/devices/" + encodeURIComponent(d.DeviceID) + "/lifecycle"} className="underline">{d.DeviceID}</Link>
+        <DeviceLink id={d.DeviceID} name={d.DeviceName || deviceNameFor(result, d.DeviceID)} href={"/console/devices/" + encodeURIComponent(d.DeviceID) + "/lifecycle"} />
         <span>
           <span className="font-medium">{actions[d.Action] ?? "Review"}{d.ComponentCategory ? " · " + d.ComponentCategory : ""}</span>
           {!!d.Reasons?.length && <span className="block text-muted-foreground">Why: {d.Reasons.map(reasonLabel).join("; ")}</span>}
@@ -326,11 +336,15 @@ export function ReplacementBudget() {
       </li>)}</ul>
       {result.reviewed_quotes.length > 0 && <section aria-labelledby="reviewed-quote-results" className="space-y-2">
         <h3 id="reviewed-quote-results" className="font-semibold">Quotes used in this comparison</h3>
-        <ul className="divide-y">{result.reviewed_quotes.map(q => <li key={q.device_id + "/" + q.component_id} className="py-2 text-sm [overflow-wrap:anywhere]">
-          <strong>{q.device_id} · {q.component_id}</strong>
-          <p>{q.part_number} · {money(q.installed_minor)} installed</p>
-          <p className="text-muted-foreground">Quoted {q.quoted_on} · Valid through {q.valid_through} · <a href={q.source_url} target="_blank" rel="noreferrer" className="underline">Quote source</a></p>
-        </li>)}</ul>
+        <ul className="divide-y">{result.reviewed_quotes.map(q => {
+          const name = deviceNameFor(result, q.device_id);
+          return <li key={q.device_id + "/" + q.component_id} className="py-2 text-sm [overflow-wrap:anywhere]">
+            <strong>{name || q.device_id} · {q.component_id}</strong>
+            {name && <span className="block font-mono text-[11px] text-muted-foreground">{q.device_id}</span>}
+            <p>{q.part_number} · {money(q.installed_minor)} installed</p>
+            <p className="text-muted-foreground">Quoted {q.quoted_on} · Valid through {q.valid_through} · <a href={q.source_url} target="_blank" rel="noreferrer" className="underline">Quote source</a></p>
+          </li>;
+        })}</ul>
         <p className="text-xs text-muted-foreground">For devices with reviewed quotes, these lines replace the saved repair cost. A device remains unresolved unless you confirm the whole job is covered.</p>
       </section>}
       <Button type="button" variant="outline" onClick={() => exportPlan(result)}>Export CSV</Button>

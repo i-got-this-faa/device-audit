@@ -401,4 +401,12 @@ group or network segment over bounded non-overlapping windows, preserving
 nullable rates and unattributed denominator tallies, plus projection onto
 `lifecycle-v2` `ComponentTrendV2` slices. Go only; no Python reader yet.
 
+## Alerts and notifications v1, WP30
+
+[Alerts and notifications v1](alerts-v1.md) defines the console alerts page
+(`device-audit.alerts.v1`), administrator acknowledgement response
+(`device-audit.alert-acknowledge.v1`), the single `AlertKindV1` enum, and the
+pull-based notification feed (`device-audit.notifications.v1`). Notification
+events omit hardware serials, raw evidence contents, and user identities.
+
 * [Hardware identity v1](hardware-identity-v1.md) covers private system and part serials on the mesh.

@@ -720,7 +720,8 @@ try {
   assert.match(csv, /"Resale per replaced system \(minor units\)",500/);
   assert.match(csv, /"Planned cycle date","\d{4}-\d{2}-\d{2}"/);
   assert.match(csv, /"Repair",1,100/);
-  assert.match(csv, /"endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","storage:disk-0",3500,3500/);
+  assert.match(csv, /"Device name","Device ID","Recommendation","Why","Component category","Components","Planned outlay low","Planned outlay high"/);
+  assert.match(csv, /"","endpoint:browser-a","Repair","Elevated failure risk; Repair costs less than replacement","storage","storage:disk-0",3500,3500/);
   await page.getByRole("heading", { name: "Assumptions", exact: true }).waitFor();
   await page.getByText("Why: Elevated failure risk; Repair costs less than replacement", { exact: true }).waitFor();
   await page.getByText("Components: storage:disk-0", { exact: true }).waitFor();
@@ -780,7 +781,7 @@ try {
     return route.fulfill({ json: {
       schema_version: "device-audit.condition-plan.v1", policy_version: "condition-policy.v1", generated_at: new Date().toISOString(),
       horizon: "2028-03-31", wear_history: true, partial: false, inventory_unreadable: 1, group_id: "crie.lab-1", groups: ["crie.lab-1"], manufacturers: ["Dell Inc."], devices: [{
-        device_id: "endpoint:browser-a", group_id: "crie.lab-1", manufacturer: "Dell Inc.", model: "OptiPlex 7010",
+        device_id: "endpoint:browser-a", device_name: "lab-a-001", group_id: "crie.lab-1", manufacturer: "Dell Inc.", model: "OptiPlex 7010",
         age_months: 77, age_source: "acquisition_year", observed_at: new Date().toISOString(),
         action: "replace", priority: "urgent", score: 72, reasons: ["part_critical", "age_limit_reached"],
         parts: [{ component_id: "storage:disk-0", kind: "storage", action: "replace", status: "critical", signal: "percentage_used",
@@ -817,6 +818,10 @@ try {
   ]);
   await page.getByText("Replace storage:disk-0: Rated endurance used 100%", { exact: true }).waitFor();
   assert.equal(origin + "/console/api/condition-plan" + planQuery, planURL);
+  const recList = page.getByRole("list", { name: "Device recommendations" });
+  await recList.getByRole("link", { name: "lab-a-001", exact: true }).waitFor();
+  assert.match(await recList.innerText(), /lab-a-001[\s\S]*endpoint:browser-a/);
+  await recList.getByRole("link", { name: "endpoint:browser-b", exact: true }).waitFor();
   // A device whose inventory is unreadable has no known lab, so the lab's plan says it may be missing.
   await page.getByText("1 device’s stored inventory couldn’t be read, so its lab and vendor are unknown. This filtered plan and its budget may leave it out.", { exact: true }).waitFor();
   await page.getByText(/^Battery health \(battery:0\): 74\.2% now, −3 points a month over 59 days → 27% by .*2028; reaches the critical 60% on .*2027$/).waitFor();

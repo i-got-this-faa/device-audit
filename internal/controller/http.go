@@ -41,6 +41,7 @@ type Config struct {
 	AuditAnchors   *AuditAnchorService
 	MeshStatus     string
 	Ops            *OpsHealthService
+	Alerts         *AlertService
 	// EnrollmentAdmission and QueryAdmission bound concurrent device enrollment
 	// and console reads (OPS05 #144). Nil admits everything.
 	EnrollmentAdmission *AdmissionLimiter
@@ -66,6 +67,7 @@ type API struct {
 	auditAnchors   *AuditAnchorService
 	meshStatus     string
 	ops            *OpsHealthService
+	alerts         *AlertService
 	enrollAdmit    *AdmissionLimiter
 	queryAdmit     *AdmissionLimiter
 }
@@ -101,6 +103,7 @@ func NewAPI(cfg Config) *API {
 		auditAnchors:   cfg.AuditAnchors,
 		meshStatus:     cfg.MeshStatus,
 		ops:            cfg.Ops,
+		alerts:         cfg.Alerts,
 		enrollAdmit:    cfg.EnrollmentAdmission,
 		queryAdmit:     cfg.QueryAdmission,
 	}
@@ -190,6 +193,9 @@ func (a *API) Handler() http.Handler {
 	if a.ops != nil {
 		a.ops.Register(mux)
 	}
+	if a.alerts != nil {
+		a.alerts.Register(mux)
+	}
 	return a.admission(mux)
 }
 
@@ -207,6 +213,7 @@ func (a *API) admission(next http.Handler) http.Handler {
 			(r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/v1/enrollment/discovery" || r.URL.Path == "/v1/enrollment/mesh-delivery" || r.URL.Path == "/v1/enrollment/install.sh"):
 			enrollment.ServeHTTP(w, r)
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health",
+			(r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/v1/notifications",
 			r.Method == http.MethodPost && (r.URL.Path == "/console/api/replacement-budget" || r.URL.Path == "/console/api/assistant" ||
 				r.URL.Path == "/console/api/component-library/price" || r.URL.Path == "/console/api/component-library/price/remove"):
 			query.ServeHTTP(w, r)

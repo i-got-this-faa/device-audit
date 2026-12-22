@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useConsoleWorkspace } from "@/components/console-workspace";
+import { DeviceLink } from "@/components/device-name";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -19,7 +20,7 @@ const batch = 6;
 const shown = 20;
 
 type Part = { model?: string; manufacturer: string; part_number: string; type: string; devices: number; bracket: Bracket | null; outdated: boolean };
-type Fleet = { market: string; supported_markets?: string[]; parts: Part[]; unpriced: number; truncated: boolean };
+type Fleet = { device_name?: string; market: string; supported_markets?: string[]; parts: Part[]; unpriced: number; truncated: boolean };
 type Feedback = { kind: "status" | "error"; text: string };
 
 function isPart(value: unknown): value is Part {
@@ -29,7 +30,8 @@ function isPart(value: unknown): value is Part {
 }
 
 function isFleet(value: unknown): value is Fleet {
-  return isRecord(value) && typeof value.market === "string" && Array.isArray(value.parts) && value.parts.every(isPart) &&
+  return isRecord(value) && (value.device_name === undefined || typeof value.device_name === "string") &&
+    typeof value.market === "string" && Array.isArray(value.parts) && value.parts.every(isPart) &&
     Number.isSafeInteger(value.unpriced) && typeof value.truncated === "boolean";
 }
 
@@ -124,7 +126,12 @@ export function FleetPartPrices({ device, supportedMarkets, onLookup }: {
   const notice = marketWarning ? { kind: "error" as const, text: marketWarning } : feedback;
   return <Card>
     <CardHeader>
-      <CardTitle>{device ? "Parts in " + device : "Parts in your fleet"}</CardTitle>
+      <CardTitle className="flex flex-wrap items-center gap-x-1.5">
+        {device ? <>
+          Parts in{" "}
+          <DeviceLink id={device} name={fleet?.device_name} href={"/console/devices/" + encodeURIComponent(device)} />
+        </> : "Parts in your fleet"}
+      </CardTitle>
     </CardHeader>
     <CardContent className="space-y-3">
       <div className="max-w-xs space-y-2"><Label htmlFor="fleet-market">Estimate market</Label>

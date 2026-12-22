@@ -161,3 +161,48 @@ func (s *InventoryService) renameDevice(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, result)
 }
+
+// DeviceNames returns the current memorable names for the requested device IDs
+// in this deployment. Devices without a name are omitted from the map.
+func (s *PostgresRepository) DeviceNames(ctx context.Context, deviceIDs []string) (map[string]string, error) {
+	names := make(map[string]string)
+	if len(deviceIDs) == 0 {
+		return names, nil
+	}
+	if s == nil || s.db == nil {
+		return nil, ErrRepositoryUnavailable
+	}
+	seen := make(map[string]struct{}, len(deviceIDs))
+	unique := make([]string, 0, len(deviceIDs))
+	for _, id := range deviceIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return names, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT device_id, name FROM device_names WHERE deployment_id=$1 AND device_id = ANY($2)`, s.deploymentID, unique)
+	if err != nil {
+		return nil, repositoryReadError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, repositoryReadError(err)
+		}
+		if name != "" {
+			names[id] = name
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, repositoryReadError(err)
+	}
+	return names, nil
+}

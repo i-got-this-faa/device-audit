@@ -60,6 +60,7 @@ signer, metrics token) are absent otherwise and answer `404` from the mux.
 | Installer bearer | `POST /v1/enrollment/installer-tokens`, `GET /v1/enrollment/mesh-delivery`, `GET /v1/enrollment/install.sh` | `Authorization: Bearer <64 hex digits>`, the `installer_key` of an installer config | Expires within 30 days, has a use limit and can be revoked. The controller stores only its SHA-256. Always over TLS. |
 | Mesh peer | Every `mesh` route | The tunnel's WireGuard peer key, resolved to an enrolled device and deployment | Unknown or revoked peers are refused and disconnected. A body's `device_id`, key or deployment is a claim checked against the peer, never the credential. |
 | Metrics bearer | `/metrics` | `Authorization: Bearer <metrics token>` | Route exists only when a token is configured. |
+| Notifications bearer | `/v1/notifications` | `Authorization: Bearer <notifications token>` | Route exists only when `--notifications-token-file` is configured (minimum 24 bytes). Never returns serials, raw evidence, or user identities. |
 
 Device Ed25519 signing keys authenticate evidence and results inside bodies. They
 are separate from the mesh peer key and from chain commitments.
@@ -171,6 +172,9 @@ unauthenticated browser. `listed` means nothing ran the route.
 | GET | `/healthz` | console | none | 200 JSON; `503` with `status: degraded` when a configured dependency fails | none | executed: 200 · examples: `healthz` |
 | GET | `/readyz` | console | none | 200 `{"status":"ready","dependencies":{…}}` | 503 `not_ready` | executed: 200 |
 | GET | `/metrics` | console | metrics bearer | 200 `text/plain; version=0.0.4` | 401 with `WWW-Authenticate` | executed: 200 401 |
+| GET | `/v1/notifications` | console | notifications bearer | 200 `device-audit.notifications.v1` ordered event page (`after`, `limit`) | 400 invalid query; 401 with `WWW-Authenticate`; 503 | executed: 200 400 401 |
+| GET | `/console/api/alerts` | console | viewer | 200 `device-audit.alerts.v1` cursor page (`state`, `severity`, `kind`, `device`, `after`, `limit`); `controller_ops` visible to admins only | 400 invalid query; 403 foreign deployment or viewer requesting `controller_ops`; 503 | executed: 200 400 401 403 |
+| POST | `/console/api/alerts/{id}/acknowledge` | console | fresh admin + same-origin CSRF | 200 `device-audit.alert-acknowledge.v1` (idempotent on already-acknowledged open alert) | 400 invalid ID or body; 404 unknown alert; 409 already resolved; 503 | executed: 400 401 403 404 |
 | GET | `/console/api/ops/health` | console | admin session | 200 JSON snapshot | 503 | executed: 200 401 403 |
 
 ### Fixture API (loopback only, unauthenticated)

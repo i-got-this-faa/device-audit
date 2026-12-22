@@ -222,6 +222,48 @@ func TestDoctorRejectsInvalidPredictionIntervals(t *testing.T) {
 	}
 }
 
+func TestDoctorNotificationsTokenAndAlertIntervals(t *testing.T) {
+	dir := t.TempDir()
+	shortFile := filepath.Join(dir, "short.token")
+	if err := os.WriteFile(shortFile, []byte("short\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := doctorReport(t, doctorConfig{
+		notificationsTokenFile: shortFile,
+		alertSilentAfter:       0,
+		alertSilentSet:         true,
+		alertEvalInterval:      -time.Second,
+		alertEvalSet:           true,
+	})
+	if err == nil {
+		t.Fatalf("doctor accepted short notifications token and invalid alert intervals:\n%s", out)
+	}
+	for _, want := range []string{
+		"FIX  Notifications token: notifications token must be at least 24 bytes",
+		"FIX  Alert silent threshold: --alert-silent-after must be positive",
+		"FIX  Alert evaluation interval: --alert-eval-interval must be positive",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+
+	validFile := filepath.Join(dir, "valid.token")
+	if err := os.WriteFile(validFile, []byte("0123456789abcdef0123456789abcdef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = doctorReport(t, doctorConfig{
+		notificationsTokenFile: validFile,
+		alertSilentAfter:       24 * time.Hour,
+		alertSilentSet:         true,
+		alertEvalInterval:      time.Minute,
+		alertEvalSet:           true,
+	})
+	if err != nil || !strings.Contains(out, "ok   Notifications token: GET /v1/notifications enabled") {
+		t.Fatalf("valid notifications token failed: %v\n%s", err, out)
+	}
+}
+
 // An unusable enrollment CA must reach the report with a fix, not end
 // --check-config before any check runs.
 func TestDoctorReportsEnrollmentCA(t *testing.T) {
@@ -353,27 +395,32 @@ func TestDoctorEveryFailingCheckHasFix(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing", "target")
 	checks := doctorChecks(context.Background(), doctorConfig{
-		deploymentID:          "prod",
-		transport:             "invalid",
-		meshState:             missing,
-		tlsCertFile:           missing,
-		tlsKeyFile:            missing,
-		ackKeyFile:            missing,
-		auditKeyFile:          missing,
-		diagnosticKey:         missing,
-		publisherKey:          missing,
-		relayAdmission:        missing,
-		regionFile:            missing,
-		journalDir:            missing,
-		enrollmentCAFile:      missing,
-		sustainabilityFactors: missing,
-		chainDescriptor:       missing,
-		metricsTokenFile:      missing,
-		windowsSetupFile:      missing,
-		windowsSetupURL:       "http://insecure.example/setup.exe",
-		predictionMinInterval: 2 * time.Hour,
-		predictionMinSet:      true,
-		auth:                  authFlags{publicOrigin: "http://audit.example.org"},
+		deploymentID:           "prod",
+		transport:              "invalid",
+		meshState:              missing,
+		tlsCertFile:            missing,
+		tlsKeyFile:             missing,
+		ackKeyFile:             missing,
+		auditKeyFile:           missing,
+		diagnosticKey:          missing,
+		publisherKey:           missing,
+		relayAdmission:         missing,
+		regionFile:             missing,
+		journalDir:             missing,
+		enrollmentCAFile:       missing,
+		sustainabilityFactors:  missing,
+		chainDescriptor:        missing,
+		metricsTokenFile:       missing,
+		notificationsTokenFile: missing,
+		alertSilentAfter:       -time.Minute,
+		alertSilentSet:         true,
+		alertEvalInterval:      0,
+		alertEvalSet:           true,
+		windowsSetupFile:       missing,
+		windowsSetupURL:        "http://insecure.example/setup.exe",
+		predictionMinInterval:  2 * time.Hour,
+		predictionMinSet:       true,
+		auth:                   authFlags{publicOrigin: "http://audit.example.org"},
 	}, doctorNow)
 	failed := 0
 	for _, c := range checks {

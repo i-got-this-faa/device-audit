@@ -120,7 +120,8 @@ func (s *InventoryService) hardwareIdentity(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid device query", 400)
 		return
 	}
-	view, err := s.repository.readHardwareIdentity(r.Context(), query.Get("device_id"), auth.SessionIsAdmin(r.Context()))
+	role, _ := auth.SessionRole(r.Context())
+	view, err := s.repository.readHardwareIdentity(r.Context(), query.Get("device_id"), role == auth.RoleAdmin)
 	switch {
 	case errors.Is(err, ErrRepositoryNotFound):
 		http.Error(w, "hardware identity not reported", 404)

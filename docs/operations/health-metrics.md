@@ -13,6 +13,9 @@ availability, monitoring-service or production qualification.
 | `GET /readyz` | none | `200 ready` only when every configured dependency answers its check; otherwise `503 not_ready`. The body lists each dependency as `ok`, `failing` or `not_configured` and nothing else. |
 | `GET /healthz` | none | The existing summary. With a durable database it now checks live: `status` is `degraded` and the HTTP status `503` while a dependency fails, and `database` reads `unavailable` rather than the value recorded at startup. |
 | `GET /metrics` | `Authorization: Bearer <token>` | Prometheus text. Served only when `--metrics-token-file` names a file holding a token of at least 24 bytes; otherwise the route does not exist. |
+| `GET /v1/notifications` | `Authorization: Bearer <token>` | Pull-based alert event stream (`opened`, `acknowledged`, `resolved`) ordered by cursor. Served only when `--notifications-token-file` names a file holding a token of at least 24 bytes; otherwise the route does not exist. See [notifications-api.md](notifications-api.md). |
+| `GET /console/api/alerts` | viewer or administrator session | Cursor-paginated fleet alerts with filters (`state`, `severity`, `kind`, `device`) and open counts. `controller_ops` alerts are visible to administrators only. |
+| `POST /console/api/alerts/{id}/acknowledge` | fresh administrator session + CSRF | Marks an open alert acknowledged by the signed-in administrator. |
 | `GET /console/api/ops/health` | administrator session | The same snapshot as JSON, with every alert and its state. |
 
 Dependencies, the only values of the `dependency` label:
@@ -106,10 +109,42 @@ does not see one device going silent.
   the finalized head has not advanced. Without an independent node, receipts
   never finalize.
 
+## Fleet and operational alert evaluator
+
+Alongside live `OpsHealthService` checks, a background evaluator runs in the
+controller (default every 1 minute, `--alert-eval-interval`) and writes durable
+alerts to PostgreSQL. Passes are serialized with a PostgreSQL advisory lock so
+two controller replicas can run safely without duplicating alerts, bounded per
+pass, and require two consecutive clear passes before resolving so transient
+flickers do not flap. Database read failures never open or resolve alerts.
+
+Evaluated kinds (`packages/contracts/alerts_v1.go`):
+
+- `device_silent`: an enrolled, non-revoked device has not reported for longer
+  than `--alert-silent-after` (default `24h`, distinct from the console's
+  15-minute offline display threshold because laptops sleep).
+- `device_never_reported`: an enrolled, non-revoked device has sent no evidence
+  more than 1 hour after enrollment.
+- `component_critical` and `component_degraded`: derived from the existing
+  `condition-rules.v1` assessment on stored evidence.
+- `hardware_changed`: opened per device (`warning`) when `hardware_changes`
+  records a non-initial `replaced` or `removed` part. Summarizes only component
+  ID and change kind (never a serial), stays open until an administrator
+  acknowledges it, and resolves on the next evaluator pass.
+- `controller_ops`: derived from the firing `OpsThresholds` alerts above.
+  Visible only to administrators on `/console/api/alerts`.
+
+External systems can poll `GET /v1/notifications` for ordered alert transitions
+without serial numbers, raw evidence contents, or user identities; see
+[notifications-api.md](notifications-api.md).
+
 ## Scope limits
 
-- One controller process. Several controllers each report their own view, and
-  nothing aggregates them or de-duplicates alerts.
-- No alert delivery. Point Prometheus and an alert manager at
-  `device_audit_alert_firing`, or poll the administrator route.
-- No per-device alerting, no histograms and no request-rate metrics.
+- `OpsHealthService` metrics and `/readyz` reflect one controller process;
+  durable alerts and `/v1/notifications` are shared in PostgreSQL and
+  coordinated across replicas by an advisory lock.
+- Pull-only alert delivery. Point Prometheus at `device_audit_alert_firing`,
+  poll `GET /v1/notifications` with `--notifications-token-file`, or read
+  `/console/api/alerts`. Outbound delivery (email, Slack, or webhooks) is out of
+  scope.
+- No histograms and no request-rate metrics.

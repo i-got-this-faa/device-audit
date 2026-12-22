@@ -198,7 +198,7 @@ func (s *Service) conditionPlan(w http.ResponseWriter, r *http.Request) {
 			if state.RevokedAt != nil {
 				continue
 			}
-			d := lifecycle.ConditionDevice{DeviceID: state.DeviceID, Latest: state.Latest, Wear: trends[state.DeviceID]}
+			d := lifecycle.ConditionDevice{DeviceID: state.DeviceID, DeviceName: state.Name, Latest: state.Latest, Wear: trends[state.DeviceID]}
 			if rec, found := records[state.DeviceID]; found {
 				d.Inventory = &rec.Inventory
 			}

@@ -49,6 +49,11 @@ type doctorConfig struct {
 	chainSignerURL          string
 	chainIndependentRPCURL  string
 	metricsTokenFile        string
+	notificationsTokenFile  string
+	alertSilentAfter        time.Duration
+	alertSilentSet          bool
+	alertEvalInterval       time.Duration
+	alertEvalSet            bool
 	windowsSetupFile        string
 	agentDir                string
 	windowsSetupURL         string
@@ -109,6 +114,14 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 			add(doctorCheck{name: "Prediction sweep interval", problem: err.Error(),
 				fix: "set --prediction-sweep-interval to a positive duration up to 1h (default 5m)"})
 		}
+	}
+	if cfg.alertSilentSet && cfg.alertSilentAfter <= 0 {
+		add(doctorCheck{name: "Alert silent threshold", problem: "--alert-silent-after must be positive",
+			fix: "set --alert-silent-after to a positive duration such as 24h"})
+	}
+	if cfg.alertEvalSet && cfg.alertEvalInterval <= 0 {
+		add(doctorCheck{name: "Alert evaluation interval", problem: "--alert-eval-interval must be positive",
+			fix: "set --alert-eval-interval to a positive duration such as 1m"})
 	}
 
 	origin, originErr := parsePublicOrigin(cfg.auth.publicOrigin)
@@ -229,6 +242,14 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 			add(doctorCheck{name: "Metrics token", detail: "GET /metrics enabled"})
 		}
 	}
+	if cfg.notificationsTokenFile != "" {
+		if _, err := loadNotificationsToken(cfg.notificationsTokenFile); err != nil {
+			add(doctorCheck{name: "Notifications token", problem: err.Error(),
+				fix: "run openssl rand -hex 24 > " + cfg.notificationsTokenFile + " and make it readable only by the controller user, or drop --notifications-token-file"})
+		} else {
+			add(doctorCheck{name: "Notifications token", detail: "GET /v1/notifications enabled"})
+		}
+	}
 	if cfg.windowsSetupFile != "" {
 		if info, err := os.Stat(cfg.windowsSetupFile); err != nil || !info.Mode().IsRegular() || !readable(cfg.windowsSetupFile) {
 			add(doctorCheck{name: "Windows setup file", problem: "cannot read " + cfg.windowsSetupFile,
@@ -328,6 +349,20 @@ func loadMetricsToken(path string) (string, error) {
 	token := strings.TrimSpace(string(data))
 	if len(token) < 24 {
 		return "", errors.New("metrics token must be at least 24 bytes")
+	}
+	return token, nil
+}
+
+// loadNotificationsToken reads and validates the bearer token for
+// GET /v1/notifications. Startup and --check-config share it.
+func loadNotificationsToken(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", errors.New("read --notifications-token-file")
+	}
+	token := strings.TrimSpace(string(data))
+	if len(token) < 24 {
+		return "", errors.New("notifications token must be at least 24 bytes")
 	}
 	return token, nil
 }

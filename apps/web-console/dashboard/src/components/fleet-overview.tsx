@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DeviceTable } from "@/components/device-table";
+import { NeedsAttentionAlerts } from "@/components/needs-attention-alerts";
 import { SectionCards, type Metric } from "@/components/section-cards";
 import { StatusText, type Tone } from "@/components/status-text";
 import type { Freshness, SignalSummary, Snapshot, SubsystemSummary } from "@/lib/dashboard";
@@ -429,6 +430,8 @@ export function FleetOverview({
   return (
     <div className="flex min-w-0 flex-col gap-4 py-4 md:gap-5 md:py-5">
       <SectionCards items={metrics} />
+
+      <NeedsAttentionAlerts />
 
       {sourceNotices.length > 0 && (
         <div className="flex flex-col gap-1 px-4 lg:px-6" data-dashboard-source-notices="true">

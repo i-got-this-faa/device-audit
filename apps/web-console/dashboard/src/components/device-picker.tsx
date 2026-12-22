@@ -18,20 +18,22 @@ const maxPages = 20;
 // packages/contracts OpaqueIDPattern: only text that can be a device ID is
 // offered as a typed choice.
 const opaqueID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-type Device = { id: string; label: string };
+export type DeviceChoice = { id: string; name: string; model: string; label: string };
 
-export function useDeviceChoices() {
+export function useDeviceChoices(options?: { allowViewer?: boolean; enabled?: boolean }) {
+  const allowViewer = options?.allowViewer ?? false;
+  const enabled = options?.enabled ?? true;
   const { session, sessionExpired, revision } = useConsoleWorkspace();
-  const [devices, setDevices] = useState<Device[] | null>();
+  const [devices, setDevices] = useState<DeviceChoice[] | null>();
   const [partial, setPartial] = useState(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
-    if (session.role !== "admin") return;
+    if (!enabled || (session.role !== "admin" && !allowViewer)) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
       setDevices(undefined);
-      const choices: Device[] = [];
+      const choices: DeviceChoice[] = [];
       let url = endpoint;
       const seen = new Set<string>();
       for (let pages = 0; url && pages < maxPages; pages++) {
@@ -45,8 +47,9 @@ export function useDeviceChoices() {
         if (page.State !== "ready" || !Array.isArray(page.Rows)) throw new Error();
         for (const row of page.Rows) {
           if (row.RevokedAt || row.FixtureSource) continue;
+          const name = row.Name ?? "";
           const model = formatHardwareName(row.Manufacturer, row.HardwareModel);
-          choices.push({ id: row.ID, label: [row.Name, row.ID, model].filter(Boolean).join(" · ") });
+          choices.push({ id: row.ID, name, model, label: [name, row.ID, model].filter(Boolean).join(" · ") });
         }
         url = page.NextURL ? endpoint + new URL(page.NextURL, location.origin).search : "";
       }
@@ -54,7 +57,7 @@ export function useDeviceChoices() {
     }
     load().catch(() => { if (!signal.aborted) setDevices(null); });
     return () => controller.abort();
-  }, [attempt, revision, session.role, session.subject, sessionExpired]);
+  }, [allowViewer, attempt, enabled, revision, session.role, session.subject, sessionExpired]);
   return { devices, partial, reload: () => retry(n => n + 1) };
 }
 
@@ -75,8 +78,9 @@ export function DevicePicker({ choices, id, label, componentId, max = 100 }: {
   // An exact ID match leads, so twenty label matches cannot hide it.
   const matches = [...(exact ? [exact] : []), ...(devices?.filter(d => d !== exact && d.label.toLowerCase().includes(query)) ?? [])];
   const shown = matches.slice(0, limit);
-  if (partial && !exact && opaqueID.test(typed)) shown.push({ id: typed, label: "Use device ID “" + typed + "”" });
+  if (partial && !exact && opaqueID.test(typed)) shown.push({ id: typed, name: "", model: "", label: "Use device ID “" + typed + "”" });
   const single = componentId !== undefined;
+  const selectedChoice = single && value ? devices?.find(d => d.id === value) : undefined;
   return <>
     <fieldset className="min-w-0 space-y-2 text-sm">
       <legend className="font-medium">{label}{!single && selected.length > 0 && " · " + selected.length + " of " + max.toLocaleString("en") + " selected"}</legend>
@@ -92,18 +96,27 @@ export function DevicePicker({ choices, id, label, componentId, max = 100 }: {
           <div className="max-h-44 overflow-auto">
             {shown.map(d => {
               const checked = selected.includes(d.id);
-              return <label key={d.id} className="flex items-center gap-2 py-1 [overflow-wrap:anywhere]">
-                <input type={single ? "radio" : "checkbox"} name={single ? id + "-choice" : undefined}
+              return <label key={d.id} className="flex items-start gap-2 py-1 [overflow-wrap:anywhere]">
+                <input type={single ? "radio" : "checkbox"} className="mt-0.5 shrink-0" name={single ? id + "-choice" : undefined}
                   checked={checked} disabled={!single && !checked && selected.length >= max}
                   onChange={() => setValue(single ? d.id : (checked ? selected.filter(v => v !== d.id) : [...selected, d.id]).join("\n"))} />
-                {d.label}
+                {d.name ? <span className="grid min-w-0">
+                  <span className="font-mono text-[13px] font-medium">{d.name}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{d.id}{d.model ? " · " + d.model : ""}</span>
+                </span> : <span>{d.label}</span>}
               </label>;
             })}
           </div>
         </>}
       {single ? <>
         <input type="hidden" name={id} value={value} />
-        {value && !shown.some(d => d.id === value) && <p>Selected: {value}</p>}
+        {value && !shown.some(d => d.id === value) && <p className="text-xs text-muted-foreground">
+          Selected:{" "}
+          {selectedChoice?.name ? <>
+            <span className="font-mono font-medium text-foreground">{selectedChoice.name}</span>{" "}
+            <span className="font-mono">({value})</span>
+          </> : <span className="font-mono text-foreground">{value}</span>}
+        </p>}
       </> : <details>
         <summary className="cursor-pointer underline">Review selection or paste IDs in bulk</summary>
         <Textarea aria-label="Bulk device IDs" name="devices" maxLength={Math.max(14500, max * 129)} rows={3} value={value}

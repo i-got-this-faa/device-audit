@@ -52,7 +52,7 @@ function cleanupText(lifecycle: Lifecycle) {
 
 // DeviceLifecycle lets an administrator retire, revoke or remove one enrolled
 // device. It stays collapsed so the device page leads with its condition.
-export function DeviceLifecycle({ deviceId }: { deviceId: string }) {
+export function DeviceLifecycle({ deviceId, deviceName }: { deviceId: string; deviceName?: string }) {
   const { session, sessionExpired, requestRefresh } = useConsoleWorkspace();
   const [lifecycle, setLifecycle] = useState<Lifecycle | Unreadable>();
   const [reload, setReload] = useState(0);
@@ -122,7 +122,7 @@ export function DeviceLifecycle({ deviceId }: { deviceId: string }) {
           <Input id="lifecycle-reference" required pattern={referencePattern} maxLength={128} placeholder="INC-1234"
             value={reference} onChange={(event) => setReference(event.target.value)} />
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="sm" variant="destructive" disabled={busy}>{busy ? "Saving…" : `${actions[action].label} ${deviceId}`}</Button>
+            <Button type="submit" size="sm" variant="destructive" disabled={busy}>{busy ? "Saving…" : deviceName ? `${actions[action].label} ${deviceName} (${deviceId})` : `${actions[action].label} ${deviceId}`}</Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setAction(undefined)}>Cancel</Button>
           </div>
         </form>}

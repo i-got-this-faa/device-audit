@@ -411,7 +411,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         {device.RequestSHA256 && <Fact label="Request SHA-256" valueClass="font-mono text-[13px] break-all">{device.RequestSHA256}</Fact>}
       </FactGrid>
     </DeviceDisclosure>
-    <DeviceLifecycle deviceId={device.ID} />
+    <DeviceLifecycle deviceId={device.ID} deviceName={device.Name} />
   </Page>;
 }
 

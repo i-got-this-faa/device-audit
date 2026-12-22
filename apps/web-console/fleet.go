@@ -169,6 +169,12 @@ type FleetDiagnosticsResponse struct {
 	Diagnostics               []FleetDiagnosticEntry `json:"diagnostics"`
 }
 
+// DeviceNameReader looks up current memorable device names for a set of device
+// IDs. Missing names are omitted from the returned map.
+type DeviceNameReader interface {
+	DeviceNames(ctx context.Context, deviceIDs []string) (map[string]string, error)
+}
+
 // FleetConsole supplies authenticated fleet hierarchy, diagnostic history, and cohort data.
 type FleetConsole interface {
 	FleetDevices(ctx context.Context, query FleetDevicesQuery) (FleetDevicesResponse, error)
@@ -235,6 +241,7 @@ type FleetDiagnosticViewRow struct {
 type FleetCohortEvidenceRow struct {
 	EvidenceID           string
 	DeviceID             string
+	DeviceName           string
 	ComponentID          string
 	Window               string
 	ObservedAt           string
@@ -307,6 +314,7 @@ type FleetView struct {
 	GroupID          string
 	NetworkSegmentID string
 	DeviceID         string
+	DeviceName       string
 	ComponentType    string
 	GroupBy          string
 	WindowDays       int
@@ -688,6 +696,41 @@ func Fleet(ctx context.Context, store FleetConsole, query url.Values, admin bool
 		view.BatchPolicyVersion = batch.PolicyVersion
 		view.BatchReasons = batch.Reasons
 		view.BatchRecommendations = projectFleetBatchRecommendations(batch.Recommendations)
+	}
+
+	if view.DeviceID != "" {
+		for _, d := range view.Devices {
+			if d.DeviceID == view.DeviceID && d.Name != "" {
+				view.DeviceName = d.Name
+				break
+			}
+		}
+	}
+	if reader, ok := store.(DeviceNameReader); ok {
+		var ids []string
+		if view.DeviceID != "" && view.DeviceName == "" {
+			ids = append(ids, view.DeviceID)
+		}
+		for _, c := range view.Cohorts {
+			for _, ev := range c.Evidence {
+				if ev.DeviceID != "" {
+					ids = append(ids, ev.DeviceID)
+				}
+			}
+		}
+		if len(ids) > 0 {
+			if names, err := reader.DeviceNames(ctx, ids); err == nil {
+				if view.DeviceID != "" && view.DeviceName == "" {
+					view.DeviceName = names[view.DeviceID]
+				}
+				for i := range view.Cohorts {
+					for j := range view.Cohorts[i].Evidence {
+						ev := &view.Cohorts[i].Evidence[j]
+						ev.DeviceName = names[ev.DeviceID]
+					}
+				}
+			}
+		}
 	}
 
 	view.State = "ready"

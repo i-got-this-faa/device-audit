@@ -54,7 +54,7 @@ export type FleetDiagnosticViewRow = {
   ManifestID: string; ManifestURL: string; DeviceURL: string; DiagnosticsURL: string; LifecycleURL: string;
 };
 export type FleetCohortEvidenceRow = {
-  EvidenceID: string; DeviceID: string; ComponentID: string; Window: string; ObservedAt: string;
+  EvidenceID: string; DeviceID: string; DeviceName?: string; ComponentID: string; Window: string; ObservedAt: string;
   SourceKind: string; SourceReference: string; EvidenceSHA256: string; DuplicateReportCount: number;
   AssignmentID: string; ManifestID: string; DeviceURL: string; DiagnosticsURL: string; LifecycleURL: string; ManifestURL: string;
 };
@@ -77,7 +77,7 @@ export type FleetBatchRecViewRow = {
 
 export type FleetData = {
   State: "ready" | "denied" | "error" | "not-configured" | "not-found" | "invalid" | string;
-  CanAdmin: boolean; Scope: string; GroupID: string; NetworkSegmentID: string; DeviceID: string;
+  CanAdmin: boolean; Scope: string; GroupID: string; NetworkSegmentID: string; DeviceID: string; DeviceName?: string;
   ComponentType: string; GroupBy: string; WindowDays: number; Limit: number; After: string; DiagAfter: string;
   WindowStart: string; WindowEnd: string; BaselineStart: string; BaselineEnd: string;
   Filters: FleetFilterOptions; ScopeLinks: List<ScenarioLink>; GroupLinks: List<ScenarioLink>; SegmentLinks: List<ScenarioLink>;
@@ -286,7 +286,7 @@ export function FleetScopeTabs({ fleet }: { fleet: FleetData }) {
     ...list(fleet.GroupLinks).map((link) => ({ href: link.URL, label: `Group: ${link.Label}`, current: link.Selected, group: "group" })),
     ...list(fleet.SegmentLinks).map((link) => ({ href: link.URL, label: `Segment: ${link.Label}`, current: link.Selected, group: "segment" })),
     ...(fleet.Scope === "device" && fleet.DeviceID ? [{
-      href: `/console/fleet?scope=device&device_id=${encodeURIComponent(fleet.DeviceID)}`, label: `Device: ${list(fleet.Devices).find((d) => d.DeviceID === fleet.DeviceID)?.Name || fleet.DeviceID}`, current: true, group: "device",
+      href: `/console/fleet?scope=device&device_id=${encodeURIComponent(fleet.DeviceID)}`, label: `Device: ${fleet.DeviceName || list(fleet.Devices).find((d) => d.DeviceID === fleet.DeviceID)?.Name || fleet.DeviceID}`, current: true, group: "device",
     }] : []),
   ];
   if (!tabs.length) return null;
@@ -442,8 +442,8 @@ function CohortEvidenceSheet({ cohort }: { cohort: FleetCohortViewRow }) {
             ["SHA-256", item.EvidenceSHA256, true],
             ["Duplicates merged", formatCount(item.DuplicateReportCount)],
           ]} />
-          <span className="flex flex-wrap gap-x-3 text-sm">
-            <Link className={linkClass} href={item.DeviceURL}>{item.DeviceID}</Link>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <DeviceLink id={item.DeviceID} name={item.DeviceName} href={item.DeviceURL} />
             <Link className={linkClass} href={item.DiagnosticsURL}>Diagnostics</Link>
             <Link className={linkClass} href={item.LifecycleURL}>Lifecycle</Link>
             {item.ManifestURL && <Link className={linkClass} href={item.ManifestURL}>Manifest {item.ManifestID}</Link>}
@@ -589,8 +589,7 @@ const diagColumns = [
   diagColumn.accessor("DeviceID", {
     header: "Device", enableSorting: false,
     cell: ({ row }) => <span className="grid">
-      <Link className={`${monoClass} ${linkClass}`} href={row.original.DeviceURL} title={row.original.DeviceID}>{row.original.DeviceName || row.original.DeviceID}</Link>
-      {row.original.DeviceName && <span className="font-mono text-[11px] text-muted-foreground">{row.original.DeviceID}</span>}
+      <DeviceLink id={row.original.DeviceID} name={row.original.DeviceName} href={row.original.DeviceURL} />
       <span className="text-xs text-muted-foreground">{row.original.GroupID || "No group"} · {row.original.NetworkSegmentID || "No segment"}</span>
     </span>,
   }),

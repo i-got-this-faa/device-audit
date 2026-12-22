@@ -6,11 +6,11 @@ export const deviceViews = [
   { segment: "lifecycle", label: "Lifecycle" },
 ] as const;
 
-export type ConsoleScreen = "devices" | "device" | "history" | "predictions" | "diagnostics" | "lifecycle" |
+export type ConsoleScreen = "alerts" | "devices" | "device" | "history" | "predictions" | "diagnostics" | "lifecycle" |
   "fleet" | "components" | "insights" | "federated" | "round" | "audit" | "manifest" | "access" | "workflows" | "onboarding" | "part-prices" | "replacement-budget" | "recommendations" | "assistant" | "peripheral-surveys";
 
 export const screenTitles: Record<ConsoleScreen, string> = {
-  devices: "Devices", device: "Device detail", history: "Device history", predictions: "Device predictions",
+  alerts: "Alerts", devices: "Devices", device: "Device detail", history: "Device history", predictions: "Device predictions",
   diagnostics: "Device diagnostics", lifecycle: "Device lifecycle", fleet: "Fleet hierarchy", components: "Components", insights: "Hardware insights",
   federated: "Federated rounds", round: "Federated round", audit: "Audit reports",
   manifest: "Audit report", access: "Console access", workflows: "Workflows", onboarding: "Onboarding", "part-prices": "Part prices", "replacement-budget": "Replacement budget", recommendations: "Recommendations", assistant: "Fleet assistant", "peripheral-surveys": "Peripheral surveys",
@@ -32,7 +32,7 @@ export function consoleScreen(path: readonly string[]): ConsoleScreen | undefine
     if (path.length === 2) return "device";
     if (path.length === 3 && (tab === "history" || tab === "predictions" || tab === "diagnostics" || tab === "lifecycle")) return tab;
   }
-  if (path.length === 1 && (section === "fleet" || section === "components" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "recommendations" || section === "assistant" || section === "peripheral-surveys")) return section;
+  if (path.length === 1 && (section === "alerts" || section === "fleet" || section === "components" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "recommendations" || section === "assistant" || section === "peripheral-surveys")) return section;
   if (section === "federated" && path.length <= 2) return id ? "round" : "federated";
   if (section === "audit-manifests" && path.length <= 2) return id ? "manifest" : "audit";
 }
@@ -55,6 +55,7 @@ type NavGroup = { id: string; title: string; tabs: readonly NavTab[] };
 export const navGroups = [
   { id: "attention", title: "Needs action", tabs: [
     { section: "overview", title: "Needs action", url: "/console/dashboard" },
+    { section: "alerts", title: "Alerts", url: "/console/alerts" },
     { section: "recommendations", title: "Recommendations", url: "/console/recommendations" },
   ] },
   { id: "devices", title: "Devices", tabs: [{ section: "devices", title: "Inventory", url: "/console/devices" }] },
