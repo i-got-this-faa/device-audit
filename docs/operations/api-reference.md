@@ -139,6 +139,9 @@ text and the device must keep its signed envelope and retry.
 - The fixture API accepts `device-audit.v1` only (see `telemetry-invalid`).
   Device telemetry on the wire is `device-audit.telemetry.v2`, inside a signed
   evidence envelope.
+- An endpoint names its build in the `X-Device-Audit-Agent-Version` header on
+  `POST /v1/evidence`. `device-state.v1` returns the last one as
+  `agent_version` and omits it for an agent that never sent one.
 - Mesh model download carries its version in the path (`/v1/models/active`).
   Console JSON routes under `/console/api` carry it in the body, not the path.
 - A change that removes or retypes a field, changes a unit or changes meaning

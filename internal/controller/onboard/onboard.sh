@@ -14,7 +14,8 @@
 #
 # Downloads the endpoint agent from the controller and checks its SHA-256,
 # enrolls this machine, and starts the device-audit-endpoint service, which
-# reports signed telemetry every minute. If the controller has no agent for
+# reports signed telemetry every minute as the unprivileged device-audit user
+# that this script creates. If the controller has no agent for
 # this platform, it downloads the latest GitHub release instead and checks it
 # against the release's SHA256SUMS. Rerun it to upgrade the agent; the
 # enrolled identity is kept.
@@ -23,6 +24,9 @@
 # or GitHub, download the matching release archive and its SHA256SUMS
 # elsewhere, then pass --archive <archive> <SHA256SUMS>.
 # The endpoint still needs network access to the controller to enroll.
+#
+# To remove the agent later, run: device-audit-uninstall
+# or run this script with --uninstall.
 set -eu
 umask 077
 
@@ -61,6 +65,10 @@ case "$state_root/" in
 esac
 state_dir="$state_root/identity"
 unit="device-audit-endpoint.service"
+hardware_unit="device-audit-hardware.service"
+uninstaller="$bin_dir/device-audit-uninstall"
+svc_user="device-audit"
+created_user=no
 prefix='@@PREFIX@@'
 id_rules="Use 1 to 31 lowercase letters or digits, with hyphens only inside the ID."
 
@@ -96,10 +104,14 @@ prompt_name() {
 tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/device-audit.XXXXXX")"
 bin_stage=
 unit_stage=
+config_stage=
+resume_service=
 cleanup() {
   [ -z "$bin_stage" ] || rm -f "$bin_stage"
+  [ -z "$config_stage" ] || rm -f "$config_stage"
   [ -z "$unit_stage" ] || rm -f "$unit_stage"
   rm -rf "$tmpdir"
+  [ -z "$resume_service" ] || systemctl start "$unit" || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -225,9 +237,228 @@ diagnose_delivery() {
   esac
 }
 
+# write_uninstaller prints a script that removes everything this one installs.
+# It holds no key, so it can stay on the machine after the installer expires.
+write_uninstaller() {
+  cat <<UNINSTALL_VARS
+#!/bin/sh
+# Removes the Device Audit endpoint agent from this machine.
+# Usage: device-audit-uninstall [--yes] [--keep-identity]
+#   --yes            do not ask for confirmation
+#   --keep-identity  keep the enrolled identity and unsent reports
+set -eu
+agent='$agent'
+uninstaller='$uninstaller'
+state_root='$state_root'
+units='$unit $hardware_unit'
+svc_user='$svc_user'
+created_user=$created_user
+UNINSTALL_VARS
+  cat <<'UNINSTALL_BODY'
+
+say() { printf 'device-audit: %s\n' "$*" >&2; }
+die() { say "error: $*"; exit 1; }
+
+main() {
+yes=false
+keep=false
+for arg in "$@"; do
+  case "$arg" in
+    --yes) yes=true ;;
+    --keep-identity) keep=true ;;
+    *) die "usage: device-audit-uninstall [--yes] [--keep-identity]" ;;
+  esac
+done
+if [ "$(id -u)" -ne 0 ]; then
+  command -v sudo >/dev/null 2>&1 || die "run this script as root"
+  exec sudo sh "$uninstaller" "$@"
+fi
+if [ "$yes" = false ]; then
+  ( : </dev/tty ) 2>/dev/null || die "pass --yes to uninstall without a terminal"
+  if [ "$keep" = true ]; then
+    printf 'Remove the Device Audit agent and keep its identity? [y/N] ' >&2
+  else
+    printf 'Remove the Device Audit agent, its identity and any unsent reports? [y/N] ' >&2
+  fi
+  IFS= read -r answer </dev/tty || answer=
+  case "$answer" in y|Y|yes|YES) ;; *) die "nothing was removed" ;; esac
+fi
+
+if [ "$(uname -s)" = "Linux" ]; then
+  for unit in $units; do
+    path="$(systemctl show --value --property=FragmentPath "$unit" 2>/dev/null || true)"
+    systemctl disable --now "$unit" >/dev/null 2>&1 || true
+    # A read-only unit directory keeps the enable link beside the unit file.
+    case "$path" in
+      */"$unit") rm -f "${path%/*}/multi-user.target.wants/$unit" "$path" ;;
+    esac
+    case "$(systemctl is-active "$unit" 2>/dev/null || true)" in
+      active|deactivating) die "$unit did not stop; nothing else was removed. Stop it, then rerun" ;;
+    esac
+  done
+  systemctl daemon-reload || true
+  # Forget the state of units that no longer exist.
+  systemctl reset-failed $units 2>/dev/null || true
+fi
+rm -f "$agent"
+rm -rf /run/device-audit
+if [ "$keep" = true ]; then
+  say "kept the identity in $state_root/identity"
+else
+  rm -rf "$state_root/identity"
+  rmdir "$state_root" 2>/dev/null || true
+  if [ "$created_user" = yes ] && id -u "$svc_user" >/dev/null 2>&1; then
+    userdel "$svc_user" 2>/dev/null || say "could not remove the $svc_user user; remove it with: userdel $svc_user"
+  fi
+fi
+rm -f "$uninstaller"
+say "removed the endpoint agent. To stop the controller expecting reports, retire the device in Devices > Manage device."
+}
+main "$@"
+UNINSTALL_BODY
+}
+
+# put_file installs standard input at $1 with mode $2, by rename.
+put_file() {
+  unit_stage="$(mktemp "${1%/*}/.${1##*/}.XXXXXX")"
+  cat > "$unit_stage"
+  chmod "$2" "$unit_stage"
+  mv -f "$unit_stage" "$1"
+  unit_stage=
+}
+
+# ensure_user creates the account the agent runs as. The agent reads only
+# world-readable /proc and /sys files, so the account needs no privileges.
+ensure_user() {
+  # A rerun must remember that an earlier run created the account.
+  if grep -qx 'created_user=yes' "$uninstaller" 2>/dev/null; then created_user=yes; fi
+  if ! id -u "$svc_user" >/dev/null 2>&1; then
+    command -v useradd >/dev/null 2>&1 ||
+      die "useradd is missing; create a system user named $svc_user with no login shell, then rerun"
+    shell="$(command -v nologin || true)"
+    if getent group "$svc_user" >/dev/null 2>&1; then group_option="--gid=$svc_user"; else group_option=--user-group; fi
+    useradd --system "$group_option" --home-dir "$state_root" --no-create-home \
+      --shell "${shell:-/usr/sbin/nologin}" --comment "Device Audit endpoint agent" "$svc_user" ||
+      die "could not create the $svc_user system user"
+    created_user=yes
+    say "created the unprivileged $svc_user user for the agent"
+  fi
+  svc_uid="$(id -u "$svc_user")"
+  svc_gid="$(id -g "$svc_user")"
+  [ "$svc_uid" -ne 0 ] && [ "$svc_gid" -ne 0 ] || die "the $svc_user user is root; the agent must run without root"
+}
+
+as_service() {
+  if [ "$os" = "Linux" ]; then
+    runuser -u "$svc_user" -- "$@"
+  else
+    "$@"
+  fi
+}
+
+write_units() {
+  # The daemon runs without root. Only this short command reads the serial
+  # numbers that Linux shows to root alone. It has no network and no
+  # capabilities, and writes one file that the daemon's group can read.
+  put_file "$unit_dir/$hardware_unit" 0644 <<UNIT
+[Unit]
+Description=Device Audit hardware serial numbers
+
+[Service]
+Type=oneshot
+ExecStart=$agent --write-hardware-identity
+Group=$svc_gid
+RuntimeDirectory=device-audit
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UNIT
+  # A custom state directory may be under /home.
+  case "$state_root/" in /home/*|/root/*|/run/user/*) protect_home=read-only ;; *) protect_home=yes ;; esac
+  put_file "$unit_dir/$unit" 0644 <<UNIT
+[Unit]
+Description=Device Audit endpoint agent
+Wants=network-online.target $hardware_unit
+After=network-online.target $hardware_unit
+
+[Service]
+User=$svc_user
+Group=$svc_gid
+ExecStart=$agent --daemon --state-dir $state_dir
+Restart=always
+RestartSec=10
+UMask=0077
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=$protect_home
+ReadWritePaths=$state_dir
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+}
+
+# claim_state gives the identity directory to the service user. The parent
+# stays root's, so the service cannot swap the directory for a link that a
+# later run would follow as root.
+claim_state() {
+  [ ! -L "$state_dir" ] || die "$state_dir is a symbolic link; replace it with a directory, then rerun"
+  if ! as_service test -x "$state_root"; then
+    chgrp "$svc_gid" "$state_root"
+    chmod g+x "$state_root"
+  fi
+  if [ ! -d "$state_dir" ]; then
+    install -d -m 0700 -o "$svc_uid" -g "$svc_gid" "$state_dir"
+  elif [ -n "$(find "$state_dir" ! -user "$svc_uid" -print -quit)" ]; then
+    # An earlier version ran the service as root. Change the owner and the
+    # unit together, so a failure later in this run leaves a working service.
+    say "moving the service from root to the $svc_user user"
+    chown -R -h "$svc_uid:$svc_gid" "$state_dir"
+    write_units
+  fi
+  as_service test -w "$state_dir" ||
+    die "the $svc_user user cannot reach $state_dir; allow it to enter every parent directory, then rerun"
+}
+
 # The whole body is one function, so a shell reading this file from a pipe
 # parses all of it before running any of it.
 main() {
+if [ "${1:-}" = "--uninstall" ]; then
+  shift
+  if [ ! -f "$uninstaller" ]; then
+    # Installed by a version that did not leave an uninstaller behind.
+    install -d -m 0755 "$bin_dir"
+    write_uninstaller | put_file "$uninstaller" 0755
+  fi
+  sh "$uninstaller" "$@"
+  exit 0
+fi
 name_suffix=
 ask=true
 # The terminal the name was typed on, so a taken name can be asked again.
@@ -269,6 +500,9 @@ if [ "$os" = "Linux" ]; then
   fi
   [ "$(readlink "$unit_dir/$unit" 2>/dev/null || true)" != "/dev/null" ] ||
     die "$unit is masked; have an administrator unmask it before rerunning"
+  rm -f "$unit_stage"
+  unit_stage=
+  command -v runuser >/dev/null 2>&1 || die "install runuser (util-linux) first"
 fi
 
 # 1. Install the agent. Copy, then rename, so a running service never
@@ -335,9 +569,6 @@ fi
 if [ -z "${source_agent:-}" ]; then
   command -v tar >/dev/null 2>&1 || die "install tar first"
   if [ "${1:-}" != "--archive" ]; then
-    if [ "$platform/$arch" = "darwin/amd64" ]; then
-      die "no Intel macOS release archive is published; pass a trusted local Intel endpoint-agent executable"
-    fi
     tag="${DEVICE_AUDIT_RELEASE_TAG:-}"
     [ -n "$tag" ] || tag="$(latest_tag)" || tag=""
     case "$tag" in
@@ -378,6 +609,8 @@ chmod 0755 "$bin_stage"
 mv -f "$bin_stage" "$agent"
 bin_stage=
 say "installed $agent"
+[ "$os" != "Linux" ] || ensure_user
+write_uninstaller | put_file "$uninstaller" 0755
 
 # 2. Enroll. A rerun keeps the admitted identity and fetches any mesh
 # delivery files it is missing.
@@ -388,6 +621,22 @@ config="$tmpdir/enrollment.json"
 cat > "$config" <<'DEVICE_AUDIT_ENROLLMENT_CONFIG'
 @@CONFIG_JSON@@
 DEVICE_AUDIT_ENROLLMENT_CONFIG
+if [ "$os" = "Linux" ]; then
+  # A running service holds the identity lock that enrollment needs. If this
+  # run fails, cleanup starts the service again.
+  case "$(systemctl is-active "$unit" 2>/dev/null || true)" in
+    active|activating)
+      resume_service=1
+      systemctl stop "$unit"
+      ;;
+  esac
+  claim_state
+  # The service user cannot read root's temporary directory.
+  config_stage="$(mktemp "$state_root/.enrollment.XXXXXX")"
+  cat "$config" > "$config_stage"
+  chown "$svc_uid:$svc_gid" "$config_stage"
+  config="$config_stage"
+fi
 # A taken name spends no installer use and keeps the identity, so the prompt
 # can ask again and the retry resumes with the same keys. The agent's messages
 # are shown once it exits, so say what is happening first.
@@ -397,7 +646,7 @@ while :; do
   if [ -n "$name_suffix" ]; then
     set -- "$@" --name-suffix "$name_suffix"
   fi
-  if "$agent" "$@" < /dev/null > "$tmpdir/receipt.json" 2> "$tmpdir/enroll.log"; then
+  if as_service "$agent" "$@" < /dev/null > "$tmpdir/receipt.json" 2> "$tmpdir/enroll.log"; then
     cat "$tmpdir/enroll.log" >&2
     break
   fi
@@ -407,12 +656,14 @@ while :; do
   printf '\n  %s-%s is already used by another device. Choose another ID.\n' "$prefix" "$name_suffix" >&2
   prompt_name <"$prompt_from"
 done
+rm -f "$config"
+config_stage=
 device_id="$(sed -n 's/.*"device_id":"\([^"]*\)".*/\1/p' "$tmpdir/receipt.json")"
 device_name="$(sed -n 's/^Enrolled as \([a-z0-9-]*\)$/\1/p' "$tmpdir/enroll.log")"
 [ -z "$device_name" ] || say "device name: $device_name"
 say "device ID: $device_id"
 if [ "$os" != "Linux" ]; then
-  say "done: enrolled. The background reporting service is installed on Linux only."
+  say "done: enrolled. The background reporting service is installed on Linux only. To remove the agent, run: device-audit-uninstall"
   exit 0
 fi
 for file in mesh-address controller-mesh.pub controller-ack.pub derp-region.json; do
@@ -421,33 +672,7 @@ done
 
 # 3. Start the reporting service.
 
-unit_file() {
-  cat <<UNIT
-[Unit]
-Description=Device Audit endpoint agent
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-ExecStart=$agent --daemon --state-dir $state_dir
-Restart=always
-RestartSec=10
-NoNewPrivileges=yes
-ProtectSystem=full
-ProtectHome=read-only
-ReadWritePaths=$state_dir
-PrivateTmp=yes
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-}
-
-unit_file > "$unit_stage"
-chmod 0644 "$unit_stage"
-mv -f "$unit_stage" "$unit_dir/$unit"
-unit_stage=
-systemctl daemon-reload
+write_units
 if [ "$unit_dir" = "/etc/systemd/system" ]; then
   systemctl enable "$unit" >/dev/null 2>&1
 else
@@ -457,6 +682,7 @@ else
 fi
 previous_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
 systemctl restart "$unit"
+resume_service=
 
 # 4. Confirm a new service invocation's first accepted report. Follow
 # automatic restarts (for example after briefly waiting for an identity lock)
@@ -476,6 +702,7 @@ while :; do
   esac
   if [ -n "$invocation" ] && journalctl "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager 2>/dev/null | grep -q 'telemetry delivered: status=accepted'; then
     say "done: ${device_name:-$device_id} reports every minute. Check it with: systemctl status $unit"
+    say "to remove the agent, run: device-audit-uninstall"
     exit 0
   fi
   [ "$tries" -lt 24 ] || break

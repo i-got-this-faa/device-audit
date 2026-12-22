@@ -94,7 +94,7 @@ var tableGroups = map[string]string{
 	"device_enrollments": "identity", "bootstrap_tokens": "identity", "enrollment_network_challenges": "identity",
 	"device_network_bindings": "identity", "enrollment_settings": "identity", "enrollment_installers": "identity",
 	"device_revocation_events": "identity", "device_key_history": "identity",
-	"device_lifecycle_events": "identity", "device_evidence_cleanup": "identity", "devices": "identity", "device_names": "identity",
+	"device_lifecycle_events": "identity", "device_evidence_cleanup": "identity", "devices": "identity", "device_names": "identity", "device_agents": "identity",
 
 	"device_evidence": "evidence", "audit_evidence": "evidence", "audit_evidence_tombstones": "evidence",
 	"telemetry_samples": "evidence", "inventory_revisions": "evidence", "device_lifecycle_inputs": "evidence",

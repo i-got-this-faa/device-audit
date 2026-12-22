@@ -562,6 +562,10 @@ mv "$env_file.new" "$env_file"
 DEVICE_AUDIT_IMAGE_REPO=$image_repo DEVICE_AUDIT_IMAGE_TAG=$image_tag
 export DEVICE_AUDIT_IMAGE_REPO DEVICE_AUDIT_IMAGE_TAG
 
+# Images built here report the commit they came from; release images carry their tag.
+DEVICE_AUDIT_VERSION=$(git -c safe.directory="$repo" -C "$repo" describe --tags --always --dirty --match 'v[0-9]*' 2>/dev/null) || DEVICE_AUDIT_VERSION=
+export DEVICE_AUDIT_VERSION
+
 step "Keys and mesh identity"
 # bootstrap.sh skips each key that exists, so an interrupted run resumes.
 # A running controller holds the mesh state lock; "Starting" restarts it.

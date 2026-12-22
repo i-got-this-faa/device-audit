@@ -31,7 +31,8 @@ mkdir -p "$secrets" "$config" "$state" "$journal"
 # (for example the published v1.0.1 GHCR images). The default still builds them.
 if [ "$images" = device-audit/ ] && [ "${DEMO_NO_BUILD:-}" != 1 ]; then
 	for target in controller relay; do
-		docker build -q -f "$here/Dockerfile" --target "$target" -t "device-audit/$target:$tag" "$here/../.." >/dev/null
+		docker build -q -f "$here/Dockerfile" --target "$target" \
+			--build-arg "DEVICE_AUDIT_VERSION=${DEVICE_AUDIT_VERSION:-}" -t "device-audit/$target:$tag" "$here/../.." >/dev/null
 	done
 fi
 run() {

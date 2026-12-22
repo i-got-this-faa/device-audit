@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/internal/version"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 )
@@ -209,6 +210,9 @@ func TestMeshEvidenceAndDiscoveryCapabilityLearning(t *testing.T) {
 		}
 		if advertiseHeader.Load() {
 			w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.CapabilityComponentPartNumber)
+		}
+		if got := r.Header.Get(contracts.AgentVersionHeader); !version.Valid(got) {
+			t.Errorf("agent version header=%q", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(ack)
