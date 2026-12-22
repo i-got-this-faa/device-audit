@@ -2958,3 +2958,18 @@ times of day.
 - **Setup installs the Windows prompt.** This reverses the earlier separate
   opt-in for the desktop task. The task shows nothing until an administrator
   asks. A failure to install it does not undo the endpoint installation.
+
+## Battery and drive health on Linux (22 December 2026)
+
+The owner asked for battery and SMART health from the Linux agent, which sent
+neither.
+
+- **The daemon stays unprivileged.** Reading SMART needs `CAP_SYS_ADMIN` for
+  NVMe and `CAP_SYS_RAWIO` for SATA. The first is close to full root, and the
+  `disk` group would let the network-facing process read every file. A separate
+  root command holds both capabilities, has no network, opens drives read-only,
+  writes one file and exits.
+- **Hourly reads.** Wear changes over days. A file older than three hours is
+  ignored, so an old "healthy" does not hide a broken helper.
+- **No new tools on the host.** The agent sends the read commands itself and
+  does not need `smartctl`.

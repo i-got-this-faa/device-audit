@@ -73,12 +73,22 @@ func main() {
 	rotateIdentity := flag.String("rotate-identity", "", "rotate the device signing or network key once (signing or network) with the service stopped; run again to resume an interrupted rotation")
 	sessionPromptMode := flag.Bool("session-prompt", false, "ask the user of this Linux desktop session for a performance rating if one is due")
 	writeIdentity := flag.Bool("write-hardware-identity", false, "publish the Linux root hardware snapshot")
+	writeStorage := flag.Bool("write-storage-health", false, "publish the Linux root drive health snapshot")
 	flag.Parse()
 	if *sessionPromptMode {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {
 			fail(fmt.Errorf("--session-prompt runs alone"))
 		}
 		runSessionPrompt(context.Background())
+		return
+	}
+	if *writeStorage {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			fail(fmt.Errorf("--write-storage-health runs alone"))
+		}
+		if err := telemetry.WriteStorageHealth(); err != nil {
+			fail(err)
+		}
 		return
 	}
 	if *writeIdentity {

@@ -23,7 +23,7 @@ of a metric object is rejected.
 | `design_capacity_mwh` | `milliwatt_hours` | battery design capacity | 0 to 10^7 |
 | `full_charge_capacity_mwh` | `milliwatt_hours` | battery full-charge capacity | 0 to 10^7 |
 | `cycle_count` | `count` | battery cycle count | integer |
-| `failure_predicted` | `flag` | drive's own prediction via `IOCTL_STORAGE_PREDICT_FAILURE` (SATA/ATA and other buses) | 0 or 1 |
+| `failure_predicted` | `flag` | drive's own prediction: `IOCTL_STORAGE_PREDICT_FAILURE` on Windows (SATA/ATA and other buses), SMART RETURN STATUS on Linux (SATA) | 0 or 1 |
 | `critical_warning_flags` | `bitmask` | NVMe SMART / Health log page `02h` byte 0 bitmask | integer 0 to 255 |
 | `power_on_hours` | `hours` | ATA SMART 9 raw, NVMe Power On Hours | integer |
 | `reallocated_sectors` | `count` | ATA SMART 5 raw | integer |
@@ -50,8 +50,8 @@ NVMe-only counters (`critical_warning_flags`, `percentage_used`,
 `critical_temperature_minutes`) are forbidden on non-NVMe buses.
 
 `media_type` is `ssd`, `hdd` or `unknown`. `bus_type` is `nvme`, `sata`,
-`sas`, `usb`, `other` or `unknown`. IDs are source-local opaque indexes such as
-`disk-0`. Serial numbers, model strings and firmware revisions are not part of
+`sas`, `usb`, `other` or `unknown`. IDs are source-local: Windows sends opaque
+indexes such as `disk-0`, and Linux sends inventory IDs such as `storage:nvme0`. Serial numbers, model strings and firmware revisions are not part of
 the block; there is no field for them. Component models travel in the
 telemetry v2 `inventory`. Its base components use the same `disk-N` and
 `battery-N` IDs as this block; part-catalogue components use `storage:disk-N`
