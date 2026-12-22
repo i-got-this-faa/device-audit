@@ -3,6 +3,7 @@ package contracts
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -18,17 +19,20 @@ func (k ComponentKey) ID() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{k.Type, k.Manufacturer, k.PartNumber, k.Model}, "\x00"))))
 }
 
-// ComponentMaker folds the system aliases also used by the SMBIOS collector.
+var componentMakerAliases = map[string]string{
+	"hewlett packard": "hp", "hewlett-packard": "hp", "hp inc": "hp",
+	"asustek": "asus", "micro star": "msi",
+}
+
+// ComponentMakerAliases supplies the same aliases for grouping catalog rows in SQL.
+func ComponentMakerAliases() map[string]string { return maps.Clone(componentMakerAliases) }
+
 func ComponentMaker(raw string) string {
 	maker, _ := NormalizeHardwareLabel(raw)
-	switch maker {
-	case "hewlett packard", "hewlett-packard", "hp inc":
-		return "hp"
-	case "asustek":
-		return "asus"
-	case "micro star":
-		return "msi"
-	case "unknown":
+	if canonical, ok := componentMakerAliases[maker]; ok {
+		return canonical
+	}
+	if maker == "unknown" {
 		return ""
 	}
 	return maker
