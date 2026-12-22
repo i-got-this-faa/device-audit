@@ -61,9 +61,11 @@ device and both public keys to obtain a one-use bootstrap token. It pins
 its keys and device ID before it uses the network, so rerunning after an
 outage or after success is safe. A rerun after success prints the stored
 receipt and spends no installer use. The Linux and macOS script that the
-controller serves at `/v1/enrollment/install.sh` runs this command as root with `/var/lib/device-audit/identity` as the state
-directory. On Linux the script starts reporting through systemd. On macOS
-it enrolls only.
+controller serves at `/v1/enrollment/install.sh` uses
+`/var/lib/device-audit/identity` as the state directory. On Linux it runs this
+command and the reporting service as the unprivileged `device-audit` user, and
+stops a running service first because enrollment needs the identity lock. On
+macOS it runs the command as root and enrolls only.
 
 The parent directory must already exist and be protected against replacement
 by unrelated users. The endpoint creates only its own final directory. The
@@ -213,14 +215,41 @@ sum is then a lower bound). On hosts without a selected source the command
 fails rather than emitting nulls only. See
 [telemetry-91.md](../../docs/validation/telemetry-91.md).
 
+## Private hardware identity
+
+The Linux daemon and Windows service check at startup after enrollment or
+reboot and every six hours once the controller advertises
+`hardware_identity_v1`. The daemon learns this from its first accepted mesh
+acknowledgement. The service can also learn it during verified discovery or
+enrollment. A separate worker posts a changed
+[hardware identity](../../packages/contracts/hardware-identity-v1.md) over
+the mesh. Only HTTP 204 advances `hardware-identity.sha256` in the private
+state directory. A failure leaves the digest alone for the next check.
+No serial enters the evidence spool. Stop the daemon before using other
+commands that need the exclusive identity lock.
+
+On Linux, run `endpoint-agent --write-hardware-identity` as root with the
+agent's group and a root-controlled runtime directory. The helper writes
+DMI and SMBIOS data atomically to `/run/device-audit/hardware-identity.json`
+as root, mode 0640. Refresh it at boot and periodically to observe DIMM
+changes. Without a trusted snapshot, the daemon marks the system serials
+uncollected and the memory scan incomplete. It reads NVMe, SCSI page 80
+and system battery attributes directly from sysfs.
+
+Windows uses native RSMB firmware, storage descriptor and battery calls.
+macOS returns an unsupported error. The controller stores the latest private
+snapshot and keeps part change times separately. Viewers see models and
+changes. Administrators can also see serials. Treat the runtime file, database
+and backups as sensitive. A missing reading is not proof of replacement.
+
 ## Hardware inventory
 
 `--collect-telemetry`, `--sample`, `--service` and the Linux daemon fill the
 telemetry v2 `inventory` with the machine's own hardware, read by
 `packages/telemetry/inventory_*.go` with read-only calls under the sensor
-deadline. No shell, WMI or PowerShell is used, and serial numbers, UUIDs,
-asset tags, SKUs, part numbers, firmware revisions and device instance paths
-are never read.
+deadline. These inventory readers use no shell, WMI or PowerShell. Telemetry
+v2 excludes serial numbers, UUIDs, asset tags, SKUs, firmware revisions and
+device instance paths. A catalog part number is separate from a serial.
 
 | Component | Windows source | Model text |
 | --- | --- | --- |

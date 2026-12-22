@@ -142,7 +142,11 @@ contract, cross-build or unsupported.
   telemetry stays `unknown`. No calibrated remaining-life, economic or emissions
   figure is published.
 - **Privacy.** Federated updates are checked for data minimization against
-  fixtures. No privacy guarantee is claimed.
+  fixtures. No privacy guarantee is claimed. On supported collectors the
+  enrolled agent sends system and part serials separately over the private
+  mesh for inventory. Only console administrators can read serials. Protect
+  PostgreSQL, backups and the Linux runtime snapshot as private inventory.
+  See [hardware identity](apps/endpoint-agent/README.md#private-hardware-identity).
 - **Chain.** Audit commitments are opaque and are verified on a local test chain
   only. There is no Base deployment, no production signer and no release
   finality. A verified commitment shows the committed bytes are unchanged, not

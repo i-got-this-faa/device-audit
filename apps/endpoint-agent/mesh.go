@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/i-got-this-faa/device-audit/internal/version"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -216,6 +217,7 @@ func postMeshEvidenceWithCaps(ctx context.Context, client *http.Client, key ed25
 		return contracts.AcknowledgementV1{}, nil, errors.New("create mesh evidence request")
 	}
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(contracts.AgentVersionHeader, version.Current())
 	response, err := client.Do(r)
 	if err != nil {
 		return contracts.AcknowledgementV1{}, nil, withDeliveryReason(

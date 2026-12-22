@@ -122,6 +122,11 @@ rollout compatibility. Currently defined capability tokens:
   recovery on `POST /v1/enrollment/installer-tokens`. Upgraded endpoints
   require this token on discovery before sending an installer key.
 
+An endpoint sends its build version in the request header
+`X-Device-Audit-Agent-Version` on `POST /v1/evidence` (up to 64 characters,
+see `internal/version`). It is unsigned operational metadata. A controller
+ignores a missing or invalid value, and never rejects evidence because of it.
+
 ## Federated rounds, updates and promotion v1, #77
 
 [The federated specification](federated-v1.md) defines authorized round records,
@@ -403,3 +408,5 @@ nullable rates and unattributed denominator tallies, plus projection onto
 (`device-audit.alert-acknowledge.v1`), the single `AlertKindV1` enum, and the
 pull-based notification feed (`device-audit.notifications.v1`). Notification
 events omit hardware serials, raw evidence contents, and user identities.
+
+* [Hardware identity v1](hardware-identity-v1.md) covers private system and part serials on the mesh.

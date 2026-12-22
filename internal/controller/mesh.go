@@ -135,6 +135,7 @@ func MeshHTTPServer(cfg MeshConfig) (*http.Server, error) {
 	mux.HandleFunc("POST /v1/federated/updates", func(w http.ResponseWriter, r *http.Request) {
 		handleFederatedUpdate(w, r, cfg)
 	})
+	mux.Handle("POST /v1/hardware-identity", cfg.EvidenceAdmission.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handleHardwareIdentity(w, r, cfg) })))
 	mux.HandleFunc("GET /v1/peripheral-survey", func(w http.ResponseWriter, r *http.Request) {
 		handlePeripheralSurvey(w, r, cfg)
 	})
@@ -204,6 +205,7 @@ func admitEvidence(w http.ResponseWriter, r *http.Request, cfg MeshConfig, peer 
 		}
 		return reject(contracts.EnvelopeRejectionStorageUnavailable)
 	}
+	recordAgentVersion(r, cfg, binding.DeviceID)
 	return attempt, evidenceOutcome{lastSequence: &envelope.Sequence, receivedAt: receivedAt}
 }
 

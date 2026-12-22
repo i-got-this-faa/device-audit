@@ -708,6 +708,22 @@
       "expected_python": "unsupported_schema"
     },
     {
+      "name": "valid/device-audit.hardware-identity.v1",
+      "reader_version": "device-audit.hardware-identity.v1",
+      "wire": "{\"schema_version\":\"device-audit.hardware-identity.v1\",\"system\":{\"manufacturer\":\"Example\",\"model\":\"Workstation\",\"serial\":{\"value\":null,\"reason\":\"not_collected\"},\"board_serial\":{\"value\":null,\"reason\":\"placeholder\"},\"chassis_serial\":{\"value\":null,\"reason\":\"not_reported\"}},\"components\":[],\"incomplete_types\":[\"memory\"]}",
+      "expected_schema": "accepted",
+      "expected_go": "accepted",
+      "expected_python": "accepted"
+    },
+    {
+      "name": "unsupported/device-audit.hardware-identity.v1",
+      "reader_version": "device-audit.hardware-identity.v1",
+      "wire": "{\"schema_version\": \"device-audit.hardware-identity.v999\", \"system\": {\"manufacturer\": \"Example\", \"model\": \"Workstation\", \"serial\": {\"value\": null, \"reason\": \"not_collected\"}, \"board_serial\": {\"value\": null, \"reason\": \"placeholder\"}, \"chassis_serial\": {\"value\": null, \"reason\": \"not_reported\"}}, \"components\": [], \"incomplete_types\": [\"memory\"]}",
+      "expected_schema": "unsupported_schema",
+      "expected_go": "unsupported_schema",
+      "expected_python": "unsupported_schema"
+    },
+    {
       "name": "enrollment freshness sequence already consumed",
       "reader_version": "device-audit.enrollment.v1",
       "wire": "{\"challenge_id\": \"challenge:fixture-only-not-a-live-challenge\", \"deployment_id\": \"deployment:fixture-01\", \"device_id\": \"asset:fixture-01\", \"expires_at\": \"2026-10-15T12:10:00Z\", \"issued_at\": \"2026-10-15T12:00:00Z\", \"public_key\": \"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\", \"schema_version\": \"device-audit.enrollment.v1\", \"sequence\": 1, \"signature\": \"a9180bffc642e61947d87c61cea6a3a58299f92caed9b77e561b0eb6c251004277d45eb1d1fd0176ff1e4af737d006eb2b5afaddbfc528922707a3fe6df50500\", \"signing_key_id\": \"ed25519:21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9\"}",

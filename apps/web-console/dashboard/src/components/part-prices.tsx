@@ -235,6 +235,6 @@ export function PartPrices({ maker = "", model = "", device = "" }: { maker?: st
         <Button type="button" variant="outline" disabled={working || !confirmed} onClick={() => void lookup(result.values, true)}>Refresh these prices</Button>
       </CardContent>
     </Card>}
-    {state.kind === "data" && state.value.enabled && <FleetPartPrices device={device} supportedMarkets={supportedMarkets} onLookup={refreshStatus} />}
+    {state.kind === "data" && <FleetPartPrices device={device} supportedMarkets={supportedMarkets} onLookup={refreshStatus} />}
   </div>;
 }

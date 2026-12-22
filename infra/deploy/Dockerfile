@@ -19,13 +19,16 @@ RUN go mod download
 COPY . .
 
 FROM source AS controller-build
-RUN go build -ldflags="-s -w" -o /out/controller ./apps/controller
+ARG DEVICE_AUDIT_VERSION=
+RUN go build -ldflags="-s -w -X github.com/i-got-this-faa/device-audit/internal/version.stamped=$DEVICE_AUDIT_VERSION" -o /out/controller ./apps/controller
 
 # The endpoint agents the Linux and macOS onboarding script downloads from the
 # controller, so endpoints run the agent version that matches it.
 FROM source AS agents-build
+ARG DEVICE_AUDIT_VERSION=
 RUN for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do \
-      GOOS=${target%/*} GOARCH=${target#*/} go build -ldflags="-s -w" \
+      GOOS=${target%/*} GOARCH=${target#*/} go build \
+        -ldflags="-s -w -X github.com/i-got-this-faa/device-audit/internal/version.stamped=$DEVICE_AUDIT_VERSION" \
         -o "/out/agents/endpoint-agent-${target%/*}-${target#*/}" ./apps/endpoint-agent || exit 1; \
     done
 

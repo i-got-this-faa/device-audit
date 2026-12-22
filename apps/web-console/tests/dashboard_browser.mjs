@@ -232,9 +232,20 @@ try {
   const inventorySearch = page.getByRole("searchbox", { name: "Filter enrolled devices" });
   await inventorySearch.fill("browser-b");
   assert.equal(await page.getByRole("table", { name: "Enrolled devices" }).getByRole("row").count(), 2);
+  await page.route("**/console/api/hardware-identity?*", route => route.fulfill({ json: {
+    serials_withheld: true, received_at: "2026-11-01T10:00:00Z", system: { manufacturer: "Example", model: "Desktop" },
+    components: [{ id: "storage:disk-0", manufacturer: "Example", model: "Fixture SSD", part_number: "" }],
+    incomplete_types: [], changes: [{ component_id: "storage:disk-0", kind: "replaced", seen_at: "2026-11-01T10:00:00Z" }],
+  } }), { times: 1 });
   await inventorySearch.clear();
   await page.getByRole("link", { name: "endpoint:browser-b", exact: true }).click();
   assert.doesNotMatch(await summaryCards().innerText(), /\bSequence\b/, "Sequence must be demoted from top-level KPIs");
+  await heading("Serial numbers and hardware changes").waitFor();
+  const hardware = page.getByRole("table", { name: "Reported hardware" });
+  await hardware.getByText("Fixture SSD").waitFor();
+  assert.equal(await hardware.getByRole("columnheader", { name: "Serial number" }).count(), 0);
+  await page.getByText("Recent hardware changes (1)").click();
+  await page.getByText("storage:disk-0 replaced").waitFor();
   await page.getByRole("button", { name: "Signature and digest" }).click();
   await page.getByText("Request SHA-256", { exact: true }).waitFor();
   await page.getByText("Sequence", { exact: true }).waitFor();

@@ -28,9 +28,10 @@ var (
 // probe results, federated updates and key rotations advance last_sequence
 // without writing evidence, and must not hide the device's current reading.
 const deviceStateSelect = `SELECT d.device_id, d.signing_key_id, d.enrolled_at, d.revoked_at, d.last_sequence,
-	e.sequence, e.payload_bytes, e.request_sha256, e.collected_at, e.received_at, COALESCE(n.name, '')
+	e.sequence, e.payload_bytes, e.request_sha256, e.collected_at, e.received_at, COALESCE(n.name, ''), COALESCE(a.version, '')
 	FROM device_enrollments d
 	LEFT JOIN device_names n ON n.deployment_id=d.deployment_id AND n.device_id=d.device_id
+	LEFT JOIN device_agents a ON a.deployment_id=d.deployment_id AND a.device_id=d.device_id
 	LEFT JOIN LATERAL (
 		SELECT sequence, payload_bytes, request_sha256, collected_at, received_at
 		FROM device_evidence
@@ -47,7 +48,7 @@ func (s *PostgresRepository) scanDeviceState(row deviceStateScanner) (contracts.
 	var sequence *uint64
 	var collectedAt, receivedAt *time.Time
 	if err := row.Scan(&state.DeviceID, &state.SigningKeyID, &state.EnrolledAt, &state.RevokedAt, &state.LastSequence,
-		&sequence, &payload, &digest, &collectedAt, &receivedAt, &state.Name); err != nil {
+		&sequence, &payload, &digest, &collectedAt, &receivedAt, &state.Name, &state.AgentVersion); err != nil {
 		return contracts.DeviceStateV1{}, repositoryReadError(err)
 	}
 	state.EnrolledAt = state.EnrolledAt.UTC()
@@ -124,9 +125,10 @@ func (s *PostgresRepository) FilteredDeviceStates(ctx context.Context, filter we
 		return contracts.DeviceStatePageV1{}, ErrDeviceStateInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT d.device_id, d.signing_key_id, d.enrolled_at, d.revoked_at, d.last_sequence,
-		e.sequence, e.payload_bytes, e.request_sha256, e.collected_at, e.received_at, COALESCE(n.name, '')
+		e.sequence, e.payload_bytes, e.request_sha256, e.collected_at, e.received_at, COALESCE(n.name, ''), COALESCE(a.version, '')
 		FROM device_enrollments d
 		LEFT JOIN device_names n ON n.deployment_id=d.deployment_id AND n.device_id=d.device_id
+	LEFT JOIN device_agents a ON a.deployment_id=d.deployment_id AND a.device_id=d.device_id
 		JOIN LATERAL (
 			SELECT inventory
 			FROM inventory_revisions

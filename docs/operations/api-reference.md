@@ -140,6 +140,9 @@ text and the device must keep its signed envelope and retry.
 - The fixture API accepts `device-audit.v1` only (see `telemetry-invalid`).
   Device telemetry on the wire is `device-audit.telemetry.v2`, inside a signed
   evidence envelope.
+- An endpoint names its build in the `X-Device-Audit-Agent-Version` header on
+  `POST /v1/evidence`. `device-state.v1` returns the last one as
+  `agent_version` and omits it for an agent that never sent one.
 - Mesh model download carries its version in the path (`/v1/models/active`).
   Console JSON routes under `/console/api` carry it in the body, not the path.
 - A change that removes or retypes a field, changes a unit or changes meaning
@@ -270,9 +273,18 @@ tests are in [console exports](../validation/console-exports-131.md).
 ### Device and fleet reads
 
 The dashboard overview uses the console's configured deployment and accepts no
-query parameters. Inventory, lifecycle history, and fleet reads accept an
+query parameters. Inventory, hardware identity, lifecycle history, and fleet reads accept an
 optional `deployment_id` that must match the configured deployment when supplied.
 The other device reads require `deployment_id`.
+
+
+`GET /console/api/hardware-identity?device_id=<id>` returns the latest
+`received_at`, `system`, `components`, `incomplete_types` and up to 100
+`changes` in reverse observation order. Each change names the component ID,
+kind (installed, removed or replaced) and `seen_at` in UTC. The first report
+records installed parts. A viewer receives `serials_withheld: true` and no
+serial fields. An administrator receives `serials_withheld: false` and the
+current serial objects. An unchanged report leaves the timestamp alone.
 
 Only administrators receive the `schedule` object on the part-price status
 request. Its `state` is `disabled`, `idle`, `running`, `paused_bad_key`,
@@ -288,10 +300,14 @@ the reason. A stopped run reports a provider reason, `busy`,
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
+| GET | `/console/api/component-library` | console | viewer | 200 current and historical components and trends, with members for a single `id` | 400 bad filter; 401; 404 missing entry; 503 unavailable | executed: 400 401 503 |
+| POST | `/console/api/component-library/price` | console | fresh admin + same-origin CSRF | 204 manual price saved | 400 invalid input; 401; 403; 503 unavailable | executed: 400 401 403 |
+| POST | `/console/api/component-library/price/remove` | console | fresh admin + same-origin CSRF | 204 manual price removed | 400 invalid input; 401; 403; 503 unavailable | executed: 400 401 403 |
 | GET | `/console/api/part-prices` | console | viewer | 200 enabled flag, supported_markets when enabled, plus optional admin provider-health reason (bad_key, quota, network, response_shape) and last_success (RFC3339), plus admin-only schedule (enabled, market, state, daily_used, daily_budget, last_run_at as nullable RFC3339, last_reason) | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with estimate, expires_at and an optional low, typical and high bracket | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 403; 429 `busy`; 502 admin readiness code (`bad_key`, `quota`, `network`, `response_shape`) or viewer `unavailable`; 503 `disabled` | executed: 401 503 |
 | GET | `/console/api/part-prices/fleet` | console | viewer | 200 catalog part numbers with stored market estimates and supported_markets, optionally filtered by device_id; never calls a provider | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 503 `disabled` or `unavailable` | executed: 401 503 |
 | POST | `/console/api/part-prices/fleet` | console | admin + same-origin CSRF | 200 parts priced in this batch (at most 6) and parts remaining; accepts optional `device_id` and sends only maker, part number and market | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 403; 429 `busy`; 502 readiness code (`bad_key`, `quota`, `network`, `response_shape`); 503 `disabled` or `unavailable` | executed: 401 403 503 |
+| GET | `/console/api/hardware-identity` | console | viewer | 200 system, components and recent changes | 400 invalid query; 401; 403 scope; 404 no snapshot; 503 unavailable | executed: 400 401 404 |
 | GET | `/console/api/condition-plan` | console | viewer | 200 condition-plan.v1 actions and wear projections; optional `group_id`, `manufacturer`, `horizon` (date, default: end of the next financial year) and `currency` (`INR`, `USD`, `GBP`, `EUR`, admin only: adds device costs and a budget from saved lifecycle costs and stored part prices) | 400 filter, horizon or currency; 401; 403 currency without admin; 503 unavailable | executed: 401 503 |
 | GET | `/console/api/replacement-budget` | console | admin | 200 lifecycle budget estimate | 400 inputs; 401; 403; 422 select cohort; 503 unavailable | executed: 401 403 503 |
 | POST | `/console/api/replacement-budget` | console | admin + same-origin CSRF | 200 estimate with admin-reviewed quotes | 400 invalid quote; 401; 403; 422 out of scope; 503 unavailable | executed: 400 401 403 |
@@ -406,6 +422,12 @@ Installer onboarding is described in the
 
 ### Device mesh routes
 
+An endpoint with the `hardware_identity_v1` capability advertised by the
+controller can post [hardware identity v1](../../packages/contracts/hardware-identity-v1.md)
+as `application/json` to `/v1/hardware-identity`. The mesh peer determines the
+device. The body is limited to 512 KiB. The route takes no query parameters,
+returns no serials, and uses the mesh ingestion admission limit.
+
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | POST | `/v1/evidence` | mesh | mesh peer, signed envelope | 200 signed acknowledgement | 400; 403; 409 replay or expired; 500 unsigned; 503 | executed: 400 403 |
@@ -413,6 +435,7 @@ Installer onboarding is described in the
 | POST | `/v1/identity/network-rotation/challenges` | mesh | mesh peer | 200 | 400; 403; 503 | executed: 403 |
 | POST | `/v1/identity/network-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | executed: 400 |
 | POST | `/v1/federated/updates` | mesh | mesh peer, signed update | 201 new; 200 repeat | 400; 403; 409 `update_conflict`, `incompatible_update`, `replay`, `expired`; 413; 503 | executed: 400 403 |
+| POST | `/v1/hardware-identity` | mesh | mesh peer | 204 accepted or identical snapshot | 400 invalid; 403; 413 oversized; 503 unavailable | executed: 400 403 |
 | GET | `/v1/peripheral-survey` | mesh | mesh peer | 200 open survey; 204 none | 400 query; 403; 503 | executed: 204 403 |
 | POST | `/v1/peripheral-survey` | mesh | mesh peer | 201 accepted; 204 identical retry | 400 input; 403; 404 unavailable; 409 answered; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | executed: 400 403 |
@@ -927,3 +950,55 @@ change the links, kinds or gaps. For administrators, a selected device's
 lifecycle cost inputs are included as estimates in major currency units. The provider never receives source URLs, device IDs from the selector,
 raw logs, inventory model strings or diagnostic arguments. Free-text questions
 are sent to the provider, so do not enter sensitive data.
+
+### Component library
+
+`GET /console/api/component-library` accepts `type`, `component_maker`,
+`device_maker`, `fails_across_makers=true`, `offset` (default 0), `limit`
+(default 50, maximum 100) and `sort` (type, manufacturer, part, devices,
+current, previous, trend or across, with an optional minus prefix for descending).
+Device maker selects whole entries so cross-maker associations remain visible.
+Pass one returned `id` to include device names, installation status and finding flags.
+The response includes `total`, `entries`, and two consecutive 30-day windows
+ending at UTC midnight today. While `pending` is true only inventory is ready.
+
+Components group by type, normalized maker and part number, falling back
+to a normalized model. The library excludes revoked devices and components
+without a usable key. It includes currently installed keys and keys with
+component-bound observations in either window, even after the last removal.
+
+`devices` counts devices that carry the component today and can be zero.
+`members` includes every active device carrying that key now or in a daily
+inventory during either window. For a member with `installed: false`, the
+maker and model come from the latest day it carried that key. The breakdown
+reports current installations in `devices` and former installations in
+`removed`. Both groups contribute to the window counts.
+
+Only findings bound to the component in that day's inventory count. Reusing
+the same slot for a replacement leaves prior findings with the original key.
+These are associations. The rate is affected devices
+divided by observed devices, with repeats counted once. Below three observed
+devices or 30 observed device-days a window retains counts and a null rate.
+Trend is current minus previous share, null unless both rates exist. The flag
+requires a reportable current rate and affected devices from two known makers.
+
+For entry detail, add `market=IN`, `US`, `GB` or `DE` to the `id` query.
+The response includes currency (INR, USD, GBP or EUR respectively) and the
+effective `estimate` when priced. Only admins receive the separate `manual`
+record with its optional note. The library never sends a search request.
+
+Fresh administrators can POST JSON to `/console/api/component-library/price`
+with the returned `id`, `market`, integer `amount_minor` (1–100000000000)
+and optional `note` (up to 500 characters). Repeat to change the unit price.
+POST just `id` and `market` to `/console/api/component-library/price/remove`
+to remove it. Both routes require the same-origin session and CSRF token.
+The controller records the issuer, subject and time of the latest edit.
+
+The fleet price reader works with online lookup disabled. A usable market
+bracket less than 30 days old wins. Otherwise the saved manual price remains
+effective until removed. Manual brackets use provider and confidence
+`manual`, zero listings and the edit time as `checked_at`. A model-only row
+has an empty part number and never triggers provider lookup. Device and
+replacement parts estimates list manual dates in `ManualDates`. Condition
+plan lines use `manual_part_price` with `manual_set_at`. These are parts-only
+estimates, separate from reviewed installed quotes and whole-system costs.

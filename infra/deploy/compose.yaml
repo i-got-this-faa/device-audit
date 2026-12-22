@@ -26,7 +26,11 @@ services:
 
   controller:
     image: ${DEVICE_AUDIT_IMAGE_REPO:-device-audit/}controller:${DEVICE_AUDIT_IMAGE_TAG:-local}
-    build: {context: ../.., dockerfile: infra/deploy/Dockerfile, target: controller}
+    build:
+      context: ../..
+      dockerfile: infra/deploy/Dockerfile
+      target: controller
+      args: {DEVICE_AUDIT_VERSION: "${DEVICE_AUDIT_VERSION:-}"}
     restart: unless-stopped
     user: *run-as
     labels:

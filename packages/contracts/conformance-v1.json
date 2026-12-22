@@ -265,6 +265,20 @@
       "schemas": {
         "device-audit.signal-coverage.v1": "signal-coverage-v1.schema.json"
       }
+    },
+    {
+      "name": "hardware-identity-v1",
+      "fixture": "hardware-identity/v1-vectors.json",
+      "payload_field": "payload",
+      "valid_field": "valid",
+      "schema_valid_field": "schema_valid",
+      "go_test": "TestHardwareIdentityV1Vectors",
+      "python_tests": [
+        "test_hardware_identity_contracts.HardwareIdentityContractTests"
+      ],
+      "schemas": {
+        "device-audit.hardware-identity.v1": "hardware-identity-v1.schema.json"
+      }
     }
   ]
 }

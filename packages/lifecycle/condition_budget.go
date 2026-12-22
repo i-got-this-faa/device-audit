@@ -20,6 +20,7 @@ type ConditionCosts struct {
 // part number. Range is nil when no usable price is stored; Outdated marks a
 // price that exists but must be refreshed in Part prices first.
 type ConditionPartPrice struct {
+	Manual     bool
 	PartNumber string
 	Range      *BudgetRange
 	Outdated   bool
@@ -107,7 +108,7 @@ func conditionCostLines(r c.ConditionRecommendationV1, costs ConditionCosts, par
 		switch {
 		case !partPrices:
 			l.Unpriced = c.ConditionUnpricedPricesOff
-		case !found || price.PartNumber == "":
+		case !found || price.PartNumber == "" && !price.Manual:
 			l.Unpriced = c.ConditionUnpricedNoPartNumber
 		case price.Outdated:
 			l.Unpriced = c.ConditionUnpricedOutdatedPrice
@@ -115,6 +116,10 @@ func conditionCostLines(r c.ConditionRecommendationV1, costs ConditionCosts, par
 			l.Unpriced = c.ConditionUnpricedNoPartPrice
 		default:
 			l.Source, l.LowMinor, l.HighMinor = c.ConditionCostStoredPartPrice, &price.Range.Low, &price.Range.High
+			if price.Manual {
+				l.Source = c.ConditionCostManualPartPrice
+				l.ManualSetAt = &price.CheckedAt
+			}
 			checks = append(checks, price.CheckedAt)
 		}
 		complete = complete && l.Unpriced == ""

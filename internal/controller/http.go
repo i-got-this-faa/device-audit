@@ -200,7 +200,7 @@ func (a *API) Handler() http.Handler {
 }
 
 // admission puts the enrollment and console read routes behind their limiters.
-// Health, readiness, metrics, login and every state-changing console route stay
+// Health, readiness, metrics, login and most state-changing console routes stay
 // outside, so an overloaded controller can still be observed and administered.
 func (a *API) admission(next http.Handler) http.Handler {
 	if a.enrollAdmit == nil && a.queryAdmit == nil {
@@ -214,7 +214,8 @@ func (a *API) admission(next http.Handler) http.Handler {
 			enrollment.ServeHTTP(w, r)
 		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/console/api/") && r.URL.Path != "/console/api/ops/health",
 			(r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/v1/notifications",
-			r.Method == http.MethodPost && (r.URL.Path == "/console/api/replacement-budget" || r.URL.Path == "/console/api/assistant"):
+			r.Method == http.MethodPost && (r.URL.Path == "/console/api/replacement-budget" || r.URL.Path == "/console/api/assistant" ||
+				r.URL.Path == "/console/api/component-library/price" || r.URL.Path == "/console/api/component-library/price/remove"):
 			query.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)
