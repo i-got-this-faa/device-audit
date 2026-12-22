@@ -134,6 +134,8 @@ func newAPISweepFixture(t *testing.T) *apiSweepFixture {
 	anchorSvc.UseAuditKey(auditKey.Public().(ed25519.PublicKey))
 	ops, err := NewOpsHealthService(b.repo, b.admin, opsTestToken, OpsThresholds{})
 	must(t, err)
+	alertSvc, err := NewAlertService(b.repo, b.admin, alertsTestToken)
+	must(t, err)
 	b.admin.UseDiagnostics(diagSvc.Console())
 	b.admin.UseLifecycle(b.repo.ConsoleLifecycle(auditKey.Public().(ed25519.PublicKey), factors))
 
@@ -141,7 +143,7 @@ func newAPISweepFixture(t *testing.T) *apiSweepFixture {
 	// routes (the UI shell, /signed-out, /_next) belong to the external Next
 	// process, so they stay out of this fixture and are reviewed as `listed`.
 	handler := NewAPI(Config{MaxDevices: 10, Auth: b.admin, Enrollment: enrollmentSvc, Inventory: inventorySvc, DeviceState: deviceStateSvc,
-		Revocation: revocationSvc, ModelRegistry: modelSvc, Diagnostics: diagSvc, AuditManifests: manifestSvc, AuditAnchors: anchorSvc, Ops: ops}).Handler()
+		Revocation: revocationSvc, ModelRegistry: modelSvc, Diagnostics: diagSvc, AuditManifests: manifestSvc, AuditAnchors: anchorSvc, Ops: ops, Alerts: alertSvc}).Handler()
 
 	f := &apiSweepFixture{t: t, handler: handler, sessions: map[string][2]string{}, dep: "deployment_id=" + url.QueryEscape(b.repo.deploymentID)}
 	for name, spec := range map[string]struct {
@@ -203,6 +205,8 @@ func (f *apiSweepFixture) do(c apiSweepCase) *httptest.ResponseRecorder {
 		}
 	case "bearer":
 		r.Header.Set("Authorization", "Bearer "+opsTestToken)
+	case "notifications":
+		r.Header.Set("Authorization", "Bearer "+alertsTestToken)
 	}
 	w := httptest.NewRecorder()
 	f.handler.ServeHTTP(w, r)
@@ -287,7 +291,15 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		get("GET /readyz", "/readyz", "anon", 200),
 		get("GET /metrics", "/metrics", "anon", 401),
 		get("GET /metrics", "/metrics", "bearer", 200),
+		get("GET /v1/notifications", "/v1/notifications", "anon", 401),
+		get("GET /v1/notifications", "/v1/notifications", "notifications", 200),
+		get("GET /v1/notifications", "/v1/notifications?limit=0", "notifications", 400),
 		get("GET /console/api/ops/health", "/console/api/ops/health", "admin", 200),
+		get("GET /console/api/alerts", "/console/api/alerts", "viewer", 200),
+		get("GET /console/api/alerts", "/console/api/alerts?state=bad", "viewer", 400),
+		get("GET /console/api/alerts", "/console/api/alerts?kind=controller_ops", "viewer", 403),
+		post("POST /console/api/alerts/{id}/acknowledge", "/console/api/alerts/bad/acknowledge", "admin", `{}`, 400),
+		post("POST /console/api/alerts/{id}/acknowledge", "/console/api/alerts/999999/acknowledge", "admin", `{}`, 404),
 		get("GET /console/api/devices/{id}/history", "/console/api/devices/"+dev+"/history?"+dep+"&"+win, "viewer", 200),
 		get("GET /console/api/devices/{id}/history", "/console/api/devices/"+dev+"/history?"+dep+"&"+win+"&extra=1", "viewer", 400),
 		get("GET /console/api/devices/{id}/history", "/console/api/devices/"+dev+"/history?deployment_id=deployment:other&"+win, "viewer", 403),

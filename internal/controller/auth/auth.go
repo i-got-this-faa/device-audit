@@ -993,6 +993,16 @@ func SessionIdentity(ctx context.Context) (issuer, subject string, ok bool) {
 	return current.Session.Issuer, current.Session.Subject, true
 }
 
+// SessionRole returns the authenticated role bound to the request context.
+// It does not authorize an action; use the route middleware first.
+func SessionRole(ctx context.Context) (Role, bool) {
+	current, ok := sessionFrom(ctx)
+	if !ok {
+		return "", false
+	}
+	return current.Role, true
+}
+
 func (s *Service) protect(w http.ResponseWriter, r *http.Request, required Role, next http.Handler) {
 	noStore(w)
 	cookie, err := r.Cookie(s.sessionCookie)
@@ -1140,7 +1150,7 @@ func allowedReturnTo(target string) bool {
 
 func isConsolePage(target string) bool {
 	switch target {
-	case "/console/dashboard", "/console/dashboard/", "/console", "/console/devices", "/console/assistant", "/console/part-prices", "/console/replacement-budget", "/console/peripheral-surveys", "/console/workflows", "/console/access", "/console/onboarding", "/console/fleet", "/console/insights", "/console/recommendations":
+	case "/console/dashboard", "/console/dashboard/", "/console", "/console/alerts", "/console/devices", "/console/assistant", "/console/part-prices", "/console/replacement-budget", "/console/peripheral-surveys", "/console/workflows", "/console/access", "/console/onboarding", "/console/fleet", "/console/insights", "/console/recommendations":
 		return true
 	}
 	return webconsole.IsDeviceDetailPath(target) || webconsole.IsDeviceHistoryPath(target) || webconsole.IsDevicePredictionsPath(target) || webconsole.IsDeviceDiagnosticsPath(target) || webconsole.IsDeviceLifecyclePath(target) || webconsole.IsAuditManifestsPath(target) || webconsole.IsFederatedPath(target) || webconsole.IsFleetPath(target)
