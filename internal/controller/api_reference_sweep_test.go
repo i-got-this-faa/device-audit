@@ -372,6 +372,8 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		post("POST /console/api/part-prices", "/console/api/part-prices", "viewer", `{}`, 503),
 		get("GET /console/api/part-prices/fleet", "/console/api/part-prices/fleet?market=US", "viewer", 503),
 		post("POST /console/api/part-prices/fleet", "/console/api/part-prices/fleet", "admin", `{}`, 503),
+		get("GET /console/api/hardware-identity", "/console/api/hardware-identity?device_id="+dev, "viewer", 404),
+		get("GET /console/api/hardware-identity", "/console/api/hardware-identity", "viewer", 400),
 		get("GET /console/api/condition-plan", "/console/api/condition-plan", "viewer", 503),
 		get("GET /console/api/replacement-budget", "/console/api/replacement-budget?currency=INR", "admin", 503),
 		post("POST /console/api/replacement-budget", "/console/api/replacement-budget?currency=INR", "admin", `{"quotes":[]}`, 400),
@@ -422,6 +424,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		{"POST /v1/identity/network-rotation/challenges", "POST", "/v1/identity/network-rotation/challenges"},
 		{"POST /v1/identity/network-rotation", "POST", "/v1/identity/network-rotation"},
 		{"POST /v1/federated/updates", "POST", "/v1/federated/updates"},
+		{"POST /v1/hardware-identity", "POST", "/v1/hardware-identity"},
 		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey"},
 		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey"},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll"},
@@ -442,6 +445,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		want                        int
 	}{
 		{"POST /v1/evidence", "POST", "/v1/evidence", `not json`, 400},
+		{"POST /v1/hardware-identity", "POST", "/v1/hardware-identity", `not json`, 400},
 		{"GET /v1/peripheral-survey", "GET", "/v1/peripheral-survey", ``, 204},
 		{"POST /v1/peripheral-survey", "POST", "/v1/peripheral-survey", `not json`, 400},
 		{"POST /v1/diagnostics/poll", "POST", "/v1/diagnostics/poll", `not json`, 400},

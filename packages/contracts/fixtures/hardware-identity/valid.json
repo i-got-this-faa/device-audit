@@ -1,0 +1,14 @@
+{
+  "schema_version": "device-audit.hardware-identity.v1",
+  "system": {
+    "manufacturer": "Example",
+    "model": "Workstation",
+    "serial": {"value": "TEST-123", "reason": ""},
+    "board_serial": {"value": null, "reason": "placeholder"},
+    "chassis_serial": {"value": null, "reason": "not_reported"}
+  },
+  "components": [
+    {"id": "storage:disk-0", "type": "storage", "manufacturer": "Example", "model": "SSD", "part_number": "", "serial": {"value": "TEST-456", "reason": ""}}
+  ],
+  "incomplete_types": ["memory"]
+}

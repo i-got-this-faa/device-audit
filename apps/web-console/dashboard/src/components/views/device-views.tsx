@@ -8,6 +8,7 @@ import { cn } from "cn";
 import { columnsFor, DataTable } from "@/components/data-table";
 import { DeviceLink } from "@/components/device-name";
 import { DeviceLifecycle } from "@/components/device-lifecycle";
+import { HardwareIdentity } from "./hardware-identity";
 import { LinkTabs } from "@/components/link-tabs";
 import { SectionCards } from "@/components/section-cards";
 import { Badge } from "@/components/ui/badge";
@@ -396,6 +397,7 @@ function EnrolledDetail({ device, evaluatedAt }: { device: EnrolledDevice; evalu
         : <p className="text-sm text-muted-foreground">Durable inventory contains zero component entries.</p>
         : <p className="text-sm text-muted-foreground">{device.InventoryError ? "Inventory could not be loaded; try again" : "No durable inventory revision recorded"}</p>}
     </div> : <p className="text-sm text-muted-foreground">Component inventory metadata is read through the inventory API and is not shown here.</p>}
+    {device.Source !== "fixture" && <HardwareIdentity key={device.ID} deviceId={device.ID} />}
     <DeviceDisclosure label="Signature and digest">
       <FactGrid className="@xl/main:grid-cols-2">
         <Fact label="Enrolled"><time>{utc(device.EnrolledAt)}</time></Fact>

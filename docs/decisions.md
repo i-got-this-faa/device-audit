@@ -2899,3 +2899,31 @@ console.
   evidence and not part of any report. A failure to store it does not reject
   the evidence. The console flags an agent as outdated only when both versions
   are a release tag or a commit count from one, and the agent's is lower.
+
+## Private hardware identity for device lifecycle management (WP32, 22 December 2026)
+
+The owner's request to collect serials during onboarding, boot and regular
+checks reverses the earlier blanket exclusion of serial reads in the hardware
+profile and component inventory decisions. The exception is confined to
+[hardware identity v1](../packages/contracts/hardware-identity-v1.md). The
+enrollment profile and telemetry v2 remain serial-free. Collect only the
+system, board, chassis, populated DIMMs, storage and system batteries.
+UUIDs, asset tags, device paths and battery unique IDs remain excluded.
+
+A capability-gated worker compares the canonical snapshot with the last
+accepted digest at startup and every six hours. The separate route binds
+the report to the enrolled mesh peer. This is inventory reported by that
+peer, without signed evidence or physical attestation. Controller receipt
+time records when a difference was seen. Enumeration IDs can move and
+changes between checks can be missed. A distinct known serial at the same
+ID indicates replacement. When a serial is unavailable, a changed known
+model or part number can indicate replacement. Partial scans preserve the
+comparison state for absent parts.
+
+PostgreSQL holds the current snapshot and private comparison data, including
+a serial digest for gaps in access. History stores the component ID, action
+and time without serials. Console administrators can read current serials.
+Viewers receive models and history. This data persists with inventory across
+revocation. Restrict database and backup access accordingly. Keep serials
+out of logs, errors, metrics, evidence, audit reports, federated updates,
+anchors, pricing requests and assistant prompts.

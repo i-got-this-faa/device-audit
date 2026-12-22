@@ -269,9 +269,18 @@ tests are in [console exports](../validation/console-exports-131.md).
 ### Device and fleet reads
 
 The dashboard overview uses the console's configured deployment and accepts no
-query parameters. Inventory, lifecycle history, and fleet reads accept an
+query parameters. Inventory, hardware identity, lifecycle history, and fleet reads accept an
 optional `deployment_id` that must match the configured deployment when supplied.
 The other device reads require `deployment_id`.
+
+
+`GET /console/api/hardware-identity?device_id=<id>` returns the latest
+`received_at`, `system`, `components`, `incomplete_types` and up to 100
+`changes` in reverse observation order. Each change names the component ID,
+kind (installed, removed or replaced) and `seen_at` in UTC. The first report
+records installed parts. A viewer receives `serials_withheld: true` and no
+serial fields. An administrator receives `serials_withheld: false` and the
+current serial objects. An unchanged report leaves the timestamp alone.
 
 Only administrators receive the `schedule` object on the part-price status
 request. Its `state` is `disabled`, `idle`, `running`, `paused_bad_key`,
@@ -291,6 +300,7 @@ the reason. A stopped run reports a provider reason, `busy`,
 | POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with estimate, expires_at and an optional low, typical and high bracket | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 403; 429 `busy`; 502 admin readiness code (`bad_key`, `quota`, `network`, `response_shape`) or viewer `unavailable`; 503 `disabled` | executed: 401 503 |
 | GET | `/console/api/part-prices/fleet` | console | viewer | 200 catalog part numbers with stored market estimates and supported_markets, optionally filtered by device_id; never calls a provider | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 503 `disabled` or `unavailable` | executed: 401 503 |
 | POST | `/console/api/part-prices/fleet` | console | admin + same-origin CSRF | 200 parts priced in this batch (at most 6) and parts remaining; accepts optional `device_id` and sends only maker, part number and market | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 403; 429 `busy`; 502 readiness code (`bad_key`, `quota`, `network`, `response_shape`); 503 `disabled` or `unavailable` | executed: 401 403 503 |
+| GET | `/console/api/hardware-identity` | console | viewer | 200 system, components and recent changes | 400 invalid query; 401; 403 scope; 404 no snapshot; 503 unavailable | executed: 400 401 404 |
 | GET | `/console/api/condition-plan` | console | viewer | 200 condition-plan.v1 actions and wear projections; optional `group_id`, `manufacturer`, `horizon` (date, default: end of the next financial year) and `currency` (`INR`, `USD`, `GBP`, `EUR`, admin only: adds device costs and a budget from saved lifecycle costs and stored part prices) | 400 filter, horizon or currency; 401; 403 currency without admin; 503 unavailable | executed: 401 503 |
 | GET | `/console/api/replacement-budget` | console | admin | 200 lifecycle budget estimate | 400 inputs; 401; 403; 422 select cohort; 503 unavailable | executed: 401 403 503 |
 | POST | `/console/api/replacement-budget` | console | admin + same-origin CSRF | 200 estimate with admin-reviewed quotes | 400 invalid quote; 401; 403; 422 out of scope; 503 unavailable | executed: 400 401 403 |
@@ -405,6 +415,12 @@ Installer onboarding is described in the
 
 ### Device mesh routes
 
+An endpoint with the `hardware_identity_v1` capability advertised by the
+controller can post [hardware identity v1](../../packages/contracts/hardware-identity-v1.md)
+as `application/json` to `/v1/hardware-identity`. The mesh peer determines the
+device. The body is limited to 512 KiB. The route takes no query parameters,
+returns no serials, and uses the mesh ingestion admission limit.
+
 | Method | Path | Listener | Auth | Success | Errors | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | POST | `/v1/evidence` | mesh | mesh peer, signed envelope | 200 signed acknowledgement | 400; 403; 409 replay or expired; 500 unsigned; 503 | executed: 400 403 |
@@ -412,6 +428,7 @@ Installer onboarding is described in the
 | POST | `/v1/identity/network-rotation/challenges` | mesh | mesh peer | 200 | 400; 403; 503 | executed: 403 |
 | POST | `/v1/identity/network-rotation` | mesh | mesh peer | 200 receipt | 400; 403; 409; 503 | executed: 400 |
 | POST | `/v1/federated/updates` | mesh | mesh peer, signed update | 201 new; 200 repeat | 400; 403; 409 `update_conflict`, `incompatible_update`, `replay`, `expired`; 413; 503 | executed: 400 403 |
+| POST | `/v1/hardware-identity` | mesh | mesh peer | 204 accepted or identical snapshot | 400 invalid; 403; 413 oversized; 503 unavailable | executed: 400 403 |
 | GET | `/v1/peripheral-survey` | mesh | mesh peer | 200 open survey; 204 none | 400 query; 403; 503 | executed: 204 403 |
 | POST | `/v1/peripheral-survey` | mesh | mesh peer | 201 accepted; 204 identical retry | 400 input; 403; 404 unavailable; 409 answered; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | executed: 400 403 |

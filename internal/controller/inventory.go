@@ -25,6 +25,7 @@ func NewInventoryService(repository *PostgresRepository, consoleAuth *auth.Servi
 }
 
 func (s *InventoryService) Register(mux *http.ServeMux) {
+	mux.Handle("GET /console/api/hardware-identity", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.hardwareIdentity)))
 	mux.Handle("GET /console/api/devices/{id}/inventory", s.auth.RequireRole(auth.RoleViewer, http.HandlerFunc(s.read)))
 	mux.Handle("PUT /console/api/devices/{id}/inventory", s.auth.RequireFreshAdmin(http.HandlerFunc(s.update)))
 	mux.Handle("POST /console/api/device-groups", s.auth.RequireFreshAdmin(http.HandlerFunc(s.assignGroup)))
