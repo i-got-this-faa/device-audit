@@ -184,8 +184,12 @@ func TestConcurrentMigrationRunsOnce(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 41 {
-		t.Fatalf("migration ledger rows=%d want 41", count)
+	migrations, err := loadMigrations(embeddedMigrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != len(migrations) {
+		t.Fatalf("migration ledger rows=%d want %d", count, len(migrations))
 	}
 }
 
