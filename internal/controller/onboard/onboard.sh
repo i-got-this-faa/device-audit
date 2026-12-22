@@ -297,6 +297,8 @@ if [ "$(uname -s)" = "Linux" ]; then
     esac
   done
   systemctl daemon-reload || true
+  # Forget the state of units that no longer exist.
+  systemctl reset-failed $units 2>/dev/null || true
 fi
 rm -f "$agent"
 rm -rf /run/device-audit
