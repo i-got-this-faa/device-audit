@@ -502,6 +502,7 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 	s.UseLifecycle(budgetLifecycle)
 	s.federated = browserFederated{}
 	registerBrowserFleetFixture(s, mux, devices)
+	alertsFixture := registerBrowserAlertsFixture(s, mux)
 	s.UseInsights(browserInsights{})
 	mux.HandleFunc("POST /__test/{action}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("action") {
@@ -574,6 +575,16 @@ func consoleBrowserFixture(t *testing.T) *httptest.Server {
 			budgetLifecycle.mu.Lock()
 			budgetLifecycle.empty, budgetLifecycle.fail = false, false
 			budgetLifecycle.mu.Unlock()
+		case "alerts-empty":
+			alertsFixture.mu.Lock()
+			alertsFixture.empty, alertsFixture.fail = true, false
+			alertsFixture.mu.Unlock()
+		case "alerts-outage":
+			alertsFixture.mu.Lock()
+			alertsFixture.empty, alertsFixture.fail = false, true
+			alertsFixture.mu.Unlock()
+		case "alerts-restore":
+			alertsFixture.reset()
 		default:
 			http.NotFound(w, r)
 			return
