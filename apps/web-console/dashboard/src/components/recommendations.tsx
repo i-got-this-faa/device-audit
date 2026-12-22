@@ -21,7 +21,7 @@ type Projection = {
   latest: number; per_month: number; at_horizon: number; crosses_on: string | null;
 };
 type CostLine = {
-  component_id?: string; kind: string; source?: string; part_number?: string;
+  component_id?: string; kind: string; source?: string; part_number?: string; manual_set_at?: string;
   low_minor: number | null; high_minor: number | null; unpriced?: string;
 };
 type Cost = { low_minor: number; high_minor: number; complete: boolean; lines: CostLine[] };
@@ -64,7 +64,7 @@ const kindLabels: Record<string, string> = {
 };
 const sourceLabels: Record<string, string> = {
   saved_replacement_cost: "saved replacement cost", saved_repair_cost: "saved repair cost",
-  saved_upgrade_cost: "saved upgrade cost", stored_part_price: "stored market price, parts only",
+  saved_upgrade_cost: "saved upgrade cost", stored_part_price: "stored market price, parts only", manual_part_price: "manual price",
 };
 const unpricedLabels: Record<string, string> = {
   no_saved_cost: "no saved cost: enter it under the device’s lifecycle costs",
@@ -104,7 +104,7 @@ function amount(low: number, high: number, currency: string) {
 function costLine(l: CostLine, currency: string) {
   const what = l.kind === "device" ? "Whole device" : l.kind === "upgrade" ? "Parts upgrade" : (kindLabels[l.kind] ?? l.kind) + " " + (l.component_id ?? "") + (l.part_number ? " (" + l.part_number + ")" : "");
   return l.low_minor !== null && l.high_minor !== null
-    ? `${what}: ${amount(l.low_minor, l.high_minor, currency)}, ${sourceLabels[l.source ?? ""] ?? l.source}`
+    ? `${what}: ${amount(l.low_minor, l.high_minor, currency)}, ${sourceLabels[l.source ?? ""] ?? l.source}${l.manual_set_at ? " · " + new Date(l.manual_set_at).toLocaleDateString() : ""}`
     : `${what}: not priced, ${unpricedLabels[l.unpriced ?? ""] ?? l.unpriced}`;
 }
 

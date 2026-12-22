@@ -3,6 +3,11 @@
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
 import type { SortingState } from "@tanstack/react-table";
+import { useConsoleWorkspace } from "@/components/console-workspace";
+import { adminRequest } from "@/lib/admin-request";
+import { signInTarget } from "@/lib/console-routes";
+import { defaultMarketFor, money, partPriceMarkets } from "@/lib/part-prices";
+import { NativeSelect } from "@/components/ui/native-select";
 import { DataTable, columnsFor } from "@/components/data-table";
 import { DeviceLink } from "@/components/device-name";
 import { StatusText } from "@/components/status-text";
@@ -23,7 +28,11 @@ const entry = device.extend({
   type: z.string(), part_number: z.string(), id: z.string(), devices: count, current: period, previous: period,
   trend: z.number().nullable(), fails_across_makers: z.boolean(), breakdown: group.array(), members: member.array().optional(),
 });
-const library = z.object({ pending: z.boolean(), total: count, entries: entry.array() });
+const library = z.object({
+  pending: z.boolean(), total: count, entries: entry.array(), currency: z.string().optional(),
+  manual: z.object({ amount_minor: count, note: z.string().optional(), set_at: z.string() }).optional(),
+  estimate: z.object({ typical_minor: count, provider: z.string(), checked_at: z.string() }).optional(),
+});
 type Entry = z.infer<typeof entry>;
 const readLibrary = (value: unknown) => library.safeParse(value).data;
 const col = columnsFor<Entry>();
@@ -41,8 +50,60 @@ function trend(value: number | null) {
   </StatusText>;
 }
 
+function ComponentPrice({ id, data, market, setMarket, refresh }: {
+  id: string; data: z.infer<typeof library>; market: string; setMarket: (market: string) => void; refresh: () => void;
+}) {
+  const { session, sessionExpired } = useConsoleWorkspace();
+  const { manual, estimate, currency } = data;
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ message: string; status?: number }>();
+  if (!currency) return null;
+  const automated = estimate && estimate.provider !== "manual";
+  async function change(values?: FormData) {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(undefined);
+    const payload = values ? {
+      id, market, amount_minor: Math.round(Number(values.get("amount")) * 100), note: values.get("note"),
+    } : { id, market };
+    const result = await adminRequest(api + (values ? "/price" : "/price/remove"), "POST", session.csrf_token, payload, sessionExpired);
+    setBusy(false);
+    if (!result.ok) { setFeedback(result); return; }
+    setFeedback({ message: values ? "Manual price saved." : "Manual price removed." });
+    refresh();
+  }
+  return <section className="grid gap-3 border-y py-4 text-sm" aria-label="Unit price">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Label htmlFor="component-market">Unit price · {currency}</Label>
+      <NativeSelect id="component-market" disabled={busy} value={market} onChange={e => setMarket(e.target.value)}>
+        {partPriceMarkets.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+      </NativeSelect>
+    </div>
+    {estimate ? <p>{money(estimate.typical_minor, currency)} · {automated ? "Market estimate" : "Manual price"} · {new Date(estimate.checked_at).toLocaleDateString()}</p>
+      : <p className="text-muted-foreground">No current price for this market.</p>}
+    {session.role === "admin" && <>
+      {automated && manual && <p>Manual fallback · {money(manual.amount_minor, currency)} · {new Date(manual.set_at).toLocaleDateString()}</p>}
+      {!automated && <form key={manual?.set_at ?? "new"} className="grid gap-3" onSubmit={event => {
+        event.preventDefault();
+        void change(new FormData(event.currentTarget));
+      }}>
+        <Label htmlFor="manual-price">Manual unit price ({currency})</Label>
+        <Input required type="number" id="manual-price" name="amount" min="0.01" max="1000000000" step="0.01"
+          defaultValue={manual && (manual.amount_minor / 100).toFixed(2)} />
+        <Label htmlFor="price-note">Note (optional)</Label>
+        <Input id="price-note" name="note" maxLength={500} defaultValue={manual?.note} />
+        <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save manual price"}</Button>
+        <p className="text-xs text-muted-foreground">A current market estimate takes priority. Your price stays saved until you change or remove it.</p>
+      </form>}
+      {manual && <Button variant="outline" disabled={busy} onClick={() => void change()}>Remove manual price</Button>}
+      {feedback && <p role="status">{feedback.message} {feedback.status === 403 && <a className="underline" href={signInTarget("/console/components")}>Sign in again</a>}</p>}
+    </>}
+  </section>;
+}
+
 function Detail({ id }: { id: string }) {
-  const { state, refresh } = useConsoleData(api + "?id=" + id, readLibrary);
+  const [market, setMarket] = useState(() => defaultMarketFor());
+  const { state, refresh } = useConsoleData(api + "?id=" + id + "&market=" + market, readLibrary);
   if (state.kind === "loading") return <SheetTitle>Loading component…</SheetTitle>;
   const item = state.kind === "data" && state.value.entries[0];
   if (!item) return <><SheetTitle>Component unavailable</SheetTitle><Button onClick={refresh}>Retry</Button></>;
@@ -57,6 +118,7 @@ function Detail({ id }: { id: string }) {
       <div><dt>Previous 30 days</dt><dd>{result(item.previous)}</dd></div>
       <div><dt>Change in percentage points</dt><dd>{trend(item.trend)}</dd></div>
     </dl>}
+    {state.kind === "data" && <ComponentPrice id={id} data={state.value} market={market} setMarket={setMarket} refresh={refresh} />}
     <h3 className="font-medium">Device makers and models</h3>
     <DataTable label="Device makers and models" data={item.breakdown} getRowId={d => JSON.stringify([d.manufacturer,d.model])}
       columns={[
