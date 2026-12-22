@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "text": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]*$"
+    },
+    "serial": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "$ref": "#/$defs/text",
+              "minLength": 1,
+              "not": {
+                "pattern": "^[0 ._-]+$"
+              }
+            },
+            "reason": {
+              "const": ""
+            }
+          },
+          "required": [
+            "value",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "null"
+            },
+            "reason": {
+              "enum": [
+                "not_reported",
+                "not_collected",
+                "placeholder"
+              ]
+            }
+          },
+          "required": [
+            "value",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "manufacturer": {
+          "$ref": "#/$defs/text"
+        },
+        "model": {
+          "$ref": "#/$defs/text"
+        },
+        "serial": {
+          "$ref": "#/$defs/serial"
+        },
+        "board_serial": {
+          "$ref": "#/$defs/serial"
+        },
+        "chassis_serial": {
+          "$ref": "#/$defs/serial"
+        }
+      },
+      "required": [
+        "manufacturer",
+        "model",
+        "serial",
+        "board_serial",
+        "chassis_serial"
+      ]
+    },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^(storage|memory|battery):[A-Za-z0-9._-]+$"
+        },
+        "type": {
+          "enum": [
+            "storage",
+            "memory",
+            "battery"
+          ]
+        },
+        "manufacturer": {
+          "$ref": "#/$defs/text"
+        },
+        "model": {
+          "$ref": "#/$defs/text"
+        },
+        "part_number": {
+          "$ref": "#/$defs/text"
+        },
+        "serial": {
+          "$ref": "#/$defs/serial"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "manufacturer",
+        "model",
+        "part_number",
+        "serial"
+      ]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "device-audit.hardware-identity.v1"
+    },
+    "system": {
+      "$ref": "#/$defs/system"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/part"
+      },
+      "maxItems": 128
+    },
+    "incomplete_types": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "storage",
+          "memory",
+          "battery"
+        ]
+      },
+      "maxItems": 3,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "system",
+    "components",
+    "incomplete_types"
+  ]
+}

@@ -395,3 +395,5 @@ component failures by durable `(component_type, component_model)` and optional
 group or network segment over bounded non-overlapping windows, preserving
 nullable rates and unattributed denominator tallies, plus projection onto
 `lifecycle-v2` `ComponentTrendV2` slices. Go only; no Python reader yet.
+
+* [Hardware identity v1](hardware-identity-v1.md) covers private system and part serials on the mesh.
