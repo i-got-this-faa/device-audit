@@ -16,7 +16,20 @@
               "$ref": "#/$defs/text",
               "minLength": 1,
               "not": {
-                "pattern": "^[0 ._-]+$"
+                "anyOf": [
+                  {
+                    "pattern": "^[0 ._-]+$"
+                  },
+                  {
+                    "pattern": "^[Nn][Oo][Nn][Ee]$"
+                  },
+                  {
+                    "pattern": "^[Dd][Ee][Ff][Aa][Uu][Ll][Tt] *[Ss][Tt][Rr][Ii][Nn][Gg]$"
+                  },
+                  {
+                    "pattern": "^[Tt][Oo] *[Bb][Ee] *[Ff][Ii][Ll][Ll][Ee][Dd] *[Bb][Yy] *[Oo]\\.?[Ee]\\.?[Mm]\\.?$"
+                  }
+                ]
               }
             },
             "reason": {

@@ -22,10 +22,10 @@ No new production dependency or Python signature library is introduced.
 
 ## Catalogue and evidence
 
-`conformance-v1.json` lists 15 source suites, their payload/expectation fields,
-schema files, Go golden-test names and Python reader tests. It covers 454
+`conformance-v1.json` lists 18 source suites, their payload/expectation fields,
+schema files, Go golden-test names and Python reader tests. It covers 563
 vectors across telemetry v1/v2, prediction, lifecycle, signed envelopes,
-diagnostics, federation, audit, bootstrap, inventory, revocation, device lifecycle, CT03 features and CT10 model manifests. The
+diagnostics, federation, audit, bootstrap, inventory, hardware identity, revocation, device lifecycle, identity rotation, fleet reliability, signal coverage, CT03 features and CT10 model manifests. The
 command checks all declared schemas and all fixture expectations, then runs the
 actual Go contract tests without cached results and the listed Python tests. It verifies the number of passed Go golden
 subtests against each source file. An omitted fixture/schema, empty suite,
@@ -61,8 +61,8 @@ production deployment or real-device result.
 
 `fixtures/conformance/v1-vectors.json` preserves exact JSON text in `wire`, so
 repeated keys, numeric token spelling, whitespace and escaped strings survive
-loading the fixture container. Go and Python read the same 98 cases across all
-38 supported reader namespaces. `reader_version` selects the intended consumer;
+loading the fixture container. Go and Python read the same 109 cases across all
+44 supported reader namespaces. `reader_version` selects the intended consumer;
 a valid v2 telemetry payload presented to a v1 reader is deliberately incompatible.
 The file separately declares `expected_go`, `expected_schema` and
 `expected_python` for each case.
