@@ -163,11 +163,16 @@ func readStorageHealth(path string, now time.Time) []contracts.StorageConditionV
 }
 
 // PlatformCondition reads battery wear from sysfs and drive health from the
-// snapshot that WriteStorageHealth publishes. Without a fresh snapshot the
-// drives are listed with permission_denied counters.
+// snapshot that WriteStorageHealth publishes, or from udisks2 when there is no
+// fresh snapshot. Drives that neither covers are listed with permission_denied
+// counters.
 func PlatformCondition(ctx context.Context) (*contracts.ConditionV1, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return linuxCondition("/sys", readStorageHealth(storageHealthSnapshot, time.Now()))
+	health := readStorageHealth(storageHealthSnapshot, time.Now())
+	if health == nil {
+		health = udisksHealth(ctx, "/sys")
+	}
+	return linuxCondition("/sys", health)
 }

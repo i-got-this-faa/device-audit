@@ -2973,3 +2973,10 @@ neither.
   ignored, so an old "healthy" does not hide a broken helper.
 - **No new tools on the host.** The agent sends the read commands itself and
   does not need `smartctl`.
+- **udisks2 is the fallback, for NVMe only.** The owner did not want a root
+  component on a laptop that installs the agent from a user profile. Most
+  desktops already run udisks2, which gives any user the same NVMe counters.
+  The agent never starts it. A missing field, an unknown warning or a reading
+  older than three hours counts as no reading. SATA still needs the root
+  command: udisks2 returns converted attributes, and no SATA drive was
+  available to check them.
