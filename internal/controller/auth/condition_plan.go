@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
@@ -67,7 +66,7 @@ func (s *Service) conditionCosts(ctx context.Context, listed []contracts.Conditi
 		replacesParts := r.Action != contracts.ConditionActionReplace && slices.ContainsFunc(r.Parts, func(p contracts.ConditionPartActionV1) bool {
 			return p.Action == contracts.ConditionPartReplace
 		})
-		if inv := inventories[r.DeviceID]; replacesParts && inv != nil && s.pricing != nil && s.fleetParts != nil {
+		if inv := inventories[r.DeviceID]; replacesParts && inv != nil && s.fleetParts != nil {
 			stored, _, err := s.fleetParts.PartsForDevice(ctx, market, r.DeviceID)
 			if err != nil {
 				return nil, err
@@ -79,28 +78,26 @@ func (s *Service) conditionCosts(ctx context.Context, listed []contracts.Conditi
 	return out, nil
 }
 
-// storedPartPrices maps each inventory component with a public part number to
-// its stored bracket. A bracket in another currency, without a range, stale,
-// from the future or older than pricing.EstimateAge is not used.
+// Match the same typed inventory key used by the library, including model fallbacks.
 func storedPartPrices(inv contracts.InventoryV2, stored []pricing.FleetPart, currency string, now time.Time) map[string]lifecycle.ConditionPartPrice {
-	key := func(maker, part string) string {
-		return strings.ToUpper(strings.TrimSpace(maker)) + "\x00" + strings.ToUpper(strings.TrimSpace(part))
-	}
-	byPart := make(map[string]pricing.FleetPart, len(stored))
+	byPart := make(map[contracts.ComponentKey]pricing.FleetPart, len(stored))
 	for _, p := range stored {
-		byPart[key(p.Manufacturer, p.PartNumber)] = p
+		if key, ok := contracts.LibraryKey(contracts.ComponentV2{Manufacturer: p.Manufacturer, Type: p.Type, PartNumber: p.PartNumber, Model: p.Model}); ok {
+			byPart[key] = p
+		}
 	}
 	out := make(map[string]lifecycle.ConditionPartPrice, len(inv.Components))
 	for _, component := range inv.Components {
-		if strings.TrimSpace(component.Manufacturer) == "" || strings.TrimSpace(component.PartNumber) == "" {
+		key, ok := contracts.LibraryKey(component)
+		if !ok {
 			continue
 		}
-		price := lifecycle.ConditionPartPrice{PartNumber: strings.ToUpper(strings.TrimSpace(component.PartNumber))}
-		if p, found := byPart[key(component.Manufacturer, component.PartNumber)]; found && p.Result != nil {
-			b := pricing.MakeBracket(*p.Result)
+		price := lifecycle.ConditionPartPrice{PartNumber: key.PartNumber}
+		if b := byPart[key].Estimate(pricing.MarketForCurrency(currency), now); b != nil {
 			price.CheckedAt = b.CheckedAt
-			price.Outdated = b.Stale || b.CheckedAt.After(now) || now.Sub(b.CheckedAt) >= pricing.EstimateAge
-			if b.Currency == currency && b.LowMinor != nil && b.HighMinor != nil {
+			price.Outdated = b.Stale
+			price.Manual = b.Provider == pricing.ManualProvider
+			if b.LowMinor != nil && b.HighMinor != nil {
 				price.Range = &lifecycle.BudgetRange{Low: *b.LowMinor, High: *b.HighMinor}
 			}
 		}
@@ -222,7 +219,7 @@ func (s *Service) conditionPlan(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "plan costs unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		lifecycle.PriceConditionPlan(&plan, currency, s.pricing != nil && s.fleetParts != nil, costs)
+		lifecycle.PriceConditionPlan(&plan, currency, s.fleetParts != nil, costs)
 	}
 	if err := plan.Validate(); err != nil {
 		s.logger.Error("condition plan failed validation", "error", err)

@@ -187,7 +187,7 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 	// Retail listings cannot establish a complete installed job or system price.
 	market := pricing.MarketForCurrency(scope.Currency)
 	estimate := pricing.NewPartsEstimate(market)
-	if s.pricing == nil || s.fleetParts == nil {
+	if s.fleetParts == nil {
 		estimate.Missing("Enable part prices and configure DEVICE_AUDIT_PART_PRICES_API_KEY.")
 	} else if len(active) == 0 {
 		estimate.Missing("Select active devices with inventory.")

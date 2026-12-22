@@ -857,9 +857,6 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 	if catalogue != nil {
 		authConfig.Pricing = catalogue
 		authConfig.PriceSchedule = schedule
-		if repository != nil {
-			authConfig.FleetParts = repository
-		}
 	}
 	if cfg.require2FA {
 		authConfig.RequiredAMR = "mfa"
@@ -868,6 +865,7 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 	if repository != nil {
 		authConfig.Devices = repository.ConsoleDevices()
 		authConfig.Components = repository
+		authConfig.FleetParts = repository
 		authConfig.Surveys = repository
 		authConfig.Federated = repository.ConsoleFederated()
 	}

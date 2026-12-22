@@ -57,6 +57,8 @@ var reviewedRoutes = map[string]string{
 	"GET /console/api/assistant":                                       classViewer,
 	"POST /console/api/assistant":                                      classViewer,
 	"GET /console/api/component-library":                               classViewer,
+	"POST /console/api/component-library/price":                        classFreshAdmin,
+	"POST /console/api/component-library/price/remove":                 classFreshAdmin,
 	"GET /console/api/part-prices":                                     classViewer,
 	"GET /console/api/condition-plan":                                  classViewer,
 	"POST /console/api/part-prices":                                    classViewer,

@@ -285,6 +285,8 @@ the reason. A stopped run reports a provider reason, `busy`,
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
 | GET | `/console/api/component-library` | console | viewer | 200 current components and trends, with members for a single `id` | 400 bad filter; 401; 404 missing entry; 503 unavailable | executed: 400 401 503 |
+| POST | `/console/api/component-library/price` | console | fresh admin + same-origin CSRF | 204 manual price saved | 400 invalid input; 401; 403; 503 unavailable | executed: 400 401 403 |
+| POST | `/console/api/component-library/price/remove` | console | fresh admin + same-origin CSRF | 204 manual price removed | 400 invalid input; 401; 403; 503 unavailable | executed: 400 401 403 |
 | GET | `/console/api/part-prices` | console | viewer | 200 enabled flag, supported_markets when enabled, plus optional admin provider-health reason (bad_key, quota, network, response_shape) and last_success (RFC3339), plus admin-only schedule (enabled, market, state, daily_used, daily_budget, last_run_at as nullable RFC3339, last_reason) | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/part-prices` | console | viewer + same-origin CSRF | 200 sourced part listings with estimate, expires_at and an optional low, typical and high bracket | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 403; 429 `busy`; 502 admin readiness code (`bad_key`, `quota`, `network`, `response_shape`) or viewer `unavailable`; 503 `disabled` | executed: 401 503 |
 | GET | `/console/api/part-prices/fleet` | console | viewer | 200 catalog part numbers with stored market estimates and supported_markets, optionally filtered by device_id; never calls a provider | 400 JSON reason (`invalid_part`, `unsupported_market` with `supported_markets`); 401; 503 `disabled` or `unavailable` | executed: 401 503 |
@@ -944,3 +946,24 @@ divided by observed devices, with repeats counted once. Below three observed
 devices or 30 observed device-days a window retains counts and a null rate.
 Trend is current minus previous share, null unless both rates exist. The flag
 requires a reportable current rate and affected devices from two known makers.
+
+For entry detail, add `market=IN`, `US`, `GB` or `DE` to the `id` query.
+The response includes currency (INR, USD, GBP or EUR respectively) and the
+effective `estimate` when priced. Only admins receive the separate `manual`
+record with its optional note. The library never sends a search request.
+
+Fresh administrators can POST JSON to `/console/api/component-library/price`
+with the returned `id`, `market`, integer `amount_minor` (1–100000000000)
+and optional `note` (up to 500 characters). Repeat to change the unit price.
+POST just `id` and `market` to `/console/api/component-library/price/remove`
+to remove it. Both routes require the same-origin session and CSRF token.
+The controller records the issuer, subject and time of the latest edit.
+
+The fleet price reader works with online lookup disabled. A usable market
+bracket less than 30 days old wins. Otherwise the saved manual price remains
+effective until removed. Manual brackets use provider and confidence
+`manual`, zero listings and the edit time as `checked_at`. A model-only row
+has an empty part number and never triggers provider lookup. Device and
+replacement parts estimates list manual dates in `ManualDates`. Condition
+plan lines use `manual_part_price` with `manual_set_at`. These are parts-only
+estimates, separate from reviewed installed quotes and whole-system costs.

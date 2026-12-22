@@ -255,6 +255,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.Handle("GET /console/api/assistant", s.RequireRole(RoleViewer, http.HandlerFunc(s.assistantStatus)))
 	mux.Handle("POST /console/api/assistant", s.RequireRole(RoleViewer, http.HandlerFunc(s.askAssistant)))
 	mux.Handle("GET /console/api/component-library", s.RequireRole(RoleViewer, http.HandlerFunc(s.componentLibrary)))
+	mux.Handle("POST /console/api/component-library/price", s.RequireFreshAdmin(http.HandlerFunc(s.saveComponentPrice)))
+	mux.Handle("POST /console/api/component-library/price/remove", s.RequireFreshAdmin(http.HandlerFunc(s.removeComponentPrice)))
 	mux.Handle("GET /console/api/part-prices", s.RequireRole(RoleViewer, http.HandlerFunc(s.partPricesStatus)))
 	mux.Handle("POST /console/api/part-prices", s.RequireRole(RoleViewer, http.HandlerFunc(s.partPrices)))
 	mux.Handle("GET /console/api/part-prices/fleet", s.RequireRole(RoleViewer, http.HandlerFunc(s.fleetPartPrices)))

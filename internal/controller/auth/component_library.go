@@ -14,18 +14,22 @@ import (
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	c "github.com/i-got-this-faa/device-audit/packages/contracts"
+	"github.com/i-got-this-faa/device-audit/packages/pricing"
 )
 
 type ComponentStore interface {
+	ComponentPrice(context.Context, c.ComponentKey, string) (pricing.FleetPart, error)
+	SetManualPrice(ctx context.Context, id, market string, amount int64, note, issuer, subject string) error
+	RemoveManualPrice(ctx context.Context, id, market string) error
 	ComponentLibrary(context.Context, c.FleetReliabilityRequestV1) (c.ComponentLibrary, error)
 }
 
 var libraryID = regexp.MustCompile("^[a-f0-9]{64}$")
 
 type libraryQuery struct {
-	id, kind, maker, deviceMaker, sort string
-	across, desc                       bool
-	offset, limit                      int
+	id, kind, maker, deviceMaker, sort, market string
+	across, desc                               bool
+	offset, limit                              int
 }
 
 func parseLibraryQuery(raw string) (libraryQuery, bool) {
@@ -45,6 +49,11 @@ func parseLibraryQuery(raw string) (libraryQuery, bool) {
 				return q, false
 			}
 			q.id = value
+		case "market":
+			if !pricing.ValidMarket(value) {
+				return q, false
+			}
+			q.market = value
 		case "type":
 			q.kind, err = c.NormalizeHardwareLabel(value)
 		case "component_maker", "device_maker":
@@ -75,7 +84,7 @@ func parseLibraryQuery(raw string) (libraryQuery, bool) {
 			return q, false
 		}
 	}
-	return q, q.offset >= 0 && q.limit > 0 && q.limit <= 100
+	return q, (q.id == "" && q.market == "" || q.id != "" && q.offset == 0) && q.offset >= 0 && q.limit > 0 && q.limit <= 100
 }
 
 func (q libraryQuery) page(report *c.ComponentLibrary) {
@@ -164,6 +173,62 @@ func (s *Service) componentLibrary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "component not found", 404)
 		return
 	}
+	reply := struct {
+		c.ComponentLibrary
+		Estimate *pricing.Bracket     `json:"estimate,omitempty"`
+		Manual   *pricing.ManualPrice `json:"manual,omitempty"`
+		Currency string               `json:"currency,omitempty"`
+	}{ComponentLibrary: report}
+	if q.market != "" {
+		part, err := s.components.ComponentPrice(ctx, report.Entries[0].ComponentKey, q.market)
+		if err != nil {
+			http.Error(w, "component prices unavailable", 503)
+			return
+		}
+		reply.Currency = pricing.NewPartsEstimate(q.market).Currency
+		if b := part.Estimate(q.market, s.now()); b != nil && !b.Stale && b.TypicalMinor != nil {
+			reply.Estimate = b
+		}
+		current, _ := sessionFrom(ctx)
+		if current.Role == RoleAdmin {
+			reply.Manual = part.Manual
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(report)
+	_ = json.NewEncoder(w).Encode(reply)
+}
+
+func (s *Service) saveComponentPrice(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID     string `json:"id"`
+		Market string `json:"market"`
+		Amount int64  `json:"amount_minor"`
+		Note   string `json:"note"`
+	}
+	if !decodeConsoleJSON(w, r, 4096, &in) || !libraryID.MatchString(in.ID) || !pricing.ValidMarket(in.Market) || !pricing.ValidAmount(in.Amount) || len([]rune(in.Note)) > 500 || strings.ContainsRune(in.Note, 0) {
+		http.Error(w, "invalid component price", 400)
+		return
+	}
+	issuer, subject, _ := SessionIdentity(r.Context())
+	if s.components == nil || s.components.SetManualPrice(r.Context(), in.ID, in.Market, in.Amount, strings.TrimSpace(in.Note), issuer, subject) != nil {
+		http.Error(w, "component prices unavailable", 503)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) removeComponentPrice(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID     string `json:"id"`
+		Market string `json:"market"`
+	}
+	if !decodeConsoleJSON(w, r, 2048, &in) || !libraryID.MatchString(in.ID) || !pricing.ValidMarket(in.Market) {
+		http.Error(w, "invalid component price", 400)
+		return
+	}
+	if s.components == nil || s.components.RemoveManualPrice(r.Context(), in.ID, in.Market) != nil {
+		http.Error(w, "component prices unavailable", 503)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
