@@ -45,9 +45,8 @@ question can appear again.
   user sessions, and `zenity` or `kdialog`. A `notify-send` with `--action`
   support adds the notification. The timer is `device-audit-prompt.timer` in the user's
   systemd instance.
-- A user who is signed in to a desktop. On Linux this must be the active
-  session on the computer's own screen; an SSH or background session is not
-  enough. A server without a desktop is never asked and counts as not
+- A user who is signed in to a desktop. On Linux this must be an
+  active graphical session; an SSH or background session is not enough. A server without a desktop is never asked and counts as not
   answered.
 
 If no prompt appears on Linux, run this as the desktop user:

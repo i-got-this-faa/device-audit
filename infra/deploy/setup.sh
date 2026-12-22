@@ -234,6 +234,7 @@ valid() {
 	case $1 in
 	DEVICE_AUDIT_ENROLLMENT_CA_FILE) [ "$2" = "$ca/ca.pem" ] ;;
 	DEVICE_AUDIT_ENROLLMENT_CA_SHA256) [ "$2" = none ] || printf '%s' "$2" | grep -Eq '^[a-f0-9]{64}$' ;;
+	DEVICE_AUDIT_NOTIFICATIONS_TOKEN_FILE) [ "$2" = /secrets/notifications.token ] ;;
 	DEVICE_AUDIT_SECRETS_DIR | DEVICE_AUDIT_CONFIG_DIR | DEVICE_AUDIT_STATE_DIR | DEVICE_AUDIT_JOURNAL_DIR)
 		case $2 in /*) single_quoted_safe "$2" ;; *) return 1 ;; esac ;;
 	DEVICE_AUDIT_UID | DEVICE_AUDIT_GID) printf '%s' "$2" | grep -Eq '^[0-9]{1,10}$' ;;
@@ -470,6 +471,13 @@ if [ ! -f "$home/model-publisher.key" ]; then
 fi
 [ -f "$secrets/model-publisher.pub" ] || openssl pkey -in "$home/model-publisher.key" -pubout -out "$secrets/model-publisher.pub"
 
+# The bearer token for GET /v1/notifications. Delete it and rerun setup to
+# replace it.
+if [ ! -s "$secrets/notifications.token" ]; then
+	openssl rand -hex 24 >"$secrets/notifications.token.new"
+	mv "$secrets/notifications.token.new" "$secrets/notifications.token"
+fi
+
 if [ ! -f "$env_file" ]; then
 	rm -f "$env_file.new"
 	cat >"$env_file.new" <<EOF
@@ -515,7 +523,8 @@ fi
 previous_ca=${DEVICE_AUDIT_ENROLLMENT_CA_SHA256:-}
 unset DEVICE_AUDIT_ENROLLMENT_CA_FILE DEVICE_AUDIT_ENROLLMENT_CA_SHA256
 rm -f "$env_file.new"
-sed '/^DEVICE_AUDIT_ENROLLMENT_CA_FILE=/d; /^DEVICE_AUDIT_ENROLLMENT_CA_SHA256=/d' "$env_file" >"$env_file.new"
+sed '/^DEVICE_AUDIT_ENROLLMENT_CA_FILE=/d; /^DEVICE_AUDIT_ENROLLMENT_CA_SHA256=/d; /^DEVICE_AUDIT_NOTIFICATIONS_TOKEN_FILE=/d' "$env_file" >"$env_file.new"
+echo "DEVICE_AUDIT_NOTIFICATIONS_TOKEN_FILE=/secrets/notifications.token" >>"$env_file.new"
 if [ "$private_ca" = 1 ]; then
 	# Refuse a bundle or appended key before the file can enter a container.
 	openssl x509 -in "$ca/ca.pem" -outform PEM | cmp -s - "$ca/ca.pem" ||
@@ -759,6 +768,7 @@ if [ "$private_ca" = 1 ]; then
   Trust:     Trust $ca/ca.pem in your browser. New installers include it automatically.
 EOF
 fi
+echo "  Alerts:    other tools can poll $public_origin/v1/notifications with the bearer token in $secrets/notifications.token"
 if [ -f "$home/ca-reissue.pending" ]; then
 	echo "  Warning: the controller CA changed. Endpoints that finished enrolling keep working."
 	echo "           Revoke older installers in Onboarding and create new ones; rerun a new installer on machines that had not finished enrolling."

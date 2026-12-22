@@ -7,8 +7,14 @@ out of scope).
 
 ## Configuration
 
-Generate a random token of at least 24 bytes in a file readable only by the
-controller user:
+`infra/deploy/setup.sh` turns the API on. It creates the token once in
+`secrets/notifications.token` under the state directory and prints the path.
+Copy the token to the polling host over a secure channel. To replace it,
+delete the file and rerun setup. A deployment set up before this release gets
+the token on its next setup run.
+
+For a controller you start yourself, generate a random token of at least 24
+bytes in a file readable only by the controller user:
 
 ```sh
 umask 077
