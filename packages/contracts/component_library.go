@@ -61,6 +61,7 @@ type ComponentBreakdown struct {
 	Manufacturer string `json:"manufacturer"`
 	Model        string `json:"model"`
 	Devices      int    `json:"devices"`
+	Removed      int    `json:"removed"`
 	Current      int    `json:"current"`
 	Previous     int    `json:"previous"`
 }
@@ -68,6 +69,7 @@ type ComponentBreakdown struct {
 type ComponentDevice struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
+	Installed    bool   `json:"installed"`
 	Manufacturer string `json:"manufacturer"`
 	Model        string `json:"model"`
 	Current      bool   `json:"current"`

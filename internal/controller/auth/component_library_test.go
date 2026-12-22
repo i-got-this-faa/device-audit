@@ -17,7 +17,8 @@ func (libraryFixture) ComponentLibrary(_ context.Context, req c.FleetReliability
 	rate := 2.0 / 65
 	return c.ComponentLibrary{Current: req.ReliabilityWindowV1, Previous: *req.BaselineWindow, Entries: []c.ComponentEntry{
 		{ID: strings.Repeat("a", 64), ComponentKey: c.ComponentKey{Type: "storage", Manufacturer: "hp", Model: "drive"}, AcrossMakers: true, Devices: 65, Current: c.ComponentWindow{Observed: 65, ObservedDays: 65, Affected: 2, Rate: &rate},
-			Breakdown: []c.ComponentBreakdown{{Manufacturer: "lenovo", Devices: 25, Current: 1}, {Manufacturer: "hp", Devices: 40, Current: 1}}, Members: []c.ComponentDevice{{ID: "device:a", Name: "lab-one", Current: true}}},
+			Breakdown: []c.ComponentBreakdown{{Manufacturer: "lenovo", Devices: 25, Current: 1}, {Manufacturer: "hp", Devices: 40, Removed: 1, Current: 1}},
+			Members:   []c.ComponentDevice{{ID: "device:a", Name: "lab-one", Manufacturer: "hp", Current: true, Installed: false}, {ID: "device:b", Name: "lab-two", Manufacturer: "lenovo", Current: true, Installed: true}}},
 		{ID: strings.Repeat("b", 64), ComponentKey: c.ComponentKey{Type: "memory", Manufacturer: "hp", Model: "ram"}, Breakdown: []c.ComponentBreakdown{{Manufacturer: "hp", Devices: 2}}, Devices: 2},
 	}}, nil
 }

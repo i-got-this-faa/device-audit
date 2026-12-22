@@ -21,7 +21,9 @@ try {
     await table.getByRole("button", { name: "drive", exact: true }).click();
     const panel = page.getByRole("dialog");
     await panel.getByRole("link", { name: "lab-one" }).waitFor();
-    assert.match(await panel.innerText(), /device:a/);
+    const history = panel.getByRole("table", { name: "Device history" });
+    assert.match(await history.getByRole("row").filter({ hasText: "lab-one" }).innerText(), /device:a[\s\S]*Replaced or removed/);
+    assert.match(await history.getByRole("row").filter({ hasText: "lab-two" }).innerText(), /device:b[\s\S]*Installed/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const price = panel.getByLabel("Manual unit price (INR)");
     if (role === "viewer") {

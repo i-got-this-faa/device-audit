@@ -22,8 +22,8 @@ const api = "/console/api/component-library";
 const count = z.int().nonnegative();
 const period = z.object({ observed: count, affected: count, observed_device_days: count, rate: z.number().nullable() });
 const device = z.object({ manufacturer: z.string(), model: z.string() });
-const group = device.extend({ devices: count, current: count, previous: count });
-const member = device.extend({ id: z.string(), name: z.string(), current: z.boolean(), previous: z.boolean() });
+const group = device.extend({ devices: count, removed: count, current: count, previous: count });
+const member = device.extend({ id: z.string(), name: z.string(), installed: z.boolean(), current: z.boolean(), previous: z.boolean() });
 const entry = device.extend({
   type: z.string(), part_number: z.string(), id: z.string(), devices: count, current: period, previous: period,
   trend: z.number().nullable(), fails_across_makers: z.boolean(), breakdown: group.array(), members: member.array().optional(),
@@ -111,7 +111,7 @@ function Detail({ id }: { id: string }) {
   return <>
     <SheetHeader className="px-0">
       <SheetTitle className="break-all">{item.manufacturer} · {item.part_number || item.model}</SheetTitle>
-      <SheetDescription>{item.type} across {item.devices} devices. Findings show associations and do not establish cause.</SheetDescription>
+      <SheetDescription>{item.type} · Currently installed on {item.devices} {item.devices === 1 ? "device" : "devices"}. Findings show associations and do not establish cause.</SheetDescription>
     </SheetHeader>
     {pending ? <p>Daily findings are still processing.</p> : <dl className="grid gap-2 text-sm tabular-nums">
       <div><dt>Last 30 days</dt><dd>{result(item.current)}</dd></div>
@@ -124,17 +124,19 @@ function Detail({ id }: { id: string }) {
       columns={[
         byModel.accessor("manufacturer", { header: "Maker", cell: c => c.getValue() || "Unknown" }),
         byModel.accessor("model", { header: "Model", cell: c => c.getValue() || "Unknown" }),
-        byModel.accessor("devices", { header: "Devices" }),
+        byModel.accessor("devices", { header: "Installed now" }),
+        byModel.accessor("removed", { header: "Replaced or removed" }),
         byModel.accessor("current", { header: "Affected", cell: c => pending ? "—" : c.getValue() }),
         byModel.accessor("previous", { header: "Previous", cell: c => pending ? "—" : c.getValue() }),
-      ]} align={{ devices: "right", current: "right", previous: "right" }} />
-    <h3 className="font-medium">Installed devices</h3>
-    <DataTable label="Installed devices" data={item.members ?? []} getRowId={d => d.id}
+      ]} align={{ devices: "right", removed: "right", current: "right", previous: "right" }} />
+    <h3 className="font-medium">Device history</h3>
+    <DataTable label="Device history" data={item.members ?? []} getRowId={d => d.id}
       columns={[
         byDevice.accessor(d => d.name || d.id, { id: "device", header: "Device", cell: c => {
           const d = c.row.original;
           return <DeviceLink id={d.id} name={d.name} href={"/console/devices/" + encodeURIComponent(d.id)} />;
         }}),
+        byDevice.accessor("installed", { header: "Status", cell: c => c.getValue() ? "Installed" : "Replaced or removed" }),
         byDevice.accessor("manufacturer", { header: "Maker", cell: c => c.getValue() || "Unknown" }),
         byDevice.accessor("current", { header: "Last 30 days", cell: c => !pending && c.getValue() ? "Finding" : "—" }),
         byDevice.accessor("previous", { header: "Previous", cell: c => !pending && c.getValue() ? "Finding" : "—" }),
@@ -171,11 +173,11 @@ export function ComponentLibrary() {
       <Label className="h-8"><Checkbox name="fails_across_makers" value="true" />Fails across makers</Label>
       <Button type="submit">Filter</Button><Button type="reset" variant="outline">Reset</Button>
     </form>
-    <p className="text-sm text-muted-foreground">Devices with a component finding out of those observed in each 30-day window. Rates require 3 observed devices and 30 observed device-days. Change is in percentage points (pp).</p>
+    <p className="text-sm text-muted-foreground">Each 30-day window counts findings against the part installed at the time, including parts since replaced or removed. Rates require 3 observed devices and 30 observed device-days. Change is in percentage points (pp).</p>
     {pending && <p role="status">Daily findings are still processing. Inventory is available.</p>}
     {state.kind === "loading" ? <p role="status">Loading components…</p> : state.kind === "error" ?
       <div role="alert">{state.status === 400 ? "Check the filter values." : "Couldn’t load components."} <Button onClick={refresh}>Retry</Button></div> :
-      <DataTable label="Components" data={state.value.entries} getRowId={e => e.id} empty="No matching components in current inventory."
+      <DataTable label="Components" data={state.value.entries} getRowId={e => e.id} empty="No matching components in current inventory or recent observations."
         server={{ total: state.value.total, pagination, sorting, onPaginationChange: setPagination, onSortingChange: change => {
           setSorting(change); setPagination({ ...pagination, pageIndex: 0 });
         } }}
@@ -185,7 +187,7 @@ export function ComponentLibrary() {
             <Button variant="link" className="px-0 font-mono" onClick={() => select(c.row.original.id)}>{c.getValue()}</Button> }),
           col.accessor("manufacturer", { header: "Maker" }),
           col.accessor("type", { header: "Type" }),
-          col.accessor("devices", { header: "Devices" }),
+          col.accessor("devices", { header: "Installed now" }),
           col.accessor(e => e.current.affected, { id: "current", header: "Last 30 days", cell: c => pending ? "—" : result(c.row.original.current) }),
           col.accessor(e => e.previous.affected, { id: "previous", header: "Previous", cell: c => pending ? "—" : result(c.row.original.previous) }),
           col.accessor("trend", { header: "Change", cell: c => trend(c.getValue()) }),

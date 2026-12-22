@@ -284,7 +284,7 @@ the reason. A stopped run reports a provider reason, `busy`,
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/console/api/assistant` | console | viewer | 200 availability flag | 400 query; 401 | executed: 200 401 |
 | POST | `/console/api/assistant` | console | viewer + same-origin CSRF | 200 explanation and server-owned source links | 400 input; 401; 403 admin-only surveys; 404 unknown device; 429 busy; 502 provider; 503 disabled or missing data | executed: 401 503 |
-| GET | `/console/api/component-library` | console | viewer | 200 current components and trends, with members for a single `id` | 400 bad filter; 401; 404 missing entry; 503 unavailable | executed: 400 401 503 |
+| GET | `/console/api/component-library` | console | viewer | 200 current and historical components and trends, with members for a single `id` | 400 bad filter; 401; 404 missing entry; 503 unavailable | executed: 400 401 503 |
 | POST | `/console/api/component-library/price` | console | fresh admin + same-origin CSRF | 204 manual price saved | 400 invalid input; 401; 403; 503 unavailable | executed: 400 401 403 |
 | POST | `/console/api/component-library/price/remove` | console | fresh admin + same-origin CSRF | 204 manual price removed | 400 invalid input; 401; 403; 503 unavailable | executed: 400 401 403 |
 | GET | `/console/api/part-prices` | console | viewer | 200 enabled flag, supported_markets when enabled, plus optional admin provider-health reason (bad_key, quota, network, response_shape) and last_success (RFC3339), plus admin-only schedule (enabled, market, state, daily_used, daily_budget, last_run_at as nullable RFC3339, last_reason) | 400 query; 401 | executed: 200 401 |
@@ -934,14 +934,25 @@ are sent to the provider, so do not enter sensitive data.
 (default 50, maximum 100) and `sort` (type, manufacturer, part, devices,
 current, previous, trend or across, with an optional minus prefix for descending).
 Device maker selects whole entries so cross-maker associations remain visible.
-Pass one returned `id` to include the installed devices, names and finding flags.
+Pass one returned `id` to include device names, installation status and finding flags.
 The response includes `total`, `entries`, and two consecutive 30-day windows
 ending at UTC midnight today. While `pending` is true only inventory is ready.
 
-Active inventory groups by type, normalized maker and part number, falling
-back to a normalized model. Components without a usable key are omitted.
-Only findings bound to the same device and component key in the effective
-daily inventory count. These are associations. The rate is affected devices
+Components group by type, normalized maker and part number, falling back
+to a normalized model. The library excludes revoked devices and components
+without a usable key. It includes currently installed keys and keys with
+component-bound observations in either window, even after the last removal.
+
+`devices` counts devices that carry the component today and can be zero.
+`members` includes every active device carrying that key now or in a daily
+inventory during either window. For a member with `installed: false`, the
+maker and model come from the latest day it carried that key. The breakdown
+reports current installations in `devices` and former installations in
+`removed`. Both groups contribute to the window counts.
+
+Only findings bound to the component in that day's inventory count. Reusing
+the same slot for a replacement leaves prior findings with the original key.
+These are associations. The rate is affected devices
 divided by observed devices, with repeats counted once. Below three observed
 devices or 30 observed device-days a window retains counts and a null rate.
 Trend is current minus previous share, null unless both rates exist. The flag

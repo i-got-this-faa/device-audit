@@ -106,6 +106,7 @@ var tableGroups = map[string]string{
 	"audit_anchor_receipts": "records", "device_predictions": "records", "forecast_diagnostic_triggers": "records",
 	"diagnostic_controller_sequences": "records", "diagnostic_assignments": "records", "diagnostic_results": "records",
 	"diagnostic_assignment_events": "records", "model_evaluations": "records", "model_promotions": "records",
+	"manual_component_prices": "records",
 
 	"model_artifacts": "models", "model_approvals": "models", "model_references": "models",
 }

@@ -2,9 +2,10 @@ package controller
 
 import (
 	"context"
-	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"testing"
 	"time"
+
+	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
 func TestComponentLibraryInventoryAndHistory(t *testing.T) {
@@ -17,23 +18,38 @@ func TestComponentLibraryInventoryAndHistory(t *testing.T) {
 	b.clock.Advance(24 * time.Hour)
 	req := fleetReliabilityRequest(start, start.AddDate(0, 0, 1))
 	req.GroupBy = contracts.ReliabilityByComponentMakerModel
-	read := func() contracts.ComponentLibrary {
+	read := func(want int) contracts.ComponentLibrary {
 		t.Helper()
 		report, err := b.repo.ComponentLibrary(context.Background(), req)
-		if err != nil || len(report.Entries) != 1 {
+		if err != nil || len(report.Entries) != want {
 			t.Fatalf("%+v %v", report, err)
 		}
 		return report
 	}
-	if !read().Pending {
+	if !read(1).Pending {
 		t.Fatal("expected pending rollups")
 	}
 	finishReliabilityRollups(t, b.repo)
-	if e := read().Entries[0]; e.Current.Affected != 1 || e.Model != "synthetic drive" {
+	if e := read(1).Entries[0]; e.Current.Affected != 1 || e.Model != "synthetic drive" {
 		t.Fatalf("%+v", e)
 	}
 	writeReliabilityInventory(t, b.repo, device, b.clock.Now(), 1, "lenovo")
-	if e := read().Entries[0]; e.Current.Affected != 0 || e.Manufacturer != "lenovo" {
+	entries := read(2).Entries
+	byMaker := make(map[string]contracts.ComponentEntry)
+	for _, e := range entries {
+		byMaker[e.Manufacturer] = e
+	}
+	if e := byMaker["lenovo"]; e.Current.Affected != 0 || e.Devices != 1 || len(e.Members) != 1 || !e.Members[0].Installed {
 		t.Fatalf("old findings transferred %+v", e)
+	}
+	if e := byMaker["hp"]; e.Current.Affected != 1 || e.Devices != 0 || len(e.Members) != 1 || e.Members[0].Installed || e.Members[0].Manufacturer != "hp" {
+		t.Fatalf("lost history %+v", e)
+	}
+	if _, _, err := b.repo.RevokeDevice(t.Context(), revocationRequest(device, "reason:retired"), "https://id.example.test", "admin:library"); err != nil {
+		t.Fatal(err)
+	}
+	finishReliabilityRollups(t, b.repo)
+	if read(0).Pending {
+		t.Fatal("revoked history still pending")
 	}
 }
