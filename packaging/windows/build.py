@@ -30,10 +30,10 @@ def build(revision, output, model, version=None):
         exported = subprocess.check_output(["git", "archive", commit], cwd=repo)
         with tarfile.open(fileobj=io.BytesIO(exported)) as archive:
             archive.extractall(source, filter="data")
-        version = re.search(r"^go (\d+\.\d+\.\d+)$", (source / "go.mod").read_text(), re.M)
-        if not version:
+        go_version = re.search(r"^go (\d+\.\d+\.\d+)$", (source / "go.mod").read_text(), re.M)
+        if not go_version:
             raise ValueError("go.mod must pin a Go patch version")
-        toolchain = f"go{version[1]}"
+        toolchain = f"go{go_version[1]}"
         env = dict(os.environ, GOENV="off", GOFLAGS="", GOEXPERIMENT="", GOWORK="off",
                    GOTOOLCHAIN=toolchain, GOOS="windows", GOARCH="amd64",
                    GOAMD64="v1", CGO_ENABLED="0", GODEBUG="")
