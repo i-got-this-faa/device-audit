@@ -599,6 +599,7 @@ func TestConsoleBrowser(t *testing.T) {
 		{"fleet browser", "../../../apps/web-console/tests/fleet_browser.mjs"},
 		{"insights browser", "../../../apps/web-console/tests/insights_browser.mjs"},
 		{"components browser", "../../../apps/web-console/tests/components_browser.mjs"},
+		{"feedback browser", "../../../apps/web-console/tests/feedback_browser.mjs"},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 		output, err := exec.CommandContext(ctx, bun, script.path, app.URL).CombinedOutput()

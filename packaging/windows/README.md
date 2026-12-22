@@ -185,6 +185,11 @@ enrolls, removes the provisioned credential and queues the first report. The sig
 mesh identity, application signing and chain commitments have separate
 trust roles.
 
+Setup also installs the task that shows signed-in users a question when an
+administrator [asks for feedback](../../docs/operations/user-feedback.md). An
+upgrade adds it to an older installation, and uninstall removes it. A failure
+to install the task is a warning and leaves the service in place.
+
 ## Failed or interrupted install
 
 Rollback disables and stops the service before checking for an admission
