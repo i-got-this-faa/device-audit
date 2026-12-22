@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// AgentVersionHeader is an additive HTTP request header an endpoint sends with
+// mesh evidence. It names the agent build. Controllers without it ignore it.
+const AgentVersionHeader = "X-Device-Audit-Agent-Version"
+
 const (
 	// ControllerCapabilitiesHeader is an additive HTTP response header the
 	// controller includes on discovery, enrollment acceptance, and accepted

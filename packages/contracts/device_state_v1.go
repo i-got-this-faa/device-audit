@@ -49,7 +49,10 @@ type DeviceStateV1 struct {
 	DeploymentID  string `json:"deployment_id"`
 	DeviceID      string `json:"device_id"`
 	// Name is the device's memorable name, omitted for a device without one.
-	Name         string          `json:"name,omitempty"`
+	Name string `json:"name,omitempty"`
+	// AgentVersion is the endpoint agent's reported build, omitted for an
+	// agent that does not send one.
+	AgentVersion string          `json:"agent_version,omitempty"`
 	SigningKeyID string          `json:"signing_key_id"`
 	EnrolledAt   time.Time       `json:"enrolled_at"`
 	RevokedAt    *time.Time      `json:"revoked_at"`

@@ -204,6 +204,7 @@ func admitEvidence(w http.ResponseWriter, r *http.Request, cfg MeshConfig, peer 
 		}
 		return reject(contracts.EnvelopeRejectionStorageUnavailable)
 	}
+	recordAgentVersion(r, cfg, binding.DeviceID)
 	return attempt, evidenceOutcome{lastSequence: &envelope.Sequence, receivedAt: receivedAt}
 }
 

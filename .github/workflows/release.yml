@@ -79,6 +79,8 @@ jobs:
             fi
           }
 
+          # Agents report this version to the controller.
+          export GOFLAGS="$GOFLAGS -ldflags=-X=github.com/i-got-this-faa/device-audit/internal/version.stamped=$TAG"
           build_binary() {
             local os="$1" arch="$2" component="$3" package="$4"
             GOOS="$os" GOARCH="$arch" go build -o "$RUNNER_TEMP/release-binary" "$package"
@@ -88,6 +90,7 @@ jobs:
           make cross-build
           archive_binary windows amd64 endpoint-agent bin/endpoint-agent-windows.exe endpoint-agent
           archive_binary darwin arm64 endpoint-agent bin/endpoint-agent-darwin endpoint-agent
+          build_binary darwin amd64 endpoint-agent ./apps/endpoint-agent
           # Windows ARM64, Linux and macOS endpoint archives are portability builds.
           build_binary windows arm64 endpoint-agent ./apps/endpoint-agent
           for arch in amd64 arm64; do
@@ -122,7 +125,7 @@ jobs:
           # The existing installer still requires separately signed provenance.
           # Keep the original package filenames together for downstream signing.
           package="$RUNNER_TEMP/windows-package"
-          python3 packaging/windows/build.py --revision "$(git rev-parse HEAD)" --output "$package"
+          python3 packaging/windows/build.py --revision "$(git rev-parse HEAD)" --version "$TAG" --output "$package"
           python3 -m zipfile -c "$ASSETS/device-audit-windows-package-$TAG-windows-amd64.zip" \
             "$package/device-audit-windows-amd64.zip" "$package/provenance.json"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -247,6 +250,7 @@ jobs:
           context: .
           file: infra/deploy/Dockerfile
           target: ${{ matrix.target }}
+          build-args: DEVICE_AUDIT_VERSION=${{ needs.build.outputs.tag }}
           platforms: linux/amd64
           push: true
           tags: |

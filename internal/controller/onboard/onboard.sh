@@ -568,9 +568,6 @@ fi
 if [ -z "${source_agent:-}" ]; then
   command -v tar >/dev/null 2>&1 || die "install tar first"
   if [ "${1:-}" != "--archive" ]; then
-    if [ "$platform/$arch" = "darwin/amd64" ]; then
-      die "no Intel macOS release archive is published; pass a trusted local Intel endpoint-agent executable"
-    fi
     tag="${DEVICE_AUDIT_RELEASE_TAG:-}"
     [ -n "$tag" ] || tag="$(latest_tag)" || tag=""
     case "$tag" in
