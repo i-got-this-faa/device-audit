@@ -116,6 +116,7 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	evidencePath := "/console/devices"
+	var deviceName string
 	var sources []assistant.Source
 	if input.IncludeReliability && input.DeviceID == "" {
 		report := s.assistantReliability(ctx, now)
@@ -144,6 +145,8 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "device data unavailable", 503)
 			return
 		}
+		// Keep the memorable name for the console response only; never send it to the LLM provider.
+		deviceName = d.Name
 		selected := readAssistantDevice(d)
 		var recommendedAt *time.Time
 		if current, ok := sessionFrom(ctx); ok && current.Role == RoleAdmin && s.lifecycle != nil {
@@ -188,7 +191,10 @@ func (s *Service) askAssistant(w http.ResponseWriter, r *http.Request) {
 	answer.Sources = sources
 	answer.Missing = summary.MissingEvidence()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(answer)
+	_ = json.NewEncoder(w).Encode(struct {
+		assistant.Explanation
+		DeviceName string `json:"device_name,omitempty"`
+	}{Explanation: answer, DeviceName: deviceName})
 }
 
 func readAssistantDevice(d contracts.DeviceStateV1) assistant.DeviceSummary {

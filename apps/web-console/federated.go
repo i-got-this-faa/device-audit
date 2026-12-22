@@ -49,6 +49,7 @@ type FederatedUpdateSummary struct {
 type FederatedRoundSnapshot struct {
 	Record      federated.RoundRecord
 	Updates     []FederatedUpdateSummary
+	DeviceNames map[string]string
 	Aggregation *federated.AggregationRecord
 	Evaluation  *contracts.ModelEvaluationV1
 	Promotion   *contracts.ModelPromotionV1
@@ -154,8 +155,8 @@ func FederatedRounds(ctx context.Context, reader FederatedReader, query url.Valu
 var ErrFederatedCursorInvalid = errors.New("invalid page cursor")
 
 type FederatedParticipantRow struct {
-	DeviceID, Eligibility, Reason string
-	State, StateLabel             string
+	DeviceID, DeviceName, Eligibility, Reason string
+	State, StateLabel                         string
 	AdmittedAt                    string
 	Sequence                      uint64
 	SampleCount                   uint32
@@ -265,7 +266,7 @@ func buildFederatedRound(view *FederatedRoundView, s FederatedRoundSnapshot, adm
 	participants := append([]contracts.FederatedParticipantV1(nil), round.Participants...)
 	sort.Slice(participants, func(i, j int) bool { return participants[i].DeviceID < participants[j].DeviceID })
 	for _, p := range participants {
-		row := FederatedParticipantRow{DeviceID: p.DeviceID, Eligibility: p.Eligibility}
+		row := FederatedParticipantRow{DeviceID: p.DeviceID, DeviceName: s.DeviceNames[p.DeviceID], Eligibility: p.Eligibility}
 		if p.Reason != nil {
 			row.Reason = *p.Reason
 		}

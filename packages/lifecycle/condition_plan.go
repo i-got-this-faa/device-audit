@@ -17,10 +17,11 @@ var replaceableParts = map[string]bool{"battery": true, "storage": true, "memory
 // Latest are nil when the device never reported them. Wear holds daily
 // readings by reliability gauge name, in any order.
 type ConditionDevice struct {
-	DeviceID  string
-	Inventory *c.InventoryV2
-	Latest    *c.LatestSampleV1
-	Wear      map[string][]WearPoint
+	DeviceID   string
+	DeviceName string
+	Inventory  *c.InventoryV2
+	Latest     *c.LatestSampleV1
+	Wear       map[string][]WearPoint
 }
 
 // WearPoint is one UTC day's reading of a reliability wear gauge.
@@ -44,7 +45,7 @@ var wearGaugeParts = map[string]struct{ kind, signal, label string }{
 // Fixture samples and samples without a condition block give
 // insufficient_evidence.
 func RecommendFromCondition(d ConditionDevice, now, horizon time.Time) c.ConditionRecommendationV1 {
-	r := c.ConditionRecommendationV1{DeviceID: d.DeviceID, Reasons: []string{}, Parts: []c.ConditionPartActionV1{},
+	r := c.ConditionRecommendationV1{DeviceID: d.DeviceID, DeviceName: d.DeviceName, Reasons: []string{}, Parts: []c.ConditionPartActionV1{},
 		Projections: []c.ConditionWearProjectionV1{}}
 	agedAtHorizon := false
 	if inv := d.Inventory; inv != nil {

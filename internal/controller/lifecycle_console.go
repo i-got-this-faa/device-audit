@@ -215,8 +215,13 @@ func (a *LifecycleConsoleAdapter) DeviceLifecycle(ctx context.Context, deviceID 
 	}
 
 	now := a.repo.now().UTC()
+	names, err := a.repo.DeviceNames(ctx, []string{deviceID})
+	if err != nil {
+		return webconsole.DeviceLifecycleSnapshot{}, err
+	}
 	snap := webconsole.DeviceLifecycleSnapshot{
 		DeviceID:          deviceID,
+		DeviceName:        names[deviceID],
 		EnrolledAt:        enrolledAt.UTC(),
 		Saved:             saved,
 		AvailableEvidence: availableEvidence,
@@ -468,8 +473,17 @@ func (a *LifecycleConsoleAdapter) AuditManifest(ctx context.Context, manifestID 
 	if anchorSummary != "" && verification.AnchorState == "unverified" {
 		verification.AnchorState = "recorded"
 	}
+	devIDs := make([]string, 0, len(record.Basis))
+	for _, b := range record.Basis {
+		devIDs = append(devIDs, b.DeviceID)
+	}
+	deviceNames, err := a.repo.DeviceNames(ctx, devIDs)
+	if err != nil {
+		return webconsole.AuditManifestDetail{}, err
+	}
 	return webconsole.AuditManifestDetail{
 		Record:        record,
+		DeviceNames:   deviceNames,
 		Verification:  verification,
 		VerifyError:   verifyErr,
 		AnchorSummary: anchorSummary,
@@ -500,6 +514,7 @@ func (a *LifecycleConsoleAdapter) summarizeManifest(ctx context.Context, manifes
 		CreatedAt:     detail.Record.CreatedAt,
 		ExpiresAt:     expiresAt,
 		DeviceIDs:     devIDs,
+		DeviceNames:   detail.DeviceNames,
 		EvidenceCount: len(detail.Record.Basis),
 		Verification:  detail.Verification,
 		VerifyError:   detail.VerifyError,

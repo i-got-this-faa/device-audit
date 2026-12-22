@@ -31,6 +31,7 @@ type BudgetPart struct {
 // a component plan to be priced; missing plans remain unpriced.
 type BudgetDevice struct {
 	DeviceID        string
+	DeviceName      string
 	Action          string
 	Currency        string
 	ReplacementCost *BudgetRange
@@ -59,6 +60,7 @@ type BudgetScenario struct {
 // also count its component work.
 type BudgetDeviceDecision struct {
 	DeviceID          string
+	DeviceName        string `json:",omitempty"`
 	Action            string
 	ComponentIDs      []string
 	ComponentCategory string
@@ -112,7 +114,7 @@ func EstimateReplacementBudget(currency string, devices []BudgetDevice) (Replace
 			out.ReplaceAll.UnpricedDeviceIDs = append(out.ReplaceAll.UnpricedDeviceIDs, device.DeviceID)
 		}
 
-		row := BudgetDeviceDecision{DeviceID: device.DeviceID, Action: device.Action, Reasons: []string{}}
+		row := BudgetDeviceDecision{DeviceID: device.DeviceID, DeviceName: device.DeviceName, Action: device.Action, Reasons: []string{}}
 		for _, reason := range device.Reasons {
 			if reason != "" && !slices.Contains(row.Reasons, reason) {
 				row.Reasons = append(row.Reasons, reason)

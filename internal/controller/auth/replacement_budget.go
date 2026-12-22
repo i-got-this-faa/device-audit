@@ -127,6 +127,7 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	active := scope.Devices
+	deviceNames := make(map[string]string)
 	if len(active) == 0 {
 		// Do not silently choose an arbitrary prefix of a larger fleet.
 		page, err := s.devices.DeviceStates(ctx, "", maximumBudgetDevices)
@@ -141,6 +142,9 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		for _, device := range page.Devices {
 			if device.RevokedAt == nil && (device.Latest == nil || device.Latest.Source != "fixture") {
 				active = append(active, device.DeviceID)
+				if device.Name != "" {
+					deviceNames[device.DeviceID] = device.Name
+				}
 			}
 		}
 	} else {
@@ -153,6 +157,9 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 			if err != nil || d.RevokedAt != nil || (d.Latest != nil && d.Latest.Source == "fixture") {
 				http.Error(w, "cohort contains an unavailable device", 422)
 				return
+			}
+			if d.Name != "" {
+				deviceNames[d.DeviceID] = d.Name
 			}
 		}
 	}
@@ -171,7 +178,7 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "lifecycle data unavailable", 503)
 			return
 		}
-		item := budgetInput(id, scope, saved, action)
+		item := budgetInput(id, deviceNames[id], scope, saved, action)
 		item.Reasons = reasons
 		if !addBudgetQuotes(&item, byDevice[id]) {
 			http.Error(w, "quotes require a current repair or upgrade recommendation", http.StatusUnprocessableEntity)
@@ -214,10 +221,15 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		return strings.Compare(a.ComponentID, b.ComponentID)
 	})
 	w.Header().Set("Content-Type", "application/json")
+	var replyNames map[string]string
+	if len(deviceNames) > 0 {
+		replyNames = deviceNames
+	}
 	_ = json.NewEncoder(w).Encode(struct {
 		PartsEstimate  pricing.PartsEstimate       `json:"parts_estimate"`
 		GeneratedAt    time.Time                   `json:"generated_at"`
 		CycleDate      string                      `json:"cycle_date"`
+		DeviceNames    map[string]string           `json:"device_names,omitempty"`
 		Plan           lifecycle.ReplacementBudget `json:"plan"`
 		ReplaceAllNet  *lifecycle.BudgetRange      `json:"replace_all_net"`
 		EvidenceLedNet *lifecycle.BudgetRange      `json:"evidence_led_net"`
@@ -226,7 +238,7 @@ func (s *Service) replacementBudget(w http.ResponseWriter, r *http.Request) {
 		SystemCost     *lifecycle.BudgetRange      `json:"system_cost_override"`
 		DisposalMinor  *int64                      `json:"disposal_minor_per_replaced_system"`
 		ResaleMinor    *int64                      `json:"resale_minor_per_replaced_system"`
-	}{estimate, now, scope.CycleDate.Format(time.DateOnly), budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes, nonNilQuoteRefs(lapsing), scope.SystemCost, scope.DisposalMinor, scope.ResaleMinor})
+	}{estimate, now, scope.CycleDate.Format(time.DateOnly), replyNames, budget, netBudget(budget.ReplaceAll.Total, budget.FleetSize, scope), netBudget(budget.EvidenceLed.Total, budget.Replace, scope), quotes, nonNilQuoteRefs(lapsing), scope.SystemCost, scope.DisposalMinor, scope.ResaleMinor})
 }
 
 // budgetQuoteRef names a reviewed quote that is valid today but lapses
@@ -244,8 +256,8 @@ func nonNilQuoteRefs(refs []budgetQuoteRef) []budgetQuoteRef {
 	return refs
 }
 
-func budgetInput(id string, scope replacementBudgetScope, saved webconsole.SavedLifecycleInputs, action string) lifecycle.BudgetDevice {
-	out := lifecycle.BudgetDevice{DeviceID: id, Currency: scope.Currency, Action: action, ReplacementCost: scope.SystemCost}
+func budgetInput(id, name string, scope replacementBudgetScope, saved webconsole.SavedLifecycleInputs, action string) lifecycle.BudgetDevice {
+	out := lifecycle.BudgetDevice{DeviceID: id, DeviceName: name, Currency: scope.Currency, Action: action, ReplacementCost: scope.SystemCost}
 	if saved.PartCategory != nil {
 		out.ComponentCategory = *saved.PartCategory
 	}
