@@ -25,16 +25,7 @@ type hardwareReporter struct {
 }
 
 func startHardwareReporter(ctx context.Context, store *identityStore, sender *meshEvidenceSender, caps []string) *hardwareReporter {
-	r := &hardwareReporter{store: store, wake: make(chan struct{}, 1), collect: telemetry.PlatformHardwareIdentity, client: func() *http.Client {
-		// Borrow the concurrent HTTP client. Only evidence owns reconnects,
-		// key fallback and teardown. A session reset can discard this attempt.
-		sender.mu.Lock()
-		defer sender.mu.Unlock()
-		if sender.closed || sender.client == nil {
-			return nil
-		}
-		return sender.client.HTTPClient()
-	}}
+	r := &hardwareReporter{store: store, wake: make(chan struct{}, 1), collect: telemetry.PlatformHardwareIdentity, client: sender.borrowHTTPClient}
 	r.observe(caps)
 	go r.run(ctx)
 	return r

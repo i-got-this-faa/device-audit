@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/internal/releasekeys"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/telemetry"
@@ -221,6 +222,14 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 			<-drained
 		}
 	}()
+	// Set by the service only where the root updater is installed.
+	if os.Getenv("DEVICE_AUDIT_UPDATES") == "1" {
+		if trusted := releasekeys.Trusted(); len(trusted) == 0 {
+			logf("agent updates are off: this build trusts no release key")
+		} else {
+			go newAgentUpdater(stateDir, trusted, sender, logf).run(ctx)
+		}
+	}
 	inventoryReader := telemetry.NewInventoryReader()
 	var pendingInventory bool
 	reportOnce := func() error {
@@ -259,6 +268,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	if err := reportOnce(); err != nil {
 		return err
 	}
+	notifyReady()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {

@@ -142,6 +142,18 @@ func (s *meshEvidenceSender) close() {
 	}
 }
 
+// borrowHTTPClient returns the concurrent HTTP client, or nil without a
+// session. Only evidence owns reconnects, key fallback and teardown, and a
+// session reset can end a borrowed request.
+func (s *meshEvidenceSender) borrowHTTPClient() *http.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.client == nil {
+		return nil
+	}
+	return s.client.HTTPClient()
+}
+
 func (s *meshEvidenceSender) send(ctx context.Context, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
