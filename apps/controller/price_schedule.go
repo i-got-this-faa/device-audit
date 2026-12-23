@@ -17,6 +17,7 @@ type priceConfig struct {
 	provider pricing.Provider
 	market   string
 	budget   int
+	freeTier bool
 }
 
 func configuredPrices(databaseURL, deploymentID string) (priceConfig, error) {
@@ -26,12 +27,27 @@ func configuredPrices(databaseURL, deploymentID string) (priceConfig, error) {
 		return cfg, priceProviderError{err}
 	}
 	cfg.provider = p
+	switch os.Getenv("DEVICE_AUDIT_PART_PRICES_FREE_TIER") {
+	case "", "false":
+	case "true":
+		cfg.freeTier = true
+		if p != nil {
+			if _, ok := p.(*pricing.Shopping); !ok || databaseURL == "" || deploymentID == "" {
+				return cfg, errors.New("free pricing requires PostgreSQL, a deployment ID and SerpApi without fallback")
+			}
+		}
+	default:
+		return cfg, errors.New("set DEVICE_AUDIT_PART_PRICES_FREE_TIER to true or false")
+	}
 	switch os.Getenv("DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED") {
 	case "", "false":
 		return cfg, nil
 	case "true":
 	default:
 		return cfg, errors.New("set DEVICE_AUDIT_PART_PRICES_SCHEDULE_ENABLED to true or false")
+	}
+	if cfg.freeTier {
+		return cfg, errors.New("disable scheduled pricing for free lookups")
 	}
 	if p == nil {
 		return cfg, errors.New("set DEVICE_AUDIT_PART_PRICES_ENABLED=true with a provider key or disable scheduled pricing")

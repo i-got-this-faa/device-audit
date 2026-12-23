@@ -85,8 +85,14 @@ func NewAPI(cfg Config) *API {
 	if cfg.MeshStatus == "" {
 		cfg.MeshStatus = "not_configured"
 	}
+	var devices map[string]Device
+	if cfg.MeshStatus != "mesh" {
+		devices = make(map[string]Device)
+	} else if cfg.DatabaseStatus != "connected" {
+		panic("mesh requires PostgreSQL")
+	}
 	return &API{
-		devices:        make(map[string]Device),
+		devices:        devices,
 		maxDevices:     cfg.MaxDevices,
 		database:       cfg.DatabaseStatus,
 		schema:         cfg.SchemaVersion,
@@ -111,6 +117,12 @@ func NewAPI(cfg Config) *API {
 
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mode, storage := "production", "postgresql"
+	if a.devices != nil {
+		mode, storage = "development", "memory"
+		mux.HandleFunc("POST /v1/telemetry", a.ingest)
+		mux.HandleFunc("GET /v1/devices/{id}", a.device)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		enrollment := "not_configured"
 		if a.enrollment != nil {
@@ -147,8 +159,8 @@ func (a *API) Handler() http.Handler {
 		}
 		writeJSON(w, code, map[string]any{
 			"status":          status,
-			"mode":            "development",
-			"sample_storage":  "memory",
+			"mode":            mode,
+			"sample_storage":  storage,
 			"database":        database,
 			"schema_version":  a.schema,
 			"auth":            a.authStatus,
@@ -160,8 +172,6 @@ func (a *API) Handler() http.Handler {
 			"audit_anchoring": auditAnchors,
 		})
 	})
-	mux.HandleFunc("POST /v1/telemetry", a.ingest)
-	mux.HandleFunc("GET /v1/devices/{id}", a.device)
 	webconsole.RegisterConsoleUI(mux, a.consoleUI)
 	if a.auth != nil {
 		a.auth.Register(mux)

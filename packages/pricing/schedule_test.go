@@ -64,3 +64,22 @@ func TestScheduleBreakerAndSharedCache(t *testing.T) {
 		t.Fatal("lost stale result", err)
 	}
 }
+
+func TestFreeTierCacheAndLimitAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	p, store := &stubProvider{}, &scheduleFixture{}
+	c := NewCatalogue(FreeTier(p, store), nil)
+	part := PublicPart{"Kingston", "KVR-123"}
+	for i := 0; i < 8; i++ {
+		if _, err := c.Lookup(ctx, part, "IN", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.Lookup(ctx, part, "IN", false); err != nil {
+		t.Fatal(err)
+	}
+	c = NewCatalogue(FreeTier(p, store), nil)
+	if _, err := c.Lookup(ctx, part, "IN", true); err != ErrQuota || p.calls != 8 {
+		t.Fatal(err, p.calls)
+	}
+}

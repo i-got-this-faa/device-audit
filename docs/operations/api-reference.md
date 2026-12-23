@@ -563,6 +563,8 @@ version, not a contract version.
 }
 ```
 
+The example above describes development. Mesh controllers report `mode=production` and `sample_storage=postgresql` and disable unsigned fixture routes. Check `/readyz` for live readiness.
+
 ### Session and role bindings
 
 `GET /auth/session` returns the values a browser client needs for state-changing

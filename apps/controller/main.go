@@ -372,6 +372,12 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			if repository != nil {
 				store = repository.PartPriceStore()
 			}
+			if prices.freeTier {
+				if repository == nil {
+					return errors.New("free pricing requires persistent usage tracking")
+				}
+				prices.provider = pricing.FreeTier(prices.provider, repository)
+			}
 			catalogue = pricing.NewCatalogue(prices.provider, store)
 			if prices.budget > 0 {
 				schedule = pricing.NewSchedule(catalogue, repository, prices.market, prices.budget)
@@ -614,6 +620,10 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			}
 		}
 	}
+	if *transport == "mesh" && repository == nil {
+		listener.Close()
+		return errors.New("mesh requires durable bootstrap admission and administrator HTTPS")
+	}
 	api := controller.NewAPI(controller.Config{
 		EnrollmentAdmission: limiters[controller.AdmissionEnrollment],
 		QueryAdmission:      limiters[controller.AdmissionQuery],
@@ -669,10 +679,6 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 	server := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
 	if *transport == "mesh" {
-		if repository == nil {
-			listener.Close()
-			return errors.New("mesh requires durable bootstrap admission and administrator HTTPS")
-		}
 		ackKey, err := loadAcknowledgementKey(*ackKeyFile)
 		if err != nil {
 			listener.Close()
