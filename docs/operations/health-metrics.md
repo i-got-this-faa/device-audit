@@ -131,7 +131,8 @@ Evaluated kinds (`packages/contracts/alerts_v1.go`):
   records a non-initial `replaced` or `removed` part. Summarizes only component
   ID and change kind (never a serial), stays open until an administrator
   acknowledges it, and resolves on the next evaluator pass.
-- `controller_ops`: derived from the firing `OpsThresholds` alerts above.
+- `controller_ops`: derived from the firing `OpsThresholds` alerts above, or an
+  agent rollout that [paused](agent-updates.md).
   Visible only to administrators on `/console/api/alerts`.
 
 External systems can poll `GET /v1/notifications` for ordered alert transitions

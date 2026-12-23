@@ -46,6 +46,8 @@ type MeshConfig struct {
 	// admits everything. A refused request never reached storage and is not
 	// acknowledged, so the endpoint retains its signed envelope and retries.
 	EvidenceAdmission *AdmissionLimiter
+	// AgentRelease is offered to devices that update themselves. Nil offers none.
+	AgentRelease *AgentRelease
 	// AcknowledgementKey signs CT04 receipts. It is a controller application
 	// key, separate from the mesh key, device keys and any chain signer.
 	AcknowledgementKey ed25519.PrivateKey
@@ -148,6 +150,8 @@ func MeshHTTPServer(cfg MeshConfig) (*http.Server, error) {
 	mux.HandleFunc("POST /v1/performance-feedback", func(w http.ResponseWriter, r *http.Request) {
 		handlePerformanceFeedback(w, r, cfg)
 	})
+	mux.HandleFunc("POST /v1/agent-update", func(w http.ResponseWriter, r *http.Request) { handleAgentUpdateCheck(w, r, cfg) })
+	mux.HandleFunc("GET /v1/agent-update/agents/{target}", func(w http.ResponseWriter, r *http.Request) { handleAgentUpdateBinary(w, r, cfg) })
 	mux.HandleFunc("POST /v1/diagnostics/poll", func(w http.ResponseWriter, r *http.Request) {
 		handleDiagnosticPoll(w, r, cfg)
 	})
