@@ -753,4 +753,16 @@ func TestAgentDownloadOutlivesTheServerWriteTimeout(t *testing.T) {
 	if data, err := io.ReadAll(response.Body); err != nil || !bytes.Equal(data, binary) {
 		t.Fatalf("got %d of %d bytes, err %v", len(data), len(binary), err)
 	}
+
+	// Anonymous callers cannot hold more than the limit of slow connections.
+	service.longDownloads.Store(maxLongAgentDownloads)
+	response, err = server.Client().Get(server.URL + "/v1/enrollment/agents/endpoint-agent-linux-amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := io.ReadAll(response.Body); err == nil {
+		t.Error("a download above the limit outlived the server write timeout")
+	}
 }

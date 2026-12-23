@@ -500,6 +500,14 @@ func (s *evidenceSpool) discardHead(seq uint64) error {
 	return nil
 }
 
+// passed reports whether the queue no longer holds this record. A full daemon
+// queue can drop its head while that head is being sent.
+func (s *evidenceSpool) passed(seq uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.failed && !s.legacyMore && (len(s.queue) == 0 || s.queue[0].sequence > seq)
+}
+
 // replaceIncompatibleHead durably enqueues a freshly signed downgrade
 // replacement at the tail of the spool and removes the incompatible head that
 // was rejected by a downgraded controller. Committing the replacement before

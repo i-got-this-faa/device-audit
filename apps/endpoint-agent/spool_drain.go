@@ -106,6 +106,9 @@ func drainEvidenceWithRecovery(ctx context.Context, spool *evidenceSpool, key ed
 		if err != nil {
 			if recoverDowngrade != nil {
 				recovered, recErr := recoverDowngrade(envelope, ack, err)
+				if recErr != nil && spool.passed(envelope.Sequence) {
+					continue
+				}
 				if recErr != nil {
 					return fmt.Errorf("spool sequence %d retained: %w", envelope.Sequence, recErr)
 				}
@@ -117,7 +120,7 @@ func drainEvidenceWithRecovery(ctx context.Context, spool *evidenceSpool, key ed
 			logDeliveryFailure(logf, err)
 			return fmt.Errorf("spool sequence %d retained: %w", envelope.Sequence, err)
 		}
-		if err := spool.acknowledge(key, ack); err != nil {
+		if err := spool.acknowledge(key, ack); err != nil && !spool.passed(envelope.Sequence) {
 			logDeliveryFailure(logf, withDeliveryReason(deliveryReasonAckVerificationFail, "acknowledgement verification or commit failed", err))
 			return err
 		}

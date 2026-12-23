@@ -140,6 +140,39 @@ func TestDaemonQueueKeepsTheNewestReports(t *testing.T) {
 	}
 }
 
+func TestDaemonDropsTheReportBeingSent(t *testing.T) {
+	key, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, accepted := range []bool{true, false} {
+		spool, _, next := daemonFixture(t, 24*time.Hour) // room for two
+		for range 2 {
+			if err := queueNewest(spool, next(), t.Logf); err != nil {
+				t.Fatal(err)
+			}
+		}
+		attempts := 0
+		downgrade := func(e contracts.EvidenceEnvelopeV1, _ contracts.AcknowledgementV1, _ error) (bool, error) {
+			return true, spool.replaceIncompatibleHead(e.Sequence, next())
+		}
+		err := drainEvidenceWithRecovery(t.Context(), spool, key, func(_ context.Context, _ []byte, e contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+			if attempts++; attempts == 1 {
+				if err := queueNewest(spool, next(), t.Logf); err != nil {
+					t.Fatal(err)
+				}
+				if !accepted {
+					return rejection(contracts.EnvelopeRejectionInvalidPayload)
+				}
+			}
+			return spoolTestAck(t, private, e), nil
+		}, nil, t.Logf, downgrade)
+		if err != nil || attempts != 3 || len(spool.queue) != 0 {
+			t.Errorf("accepted=%v: %d attempts, %d queued, err %v", accepted, attempts, len(spool.queue), err)
+		}
+	}
+}
+
 func TestDaemonReplacesADamagedQueue(t *testing.T) {
 	store, path, id, receipt := admittedStore(t)
 	defer store.close()

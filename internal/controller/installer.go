@@ -342,8 +342,13 @@ func (s *EnrollmentService) installScript(w http.ResponseWriter, r *http.Request
 
 // downloadAgent serves an endpoint-agent binary. The binaries are public; the
 // script checks each against the SHA-256 rendered into it.
-// agentDownloadTimeout matches the time that onboard.sh allows.
-const agentDownloadTimeout = 5 * time.Minute
+const (
+	// agentDownloadTimeout matches the time that onboard.sh allows.
+	agentDownloadTimeout = 5 * time.Minute
+	// maxLongAgentDownloads bounds the connections that an anonymous caller can
+	// hold that long. Downloads above it keep the server's short write timeout.
+	maxLongAgentDownloads = 16
+)
 
 func (s *EnrollmentService) downloadAgent(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
@@ -364,9 +369,12 @@ func (s *EnrollmentService) downloadAgent(w http.ResponseWriter, r *http.Request
 		}
 		// The server's write timeout suits small answers and would cut off this
 		// file on a slow link.
-		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(agentDownloadTimeout)); err != nil {
-			slog.Warn("agent download keeps the server write timeout", "error", err)
+		if s.longDownloads.Add(1) <= maxLongAgentDownloads {
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(agentDownloadTimeout)); err != nil {
+				slog.Warn("agent download keeps the server write timeout", "error", err)
+			}
 		}
+		defer s.longDownloads.Add(-1)
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 		http.ServeContent(w, r, name, info.ModTime(), file)

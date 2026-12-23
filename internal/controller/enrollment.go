@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/internal/controller/onboard"
@@ -25,7 +26,8 @@ type EnrollmentService struct {
 	windowsSetupURL             string
 	meshDelivery                *contracts.MeshDeliveryConfigV1
 	// agents are the endpoint-agent binaries the onboarding script downloads.
-	agents []onboard.Agent
+	agents        []onboard.Agent
+	longDownloads atomic.Int64
 	// tlsPin is the base64 SHA-256 of the serving certificate's public key,
 	// which the console's curl command pins when the deployment CA is private.
 	tlsPin string

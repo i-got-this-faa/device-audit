@@ -2997,4 +2997,5 @@ the queue stopped delivery until an administrator archived it by hand.
   is worth more and the oldest is about to expire.
 - **A refused device keeps its queue.** An administrator can restore admission.
 - **Agent downloads have five minutes.** The controller's 15-second write limit
-  cut off the 22 MB file on links slower than about 12 Mbit/s.
+  cut off the 22 MB file on links slower than about 12 Mbit/s. Only 16 downloads
+  at once get the longer time, because the route needs no sign-in.
