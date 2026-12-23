@@ -2,8 +2,6 @@ package telemetry
 
 import (
 	"maps"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -32,6 +30,9 @@ func TestUdisksNVMeHealth(t *testing.T) {
 	if _, ok := udisksNVMeHealth(properties, attributes, now.Add(4*time.Hour)); ok {
 		t.Error("accepted a stale reading")
 	}
+	if _, ok := udisksNVMeHealth(properties, attributes, now.Add(-time.Hour)); ok {
+		t.Error("accepted a reading from the future")
+	}
 	missing := maps.Clone(attributes)
 	delete(missing, "media_errors")
 	if _, ok := udisksNVMeHealth(properties, missing, now); ok {
@@ -46,20 +47,21 @@ func TestUdisksNVMeHealth(t *testing.T) {
 
 func TestUdisksDriveMatchesTheController(t *testing.T) {
 	root := t.TempDir()
-	writeSysfs(t, root, map[string]string{"class/nvme/nvme1/transport": "pcie", "block/nvme0n1/size": "1"})
-	// Namespace numbers follow the subsystem, not always the controller.
-	if err := os.Symlink(filepath.Join(root, "class/nvme/nvme1"), filepath.Join(root, "block/nvme0n1/device")); err != nil {
-		t.Fatal(err)
+	writeSysfs(t, root, map[string]string{"class/nvme/nvme0/serial": "S1      ", "class/nvme/nvme1/serial": "S2", "class/nvme/nvme2/serial": ""})
+	drive := func(serial string) map[string]map[string]dbus.Variant {
+		return map[string]map[string]dbus.Variant{udisksDrive: {"Serial": dbus.MakeVariant(serial)}, udisksNVMe: {}}
 	}
-	const block, drive = "/org/freedesktop/UDisks2/block_devices/nvme0n1", dbus.ObjectPath("/org/freedesktop/UDisks2/drives/x")
 	objects := map[dbus.ObjectPath]map[string]map[string]dbus.Variant{
-		block: {udisksBlock: {"Drive": dbus.MakeVariant(drive)}},
-		drive: {udisksNVMe: {}},
+		"/a": drive("S1"), "/b": drive("S2"), "/c": drive("S2"), "/d": drive(""),
+		// A SATA disk has no NVMe interface.
+		"/e": {udisksDrive: {"Serial": dbus.MakeVariant("S1")}},
 	}
-	if path, ok := udisksDrive(objects, root, linuxDrive{Name: "nvme1", Bus: "nvme"}); !ok || path != drive {
-		t.Errorf("nvme1 = %q, %v", path, ok)
+	if path, ok := udisksNVMeDrive(objects, root, linuxDrive{Name: "nvme0", Bus: "nvme"}); !ok || path != "/a" {
+		t.Errorf("nvme0 = %q, %v", path, ok)
 	}
-	if path, ok := udisksDrive(objects, root, linuxDrive{Name: "nvme0", Bus: "nvme"}); ok {
-		t.Errorf("nvme0 = %q", path)
+	for _, name := range []string{"nvme1", "nvme2", "nvme3"} {
+		if path, ok := udisksNVMeDrive(objects, root, linuxDrive{Name: name, Bus: "nvme"}); ok {
+			t.Errorf("%s matched %q without a unique serial number", name, path)
+		}
 	}
 }

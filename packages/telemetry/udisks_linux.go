@@ -3,8 +3,8 @@ package telemetry
 import (
 	"context"
 	"path/filepath"
-	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -13,12 +13,10 @@ import (
 
 const (
 	udisksName    = "org.freedesktop.UDisks2"
-	udisksBlock   = udisksName + ".Block"
+	udisksDrive   = udisksName + ".Drive"
 	udisksNVMe    = udisksName + ".NVMe.Controller"
-	udisksTimeout = 5 * time.Second
+	udisksTimeout = 2 * time.Second // Leaves the condition reader time to report the batteries.
 )
-
-var nvmeBlockPath = regexp.MustCompile(`^/org/freedesktop/UDisks2/block_devices/(nvme[0-9]+n[0-9]+)$`)
 
 // udisksWarnings is the critical warning byte in bit order, as udisks names it.
 var udisksWarnings = []string{"spare", "temperature", "degraded", "readonly", "volatile_mem", "pmr_readonly"}
@@ -42,7 +40,7 @@ func udisksHealth(ctx context.Context, root string) []contracts.StorageCondition
 	}
 	var out []contracts.StorageConditionV1
 	for _, d := range linuxDrives(root) {
-		path, ok := udisksDrive(objects, root, d)
+		path, ok := udisksNVMeDrive(objects, root, d)
 		if !ok {
 			continue
 		}
@@ -59,27 +57,25 @@ func udisksHealth(ctx context.Context, root string) []contracts.StorageCondition
 	return out
 }
 
-// udisksDrive finds the udisks object of an NVMe controller through one of its
-// namespaces.
-func udisksDrive(objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant, root string, d linuxDrive) (dbus.ObjectPath, bool) {
-	if d.Bus != "nvme" {
+// udisksNVMeDrive finds a controller's udisks object by serial number. Block
+// device names do not work: a namespace can belong to a subsystem instead of a
+// controller. Two drives with one serial number match neither.
+func udisksNVMeDrive(objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant, root string, d linuxDrive) (found dbus.ObjectPath, ok bool) {
+	serial := readSysfsString(filepath.Join(root, "class/nvme", d.Name, "serial"))
+	if d.Bus != "nvme" || serial == "" {
 		return "", false
 	}
 	for path, interfaces := range objects {
-		m := nvmeBlockPath.FindStringSubmatch(string(path))
-		if m == nil {
+		reported, _ := interfaces[udisksDrive]["Serial"].Value().(string)
+		if _, isNVMe := interfaces[udisksNVMe]; !isNVMe || strings.TrimSpace(reported) != serial {
 			continue
 		}
-		controller, err := filepath.EvalSymlinks(filepath.Join(root, "block", m[1], "device"))
-		if err != nil || filepath.Base(controller) != d.Name {
-			continue
+		if ok {
+			return "", false
 		}
-		drive, ok := interfaces[udisksBlock]["Drive"].Value().(dbus.ObjectPath)
-		if _, isNVMe := objects[drive][udisksNVMe]; ok && isNVMe {
-			return drive, true
-		}
+		found, ok = path, true
 	}
-	return "", false
+	return found, ok
 }
 
 // udisksNVMeHealth converts the cached log page. It reports false when a field
@@ -106,7 +102,7 @@ func udisksNVMeHealth(properties, attributes map[string]dbus.Variant, now time.T
 		h.CriticalWarning |= 1 << bit
 	}
 	updated := time.Unix(int64(field[uint64](properties, "SmartUpdated", &complete)), 0)
-	return h, complete && now.Sub(updated) <= storageHealthMaxAge
+	return h, complete && freshReading(updated, now)
 }
 
 func field[T any](values map[string]dbus.Variant, name string, complete *bool) T {

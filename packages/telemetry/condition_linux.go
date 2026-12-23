@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -151,8 +152,15 @@ func decodeStorageHealth(b []byte) []contracts.StorageConditionV1 {
 	return drives
 }
 
+// freshReading also refuses a time in the future: after the clock steps back,
+// the age of such a reading is unknown.
+func freshReading(at, now time.Time) bool {
+	age := now.Sub(at)
+	return age >= 0 && age <= storageHealthMaxAge
+}
+
 func readStorageHealth(path string, now time.Time) []contracts.StorageConditionV1 {
-	if st, err := os.Lstat(path); err != nil || now.Sub(st.ModTime()) > storageHealthMaxAge {
+	if st, err := os.Lstat(path); err != nil || !freshReading(st.ModTime(), now) {
 		return nil
 	}
 	b, err := readRootFile(path)
@@ -163,16 +171,19 @@ func readStorageHealth(path string, now time.Time) []contracts.StorageConditionV
 }
 
 // PlatformCondition reads battery wear from sysfs and drive health from the
-// snapshot that WriteStorageHealth publishes, or from udisks2 when there is no
-// fresh snapshot. Drives that neither covers are listed with permission_denied
-// counters.
+// snapshot that WriteStorageHealth publishes. udisks2 supplies NVMe drives that
+// no fresh snapshot covers. Drives that neither covers are listed with
+// permission_denied counters.
 func PlatformCondition(ctx context.Context) (*contracts.ConditionV1, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	health := readStorageHealth(storageHealthSnapshot, time.Now())
-	if health == nil {
-		health = udisksHealth(ctx, "/sys")
+	if slices.ContainsFunc(linuxDrives("/sys"), func(d linuxDrive) bool {
+		return d.Bus == "nvme" && !slices.ContainsFunc(health, func(s contracts.StorageConditionV1) bool { return s.ID == d.ID })
+	}) {
+		// The snapshot comes last, so it wins for a drive that both cover.
+		health = append(udisksHealth(ctx, "/sys"), health...)
 	}
 	return linuxCondition("/sys", health)
 }
