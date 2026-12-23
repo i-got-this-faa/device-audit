@@ -157,7 +157,8 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 				replacement, replaced, reSignErr := reSignWithoutComponents(store, envelope, time.Now())
 				if reSignErr == nil && replaced {
 					logf("controller rejected component part_number (invalid_payload); retrying sequence %d as %d without components", envelope.Sequence, replacement.Sequence)
-					ack, caps, err = sendOnce(sampleCtx, replacement)
+					envelope = replacement
+					ack, caps, err = sendOnce(sampleCtx, envelope)
 				}
 			}
 		}
@@ -168,7 +169,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		}
 		pendingInventory = false
 		allowPartNumber = slices.Contains(caps, contracts.CapabilityComponentPartNumber)
-		logf("telemetry delivered: status=%s sequence=%d", ack.Status, ack.LastSequence)
+		logf("telemetry delivered: status=%s sequence=%d", ack.Status, envelope.Sequence)
 	}
 
 	reportOnce()

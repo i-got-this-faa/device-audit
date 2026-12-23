@@ -281,8 +281,12 @@ health requests only with `CAP_SYS_ADMIN` (NVMe) or `CAP_SYS_RAWIO` (SATA), so
 `device-audit-storage.timer`. It sends only read commands: NVMe log page 02h,
 ATA SMART READ DATA and SMART RETURN STATUS. It writes
 `/run/device-audit/storage-health.json`, which the daemon adds to its samples.
-When that file is missing or older than three hours, the drives report
-`permission_denied`. SAS, USB and virtual drives are not reported, and Linux
+When that file is missing or older than three hours, the daemon asks the
+udisks2 service for NVMe health if it is already running. It also asks for an
+NVMe drive that the file does not list. The service answers any user,
+so an agent installed without the root command still reports NVMe drives.
+Other drives then report `permission_denied`. SAS, USB and virtual drives are
+not reported, and Linux
 sends no memory error counts. Component IDs are the inventory IDs, such as
 `storage:nvme0` and `battery:BAT0`. macOS sends no condition block.
 
