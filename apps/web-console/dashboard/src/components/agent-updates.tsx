@@ -1,0 +1,129 @@
+"use client";
+
+import { useState } from "react";
+import { z } from "zod";
+import { useConsoleWorkspace } from "@/components/console-workspace";
+import { DataTable, columnsFor } from "@/components/data-table";
+import { DeviceLink } from "@/components/device-name";
+import { SectionCards } from "@/components/section-cards";
+import { StatusText, type Tone } from "@/components/status-text";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { adminRequest } from "@/lib/admin-request";
+import { signInTarget } from "@/lib/console-routes";
+import { useConsoleData } from "@/lib/use-console-data";
+
+const api = "/console/api/agent-updates";
+const count = z.int().nonnegative();
+const device = z.object({ id: z.string(), name: z.string(), version: z.string(), state: z.enum(["waiting", "updating", "failed", "manual"]), reason: z.string() });
+const report = z.object({
+  version: z.string(), problem: z.string(), automatic: z.boolean(), approved_version: z.string(), changed_at: z.string().nullable(),
+  paused: z.boolean(), current: count, waiting: count, updating: count, failed: count, manual: count, devices: device.array(),
+});
+const readReport = (value: unknown) => report.safeParse(value).data;
+type Report = z.infer<typeof report>;
+type Device = z.infer<typeof device>;
+const byDevice = columnsFor<Device>();
+
+const reasons: Record<string, string> = {
+  start_failed: "The new agent did not start, so the old one was put back.",
+  untrusted: "The device refused the download: it did not match the signed release.",
+  storage: "The device could not write the new agent. Check its free disk space.",
+  interrupted: "The computer stopped during each try, so the old agent was put back.",
+  unfinished: "The device began to install and has not reported with the new version since.",
+};
+
+function status(d: Device, data: Report): { text: string; tone: Tone; detail: string } {
+  switch (d.state) {
+    case "failed": return { text: "Failed", tone: "bad", detail: reasons[d.reason] ?? "The update did not work." };
+    case "updating": return { text: "Updating", tone: "good", detail: "Downloading or installing." };
+    case "manual": return { text: "By hand", tone: "idle", detail: "This agent cannot update itself. Run the installer from Onboarding once." };
+  }
+  if (!data.version) return { text: "Waiting", tone: "idle", detail: "This controller has no signed release to offer." };
+  if (data.paused) return { text: "Paused", tone: "warn", detail: "Waits until you let the update continue." };
+  if (!approved(data)) return { text: "Not approved", tone: "warn", detail: `Waits until you approve ${data.version}.` };
+  return { text: "Next", tone: "idle", detail: "Updates when its turn comes." };
+}
+
+const approved = (data: Report) => data.automatic || data.approved_version === data.version;
+
+export function AgentUpdates() {
+  const { session } = useConsoleWorkspace();
+  if (session.role !== "admin") return <p className="p-6" role="alert">Agent updates require a deployment administrator.</p>;
+  return <AgentUpdatesAdmin />;
+}
+
+function AgentUpdatesAdmin() {
+  const { state, refresh } = useConsoleData(api, readReport);
+  if (state.kind === "loading") return <p className="p-6" role="status">Loading agent updates…</p>;
+  if (state.kind === "error") return <div className="p-6" role="alert">Couldn’t load agent updates. <Button onClick={refresh}>Retry</Button></div>;
+  const data = state.value;
+  const behind = data.waiting + data.updating + data.failed + data.manual;
+  return <div className="flex min-w-0 flex-col gap-4 py-4 md:gap-6 md:py-6">
+    <SectionCards items={[
+      { label: "Up to date", value: `${data.current} of ${data.current + behind}`, summary: data.version },
+      { label: "Updating now", value: data.updating },
+      { label: "Waiting", value: data.waiting },
+      { label: "Need attention", value: data.failed + data.manual, summary: data.manual ? `${data.manual} to update by hand` : undefined },
+    ]} />
+    <div className="flex min-w-0 flex-col gap-4 px-4 md:gap-6 lg:px-6">
+      <Policy data={data} onChanged={refresh} />
+      <section className="grid gap-2"><h2 className="font-medium">Devices with an older agent</h2>
+        <DataTable label="Devices with an older agent" data={data.devices} getRowId={d => d.id} empty="Every device runs the current agent."
+          columns={[
+            byDevice.accessor(d => d.name || d.id, { id: "device", header: "Device", cell: c => {
+              const d = c.row.original;
+              return <DeviceLink id={d.id} name={d.name} href={"/console/devices/" + encodeURIComponent(d.id)} />;
+            } }),
+            byDevice.accessor("version", { header: "Agent" }),
+            byDevice.accessor(d => status(d, data).text, { id: "status", header: "Status", cell: c => <StatusText tone={status(c.row.original, data).tone}>{c.getValue()}</StatusText> }),
+            byDevice.accessor(d => status(d, data).detail, { id: "detail", header: "What happens next", cell: c => <span className="whitespace-normal">{c.getValue()}</span> }),
+          ]} />
+        {data.devices.length < behind && <p className="text-xs text-muted-foreground">Showing the first {data.devices.length} of {behind} devices.</p>}
+      </section>
+    </div>
+  </div>;
+}
+
+function Policy({ data, onChanged }: { data: Report; onChanged: () => void }) {
+  const { session, sessionExpired } = useConsoleWorkspace();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<{ message: string; status?: number }>();
+  async function send(path: string, method: string, body: unknown) {
+    setBusy(true);
+    setProblem(undefined);
+    const result = await adminRequest(api + path, method, session.csrf_token, body, sessionExpired, { 409: "This controller now serves another version. Reload the page." });
+    setBusy(false);
+    if (result.ok) onChanged();
+    else setProblem(result);
+  }
+  return <Card><CardHeader>
+    <CardTitle>{!data.version ? "No signed release" : data.paused ? `${data.version} is paused` : approved(data) ? `${data.version} is approved` : `${data.version} waits for your approval`}</CardTitle>
+    <CardDescription>{data.version
+      ? "Devices take the agent version that comes with this controller. One device in ten updates at a time, and the update pauses if two devices have trouble."
+      : data.problem}</CardDescription>
+  </CardHeader><CardContent className="grid gap-4">
+    {data.paused && <div role="alert" className="grid justify-items-start gap-2">
+      <p className="text-sm"><StatusText tone="bad">{data.failed} devices had trouble with {data.version}.</StatusText> Look at them below before you let the update continue.</p>
+      <Button variant="outline" disabled={busy} onClick={() => void send("/retry", "POST", {})}>Try again on all devices</Button>
+    </div>}
+    {!data.paused && data.failed > 0 && <Button variant="outline" className="justify-self-start" disabled={busy} onClick={() => void send("/retry", "POST", {})}>Try the failed {data.failed === 1 ? "device" : "devices"} again</Button>}
+    <div className="grid justify-items-start gap-2">
+      <Label htmlFor="agent-update-policy">New versions</Label>
+      <NativeSelect id="agent-update-policy" value={data.automatic ? "automatic" : "manual"} disabled={busy}
+        onChange={e => void send("", "PUT", e.target.value === "automatic" ? { automatic: true } : { automatic: false, approve: data.version })}>
+        <option value="automatic">Install automatically</option>
+        <option value="manual">Wait for my approval</option>
+      </NativeSelect>
+      <p className="text-xs text-muted-foreground">{data.automatic
+        ? "Each controller upgrade also updates the agents."
+        : "Each controller upgrade waits here until you approve its agent version."}</p>
+    </div>
+    {!data.automatic && data.version && (approved(data)
+      ? <Button variant="outline" className="justify-self-start" disabled={busy} onClick={() => void send("", "PUT", { automatic: false })}>Withdraw approval of {data.version}</Button>
+      : <Button className="justify-self-start" disabled={busy} onClick={() => void send("", "PUT", { automatic: false, approve: data.version })}>Approve {data.version}</Button>)}
+    {problem && <p role="alert" className="text-sm">{problem.message}{problem.status === 403 && <> <a className="underline" href={signInTarget("/console/agent-updates")}>Sign in again</a></>}</p>}
+  </CardContent></Card>;
+}
