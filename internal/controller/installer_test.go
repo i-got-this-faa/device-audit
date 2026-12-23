@@ -17,11 +17,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/controller/onboard"
 	c "github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -724,5 +726,43 @@ func TestInstallerScriptAndAgents(t *testing.T) {
 	}
 	if status, _, data := get("/v1/enrollment/install.sh", map[string]string{"Authorization": "Bearer " + other.Config.InstallerKey}); reason(status, data) != "403 installer_revoked" {
 		t.Errorf("revoked: %s", reason(status, data))
+	}
+}
+
+// A slow link needs longer than the server's write timeout for this file.
+func TestAgentDownloadOutlivesTheServerWriteTimeout(t *testing.T) {
+	// Larger than the socket buffers, so the server must wait for the client.
+	binary := bytes.Repeat([]byte("agent"), 8<<20)
+	path := filepath.Join(t.TempDir(), "endpoint-agent-linux-amd64")
+	if err := os.WriteFile(path, binary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	service := &EnrollmentService{agents: []onboard.Agent{{Target: "linux-amd64", Path: path}}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/enrollment/agents/{file}", service.downloadAgent)
+	server := httptest.NewUnstartedServer(mux)
+	server.Config.WriteTimeout = 100 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	response, err := server.Client().Get(server.URL + "/v1/enrollment/agents/endpoint-agent-linux-amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	time.Sleep(300 * time.Millisecond)
+	if data, err := io.ReadAll(response.Body); err != nil || !bytes.Equal(data, binary) {
+		t.Fatalf("got %d of %d bytes, err %v", len(data), len(binary), err)
+	}
+
+	// Anonymous callers cannot hold more than the limit of slow connections.
+	service.longDownloads.Store(maxLongAgentDownloads)
+	response, err = server.Client().Get(server.URL + "/v1/enrollment/agents/endpoint-agent-linux-amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := io.ReadAll(response.Body); err == nil {
+		t.Error("a download above the limit outlived the server write timeout")
 	}
 }

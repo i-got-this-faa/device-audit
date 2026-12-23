@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	trainingTimeLimit   = 10 * time.Minute
-	trainingCadence     = 24 * time.Hour
-	trainingAttemptFile = "federated-training.state"
-	trainingAttemptTemp = "federated-training.state.tmp"
+	trainingTimeLimit      = 10 * time.Minute
+	trainingCadence        = 24 * time.Hour
+	trainingUpdateLifetime = time.Hour
+	trainingAttemptFile    = "federated-training.state"
+	trainingAttemptTemp    = "federated-training.state.tmp"
 )
 
 type trainingExecution struct {
@@ -154,7 +155,7 @@ func publishTrainingUpdate(ctx context.Context, stateDir, name string, round con
 	now := clock().UTC()
 	issued := now.Truncate(time.Second)
 	deadline, _ := time.Parse(time.RFC3339, round.Deadline)
-	expires := issued.Add(evidenceLifetime)
+	expires := issued.Add(trainingUpdateLifetime)
 	if deadline.Before(expires) {
 		expires = deadline
 	}

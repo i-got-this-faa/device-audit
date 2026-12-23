@@ -2,17 +2,17 @@
 
 The user explicitly requested a new organization repository and selected reuse
 of Shepherd networking. The attached `chat_handoff_full_transcript.md` ends with
-Turns 15ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“17 describing the current direction. Earlier security and fleet-manager
+Turns 15–17 describing the current direction. Earlier security and fleet-manager
 discussion can drift and does not automatically become product scope.
 
 | Decision | Evidence | Treatment |
 | --- | --- | --- |
-| New repository under i-got-this-faa | Current user request, handoff 15ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“17 | Dedicated `device-audit`; Shepherd remains separate |
+| New repository under i-got-this-faa | Current user request, handoff 15–17 | Dedicated `device-audit`; Shepherd remains separate |
 | Go controller | Handoff 15/17 | Selected |
 | Go endpoint agent | Handoff 17 | Selected |
 | Tailcat / userspace WireGuard / DERP | Current request, handoff 15/17, Shepherd spec 14 | Pinned admitted application adapter; deployed qualification remains open |
 | Bespoke prediction model, no Jev | Explicit user statement in handoff 17 | Selected. #33 packages a standard-library L2 logistic baseline on the ML01 study. A larger architecture and endpoint qualification remain open. The artifact is not an ML05 pass. |
-| Local training + central aggregation | Handoff 15ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“17; supplied claims 1/4/8, pp.26-28; [0059]-[0061], pp.13-14 | Core product capability; source references are mapped in SRC05 #72. Two-endpoint training, validated aggregation and evaluated forecast generation remain implementation work. |
+| Local training + central aggregation | Handoff 15–17; supplied claims 1/4/8, pp.26-28; [0059]-[0061], pp.13-14 | Core product capability; source references are mapped in SRC05 #72. Two-endpoint training, validated aggregation and evaluated forecast generation remain implementation work. |
 | Smart contracts + cryptographic verification | Explicit user statement in handoff 17; description [0078], p.19 and FIG.2, p.31 | Base Mainnet policy selected under #47; contract/deployment implementation open. Claims 1-10 do not expressly specify blockchain or smart contracts. |
 | Python + PyTorch | Assistant marked proposed in handoff 17 | #33 uses the standard library for logistic fitting and inference. #103 uses NumPy in the offline evaluator for device-clustered uncertainty and metrics. |
 | PostgreSQL | Proposed in handoff; provisional decision in #73 below | Selected provisionally for durable storage; pgx connection and migrations implemented in #19; #83 adds a separate transactional signed-device repository, with HTTP integration pending |
@@ -2980,3 +2980,22 @@ neither.
   older than three hours counts as no reading. SATA still needs the root
   command: udisks2 returns converted attributes, and no SATA drive was
   available to check them.
+
+## Reports survive an outage (23 December 2026)
+
+The Linux daemon dropped every report that it could not send at once. On
+Windows, reports expired after one hour, and one expired report at the head of
+the queue stopped delivery until an administrator archived it by hand.
+
+- **Reports are valid for 24 hours.** This is the maximum that the envelope
+  contract already allows. The sequence, not the expiry, prevents replay. Health
+  predictions keep their own one-hour limit on the age of a sample.
+- **An expired report no longer stops delivery.** The controller's signed
+  `expired` answer proves that it never accepted the report.
+- **The Linux daemon queues on disk.** It uses the service's queue. When the
+  queue is full it drops the oldest report, because the newest state of a device
+  is worth more and the oldest is about to expire.
+- **A refused device keeps its queue.** An administrator can restore admission.
+- **Agent downloads have five minutes.** The controller's 15-second write limit
+  cut off the 22 MB file on links slower than about 12 Mbit/s. Only 16 downloads
+  at once get the longer time, because the route needs no sign-in.

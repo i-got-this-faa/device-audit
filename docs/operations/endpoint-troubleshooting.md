@@ -76,8 +76,9 @@ identifiers.
    endpoint retires them after verifying matching signed acknowledgements.
    A lost response can be retried using the exact signed head while the
    controller still holds the accepted record, even if the envelope has
-   since expired. Reconcile an expired head with the controller before
-   archiving it. For an expired head confirmed never accepted, the
+   since expired. The service archives a head itself after the controller's
+   signed `expired` rejection. In other cases, reconcile an expired head with
+   the controller before archiving it. For an expired head confirmed never accepted, the
    [owner-only archive command](../../apps/endpoint-agent/README.md#signed-evidence-spool-tel03-27)
    preserves its bytes without acknowledging it. Use it only with an
    authorized state-owner maintenance path and the writer stopped. The
