@@ -314,6 +314,14 @@ func (h *recoveryHarness) stored() storedRange {
 	return r
 }
 
+// settledCount counts the stored records after the path was cut. A request that
+// already reached the controller or the database can still commit for a moment.
+func (h *recoveryHarness) settledCount() uint64 {
+	h.t.Helper()
+	time.Sleep(2 * time.Second)
+	return h.stored().count
+}
+
 // queued counts signed records waiting in the spool.
 func (h *recoveryHarness) queued() int {
 	h.t.Helper()
@@ -609,7 +617,7 @@ func recoveryScenario(t *testing.T, configured string, forced bool, partition ti
 	h.stopRelay()
 	outage := time.Now()
 	if forced {
-		h.holdNoDelivery("relay down, forced DERP", shortOutage, offset, h.stored().count)
+		h.holdNoDelivery("relay down, forced DERP", shortOutage, offset, h.settledCount())
 		h.startRelay()
 		reconnect := h.waitCollectedAfter("delivery after relay restart", outage, 1, recoveryLimit)
 		// A request already in flight may finish once Tailcat reconnects,
@@ -645,7 +653,7 @@ func recoveryScenario(t *testing.T, configured string, forced bool, partition ti
 	h.stopRelay()
 	ctl.kill()
 	partitioned := time.Now()
-	before := h.stored().count
+	before := h.settledCount()
 	visible := h.holdNoDelivery("long partition", partition, offset, before)
 	log := h.logSince(offset)
 	// The drain worker owns the "not sent" outcome: the relay error must
@@ -684,7 +692,7 @@ func recoveryScenario(t *testing.T, configured string, forced bool, partition ti
 		// each connection, so a restart forces the endpoint to reconnect. The
 		// controller key stays admitted.
 		h.stopRelay()
-		before = h.stored().count
+		before = h.settledCount()
 		h.writeAdmission(pin)
 		h.startRelay()
 		// Failures from the stopped relay are logged before this offset, so
