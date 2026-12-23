@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -31,6 +32,31 @@ func (c deliveryConfig) sender(store *identityStore, id *identity) (*meshEvidenc
 		return nil, err
 	}
 	return newMeshEvidenceSender(store, id, c.MeshServerKey, c.DERPRegionFile, key)
+}
+
+// archiveExpiredHeads lets delivery continue past a head that the controller
+// refused as expired. The controller first looks for an accepted copy, so its
+// signed "expired" proves that it never stored this record. The bytes stay in
+// the archive. Other errors go to next.
+func archiveExpiredHeads(spool *evidenceSpool, next downgradeRecoveryFunc, logf func(string, ...any)) downgradeRecoveryFunc {
+	return func(envelope contracts.EvidenceEnvelopeV1, ack contracts.AcknowledgementV1, sendErr error) (bool, error) {
+		if !rejectedAs(ack, contracts.EnvelopeRejectionExpired) {
+			return next(envelope, ack, sendErr)
+		}
+		// A head that has not expired by this computer's clock means that the
+		// clock is wrong. Delivery stops, as it does for a future timestamp.
+		name, err := spool.archiveExpired(time.Now())
+		if err != nil {
+			logf("spool sequence %d was refused as expired and not archived: %v", envelope.Sequence, err)
+			return false, nil
+		}
+		logf("spool sequence %d expired before delivery; archived as %s", envelope.Sequence, name)
+		return true, nil
+	}
+}
+
+func rejectedAs(ack contracts.AcknowledgementV1, reasons ...string) bool {
+	return ack.Status == "rejected" && ack.RejectionReason != nil && slices.Contains(reasons, *ack.RejectionReason)
 }
 
 type sendEvidence func(context.Context, []byte, contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error)

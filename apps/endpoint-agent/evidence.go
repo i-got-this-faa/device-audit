@@ -22,7 +22,9 @@ const (
 	sequenceStateVersion = "device-audit.endpoint-sequence.v1"
 	// Evidence is signed at submission time; one hour stays inside the v1
 	// 24-hour bound while leaving room for a bounded retry.
-	evidenceLifetime = time.Hour
+	// The contract maximum. A shorter life would lose reports queued during an
+	// outage or while a computer sleeps.
+	evidenceLifetime = contracts.EvidenceMaxLifetimeV1
 )
 
 // sequenceStage is a test seam for forced-restart checks. Production leaves it

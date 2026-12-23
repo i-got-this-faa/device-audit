@@ -477,6 +477,29 @@ func (s *evidenceSpool) archiveExpired(now time.Time) (string, error) {
 	return name, nil
 }
 
+// discardHead deletes the head if it still has this sequence.
+func (s *evidenceSpool) discardHead(seq uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed {
+		return errors.New("spool needs recovery")
+	}
+	if len(s.queue) == 0 || s.queue[0].sequence != seq {
+		return nil
+	}
+	s.failed = true
+	if err := s.root.Remove(recordName(seq)); err != nil {
+		return fmt.Errorf("discard spool head: %w", err)
+	}
+	if err := syncDirectory(s.root); err != nil {
+		return fmt.Errorf("sync spool directory after discard: %w", err)
+	}
+	s.size -= s.queue[0].size
+	s.queue = s.queue[1:]
+	s.failed = false
+	return nil
+}
+
 // replaceIncompatibleHead durably enqueues a freshly signed downgrade
 // replacement at the tail of the spool and removes the incompatible head that
 // was rejected by a downgraded controller. Committing the replacement before

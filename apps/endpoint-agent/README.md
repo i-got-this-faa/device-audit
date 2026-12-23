@@ -151,7 +151,7 @@ Standard input is one exact `device-audit.telemetry.v2` payload (at most
 262144 bytes) whose `device_id` matches the admission receipt. The payload is
 validated before a sequence is consumed and is hashed as supplied, never
 re-encoded. The envelope binds the receipt's deployment, device and signing key
-ID, a one-hour submission validity window and a freshly reserved sequence. The
+ID, a 24-hour submission validity window and a freshly reserved sequence. The
 signer verifies its own signature before printing the envelope. Errors are
 generic and never echo payload content or key material.
 
@@ -598,8 +598,26 @@ The standalone command reports the failure and the service writes it to
 limits. Investigate and restart the service to resume delivery. If a peer is
 refused before HTTP, the endpoint sees a connection failure and retries the
 head. It can report revocation specifically when it receives a verified
-`revoked_key` response. An expired envelope that was never accepted can be
-preserved with the explicit archive command.
+`revoked_key` response.
+
+A signed `expired` rejection does not stop the service. The controller looks for
+an accepted copy before it checks the expiry, so this answer proves that it never
+stored the record. The service archives the head as `expired-<sequence>.json` and
+continues. If the head has not expired by the local clock, the clock is wrong,
+and delivery stops as before.
+
+### Linux daemon queue
+
+`--daemon` signs each report into the same kind of queue, in `evidence` inside
+`--state-dir`, and delivers it oldest first. It holds one envelope lifetime of
+reports (24 hours) and at most 64 MiB. When it is full, the oldest report is
+dropped. The daemon differs from the service in these ways:
+
+- It deletes a report that the controller refused as `expired`, `replay` or
+  `invalid_payload`, logs the reason and continues.
+- After any other refusal it keeps the queue and tries again after each interval.
+- It moves an unreadable queue to `evidence.damaged` and starts a new one. A
+  queue signed with a key that was rotated since counts as unreadable.
 
 See the [delivery validation](../../docs/validation/spool-drain-96.md).
 Relay restart, controller restart and long-partition recovery, with

@@ -272,7 +272,7 @@ func TestSpoolLegacyBatchArchiveAndSession(t *testing.T) {
 	now := time.Now()
 	var envelopes []contracts.EvidenceEnvelopeV1
 	var lines [][]byte
-	for _, when := range []time.Time{now.Add(-2 * time.Hour), now, now} {
+	for _, when := range []time.Time{now.Add(-2 * evidenceLifetime), now, now} {
 		env, err := store.signEvidence(testPayload(receipt.DeviceID), when)
 		if err != nil {
 			t.Fatal(err)

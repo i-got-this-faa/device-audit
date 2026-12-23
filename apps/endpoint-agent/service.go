@@ -396,7 +396,7 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 				logf("controller component_part_number capability=%v", supported)
 			}
 		}
-		recoverDowngrade := newSpoolDowngradeRecovery(store, &sequenceMu, sink, sender.controllerKey, &emitComponents, time.Now, logf)
+		recoverDowngrade := archiveExpiredHeads(sink, newSpoolDowngradeRecovery(store, &sequenceMu, sink, sender.controllerKey, &emitComponents, time.Now, logf), logf)
 		if cfg.upgradeToken == "" {
 			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender, cfg.PeripheralSurveys)
 			if err != nil {

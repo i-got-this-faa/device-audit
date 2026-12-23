@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -214,4 +215,54 @@ func TestSpoolDrainCancelsBackoffWithoutRetiring(t *testing.T) {
 			t.Fatalf("cancellation: err=%v attempts=%d queued=%d", err, attempts, len(spool.queue))
 		}
 	})
+}
+
+// Before this recovery, one expired head ended delivery for every later report.
+func TestSpoolDrainArchivesAnExpiredHead(t *testing.T) {
+	store, path, id, receipt := admittedStore(t)
+	defer store.close()
+	cfg := testServiceConfig(t, path)
+	spool, err := openEvidenceSpool(cfg.EvidenceDir, cfg.MaxEvidenceBytes, cfg.MaxEvidenceRecords, id.signing.Public().(ed25519.PublicKey), receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spool.close()
+	key, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sequences []uint64
+	for _, at := range []time.Time{time.Now().Add(-2 * evidenceLifetime), time.Now()} {
+		e, err := store.signEvidence(testPayload(receipt.DeviceID), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := spool.append(e); err != nil {
+			t.Fatal(err)
+		}
+		sequences = append(sequences, e.Sequence)
+	}
+	refused := func(contracts.EvidenceEnvelopeV1, contracts.AcknowledgementV1, error) (bool, error) {
+		return false, nil
+	}
+	drain := func(current string) error {
+		return drainEvidenceWithRecovery(t.Context(), spool, key, func(_ context.Context, _ []byte, e contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+			reason := contracts.EnvelopeRejectionExpired
+			if e.Sequence == sequences[1] && current == "accepted" {
+				return spoolTestAck(t, private, e), nil
+			}
+			return contracts.AcknowledgementV1{Status: "rejected", RejectionReason: &reason}, errDeliveryBlocked
+		}, nil, t.Logf, archiveExpiredHeads(spool, refused, t.Logf))
+	}
+	// "Expired" for a report that is valid by the local clock means a wrong
+	// clock. It must stay queued.
+	if err := drain("refused"); !errors.Is(err, errDeliveryBlocked) || len(spool.queue) != 1 {
+		t.Fatalf("queued %d, err %v", len(spool.queue), err)
+	}
+	if _, err := spool.root.Lstat(fmt.Sprintf("expired-%016d.json", sequences[0])); err != nil {
+		t.Fatal("expired report was not archived:", err)
+	}
+	if err := drain("accepted"); err != nil || len(spool.queue) != 0 {
+		t.Fatalf("queued %d, err %v", len(spool.queue), err)
+	}
 }

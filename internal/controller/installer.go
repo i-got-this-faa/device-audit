@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
 	"github.com/i-got-this-faa/device-audit/internal/controller/onboard"
@@ -341,6 +342,9 @@ func (s *EnrollmentService) installScript(w http.ResponseWriter, r *http.Request
 
 // downloadAgent serves an endpoint-agent binary. The binaries are public; the
 // script checks each against the SHA-256 rendered into it.
+// agentDownloadTimeout matches the time that onboard.sh allows.
+const agentDownloadTimeout = 5 * time.Minute
+
 func (s *EnrollmentService) downloadAgent(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
 	for _, agent := range s.agents {
@@ -357,6 +361,11 @@ func (s *EnrollmentService) downloadAgent(w http.ResponseWriter, r *http.Request
 		if err != nil {
 			enrollmentError(w, contracts.EnvelopeRejectionStorageUnavailable, http.StatusServiceUnavailable)
 			return
+		}
+		// The server's write timeout suits small answers and would cut off this
+		// file on a slow link.
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(agentDownloadTimeout)); err != nil {
+			slog.Warn("agent download keeps the server write timeout", "error", err)
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)

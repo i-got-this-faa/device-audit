@@ -477,7 +477,7 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, replaced, err := reSignWithoutComponents(s, expiredEnv, baseNow.Add(2*time.Hour)); err != nil || replaced {
+	if _, replaced, err := reSignWithoutComponents(s, expiredEnv, baseNow.Add(2*evidenceLifetime)); err != nil || replaced {
 		t.Fatalf("expired envelope should not be re-signed: replaced=%v err=%v", replaced, err)
 	}
 }
