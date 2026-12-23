@@ -15,5 +15,18 @@ but cannot make one.
   schema version, version, commit, key ID, the number of agents, then target,
   digest and size of each.
 
+## Update exchange
+
+A device that can update itself sends `device-audit.agent-update-check.v1` to
+`POST /v1/agent-update` over the mesh: its `target` and running `version`. It
+adds `installing` with an attempt ID just before it installs, and `failure`
+with an attempt ID and a fixed reason (`untrusted`, `storage`, `start_failed`
+or `interrupted`) after an update did not work.
+
+The answer is 204, or `device-audit.agent-update-offer.v1` with an `attempt_id`
+and the signed `release`. The device downloads its binary in ranges from
+`GET /v1/agent-update/agents/{target}`. It installs only if the answer to
+`installing` repeats the attempt.
+
 The release key is separate from device, mesh, TLS, acknowledgement, model
 publisher, diagnostic and chain keys.
