@@ -477,7 +477,7 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, replaced, err := reSignWithoutComponents(s, expiredEnv, baseNow.Add(2*evidenceLifetime)); err != nil || replaced {
+	if _, replaced, err := reSignCompatibleTelemetry(s, expiredEnv, baseNow.Add(2*evidenceLifetime)); err != nil || replaced {
 		t.Fatalf("expired envelope should not be re-signed: replaced=%v err=%v", replaced, err)
 	}
 }
@@ -485,3 +485,30 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestStartupOnlyDowngradeKeepsMetricsAndInventory(t *testing.T) {
+	now := time.Now().UTC()
+	mem := 33.0
+	payload := contracts.TelemetryV2{SchemaVersion: contracts.TelemetryV2Version, DeviceID: "device:startup", CollectedAt: now, Source: "endpoint",
+		Metrics:       contracts.MetricsV2{MemoryPercent: &contracts.MetricV2{Value: &mem, Unit: "percent"}},
+		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{{ID: "memory:dimm-0", Type: "memory", Manufacturer: "crucial"}}},
+		LogReferences: []contracts.LogReferenceV2{}, Startup: &contracts.StartupV1{SchemaVersion: contracts.StartupV1Version, StartedAt: now.Add(-time.Hour), Restart: "unknown"}}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := contracts.EvidenceEnvelopeV1{PayloadBase64: base64.StdEncoding.EncodeToString(raw)}
+	stripped, ok := stripOptionalTelemetry(env)
+	if !ok {
+		t.Fatal("did not strip startup observation")
+	}
+	payload.Startup = nil
+	want, err := json.Marshal(payload)
+	if err != nil || string(want) != string(stripped) {
+		t.Fatalf("changed unrelated fields: %s %v", stripped, err)
+	}
+	env.PayloadBase64 = base64.StdEncoding.EncodeToString(stripped)
+	if _, changed := stripOptionalTelemetry(env); changed {
+		t.Fatal("unbounded downgrade retry")
+	}
+}

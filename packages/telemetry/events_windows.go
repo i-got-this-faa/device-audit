@@ -130,6 +130,10 @@ func (windowsEventReader) ReadErrors(ctx context.Context, log string, after uint
 // at most limit events. The goroutine stays on one OS thread from EvtQuery
 // until every handle is closed, as the query handle requires.
 func queryEvents(ctx context.Context, log, query string, limit int, messages, reverse bool) ([]RawEvent, error) {
+	return readEvents(ctx, log, query, limit, messages, reverse, nil)
+}
+
+func readEvents(ctx context.Context, log, query string, limit int, messages, reverse bool, inspect func(windows.Handle)) ([]RawEvent, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := wevtapi.Load(); err != nil {
@@ -182,6 +186,9 @@ func queryEvents(ctx context.Context, log, query string, limit int, messages, re
 			event := renderSystem(windows.Handle(render), h)
 			if messages && !event.Malformed {
 				event.Message, event.MessageStatus = formatMessage(publishers, event.Provider, h)
+			}
+			if inspect != nil && !event.Malformed {
+				inspect(h)
 			}
 			evtClose(h)
 			out = append(out, event)
