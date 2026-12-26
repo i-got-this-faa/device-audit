@@ -394,21 +394,26 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 		if cfg.startUpdates != nil {
 			cfg.startUpdates(ctx, cfg.StateDir, receipt, sender, logf)
 		}
-		go func() {
-			timer := time.NewTimer(0)
-			defer timer.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-timer.C:
-					if emitStartup.Load() {
-						startup.Store(telemetry.LatestStartup(ctx))
+		// An older agent refuses a spool with a field that it does not know. A
+		// trial can still be rolled back to one, so it leaves startup data out.
+		// The trial token is gone after the next service or kernel start.
+		if cfg.upgradeToken == "" {
+			go func() {
+				timer := time.NewTimer(0)
+				defer timer.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-timer.C:
+						if emitStartup.Load() {
+							startup.Store(telemetry.LatestStartup(ctx))
+						}
+						timer.Reset(5 * time.Minute)
 					}
-					timer.Reset(5 * time.Minute)
 				}
-			}
-		}()
+			}()
+		}
 		hardware := startHardwareReporter(ctx, store, sender, startupCaps)
 		sender.onCapabilities = func(caps []string) {
 			hardware.observe(caps)

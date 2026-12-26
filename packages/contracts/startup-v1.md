@@ -45,3 +45,11 @@ startup. If that sample also receives a signed `invalid_payload` rejection
 without capabilities, the agent retries without the part-number inventory.
 Each replacement removes at least one optional field. A controller that
 accepts the first replacement keeps the component inventory.
+
+## Agent downgrade
+
+Agents before `startup_v1` refuse to open an evidence spool that contains this
+field. An upgrade trial therefore never writes it, so rollback always leaves a
+readable spool. Reporting starts when the service next starts, at the latest
+at the next kernel start. After that, deliver the queue before you install an older
+agent by hand, or it stops with a corrupt spool error.
