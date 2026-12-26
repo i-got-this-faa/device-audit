@@ -343,6 +343,20 @@ func (s *PostgresRepository) AcceptEvidence(ctx context.Context, envelope contra
 	if err != nil {
 		return time.Time{}, repositoryUnavailable(err)
 	}
+	if boot := telemetry.Startup; boot != nil && telemetry.Source == "endpoint" {
+		_, err = tx.ExecContext(ctx, `INSERT INTO windows_startups AS prior (deployment_id,device_id,started_at,sequence,duration_ms,restart)
+   VALUES ($1,$2,$3,$4,$5,$6)
+   ON CONFLICT (deployment_id,device_id,started_at) DO UPDATE SET
+    duration_ms=COALESCE(prior.duration_ms,EXCLUDED.duration_ms),
+    restart=CASE WHEN prior.restart='unclean' THEN prior.restart ELSE EXCLUDED.restart END,
+    sequence=EXCLUDED.sequence
+   WHERE (prior.duration_ms IS NULL AND EXCLUDED.duration_ms IS NOT NULL)
+      OR (prior.restart='unknown' AND EXCLUDED.restart='unclean')`,
+			s.deploymentID, envelope.DeviceID, boot.StartedAt, envelope.Sequence, boot.DurationMS, boot.Restart)
+		if err != nil {
+			return time.Time{}, repositoryUnavailable(err)
+		}
+	}
 	if err := s.recordEndpointInventory(ctx, tx, telemetry, receivedAt, enrollmentDigest, requestDigest, envelope.Sequence, false); err != nil {
 		return time.Time{}, err
 	}

@@ -113,6 +113,7 @@ export type InsightsData = {
   min_cohort_devices: number;
   min_observed_device_days: number;
   report?: Report;
+  startup?: { starts: number; devices: number; unclean: number; timed: number; median_ms: number | null; p95_ms: number | null };
 };
 
 const defaultFilters: Filters = {
@@ -1238,6 +1239,29 @@ function Ready({ data, report }: { data: InsightsData; report: Report }) {
   );
 }
 
+function StartupPanel({ data }: { data: InsightsData["startup"] }) {
+  const seconds = (ms: number | null) => ms == null ? "Unknown" : `${(ms / 1000).toFixed(1)} s`;
+  return <Padded><Card>
+    <CardHeader>
+      <CardTitle>Windows startup</CardTitle>
+      <p className="text-sm text-muted-foreground">All enrolled devices · Last 30 days · Independent of hardware filters</p>
+    </CardHeader>
+    <CardContent>
+      {!data ? <p>Startup data could not be loaded.</p> : !data.starts ? <p>No Windows starts reported in this period.</p> : <>
+        <dl className="grid grid-cols-2 gap-4 tabular-nums @3xl/main:grid-cols-4">
+          {[
+            ["Observed starts", formatCount(data.starts)],
+            ["After unclean shutdown", formatCount(data.unclean)],
+            ["Median startup", seconds(data.median_ms)],
+            ["95th percentile", seconds(data.p95_ms)],
+          ].map(([label, value]) => <div key={label}><dt className="text-sm text-muted-foreground">{label}</dt><dd className="text-xl font-semibold">{value}</dd></div>)}
+        </dl>
+        <p className="mt-4 text-sm text-muted-foreground">{data.devices} reporting {data.devices === 1 ? "device" : "devices"}. Windows recorded durations for {data.timed} of {data.starts} starts, including post-boot work. Starts between reports can be missed.</p>
+      </>}
+    </CardContent>
+  </Card></Padded>;
+}
+
 export function InsightsView({ insights: data }: { insights: InsightsData }) {
   switch (data.state) {
     case "invalid":
@@ -1273,6 +1297,7 @@ export function InsightsView({ insights: data }: { insights: InsightsData }) {
         </ReportState>
       )}
       {data.state === "ready" && data.report && <Ready data={data} report={data.report} />}
+      <StartupPanel data={data.startup} />
     </Page>
   );
 }

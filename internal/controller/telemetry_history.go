@@ -78,6 +78,7 @@ func (s *PostgresRepository) TelemetryHistory(ctx context.Context, deviceID stri
 		if err := json.Unmarshal(payload, &telemetry); err != nil {
 			return contracts.TelemetryHistoryV1{}, repositoryUnavailable(fmt.Errorf("stored sample %d: %w", sample.Sequence, err))
 		}
+		sample.Startup = telemetry.Startup
 		sample.Source, sample.Metrics, sample.Condition, sample.LogReferences = telemetry.Source, telemetry.Metrics, telemetry.Condition, telemetry.LogReferences
 		sample.CollectedAt, sample.ReceivedAt = sample.CollectedAt.UTC(), sample.ReceivedAt.UTC()
 		sample.RequestSHA256 = hex.EncodeToString(digest)
