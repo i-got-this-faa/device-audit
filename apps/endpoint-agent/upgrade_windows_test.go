@@ -41,6 +41,9 @@ type upgradeMeshRepository struct {
 	mu      sync.Mutex
 	seen    map[uint64]contracts.EvidenceEnvelopeV1
 	high    uint64
+
+	permitted     bool
+	updateFailure *contracts.AgentUpdateFailureV1
 }
 
 func (r *upgradeMeshRepository) NetworkPeerBinding(_ context.Context, peer string) (controller.DeviceNetworkBinding, error) {
@@ -202,6 +205,8 @@ func logServiceFailure(t *testing.T, path string) {
 		`Get-WinEvent -MaxEvents 15 -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} |
     ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.Id, $_.Message }`).CombinedOutput()
 	t.Logf("service control events (%v):\n%s", err, out)
+	data, err = os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(path)), "update", "error.log"))
+	t.Logf("background updater error (%v):\n%s", err, data)
 }
 
 func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private string, signingKey ed25519.PublicKey, enrollments func() int32) {
@@ -288,16 +293,26 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 		DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID, SigningKeyID: receipt.SigningKeyID,
 		SigningPublicKey: signingKey, NetworkPublicKey: receipt.NetworkPublicKey,
 	}, seen: map[uint64]contracts.EvidenceEnvelopeV1{}}
-	server, err := controller.MeshHTTPServer(controller.MeshConfig{Node: node, Repository: repo, AcknowledgementKey: signer})
+	meshConfig := controller.MeshConfig{Node: node, Repository: repo, AcknowledgementKey: signer}
+	next := filepath.Join(filepath.Dir(ota), "next")
+	if ota != "" {
+		meshConfig.AgentRelease = windowsAgentRelease(t, next+"-agents", otaNextVersion)
+	}
+	server, err := controller.MeshHTTPServer(meshConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var online atomic.Bool
+	var reported atomic.Value // the agent version of the last delivery
+	reported.Store("")
 	handler := server.Handler
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !online.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
+		}
+		if version := r.Header.Get(contracts.AgentVersionHeader); version != "" {
+			reported.Store(version)
 		}
 		handler.ServeHTTP(w, r)
 	})
@@ -450,10 +465,11 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		}
 	}
 
-	installedPackage := packageDir
+	installedPackage, installedCommit := packageDir, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT")
 	if ota != "" {
 		qualifyWindowsHandoff(t, private, program, ota, receipt, signer)
 		installedPackage = ota
+		installedCommit = windowsAgentRelease(t, ota+"-agents", otaHandoffVersion).SourceCommit
 		if image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
 			t.Fatal("OTA did not commit the service image")
 		}
@@ -467,7 +483,7 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 	for _, name := range []string{"provenance.json", "provenance.p7s"} {
 		requireInstalledProvenance(t, installedPackage, filepath.Dir(activeExe), name)
 	}
-	logQualificationPackage(t, installedPackage, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"))
+	logQualificationPackage(t, installedPackage, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), installedCommit)
 	if version, err := os.ReadFile(filepath.Join(root, endpointStateFile)); err != nil || string(version) != "1\n" {
 		t.Fatalf("migration did not record state v1: %v", err)
 	}
@@ -505,6 +521,22 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		return true
 	})
 	t.Log("upgraded the prior Windows package, recovered an interrupted trial without resetting sequence state, and drained original signed evidence through Tailcat and signed controller acknowledgements")
+
+	if ota != "" {
+		handoff := image()
+		qualifyWindowsSelfUpdate(t, repo, func() string { return reported.Load().(string) }, func() bool {
+			_, err := os.Stat(journal)
+			return errors.Is(err, os.ErrNotExist) && image() != handoff && !strings.Contains(image(), "--upgrade-readiness-token")
+		})
+		activeExe, _, _ = strings.Cut(strings.TrimPrefix(image(), `"`), `"`)
+		for _, name := range []string{"provenance.json", "provenance.p7s"} {
+			requireInstalledProvenance(t, next, filepath.Dir(activeExe), name)
+		}
+		if !bytes.Equal(keys, readPrivate(keyFile)) || !bytes.Equal(admission, readPrivate(receiptFile)) || enrollments() != 2 {
+			t.Fatal("self-update changed the admitted keys/receipt or enrolled again")
+		}
+		t.Logf("the installed service updated itself from %s to %s and kept its identity", otaHandoffVersion, otaNextVersion)
+	}
 
 	t.Run("offline retention after upgrade", func(t *testing.T) {
 		// Close both real fixture listeners before exercising uninstall and reinstall.

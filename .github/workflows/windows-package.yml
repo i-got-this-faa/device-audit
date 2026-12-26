@@ -30,6 +30,7 @@ jobs:
     outputs:
       signer: ${{ steps.pins.outputs.signer }}
       model: ${{ steps.pins.outputs.model }}
+      release_key: ${{ steps.pins.outputs.release_key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,7 +54,17 @@ jobs:
           python3 packaging/windows/build.py --revision "$PRIOR_PACKAGE_COMMIT" --output "$RUNNER_TEMP/prior" --model-dir "$RUNNER_TEMP/model"
           git fetch --no-tags --depth=1 origin "$SYSTEM_PACKAGE_COMMIT"
           python3 packaging/windows/build.py --revision "$SYSTEM_PACKAGE_COMMIT" --version v1.2.1 --output "$RUNNER_TEMP/system" --model-dir "$RUNNER_TEMP/model"
-          python3 packaging/windows/build.py --revision "$GITHUB_SHA" --version v1.3.0 --output "$RUNNER_TEMP/ota"
+          # v1.3.0 and v1.3.1 trust a disposable release key, so the installed
+          # service can update itself. The commits exist only in this checkout.
+          (umask 077; openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/release.key")
+          key=$(openssl pkey -in "$RUNNER_TEMP/release.key" -pubout -outform DER | tail -c 32 | xxd -p -c 32)
+          sed -i "s/^var trusted = \"\"$/var trusted = \"$key\"/" internal/releasekeys/releasekeys.go
+          commit() { git -c user.name=ci -c user.email=ci@localhost commit -q --allow-empty -am "ci: $1 fixture"; }
+          commit v1.3.0
+          git grep -q "\"$key\"" HEAD -- internal/releasekeys
+          python3 packaging/windows/build.py --revision HEAD --version v1.3.0 --output "$RUNNER_TEMP/ota"
+          commit v1.3.1
+          python3 packaging/windows/build.py --revision HEAD --version v1.3.1 --output "$RUNNER_TEMP/next"
           # Two deliberately invalid releases signed only with the ephemeral CI key.
           # The first has an unsupported declaration. The second carries a binary
           # that rejects trial startup despite declaring a compatible layout.
@@ -67,16 +78,24 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           umask 077
-          trap 'rm -f signer.key signer.crt' EXIT
+          trap 'rm -f signer.key signer.crt release.key' EXIT
           openssl req -x509 -newkey rsa:3072 -noenc -days 1 -subj '/CN=Device Audit CI fixture only' \
             -addext 'keyUsage=digitalSignature' -keyout signer.key -out signer.crt
-          for release in package prior system ota incompatible start-failure; do
+          for release in package prior system ota next incompatible start-failure; do
             openssl cms -sign -binary -md sha256 -nosmimecap -in "$release/provenance.json" \
               -signer signer.crt -inkey signer.key -outform DER -out "$release/provenance.p7s"
           done
-          openssl x509 -in signer.crt -outform DER | sha256sum | cut -d' ' -f1 | tr -d '\n' > ota/signer.sha256
-          cp "$GITHUB_WORKSPACE"/packaging/windows/{Distribution,Update-DeviceAudit,Start-AgentUpdate}.ps1 ota/
-          python3 -m zipfile -c ota.zip ota/*
+          sign_agents() {
+            openssl x509 -in signer.crt -outform DER | sha256sum | cut -d' ' -f1 | tr -d '\n' > "$1/signer.sha256"
+            cp "$GITHUB_WORKSPACE"/packaging/windows/{Distribution,Update-DeviceAudit,Start-AgentUpdate}.ps1 "$1/"
+            mkdir "$1-agents"
+            python3 -m zipfile -c "$1-agents/endpoint-agent-windows-amd64" "$1"/*
+            (cd "$GITHUB_WORKSPACE" && RELEASE_SIGNING_KEY=$(cat "$RUNNER_TEMP/release.key") go run ./tools/release-sign \
+              -dir "$RUNNER_TEMP/$1-agents" -version "$2" -commit "$(jq -r .source_commit "$RUNNER_TEMP/$1/provenance.json")")
+          }
+          sign_agents ota v1.3.0
+          sign_agents next v1.3.1
+          printf 'release_key=%s\n' "$(openssl pkey -in release.key -pubout -outform DER | tail -c 32 | xxd -p -c 32)" >> "$GITHUB_OUTPUT"
           printf 'signer=%s\n' "$(openssl x509 -in signer.crt -outform DER | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           printf 'model=%s\n' "$(sha256sum model/publisher.pem | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -87,7 +106,9 @@ jobs:
             ${{ runner.temp }}/prior/
             ${{ runner.temp }}/system/
             ${{ runner.temp }}/ota/
-            ${{ runner.temp }}/ota.zip
+            ${{ runner.temp }}/ota-agents/
+            ${{ runner.temp }}/next/
+            ${{ runner.temp }}/next-agents/
             ${{ runner.temp }}/incompatible/
             ${{ runner.temp }}/start-failure/
           if-no-files-found: error
@@ -141,7 +162,7 @@ jobs:
         prior: [prior, system]
     needs: build-package
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -161,8 +182,9 @@ jobs:
           DEVICE_AUDIT_INSTALLER_TEST_MODEL_PIN: ${{ needs.build-package.outputs.model }}
           DEVICE_AUDIT_INSTALLER_TEST_COMMIT: ${{ github.sha }}
           DEVICE_AUDIT_OTA_TEST_PACKAGE: ${{ matrix.prior == 'system' && format('{0}/releases/ota', runner.temp) || '' }}
+          DEVICE_AUDIT_OTA_TEST_RELEASE_KEY: ${{ needs.build-package.outputs.release_key }}
           DEVICE_AUDIT_UPGRADE_TEST_PRIOR_PACKAGE: ${{ runner.temp }}/releases/${{ matrix.prior }}
           DEVICE_AUDIT_UPGRADE_TEST_PRIOR_COMMIT: ${{ matrix.prior == 'system' && env.SYSTEM_PACKAGE_COMMIT || env.PRIOR_PACKAGE_COMMIT }}
           DEVICE_AUDIT_UPGRADE_TEST_INCOMPATIBLE_PACKAGE: ${{ runner.temp }}/releases/incompatible
           DEVICE_AUDIT_UPGRADE_TEST_START_FAILURE_PACKAGE: ${{ runner.temp }}/releases/start-failure
-        run: go test -count=1 -v -run '^TestWindowsReleaseUpgrade$' ./apps/endpoint-agent
+        run: go test -count=1 -v -timeout 20m -run '^TestWindowsReleaseUpgrade$' ./apps/endpoint-agent
