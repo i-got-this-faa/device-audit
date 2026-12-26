@@ -52,6 +52,7 @@ func (l *testLog) String() string {
 
 // closedOrigin is an HTTPS origin with no listener. Port 1 is outside the
 // ephemeral range, so a server in a parallel test cannot take it.
+// The tests need port 1 to refuse connections on the test machine.
 const closedOrigin = "https://127.0.0.1:1"
 
 func writeInstallerConfig(t *testing.T, cfg contracts.EnrollmentConfigV1) string {
