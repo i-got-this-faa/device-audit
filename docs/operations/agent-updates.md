@@ -88,6 +88,14 @@ until recovery succeeds. Windows OTA still needs native SCM qualification.
 A controller image that you build from source has no signed release, so its
 agents do not update themselves. The page says so.
 
+## Production signing is disabled
+
+Keep the GitHub variable `OTA_WINDOWS_QUALIFIED` unset until the Windows
+x64 service has passed native installation, upgrade, rollback, interrupted
+upgrade recovery and signed delivery with its original identity and queue.
+Record the evidence before setting the variable to `true`. A secret alone
+cannot enable signing. The tagged code must also trust the public key.
+
 ## Replace the release key
 
 1. Add the new public key next to the old one in

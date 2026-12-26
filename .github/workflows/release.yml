@@ -176,6 +176,8 @@ jobs:
       # Tags before v1.3.0 have no signer.
       - run: test ! -d tools/release-sign || go build -o "$RUNNER_TEMP/release-sign" ./tools/release-sign
       - name: Sign the agent release
+        # Enable only after the packaged Windows service passes native qualification.
+        if: vars.OTA_WINDOWS_QUALIFIED == 'true'
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
           TAG: ${{ needs.build.outputs.tag }}
