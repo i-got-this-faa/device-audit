@@ -66,7 +66,7 @@ func (e serviceEnrollment) credentialFile() string {
 // serviceConfig is device-audit.endpoint-service.v1. Every path is absolute.
 type serviceConfig struct {
 	upgradeToken       string
-	startUpdates       func(context.Context, string, *meshEvidenceSender, func(string, ...any))
+	startUpdates       func(context.Context, string, contracts.EnrollmentAcceptedV1, *meshEvidenceSender, func(string, ...any))
 	SchemaVersion      string             `json:"schema_version"`
 	StateDir           string             `json:"state_dir"`
 	EvidenceDir        string             `json:"evidence_dir"`
@@ -392,7 +392,7 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 		}
 		logf("delivery relay %q", net.JoinHostPort(relayHost, strconv.Itoa(relay.DERPPort)))
 		if cfg.startUpdates != nil {
-			cfg.startUpdates(ctx, cfg.StateDir, sender, logf)
+			cfg.startUpdates(ctx, cfg.StateDir, receipt, sender, logf)
 		}
 		go func() {
 			timer := time.NewTimer(0)

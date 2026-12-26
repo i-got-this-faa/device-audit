@@ -131,7 +131,11 @@ func handleAgentUpdateCheck(w http.ResponseWriter, r *http.Request, cfg MeshConf
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, contracts.AgentUpdateOfferV1{SchemaVersion: contracts.AgentUpdateOfferV1Version, AttemptID: attempt, Release: cfg.AgentRelease.AgentReleaseV1})
+	offer := contracts.AgentUpdateOfferV1{SchemaVersion: contracts.AgentUpdateOfferV1Version, AttemptID: attempt, Release: cfg.AgentRelease.AgentReleaseV1}
+	if check.Installing == attempt {
+		offer.Permit = contracts.SignAgentInstall(cfg.AcknowledgementKey, cfg.Now(), binding.DeploymentID, binding.DeviceID, check.Target, check.Version, attempt, offer.Release.Signature)
+	}
+	writeJSON(w, http.StatusOK, offer)
 }
 
 // handleAgentUpdateBinary serves an agent of the signed release. A device

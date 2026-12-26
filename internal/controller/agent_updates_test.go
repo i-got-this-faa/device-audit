@@ -314,6 +314,15 @@ func TestMeshServesAgentUpdatesToAdmittedDevices(t *testing.T) {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &offer) != nil || offer.Validate() != nil || offer.Release.Version != "v1.3.0" {
 		t.Fatalf("offer: %d %s", w.Code, w.Body)
 	}
+	if offer.Permit != nil {
+		t.Fatal("initial offer authorized installation")
+	}
+	attempt := offer.AttemptID
+	body := strings.TrimSuffix(check, "}") + `,"installing":"` + attempt + `"}`
+	w = call("POST", contracts.AgentUpdatePathV1, body, device.peer)
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &offer) != nil || offer.Permit.Verify(meshTestAckKey.Public().(ed25519.PublicKey), bed.clock.Now(), bed.repo.deploymentID, device.id, "linux-amd64", "v1.2.1", attempt, offer.Release.Signature) != nil {
+		t.Fatalf("invalid install confirmation: %d %s", w.Code, w.Body)
+	}
 	w = call("GET", contracts.AgentUpdateBinaryPathV1+"linux-amd64", "", device.peer, "Range", "bytes=6-9")
 	if w.Code != http.StatusPartialContent || w.Body.String() != "v1.3" {
 		t.Fatalf("range: %d %q", w.Code, w.Body)

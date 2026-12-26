@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func startWindowsUpdates(ctx context.Context, state string, sender *meshEvidenceSender, logf func(string, ...any)) {
+func startWindowsUpdates(ctx context.Context, state string, receipt contracts.EnrollmentAcceptedV1, sender *meshEvidenceSender, logf func(string, ...any)) {
 	trusted := releasekeys.Trusted()
 	if runtime.GOARCH != "amd64" || len(trusted) == 0 {
 		return
@@ -44,7 +44,7 @@ func startWindowsUpdates(ctx context.Context, state string, sender *meshEvidence
 		logf("agent updates require PowerShell 7 in Program Files")
 		return
 	}
-	u := newAgentUpdater(state, trusted, sender, logf)
+	u := newAgentUpdater(state, receipt, trusted, sender, logf)
 	u.install = func(dir *os.Root, request updateRequest) error {
 		if _, err := os.Stat(filepath.Join(base, "upgrade-pending.json")); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("another Windows upgrade is pending")
