@@ -184,7 +184,7 @@ func (s *meshEvidenceSender) sendOnce(ctx context.Context, data []byte, envelope
 		return contracts.AcknowledgementV1{}, err
 	}
 	ack, caps, err := postMeshEvidenceWithCaps(ctx, s.client.HTTPClient(), s.controllerKey, data, envelope)
-	if s.onCapabilities != nil && (err == nil || isComponentDowngradeRejection(ack, caps)) {
+	if s.onCapabilities != nil && (err == nil || isTelemetryDowngradeRejection(ack, caps)) {
 		s.onCapabilities(caps)
 	}
 	s.resetOnRetry(err)

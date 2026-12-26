@@ -21,22 +21,19 @@ const (
 	controllerCapabilitiesTempFile = "controller-capabilities.json.tmp"
 )
 
-// isComponentDowngradeRejection reports whether a cryptographically verified
+// isTelemetryDowngradeRejection reports whether a cryptographically verified
 // controller acknowledgement is an invalid_payload rejection without the
-// component_part_number capability advertised.
-func isComponentDowngradeRejection(ack contracts.AcknowledgementV1, caps []string) bool {
+// full set of optional telemetry capabilities.
+func isTelemetryDowngradeRejection(ack contracts.AcknowledgementV1, caps []string) bool {
 	return ack.Status == "rejected" &&
 		ack.RejectionReason != nil &&
 		*ack.RejectionReason == contracts.EnvelopeRejectionInvalidPayload &&
-		!slices.Contains(caps, contracts.CapabilityComponentPartNumber)
+		(!slices.Contains(caps, contracts.CapabilityComponentPartNumber) || !slices.Contains(caps, contracts.CapabilityStartupV1))
 }
 
-// stripComponentPartNumbers decodes envelope's TelemetryV2 payload and returns
-// a canonical JSON payload with Inventory.Components cleared to [] when at
-// least one component carried a part_number. Returns (nil, false) when the
-// payload carried no component part_number (making downgrade recovery strictly
-// bounded to at most one re-sign per incompatible record).
-func stripComponentPartNumbers(envelope contracts.EvidenceEnvelopeV1) ([]byte, bool) {
+// stripOptionalTelemetry removes fields unsupported by older controllers.
+// A second rejection has nothing left to strip and cannot cause a retry loop.
+func stripOptionalTelemetry(envelope contracts.EvidenceEnvelopeV1) ([]byte, bool) {
 	raw, err := base64.StdEncoding.Strict().DecodeString(envelope.PayloadBase64)
 	if err != nil {
 		return nil, false
@@ -52,10 +49,13 @@ func stripComponentPartNumbers(envelope contracts.EvidenceEnvelopeV1) ([]byte, b
 			break
 		}
 	}
-	if !hasPartNumber {
+	if !hasPartNumber && payload.Startup == nil {
 		return nil, false
 	}
-	payload.Inventory.Components = []contracts.ComponentV2{}
+	if hasPartNumber {
+		payload.Inventory.Components = []contracts.ComponentV2{}
+	}
+	payload.Startup = nil
 	if err := payload.Validate(); err != nil {
 		return nil, false
 	}
@@ -66,13 +66,13 @@ func stripComponentPartNumbers(envelope contracts.EvidenceEnvelopeV1) ([]byte, b
 	return stripped, true
 }
 
-// reSignWithoutComponents strips component part_numbers from an unexpired
+// reSignCompatibleTelemetry strips optional telemetry from an unexpired
 // envelope and signs a replacement under a fresh sequence number, preserving
 // the sample's original CollectedAt and never extending the envelope's
 // original ExpiresAt. Returns (zero, false, nil) if the envelope carried no
-// part_number or is already expired.
-func reSignWithoutComponents(store *identityStore, envelope contracts.EvidenceEnvelopeV1, now time.Time) (contracts.EvidenceEnvelopeV1, bool, error) {
-	stripped, ok := stripComponentPartNumbers(envelope)
+// optional fields or is already expired.
+func reSignCompatibleTelemetry(store *identityStore, envelope contracts.EvidenceEnvelopeV1, now time.Time) (contracts.EvidenceEnvelopeV1, bool, error) {
+	stripped, ok := stripOptionalTelemetry(envelope)
 	if !ok {
 		return contracts.EvidenceEnvelopeV1{}, false, nil
 	}
@@ -137,14 +137,14 @@ func newSpoolDowngradeRecovery(store *identityStore, sequenceMu *sync.Mutex, spo
 				logf("controller component_part_number capability=false (rejected invalid_payload)")
 			}
 		}
-		if _, hasPartNumber := stripComponentPartNumbers(envelope); !hasPartNumber {
+		if _, changed := stripOptionalTelemetry(envelope); !changed {
 			return false, nil
 		}
 		if sequenceMu != nil {
 			sequenceMu.Lock()
 			defer sequenceMu.Unlock()
 		}
-		replacement, replaced, err := reSignWithoutComponents(store, envelope, now())
+		replacement, replaced, err := reSignCompatibleTelemetry(store, envelope, now())
 		if err != nil || !replaced {
 			return false, err
 		}
@@ -152,7 +152,7 @@ func newSpoolDowngradeRecovery(store *identityStore, sequenceMu *sync.Mutex, spo
 			return false, err
 		}
 		if logf != nil {
-			logf("controller rejected component part_number (invalid_payload); re-signed spool sequence %d as %d without components", envelope.Sequence, replacement.Sequence)
+			logf("controller rejected optional telemetry (invalid_payload); re-signed spool sequence %d as %d without unsupported fields", envelope.Sequence, replacement.Sequence)
 		}
 		return true, nil
 	}

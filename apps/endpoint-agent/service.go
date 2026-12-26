@@ -366,7 +366,9 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			return err
 		}
 	}
-	var emitComponents atomic.Bool
+	var emitComponents, emitStartup atomic.Bool
+	var startup atomic.Pointer[contracts.StartupV1]
+	emitStartup.Store(slices.Contains(startupCaps, contracts.CapabilityStartupV1))
 	// Capabilities are never trusted from disk across restarts; they start from
 	// live TLS-verified discovery/enrollment in this process (or false until
 	// learned from a signature-verified mesh acknowledgement).
@@ -392,9 +394,25 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 		if cfg.startUpdates != nil {
 			cfg.startUpdates(ctx, cfg.StateDir, sender, logf)
 		}
+		go func() {
+			timer := time.NewTimer(0)
+			defer timer.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-timer.C:
+					if emitStartup.Load() {
+						startup.Store(telemetry.LatestStartup(ctx))
+					}
+					timer.Reset(5 * time.Minute)
+				}
+			}
+		}()
 		hardware := startHardwareReporter(ctx, store, sender, startupCaps)
 		sender.onCapabilities = func(caps []string) {
 			hardware.observe(caps)
+			emitStartup.Store(slices.Contains(caps, contracts.CapabilityStartupV1))
 			supported := slices.Contains(caps, contracts.CapabilityComponentPartNumber)
 			if prev := emitComponents.Swap(supported); prev != supported {
 				logf("controller component_part_number capability=%v", supported)
@@ -469,6 +487,9 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			}
 			return nil
 		}
+		if boot := startup.Load(); emitStartup.Load() && boot != nil && boot.Validate(payload.CollectedAt) == nil {
+			payload.Startup = boot
+		}
 		data, err := json.Marshal(payload)
 		if err != nil {
 			return errors.New("encode sampled telemetry")
@@ -488,6 +509,11 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			return nil
 		} else if err != nil {
 			return err
+		}
+		// Clear only the observation that reached the durable spool. A concurrent
+		// refresh or a failed append leaves the latest reading for the next sample.
+		if payload.Startup != nil {
+			startup.CompareAndSwap(payload.Startup, nil)
 		}
 		if commitErrors != nil {
 			if commitErr := commitErrors(); commitErr != nil {
