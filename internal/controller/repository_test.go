@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
@@ -595,5 +596,61 @@ func TestRepositoryWaitingWriterCancellationAndExpiry(t *testing.T) {
 			}
 			requireRepositoryState(t, db, contracts.EnrollmentSequenceV1, 0)
 		})
+	}
+}
+
+func TestStartupSummaryDeduplicatesSignedEvidence(t *testing.T) {
+	db, _ := openRepositoryTestDB(t)
+	repo := fixtureRepository(t, db)
+	enrollRepositoryFixture(t, repo)
+	_, e := repositoryEnvelopes(t)
+	payload, _ := base64.StdEncoding.DecodeString(e.PayloadBase64)
+	var sample contracts.TelemetryV2
+	if err := json.Unmarshal(payload, &sample); err != nil {
+		t.Fatal(err)
+	}
+	start := sample.CollectedAt.UTC().Add(-time.Hour)
+	ctx := t.Context()
+	send := func(source string, at time.Time, duration *int64, restart string) {
+		t.Helper()
+		sample.Source = source
+		sample.Startup = &contracts.StartupV1{SchemaVersion: contracts.StartupV1Version, StartedAt: at, DurationMS: duration, Restart: restart}
+		raw, err := json.Marshal(sample)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(raw)
+		e.PayloadBase64, e.PayloadSHA256 = base64.StdEncoding.EncodeToString(raw), hex.EncodeToString(digest[:])
+		signRepositoryEvidence(t, &e)
+		if _, err := repo.AcceptEvidence(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		e.Sequence++
+	}
+	end := sample.CollectedAt.Add(time.Second)
+	read := func() webconsole.StartupSummary {
+		s, err := repo.ConsoleInsights().StartupSummary(ctx, start, end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	duration := int64(34500)
+	send("fixture", start.Add(time.Minute), &duration, "unclean")
+	send("endpoint", start, nil, "unknown")
+	if s := read(); s.Starts != 1 || s.Timed != 0 || s.MedianMS != nil || s.P95MS != nil || s.Unclean != 0 {
+		t.Fatalf("sparse summary %+v", s)
+	}
+	send("endpoint", start, &duration, "unclean")
+	send("endpoint", start, nil, "unknown")
+	other := int64(82700)
+	send("endpoint", start.Add(2*time.Minute), &other, "unknown")
+	send("endpoint", start.Add(-time.Minute), &other, "unknown")
+	if s := read(); s.Devices != 1 || s.Starts != 2 || s.Timed != 2 || s.Unclean != 1 || s.MedianMS == nil || *s.MedianMS != duration || s.P95MS == nil || *s.P95MS != other {
+		t.Fatalf("summary %+v", s)
+	}
+	history, err := repo.TelemetryHistory(ctx, e.DeviceID, start, end, nil, 10)
+	if err != nil || len(history.Samples) != 6 || history.Samples[1].Startup == nil || history.Samples[1].Startup.DurationMS != nil {
+		t.Fatalf("history %d samples: %v", len(history.Samples), err)
 	}
 }

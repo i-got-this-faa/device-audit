@@ -24,6 +24,7 @@ type HistoryLogRef struct {
 }
 
 type HistorySample struct {
+	Startup                *contracts.StartupV1
 	Sequence               uint64
 	Source                 string
 	FixtureSource          bool
@@ -129,7 +130,7 @@ func historyURL(deviceURL string, from, to time.Time, after string) string {
 }
 
 func historySample(sample contracts.HistorySampleV1) HistorySample {
-	row := HistorySample{Sequence: sample.Sequence, Source: sample.Source, FixtureSource: sample.Source != "endpoint",
+	row := HistorySample{Startup: sample.Startup, Sequence: sample.Sequence, Source: sample.Source, FixtureSource: sample.Source != "endpoint",
 		ObservedAt: utc(sample.CollectedAt), ReceivedAt: utc(sample.ReceivedAt), RequestSHA256: sample.RequestSHA256}
 	measured := "Reported by the endpoint."
 	if row.FixtureSource {
