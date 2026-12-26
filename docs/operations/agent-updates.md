@@ -1,6 +1,6 @@
 # Agent updates
 
-Linux agents update themselves to the version that comes with your controller.
+Linux and packaged Windows x64 agents update themselves to the version that comes with your controller.
 Upgrade the controller, and the devices follow. Open **Devices > Agent
 updates** as an administrator to see and control this.
 
@@ -18,9 +18,10 @@ updates** as an administrator to see and control this.
 2. One device in ten, and at least one, gets the update at a time.
 3. The agent downloads the new version and checks its signature. A slow or
    interrupted download continues where it stopped.
-4. A short root command checks the signature again, replaces the agent and
-   restarts the service.
-5. If the new agent does not start, or stops within 20 seconds, the command
+4. On Linux a root command verifies the release again and restarts the service.
+   On Windows the package updater checks the certificate pin, signed provenance
+   and package digest before it starts a trial under the service manager.
+5. On Linux, if the new agent does not start, or stops within 20 seconds, the command
    puts the old agent back. The same happens after a power cut if the new agent
    does not work.
 6. The update counts as done when the controller accepts a report from the new
@@ -49,10 +50,19 @@ version that fixes the problem.
 | Linux, installed with the onboarding script of v1.3.0 or later | Automatic |
 | Linux, installed with an earlier version | Run the install command from **Onboarding** once. The device keeps its identity. |
 | Linux, agent installed another way, such as a Nix profile | Update it the same way as you installed it |
-| Windows | Run the new `DeviceAuditSetup.exe` |
+| Windows x64, standard signed package with an update key and PowerShell 7 in Program Files | Automatic after a one-time upgrade to an OTA-capable package |
+| Other Windows installations | Use the Windows package upgrade procedure |
 | macOS | Run the install command again |
 
 The page shows these devices as **By hand**.
+
+### Recover a Windows upgrade
+
+The updater preserves the service identity and queue. If the candidate fails
+the readiness check, the installer restores the prior service. If power is
+lost during the switch, rerun Setup or run `Update-DeviceAudit.ps1 -Recover`
+from an elevated PowerShell 7 session. Keep `upgrade-pending.json` in place
+until recovery succeeds. Windows OTA still needs native SCM qualification.
 
 ## What protects the devices
 
@@ -60,7 +70,7 @@ The page shows these devices as **By hand**.
   exists only for the release workflow. Agents carry the public half, so a
   controller cannot make them run anything else, even if someone takes it over.
 - An agent never installs a version that is not newer than its own.
-- The agent has no root rights. It can only ask for an installation. The root
+- The Linux agent has no root rights. It can only ask for an installation. The root
   command has no network access and trusts only the signature.
 - Nothing but the Device Audit agent can be installed this way.
 

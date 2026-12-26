@@ -150,7 +150,7 @@ jobs:
   # The release environment holds the key that agents trust for updates and
   # asks a maintainer to approve each use. Only this job can read it.
   sign-agents:
-    needs: build
+    needs: [build, windows-setup]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
@@ -167,6 +167,11 @@ jobs:
         with:
           name: release-agents
           path: release-agents
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-agent-update
+          path: windows-agent-update
+      - run: cp windows-agent-update/endpoint-agent-windows-amd64 release-agents/
       # Build before the key is present, so no build step can read it.
       # Tags before v1.3.0 have no signer.
       - run: test ! -d tools/release-sign || go build -o "$RUNNER_TEMP/release-sign" ./tools/release-sign
@@ -231,6 +236,7 @@ jobs:
           openssl x509 -in $signerCrt -outform DER -out $derPath
           if ($LASTEXITCODE -ne 0) { throw "openssl x509 failed ($LASTEXITCODE)" }
           $signerSha = (Get-FileHash -LiteralPath $derPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$pkgDir\signer.sha256", $signerSha)
           Remove-Item -LiteralPath $signerKey, $signerCrt, $derPath -Force
 
           $appVersion = ($env:TAG -replace '^v', '') -replace '[^0-9.]', ''
@@ -251,6 +257,20 @@ jobs:
         with:
           name: windows-setup-exe
           path: ${{ runner.temp }}/setup-out/DeviceAuditSetup.exe
+          if-no-files-found: error
+
+      - name: Bundle the Windows updater with the signed package
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'win-pkg'
+          foreach ($file in 'Distribution.ps1','Update-DeviceAudit.ps1','Start-AgentUpdate.ps1') {
+            Copy-Item "packaging/windows/$file" $pkg
+          }
+          [IO.Compression.ZipFile]::CreateFromDirectory($pkg, "$env:RUNNER_TEMP\endpoint-agent-windows-amd64")
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-agent-update
+          path: ${{ runner.temp }}/endpoint-agent-windows-amd64
           if-no-files-found: error
 
   upload:

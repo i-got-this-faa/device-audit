@@ -3029,5 +3029,7 @@ argument, and health data never starts or withdraws an update.
 - **The agent carries its systemd units.** Earlier, the onboarding script wrote
   them, so an update could not have changed them.
 
-Not done: Windows and macOS agents, and agents that a package manager installed,
-do not update themselves.
+The Windows x64 service uses the existing Windows package upgrade and
+recovery procedure. The release signature binds its installer, package and
+certificate pin together. Native Windows qualification remains open.
+macOS and package manager installations still require manual upgrades.

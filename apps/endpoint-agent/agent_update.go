@@ -68,6 +68,7 @@ type agentUpdater struct {
 	pause    time.Duration // between tries of one chunk
 	// failure is one that the root updater did not see.
 	failure *contracts.AgentUpdateFailureV1
+	install func(*os.Root, updateRequest) error
 }
 
 func newAgentUpdater(stateDir string, trusted []ed25519.PublicKey, sender *meshEvidenceSender, logf func(string, ...any)) *agentUpdater {
@@ -170,10 +171,14 @@ func (u *agentUpdater) prepare(ctx context.Context, offer *contracts.AgentUpdate
 	if err != nil {
 		return err
 	}
-	if confirmed == nil || confirmed.AttemptID != offer.AttemptID {
+	if confirmed == nil || confirmed.AttemptID != offer.AttemptID || confirmed.Release.Signature != release.Signature {
 		return errors.New("the update is no longer offered")
 	}
-	data, err := json.Marshal(updateRequest{AttemptID: offer.AttemptID, Release: release})
+	request := updateRequest{AttemptID: offer.AttemptID, Release: release}
+	if u.install != nil {
+		return u.install(dir, request)
+	}
+	data, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
