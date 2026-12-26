@@ -1,0 +1,7 @@
+[Unit]
+Description=Read Device Audit drive health every hour
+PartOf=device-audit-endpoint.service
+
+[Timer]
+OnActiveSec=1h
+OnUnitInactiveSec=1h

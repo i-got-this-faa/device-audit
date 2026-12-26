@@ -377,6 +377,8 @@ federated rounds and approves evaluated model promotion, and manages console
 role bindings. Admin inherits viewer access. All actions require server-side
 resource and action authorization and an audit event; hiding a control is not
 authorization. Nobody may request shell execution, remediation or package rollout.
+The one exception is the Device Audit agent itself: see
+[agent updates](#agents-update-themselves-to-approved-releases-23-december-2026).
 Operator-only infrastructure secrets, issuer configuration and chain signer
 custody are outside browser roles. Device signing, mesh admission and future
 chain credentials cannot create console sessions or grant administrator access.
@@ -2999,3 +3001,35 @@ the queue stopped delivery until an administrator archived it by hand.
 - **Agent downloads have five minutes.** The controller's 15-second write limit
   cut off the 22 MB file on links slower than about 12 Mbit/s. Only 16 downloads
   at once get the longer time, because the route needs no sign-in.
+
+## Agents update themselves to approved releases (23 December 2026)
+
+Every fix to the agent needed a visit to each computer. The owner decided that
+agents update to versions that are approved on the controller, and that the
+latest one is approved unless an administrator chooses otherwise.
+
+This is a narrow exception to the rule against package rollout. It covers the
+Device Audit agent only. There is no way to name another file, a command or an
+argument, and health data never starts or withdraws an update.
+
+- **The latest version is the controller's own.** A controller can refuse
+  reports from an agent that is newer than itself. So the controller offers the
+  agents in its own image, and does not look for releases on the internet.
+- **The controller is not trusted with the content.** Agents check an Ed25519
+  signature by a release key that only the release workflow holds. Without this,
+  a stolen controller could run code as root on every device.
+- **The daemon stays without root.** It downloads and asks. A separate root
+  command without network access checks the signature on its own copy, installs
+  it and puts the old agent back if the new one does not start.
+- **The updater is a copy of the last agent that worked.** A broken release can
+  therefore not break the way back.
+- **A start counts, not a delivery.** The device does not roll back because the
+  relay is down. The controller counts an update as done only after a report
+  from the new version, and pauses for everyone after two failures.
+- **The agent carries its systemd units.** Earlier, the onboarding script wrote
+  them, so an update could not have changed them.
+
+The Windows x64 service uses the existing Windows package upgrade and
+recovery procedure. The release signature binds its installer, package and
+certificate pin together. Native Windows qualification remains open.
+macOS and package manager installations still require manual upgrades.

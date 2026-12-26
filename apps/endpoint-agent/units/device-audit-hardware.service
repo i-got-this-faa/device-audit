@@ -1,0 +1,26 @@
+# The daemon runs without root. Only this short command reads the serial
+# numbers and memory modules that Linux shows to root alone. It has no network
+# and no capabilities, and writes files that the daemon's group can read.
+[Unit]
+Description=Device Audit hardware serial numbers
+
+[Service]
+Type=oneshot
+ExecStart=@@AGENT@@ --write-hardware-identity
+Group=@@GROUP@@
+RuntimeDirectory=device-audit
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -1,0 +1,7 @@
+[Unit]
+Description=Install a downloaded Device Audit agent
+
+[Path]
+PathExists=@@STATE_DIR@@/update/request.json
+# Present only when an earlier update was cut off.
+PathExists=@@UPDATE_DIR@@/journal.json

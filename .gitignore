@@ -15,3 +15,4 @@ node_modules/
 /release-audit-report/
 /fleet-load-report*.json
 /playground/
+/release-agents/

@@ -317,6 +317,9 @@ the reason. A stopped run reports a provider reason, `busy`,
 | GET | `/console/api/performance-feedback` | console | admin | 200 active schedules, 30-day and previous rating summaries, reasons, models and up to 200 devices, lowest rated first | 400 query; 401; 403; 503 unavailable | executed: 401 403 503 |
 | POST | `/console/api/performance-feedback` | console | fresh admin + same-origin CSRF | 201 `{"id":"..."}`. Send `all_devices` or 1 to 100 `devices`, with `open_hours` (1 to 168) to ask once now or `every_days` (1 to 90) and up to 6 `times` to repeat | 400 inputs; 401; 403; 409 too many schedules; 422 unavailable device; 503 unavailable | executed: 401 403 503 |
 | POST | `/console/api/performance-feedback/stop` | console | fresh admin + same-origin CSRF | 204 stopped; earlier answers stay | 400 input; 401; 403; 404 unknown schedule; 503 unavailable | executed: 401 403 503 |
+| GET | `/console/api/agent-updates` | console | admin | 200 served agent version, policy, counts and up to 200 devices with an older agent | 400 query; 401; 403; 503 unavailable | executed: 401 403 503 |
+| PUT | `/console/api/agent-updates` | console | fresh admin + same-origin CSRF | 204 saved. Send `automatic`, and with `automatic: false` optionally the `approve` version. Send `window_utc` separately as `HH:MM-HH:MM` or an empty string to clear | 400 input; 401; 403; 409 version not served; 503 unavailable | executed: 401 403 503 |
+| POST | `/console/api/agent-updates/retry` | console | fresh admin + same-origin CSRF | 204 devices that had trouble may try again | 401; 403; 503 unavailable | executed: 401 403 503 |
 | GET | `/console/api/dashboard/overview` | console | viewer | 200 dashboard snapshot for this deployment | 400 query; 401; 503 read unavailable | executed: 200 400 401 |
 | GET | `/console/api/devices` | console | viewer | 200 page | 400 invalid query; 403 foreign deployment; 503 | executed: 200 400 401 403 · examples: `console-devices-page`, `console-devices-last-page`, `console-unauthenticated`, `console-invalid-query`, `console-foreign-deployment` |
 | GET | `/console/api/devices/{id}` | console | viewer | 200 device state | 400; 403; 404 `device not found`; 503 | executed: 200 401 404 · examples: `console-device-detail`, `console-device-unknown` |
@@ -443,6 +446,8 @@ returns no serials, and uses the mesh ingestion admission limit.
 | POST | `/v1/peripheral-survey` | mesh | mesh peer | 201 accepted; 204 identical retry | 400 input; 403; 404 unavailable; 409 answered; 503 | executed: 400 403 |
 | GET | `/v1/performance-feedback` | mesh | mesh peer | 200 [open questions](../../packages/contracts/performance-feedback-v1.md), possibly none | 400 query; 403; 503 | executed: 200 403 |
 | POST | `/v1/performance-feedback` | mesh | mesh peer | 201 accepted; 204 identical retry | 400 input; 403; 404 closed; 409 answered; 503 | executed: 400 403 |
+| POST | `/v1/agent-update` | mesh | mesh peer | 200 [offer of a signed release](../../packages/contracts/agent-release-v1.md); 204 nothing to install now | 400 input; 403; 413; 503 | executed: 400 403 |
+| GET | `/v1/agent-update/agents/{target}` | mesh | mesh peer | 200 or 206 agent bytes of the signed release | 403; 404 no signed release or target; 416 range; 503 | executed: 403 404 |
 | POST | `/v1/diagnostics/poll` | mesh | mesh peer | 200 assignments | 400; 403 `revoked_key`; 413; 503 | executed: 400 403 |
 | POST | `/v1/diagnostics/results` | mesh | mesh peer, signed result | 201 new; 200 repeat | 400; 403; 404 `assignment_not_found`; 409; 413; 503 | executed: 400 403 |
 | GET | `/v1/models/active` | mesh | mesh peer | 200 metadata | 404; 503 | executed: 200 403 |

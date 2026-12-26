@@ -289,6 +289,7 @@ reason=$(no_commit=1 images_case) && bad "a tag without a commit was used"
 
 # The Images step records the images Compose and bootstrap.sh run.
 step_case() (
+	repo=$tmp/repo
 	env_file=$tmp/images.env
 	release_tag() { echo "$tag_here"; }
 	uname() { echo "${arch:-x86_64}"; }

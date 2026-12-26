@@ -26,7 +26,10 @@ RUN go build -ldflags="-s -w -X github.com/i-got-this-faa/device-audit/internal/
 # controller, so endpoints run the agent version that matches it.
 FROM source AS agents-build
 ARG DEVICE_AUDIT_VERSION=
-RUN for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do \
+# The release workflow puts the agents it signed in release-agents/. They must
+# be served byte for byte, or devices refuse them.
+RUN if [ -f release-agents/agent-release.json ]; then mkdir -p /out && cp -r release-agents /out/agents && exit 0; fi; \
+    for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do \
       GOOS=${target%/*} GOARCH=${target#*/} go build \
         -ldflags="-s -w -X github.com/i-got-this-faa/device-audit/internal/version.stamped=$DEVICE_AUDIT_VERSION" \
         -o "/out/agents/endpoint-agent-${target%/*}-${target#*/}" ./apps/endpoint-agent || exit 1; \

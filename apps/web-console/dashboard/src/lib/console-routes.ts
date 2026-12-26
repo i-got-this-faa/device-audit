@@ -7,13 +7,13 @@ export const deviceViews = [
 ] as const;
 
 export type ConsoleScreen = "alerts" | "devices" | "device" | "history" | "predictions" | "diagnostics" | "lifecycle" |
-  "fleet" | "components" | "insights" | "federated" | "round" | "audit" | "manifest" | "access" | "workflows" | "onboarding" | "part-prices" | "replacement-budget" | "recommendations" | "assistant" | "peripheral-surveys" | "feedback";
+  "fleet" | "components" | "insights" | "federated" | "round" | "audit" | "manifest" | "access" | "workflows" | "onboarding" | "part-prices" | "replacement-budget" | "recommendations" | "assistant" | "peripheral-surveys" | "feedback" | "agent-updates";
 
 export const screenTitles: Record<ConsoleScreen, string> = {
   alerts: "Alerts", devices: "Devices", device: "Device detail", history: "Device history", predictions: "Device predictions",
   diagnostics: "Device diagnostics", lifecycle: "Device lifecycle", fleet: "Fleet hierarchy", components: "Components", insights: "Hardware insights",
   federated: "Federated rounds", round: "Federated round", audit: "Audit reports",
-  manifest: "Audit report", access: "Console access", workflows: "Workflows", onboarding: "Onboarding", "part-prices": "Part prices", "replacement-budget": "Replacement budget", recommendations: "Recommendations", assistant: "Fleet assistant", "peripheral-surveys": "Peripheral surveys", feedback: "User feedback",
+  manifest: "Audit report", access: "Console access", workflows: "Workflows", onboarding: "Onboarding", "part-prices": "Part prices", "replacement-budget": "Replacement budget", recommendations: "Recommendations", assistant: "Fleet assistant", "peripheral-surveys": "Peripheral surveys", feedback: "User feedback", "agent-updates": "Agent updates",
 };
 
 export function consoleIdentifier(segment: string): string | undefined {
@@ -32,7 +32,7 @@ export function consoleScreen(path: readonly string[]): ConsoleScreen | undefine
     if (path.length === 2) return "device";
     if (path.length === 3 && (tab === "history" || tab === "predictions" || tab === "diagnostics" || tab === "lifecycle")) return tab;
   }
-  if (path.length === 1 && (section === "alerts" || section === "fleet" || section === "components" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "recommendations" || section === "assistant" || section === "peripheral-surveys" || section === "feedback")) return section;
+  if (path.length === 1 && (section === "alerts" || section === "fleet" || section === "components" || section === "insights" || section === "access" || section === "workflows" || section === "onboarding" || section === "part-prices" || section === "replacement-budget" || section === "recommendations" || section === "assistant" || section === "peripheral-surveys" || section === "feedback" || section === "agent-updates")) return section;
   if (section === "federated" && path.length <= 2) return id ? "round" : "federated";
   if (section === "audit-manifests" && path.length <= 2) return id ? "manifest" : "audit";
 }
@@ -58,7 +58,10 @@ export const navGroups = [
     { section: "alerts", title: "Alerts", url: "/console/alerts" },
     { section: "recommendations", title: "Recommendations", url: "/console/recommendations" },
   ] },
-  { id: "devices", title: "Devices", tabs: [{ section: "devices", title: "Inventory", url: "/console/devices" }] },
+  { id: "devices", title: "Devices", tabs: [
+    { section: "devices", title: "Inventory", url: "/console/devices" },
+    { section: "agent-updates", title: "Agent updates", url: "/console/agent-updates", adminOnly: true },
+  ] },
   { id: "costs", title: "Costs", tabs: [
     { section: "part-prices", title: "Part prices", url: "/console/part-prices" },
     { section: "replacement-budget", title: "Replacement budget", url: "/console/replacement-budget", adminOnly: true },
