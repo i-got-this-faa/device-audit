@@ -636,6 +636,15 @@ if (Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
 			}
 		}
 		run("-Command", "Start-Service DeviceAuditEndpoint")
+		// A failed update leaves its report. Purge must still recognize the tree.
+		if err := os.MkdirAll(updateResultDir(cfg.StateDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{updateResultFile, "error.log"} {
+			if err := os.WriteFile(filepath.Join(updateResultDir(cfg.StateDir), name), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		for range 2 {
 			run("-File", uninstall, "-PurgeState")
 			requireRemoved()
