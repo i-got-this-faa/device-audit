@@ -69,7 +69,7 @@ func runSpoolCommand(ctx context.Context, configPath, controllerKeyPath string, 
 			}
 			defer sender.close()
 			logf := func(format string, args ...any) { fmt.Fprintf(warnings, format+"\n", args...) }
-			recoverDowngrade := newSpoolDowngradeRecovery(store, nil, spool, sender.controllerKey, nil, time.Now, logf)
+			recoverDowngrade := newSpoolDowngradeRecovery(store, nil, spool, sender.controllerKey, nil, nil, time.Now, logf)
 			return drainEvidenceWithRecovery(ctx, spool, sender.controllerKey, sender.send, nil, logf, recoverDowngrade)
 		case spoolShowHead:
 			data, _, err := spool.head()

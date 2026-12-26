@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -31,16 +32,29 @@ func isTelemetryDowngradeRejection(ack contracts.AcknowledgementV1, caps []strin
 		(!slices.Contains(caps, contracts.CapabilityComponentPartNumber) || !slices.Contains(caps, contracts.CapabilityStartupV1))
 }
 
+// Keep the capabilities from this specific verified rejection, including
+// when the sender runs outside the service without a capability callback.
+type telemetryRejection struct {
+	cause        error
+	capabilities []string
+}
+
+func (r *telemetryRejection) Error() string { return r.cause.Error() }
+func (r *telemetryRejection) Unwrap() error { return r.cause }
+
+type telemetryRemoval struct{ components, startup bool }
+
 // stripOptionalTelemetry removes fields unsupported by older controllers.
-// A second rejection has nothing left to strip and cannot cause a retry loop.
-func stripOptionalTelemetry(envelope contracts.EvidenceEnvelopeV1) ([]byte, bool) {
+// Older controllers omit capabilities on rejection. Try without startup
+// first, since part numbers shipped earlier. Each retry removes a field.
+func stripOptionalTelemetry(envelope contracts.EvidenceEnvelopeV1, caps []string) ([]byte, telemetryRemoval) {
 	raw, err := base64.StdEncoding.Strict().DecodeString(envelope.PayloadBase64)
 	if err != nil {
-		return nil, false
+		return nil, telemetryRemoval{}
 	}
 	var payload contracts.TelemetryV2
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, false
+		return nil, telemetryRemoval{}
 	}
 	hasPartNumber := false
 	for _, c := range payload.Inventory.Components {
@@ -49,46 +63,49 @@ func stripOptionalTelemetry(envelope contracts.EvidenceEnvelopeV1) ([]byte, bool
 			break
 		}
 	}
-	if !hasPartNumber && payload.Startup == nil {
-		return nil, false
+	removeComponents := hasPartNumber && !slices.Contains(caps, contracts.CapabilityComponentPartNumber) && (len(caps) > 0 || payload.Startup == nil)
+	removeStartup := payload.Startup != nil && !slices.Contains(caps, contracts.CapabilityStartupV1)
+	if !removeComponents && !removeStartup {
+		return nil, telemetryRemoval{}
 	}
-	if hasPartNumber {
+	if removeComponents {
 		payload.Inventory.Components = []contracts.ComponentV2{}
 	}
-	payload.Startup = nil
+	if removeStartup {
+		payload.Startup = nil
+	}
 	if err := payload.Validate(); err != nil {
-		return nil, false
+		return nil, telemetryRemoval{}
 	}
 	stripped, err := json.Marshal(payload)
 	if err != nil {
-		return nil, false
+		return nil, telemetryRemoval{}
 	}
-	return stripped, true
+	return stripped, telemetryRemoval{components: removeComponents, startup: removeStartup}
 }
 
 // reSignCompatibleTelemetry strips optional telemetry from an unexpired
 // envelope and signs a replacement under a fresh sequence number, preserving
 // the sample's original CollectedAt and never extending the envelope's
-// original ExpiresAt. Returns (zero, false, nil) if the envelope carried no
-// optional fields or is already expired.
-func reSignCompatibleTelemetry(store *identityStore, envelope contracts.EvidenceEnvelopeV1, now time.Time) (contracts.EvidenceEnvelopeV1, bool, error) {
-	stripped, ok := stripOptionalTelemetry(envelope)
-	if !ok {
-		return contracts.EvidenceEnvelopeV1{}, false, nil
+// original ExpiresAt. An empty removal means there is no replacement.
+func reSignCompatibleTelemetry(store *identityStore, envelope contracts.EvidenceEnvelopeV1, now time.Time, caps []string) (contracts.EvidenceEnvelopeV1, telemetryRemoval, error) {
+	stripped, removed := stripOptionalTelemetry(envelope, caps)
+	if removed == (telemetryRemoval{}) {
+		return contracts.EvidenceEnvelopeV1{}, telemetryRemoval{}, nil
 	}
 	expiry, err := time.Parse(time.RFC3339, envelope.ExpiresAt)
 	if err != nil {
-		return contracts.EvidenceEnvelopeV1{}, false, nil
+		return contracts.EvidenceEnvelopeV1{}, telemetryRemoval{}, nil
 	}
 	now = now.UTC().Truncate(time.Second)
 	if !expiry.After(now) {
-		return contracts.EvidenceEnvelopeV1{}, false, nil
+		return contracts.EvidenceEnvelopeV1{}, telemetryRemoval{}, nil
 	}
 	replacement, err := store.signEvidenceWithExpiry(stripped, now, expiry)
 	if err != nil {
-		return contracts.EvidenceEnvelopeV1{}, false, err
+		return contracts.EvidenceEnvelopeV1{}, telemetryRemoval{}, err
 	}
-	return replacement, true, nil
+	return replacement, removed, nil
 }
 
 // probeStartupCapabilities queries TLS-verified /v1/enrollment/discovery at
@@ -117,39 +134,40 @@ type downgradeRecoveryFunc func(envelope contracts.EvidenceEnvelopeV1, ack contr
 
 // newSpoolDowngradeRecovery returns a bounded recovery hook for spooled
 // evidence rejected with a controller-signed invalid_payload during a
-// controller downgrade. It disables in-memory component emission, re-signs the
-// incompatible head with a fresh monotonic sequence without components
-// (preserving CollectedAt and original ExpiresAt), and replaces the head so
-// delivery does not wedge.
-func newSpoolDowngradeRecovery(store *identityStore, sequenceMu *sync.Mutex, spool *evidenceSpool, controllerKey ed25519.PublicKey, emitComponents *atomic.Bool, now func() time.Time, logf func(string, ...any)) downgradeRecoveryFunc {
+// controller downgrade. Only unsupported fields are removed. The new
+// sequence preserves the sample time and original expiry.
+func newSpoolDowngradeRecovery(store *identityStore, sequenceMu *sync.Mutex, spool *evidenceSpool, controllerKey ed25519.PublicKey, emitComponents, emitStartup *atomic.Bool, now func() time.Time, logf func(string, ...any)) downgradeRecoveryFunc {
 	if now == nil {
 		now = time.Now
 	}
-	return func(envelope contracts.EvidenceEnvelopeV1, ack contracts.AcknowledgementV1, _ error) (bool, error) {
+	return func(envelope contracts.EvidenceEnvelopeV1, ack contracts.AcknowledgementV1, sendErr error) (bool, error) {
 		if ack.Status != "rejected" || ack.RejectionReason == nil || *ack.RejectionReason != contracts.EnvelopeRejectionInvalidPayload {
 			return false, nil
 		}
 		if len(controllerKey) != ed25519.PublicKeySize || ack.VerifyForEvidence(controllerKey, envelope) != nil {
 			return false, nil
 		}
-		if emitComponents != nil {
-			if emitComponents.Swap(false) && logf != nil {
-				logf("controller component_part_number capability=false (rejected invalid_payload)")
-			}
-		}
-		if _, changed := stripOptionalTelemetry(envelope); !changed {
+		rejection, ok := errors.AsType[*telemetryRejection](sendErr)
+		if !ok {
 			return false, nil
 		}
+		caps := rejection.capabilities
 		if sequenceMu != nil {
 			sequenceMu.Lock()
 			defer sequenceMu.Unlock()
 		}
-		replacement, replaced, err := reSignCompatibleTelemetry(store, envelope, now())
-		if err != nil || !replaced {
+		replacement, removed, err := reSignCompatibleTelemetry(store, envelope, now(), caps)
+		if err != nil || removed == (telemetryRemoval{}) {
 			return false, err
 		}
 		if err := spool.replaceIncompatibleHead(envelope.Sequence, replacement); err != nil {
 			return false, err
+		}
+		if removed.startup && emitStartup != nil {
+			emitStartup.Store(false)
+		}
+		if removed.components && emitComponents != nil && emitComponents.Swap(false) && logf != nil {
+			logf("controller component_part_number capability=false (rejected invalid_payload)")
 		}
 		if logf != nil {
 			logf("controller rejected optional telemetry (invalid_payload); re-signed spool sequence %d as %d without unsupported fields", envelope.Sequence, replacement.Sequence)
