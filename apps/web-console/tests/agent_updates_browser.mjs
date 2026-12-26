@@ -21,7 +21,13 @@ try {
   const errors = [], sent = [];
   page.on("pageerror", error => errors.push(error.message));
   await context.route("**/console/api/agent-updates*", route => {
-    if (route.request().method() === "GET") return route.fulfill({ json: report });
+    if (route.request().method() === "GET") {
+      const params = new URL(route.request().url()).searchParams;
+      const filter = params.get("state");
+      const devices = report.devices.filter(d => !filter || d.state === filter);
+      const offset = Number(params.get("offset"));
+      return route.fulfill({ json: { ...report, matched: devices.length, devices: devices.slice(offset, offset + Number(params.get("limit"))) } });
+    }
     const body = route.request().postDataJSON();
     sent.push(body);
     if ("window_utc" in body) {
@@ -51,6 +57,22 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: process.env.SCREENSHOT_DIR + "/agent-updates-phone.png", fullPage: true });
 
+  for (let i = 0; i < 8; i++) {
+    report.devices.unshift({ ...report.devices.at(-2), id: "endpoint:extra-" + i, name: "extra-" + i });
+    report.waiting++;
+  }
+  await page.reload();
+  await page.getByRole("button", { name: "Go to next page" }).click();
+  await table.getByText("mac-four").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByLabel("Update status").selectOption("failed");
+  await table.getByText("lab-one").waitFor();
+  assert.doesNotMatch(await table.innerText(), /mac-four|extra-/);
+  assert.match(await table.innerText(), /lab-two/);
+  report.devices.splice(0, 8);
+  report.waiting = 1;
+  await page.getByLabel("Update status").selectOption("");
+  await table.getByText("mac-four").waitFor();
   await page.getByRole("button", { name: "Try again on all devices" }).click();
   await page.getByText("v1.3.0 is approved").waitFor();
   assert.doesNotMatch(await table.innerText(), /Failed|Paused/);
