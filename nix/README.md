@@ -20,7 +20,7 @@ package lists; `default.nix` composes them into shells. The default shell suppor
 dependencies needed by `make check`.
 
 `flake.lock` pins the Nixpkgs build definitions and Python packages.
-The Go profile pins Go 1.27.4 using the Go source release and the Nixpkgs
+The Go profile pins Go 1.27.5 using the Go source release and the Nixpkgs
 `go_1_27` build definition. `GOTOOLCHAIN=local` prevents Go from downloading
 another compiler.
 The networking lab's Go modules remain pinned separately in its own module files.
