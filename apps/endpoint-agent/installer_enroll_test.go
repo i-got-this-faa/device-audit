@@ -50,17 +50,10 @@ func (l *testLog) String() string {
 	return strings.Join(l.lines, "\n")
 }
 
-// closedOrigin returns an HTTPS origin on a loopback port with no listener.
-func closedOrigin(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	listener.Close()
-	return "https://" + address
-}
+// closedOrigin is an HTTPS origin with no listener. Port 1 is outside the
+// ephemeral range, so a server in a parallel test cannot take it.
+// The tests need port 1 to refuse connections on the test machine.
+const closedOrigin = "https://127.0.0.1:1"
 
 func writeInstallerConfig(t *testing.T, cfg contracts.EnrollmentConfigV1) string {
 	t.Helper()
@@ -90,7 +83,7 @@ func TestInstallerEnrollmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	caText := string(ca)
-	settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{closedOrigin(t), server.URL}, CAPEM: &caText}
+	settings := contracts.EnrollmentSettingsV1{SchemaVersion: contracts.EnrollmentSettingsV1Version, Origins: []string{closedOrigin, server.URL}, CAPEM: &caText}
 	issued, err := repo.CreateInstaller(ctx, contracts.EnrollmentInstallerRequestV1{SchemaVersion: contracts.EnrollmentInstallerRequestV1Version, Label: "Lab", DevicePrefix: "lab", MaxUses: 3, LifetimeHours: 24}, settings, "https://id.example.test", "admin:test")
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +359,7 @@ func TestDiscoverControllerMixedPrivateAndPublicCA(t *testing.T) {
 	// Dead private origin + public-CA fallback succeeds with privateCAPEM set.
 	cfg := contracts.EnrollmentConfigV1{
 		DeploymentID: deploymentID,
-		Origins:      []string{closedOrigin(t), publicServer.URL},
+		Origins:      []string{closedOrigin, publicServer.URL},
 	}
 	log := &testLog{}
 	client, origin, err := discoverController(context.Background(), cfg, privateCAPEM, true, log.logf)
