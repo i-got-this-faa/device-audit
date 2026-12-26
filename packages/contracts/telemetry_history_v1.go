@@ -21,6 +21,7 @@ type HistorySampleV1 struct {
 	ReceivedAt    time.Time        `json:"received_at"`
 	RequestSHA256 string           `json:"request_sha256"`
 	Metrics       MetricsV2        `json:"metrics"`
+	Startup       *StartupV1       `json:"startup,omitempty"`
 	Condition     *ConditionV1     `json:"condition,omitempty"`
 	LogReferences []LogReferenceV2 `json:"log_references"`
 }
