@@ -41,6 +41,7 @@ type upgradeMeshRepository struct {
 	seen    map[uint64]contracts.EvidenceEnvelopeV1
 	high    uint64
 
+	attempt       string
 	permitted     bool
 	updateFailure *contracts.AgentUpdateFailureV1
 }
@@ -65,16 +66,16 @@ func (r *upgradeMeshRepository) AcceptEvidence(_ context.Context, e contracts.Ev
 	return time.Now(), nil
 }
 
-// Backup semantics are used only by the disposable fixture to snapshot the
-// encrypted identity state.
-func enableFixtureBackupPrivilege(t *testing.T) {
+// enableFixturePrivilege lets the disposable fixture snapshot the encrypted
+// identity state (backup) or stop the updater of a SYSTEM service (debug).
+func enableFixturePrivilege(t *testing.T, privilege string) {
 	t.Helper()
 	var token windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
 		t.Fatal(err)
 	}
 	defer token.Close()
-	name, _ := windows.UTF16PtrFromString("SeBackupPrivilege")
+	name, _ := windows.UTF16PtrFromString(privilege)
 	var state windows.Tokenprivileges
 	state.PrivilegeCount = 1
 	state.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
@@ -82,7 +83,7 @@ func enableFixtureBackupPrivilege(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil); err != nil {
-		t.Fatalf("enable SeBackupPrivilege for package fixture: %v", err)
+		t.Fatalf("enable %s for package fixture: %v", privilege, err)
 	}
 }
 
@@ -242,7 +243,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 		}
 	})
 	stop()
-	enableFixtureBackupPrivilege(t)
+	enableFixturePrivilege(t, "SeBackupPrivilege")
 	identityDir := filepath.Join(root, "identity")
 	readPrivate := func(name string) []byte {
 		t.Helper()
@@ -304,6 +305,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 	meshConfig := controller.MeshConfig{Node: node, Repository: repo, AcknowledgementKey: signer}
 	next := filepath.Join(filepath.Dir(ota), "next")
 	if ota != "" {
+		repo.attempt = otaInterruptedAttempt
 		meshConfig.AgentRelease = windowsAgentRelease(t, next+"-agents", otaNextVersion)
 	}
 	server, err := controller.MeshHTTPServer(meshConfig)
@@ -528,6 +530,7 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 
 	if ota != "" {
 		handoff := image()
+		qualifyWindowsInterruptedUpdate(t, repo, program, func() bool { return image() == handoff }, stop)
 		qualifyWindowsSelfUpdate(t, repo, func() string { return reported.Load().(string) }, func() bool {
 			_, err := os.Stat(journal)
 			return errors.Is(err, os.ErrNotExist) && image() != handoff && !strings.Contains(image(), "--upgrade-readiness-token")
