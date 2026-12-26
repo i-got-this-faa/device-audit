@@ -31,3 +31,17 @@ at the corresponding rank (`percentile_disc`). A later report can supply a
 missing duration. An unknown duration never enters the percentile population.
 Device history lists distinct starts on the current page, so a start may
 appear again on another page.
+
+## Controller downgrade
+
+A queued sample can predate a controller rollback. After verifying a signed
+`invalid_payload` rejection, the agent removes fields the controller cannot
+accept and signs a replacement with a new sequence. Collection time and
+expiry stay unchanged.
+
+Older controllers omit capabilities on rejection. For a sample containing
+both startup and component part numbers, the agent first retries without
+startup. If that sample also receives a signed `invalid_payload` rejection
+without capabilities, the agent retries without the part-number inventory.
+Each replacement removes at least one optional field. A controller that
+accepts the first replacement keeps the component inventory.
