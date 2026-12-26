@@ -170,6 +170,9 @@ func TestAgentUpdatesRollOutOneDeviceInTenAtATime(t *testing.T) {
 	// The second device went away while it was downloading.
 	b := r.clock
 	b.Advance(agentUpdateLease)
+	if r.check(1, installing(second)) != "" {
+		t.Fatal("accepted an expired offer after its place was released")
+	}
 	if r.check(3) == "" {
 		t.Fatal("an abandoned offer must expire")
 	}
@@ -317,5 +320,66 @@ func TestMeshServesAgentUpdatesToAdmittedDevices(t *testing.T) {
 	}
 	if w := call("GET", contracts.AgentUpdateBinaryPathV1+"darwin-arm64", "", device.peer); w.Code != http.StatusNotFound {
 		t.Fatalf("unlisted agent: %d", w.Code)
+	}
+}
+
+func TestAgentUpdateWindowsUTC(t *testing.T) {
+	for _, bad := range []string{"24:00-01:00", "07:00-07:00", "1:00-02:00", "23:59-23:60", "08:00/09:00"} {
+		if auth.AgentUpdateWindowValid(bad) {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	for _, tc := range []struct {
+		window, at string
+		want       bool
+	}{
+		{"", "12:00", true}, {"07:00-08:00", "06:59", false}, {"07:00-08:00", "07:00", true}, {"07:00-08:00", "08:00", false},
+		{"22:00-02:00", "23:59", true}, {"22:00-02:00", "00:00", true}, {"22:00-02:00", "02:00", false},
+	} {
+		at, err := time.Parse("15:04", tc.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := agentUpdatePolicy{window: tc.window}
+		if !auth.AgentUpdateWindowValid(tc.window) || p.inWindow(at.In(time.FixedZone("local", 3600))) != tc.want {
+			t.Errorf("%+v", tc)
+		}
+	}
+}
+
+func TestAgentUpdateWindowChecksApprovalAgain(t *testing.T) {
+	r := newAgentRollout(t, 2)
+	ctx := t.Context()
+	now := r.clock.Now().UTC()
+	window := now.Format("15:04") + "-" + now.Add(time.Minute).Format("15:04")
+	if err := r.console.SetAgentUpdateWindow(ctx, window, "iss", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	attempt := r.check(0)
+	if attempt == "" {
+		t.Fatal("window blocked default approval")
+	}
+	r.clock.Advance(time.Minute)
+	if r.check(0, installing(attempt)) != "" || r.check(1) != "" {
+		t.Fatal("allowed install outside window")
+	}
+	report, err := r.console.AgentUpdates(ctx)
+	if err != nil || !report.OutsideWindow || report.WindowUTC != window || report.Updating != 0 {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if err := r.console.SetAgentUpdatePolicy(ctx, false, "", "iss", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.console.SetAgentUpdateWindow(ctx, "", "iss", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if r.check(0) != "" {
+		t.Fatal("clearing window changed approval")
+	}
+	if err := r.console.SetAgentUpdatePolicy(ctx, true, "", "iss", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if r.check(0, installing(attempt)) != attempt {
+		t.Fatal("could not resume")
 	}
 }

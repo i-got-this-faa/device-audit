@@ -32,7 +32,7 @@ func TestBootstrapUpgradePreservesSigningOnlyIdentityWithoutNetworkAdmission(t *
 		VALUES ('deployment:prior','device:reported',7,'{}',convert_to('{"source":"endpoint"}','UTF8'),decode(repeat('07',32),'hex'),'2026-10-24T12:02:00Z','2026-10-24T12:02:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	if version, err := Migrate(context.Background(), db); err != nil || version != 45 {
+	if version, err := Migrate(context.Background(), db); err != nil || version != 46 {
 		t.Fatalf("bootstrap upgrade: %d %v", version, err)
 	}
 	var sequence int

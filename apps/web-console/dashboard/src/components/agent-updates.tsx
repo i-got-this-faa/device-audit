@@ -9,6 +9,7 @@ import { SectionCards } from "@/components/section-cards";
 import { StatusText, type Tone } from "@/components/status-text";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { adminRequest } from "@/lib/admin-request";
@@ -19,6 +20,7 @@ const api = "/console/api/agent-updates";
 const count = z.int().nonnegative();
 const device = z.object({ id: z.string(), name: z.string(), version: z.string(), state: z.enum(["waiting", "updating", "failed", "manual"]), reason: z.string() });
 const report = z.object({
+  window_utc: z.string(), outside_window: z.boolean(),
   version: z.string(), problem: z.string(), automatic: z.boolean(), approved_version: z.string(), changed_at: z.string().nullable(),
   paused: z.boolean(), current: count, waiting: count, updating: count, failed: count, manual: count, devices: device.array(),
 });
@@ -44,6 +46,7 @@ function status(d: Device, data: Report): { text: string; tone: Tone; detail: st
   if (!data.version) return { text: "Waiting", tone: "idle", detail: "This controller has no signed release to offer." };
   if (data.paused) return { text: "Paused", tone: "warn", detail: "Waits until you let the update continue." };
   if (!approved(data)) return { text: "Not approved", tone: "warn", detail: `Waits until you approve ${data.version}.` };
+  if (data.outside_window) return { text: "Scheduled", tone: "idle", detail: `Waits for the daily window at ${data.window_utc.slice(0, 5)} UTC.` };
   return { text: "Next", tone: "idle", detail: "Updates when its turn comes." };
 }
 
@@ -124,6 +127,36 @@ function Policy({ data, onChanged }: { data: Report; onChanged: () => void }) {
     {!data.automatic && data.version && (approved(data)
       ? <Button variant="outline" className="justify-self-start" disabled={busy} onClick={() => void send("", "PUT", { automatic: false })}>Withdraw approval of {data.version}</Button>
       : <Button className="justify-self-start" disabled={busy} onClick={() => void send("", "PUT", { automatic: false, approve: data.version })}>Approve {data.version}</Button>)}
+    <UpdateWindow key={data.window_utc} saved={data.window_utc} busy={busy}
+      save={window_utc => void send("", "PUT", { window_utc })} />
     {problem && <p role="alert" className="text-sm">{problem.message}{problem.status === 403 && <> <a className="underline" href={signInTarget("/console/agent-updates")}>Sign in again</a></>}</p>}
   </CardContent></Card>;
+}
+
+function UpdateWindow({ saved, busy, save }: { saved: string; busy: boolean; save: (value: string) => void }) {
+  const [start, setStart] = useState(saved.slice(0, 5));
+  const [end, setEnd] = useState(saved.slice(6));
+  const value = start + "-" + end;
+  return <form className="grid gap-2 border-t pt-4" onSubmit={event => {
+    event.preventDefault();
+    if (start && end && start !== end && !busy) save(value);
+  }}>
+    <h3 className="text-sm font-medium">Maintenance window</h3>
+    <p className="text-sm" role="status">{saved ? `Daily from ${saved.slice(0, 5)} to ${saved.slice(6)} UTC.` : "Updates can start at any time."}</p>
+    <div className="flex flex-wrap items-end gap-3">
+      <div className="grid gap-1">
+        <Label htmlFor="update-start">Start (UTC)</Label>
+        <Input id="update-start" type="time" required value={start} onChange={e => setStart(e.target.value)} />
+      </div>
+      <div className="grid gap-1">
+        <Label htmlFor="update-end">End (UTC)</Label>
+        <Input id="update-end" type="time" required value={end} onChange={e => setEnd(e.target.value)} />
+      </div>
+      <Button type="submit" variant="outline" disabled={busy || !start || !end || start === end || value === saved}>Save window</Button>
+      {saved && <Button type="button" variant="ghost" disabled={busy} onClick={() => save("")}>Clear window</Button>}
+    </div>
+    <p className="text-xs text-muted-foreground">{start && end && start === end ? "Choose different start and end times."
+      : start && end && start > end ? "The window ends the following day. Installations already started can finish."
+      : "Agents check about every 10 minutes. Allow time for the download. Installations already started can finish."}</p>
+  </form>;
 }

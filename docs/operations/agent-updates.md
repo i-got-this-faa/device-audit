@@ -12,6 +12,17 @@ updates** as an administrator to see and control this.
   **Approve**. An approval is for one version only. **Withdraw approval** stops
   devices that have not begun to install.
 
+## Choose when updates can start
+
+The default allows updates at any time. Under **Maintenance window**, enter
+a daily start and end in UTC. A window from 22:00 to 02:00 crosses midnight.
+The end time is exclusive. Choose **Clear window** to allow any time again.
+Changing the window preserves approval and any failure pause.
+
+Allow time for a device to check in and download the release. The controller
+checks the window again before installation. A download that finishes too
+late waits for the next window. Installations already underway can finish.
+
 ## What a device does
 
 1. The agent asks the controller every 10 minutes.

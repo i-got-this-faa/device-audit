@@ -26,6 +26,8 @@ type AgentUpdateDevice struct {
 
 // AgentUpdateReport lists only devices that are behind, up to 200 of them.
 type AgentUpdateReport struct {
+	WindowUTC       string              `json:"window_utc"`
+	OutsideWindow   bool                `json:"outside_window"`
 	Version         string              `json:"version"` // empty without a signed release
 	Problem         string              `json:"problem"`
 	Automatic       bool                `json:"automatic"`
@@ -43,6 +45,7 @@ type AgentUpdateReport struct {
 type AgentUpdateAdmin interface {
 	AgentUpdates(context.Context) (AgentUpdateReport, error)
 	SetAgentUpdatePolicy(ctx context.Context, automatic bool, approve string, issuer, subject string) error
+	SetAgentUpdateWindow(ctx context.Context, window, issuer, subject string) error
 	RetryAgentUpdates(ctx context.Context, issuer, subject string) error
 }
 
@@ -72,12 +75,43 @@ func (s *Service) agentUpdateReport(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(report)
 }
 
+// AgentUpdateWindowValid accepts a daily UTC range or the unrestricted default.
+func AgentUpdateWindowValid(window string) bool {
+	if window == "" {
+		return true
+	}
+	if len(window) != 11 || window[5] != '-' || window[:5] == window[6:] {
+		return false
+	}
+	for _, part := range []string{window[:5], window[6:]} {
+		if _, err := time.Parse("15:04", part); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) setAgentUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Automatic *bool  `json:"automatic"`
-		Approve   string `json:"approve"`
+		Window    *string `json:"window_utc"`
+		Automatic *bool   `json:"automatic"`
+		Approve   string  `json:"approve"`
 	}
-	if !decodeConsoleJSON(w, r, 1<<10, &in) || in.Automatic == nil || len(in.Approve) > 64 || *in.Automatic && in.Approve != "" {
+	if !decodeConsoleJSON(w, r, 1<<10, &in) {
+		http.Error(w, "invalid agent update settings", 400)
+		return
+	}
+	if in.Window != nil {
+		if in.Automatic != nil || in.Approve != "" || !AgentUpdateWindowValid(*in.Window) {
+			http.Error(w, "send a separate daily UTC window as HH:MM-HH:MM or an empty string", 400)
+			return
+		}
+		s.changeAgentUpdates(w, r, func(ctx context.Context, issuer, subject string) error {
+			return s.agentUpdates.SetAgentUpdateWindow(ctx, *in.Window, issuer, subject)
+		})
+		return
+	}
+	if in.Automatic == nil || len(in.Approve) > 64 || *in.Automatic && in.Approve != "" {
 		http.Error(w, "choose automatic updates, or turn them off and optionally approve one version", 400)
 		return
 	}

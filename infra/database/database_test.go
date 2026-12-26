@@ -20,8 +20,8 @@ func TestMigrateEmbeddedSchemaAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 45 {
-		t.Fatalf("schema version=%d want 45", version)
+	if version != 46 {
+		t.Fatalf("schema version=%d want 46", version)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO devices (id, enrolled_at, identity_public_key, mesh_public_key) VALUES ('device:one', now(), '\x01', 'mesh-key')`); err != nil {
 		t.Fatal(err)
@@ -30,8 +30,8 @@ func TestMigrateEmbeddedSchemaAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restart migration: %v", err)
 	}
-	if version != 45 {
-		t.Fatalf("restart version=%d want 45", version)
+	if version != 46 {
+		t.Fatalf("restart version=%d want 46", version)
 	}
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM devices`).Scan(&count); err != nil {
@@ -44,7 +44,7 @@ func TestMigrateEmbeddedSchemaAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Version != 45 || len(status.Pending) != 0 {
+	if status.Version != 46 || len(status.Pending) != 0 {
 		t.Fatalf("status=%+v", status)
 	}
 }
@@ -101,7 +101,7 @@ func TestDeviceRepositoryUpgradePreservesUntrustedCandidatesAndConsoleData(t *te
 		INSERT INTO console_role_bindings (issuer, subject, role) VALUES ('https://id.example.test', 'admin:old', 'admin')`); err != nil {
 		t.Fatal(err)
 	}
-	if version, err := Migrate(context.Background(), db); err != nil || version != 45 {
+	if version, err := Migrate(context.Background(), db); err != nil || version != 46 {
 		t.Fatalf("upgrade: version=%d err=%v", version, err)
 	}
 	var meshKey, role string

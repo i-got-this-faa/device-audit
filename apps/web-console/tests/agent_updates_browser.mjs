@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 const origin = process.argv[2];
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
 const report = {
+  window_utc: "", outside_window: false,
   version: "v1.3.0", problem: "", automatic: true, approved_version: "", changed_at: null, paused: true,
   current: 6, waiting: 1, updating: 0, failed: 2, manual: 1,
   devices: [
@@ -23,6 +24,11 @@ try {
     if (route.request().method() === "GET") return route.fulfill({ json: report });
     const body = route.request().postDataJSON();
     sent.push(body);
+    if ("window_utc" in body) {
+      report.window_utc = body.window_utc;
+      report.outside_window = Boolean(body.window_utc);
+      return route.fulfill({ status: 204 });
+    }
     report.automatic = body.automatic;
     report.approved_version = body.approve ?? "";
     return route.fulfill({ status: 204 });
@@ -58,6 +64,16 @@ try {
   await page.getByLabel("New versions").selectOption("automatic");
   await page.getByText("Each controller upgrade also updates the agents.").waitFor();
   assert.deepEqual(sent, ["retry", { automatic: false, approve: "v1.3.0" }, { automatic: false }, { automatic: false, approve: "v1.3.0" }, { automatic: true }]);
+  await page.getByLabel("Start (UTC)").fill("22:00");
+  await page.getByLabel("End (UTC)").fill("22:00");
+  assert.equal(await page.getByRole("button", { name: "Save window" }).isDisabled(), true);
+  await page.getByLabel("End (UTC)").fill("02:00");
+  await page.getByRole("button", { name: "Save window" }).click();
+  await page.getByText("Daily from 22:00 to 02:00 UTC.").waitFor();
+  assert.match(await table.innerText(), /Scheduled/);
+  await page.getByRole("button", { name: "Clear window" }).click();
+  await page.getByText("Updates can start at any time.").waitFor();
+  assert.deepEqual(sent.slice(-2), [{ window_utc: "22:00-02:00" }, { window_utc: "" }]);
   assert.deepEqual(errors, []);
   await context.close();
   console.log("PASS administrators see, approve, pause and retry agent updates");

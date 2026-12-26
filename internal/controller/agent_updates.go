@@ -170,11 +170,24 @@ func handleAgentUpdateBinary(w http.ResponseWriter, r *http.Request, cfg MeshCon
 
 // agentUpdatePolicy is the administrator's choice and the trouble so far.
 type agentUpdatePolicy struct {
+	window    string
 	automatic bool
 	approved  string
 	resumedAt time.Time
 	changedAt *time.Time
 	problems  int
+}
+
+func (p agentUpdatePolicy) inWindow(now time.Time) bool {
+	if p.window == "" {
+		return true
+	}
+	start, end := p.window[:5], p.window[6:]
+	at := now.UTC().Format("15:04")
+	if start > end {
+		return at >= start || at < end
+	}
+	return at >= start && at < end
 }
 
 func (p agentUpdatePolicy) allows(v string) bool { return p.automatic || p.approved == v }
@@ -189,8 +202,8 @@ func (s *PostgresRepository) agentUpdatePolicy(ctx context.Context, q rowQuerier
 	var approved sql.NullString
 	var resumed sql.NullTime
 	var changed time.Time
-	err := q.QueryRowContext(ctx, `SELECT automatic,approved_version,resumed_at,changed_at FROM agent_update_policy WHERE deployment_id=$1`, s.deploymentID).
-		Scan(&p.automatic, &approved, &resumed, &changed)
+	err := q.QueryRowContext(ctx, `SELECT automatic,approved_version,resumed_at,changed_at,window_utc FROM agent_update_policy WHERE deployment_id=$1`, s.deploymentID).
+		Scan(&p.automatic, &approved, &resumed, &changed, &p.window)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return p, repositoryUnavailable(err)
 	}
@@ -249,7 +262,7 @@ func (s *PostgresRepository) offerAgentUpdate(ctx context.Context, tx *sql.Tx, d
 		return "", nil
 	}
 	policy, err := s.agentUpdatePolicy(ctx, tx, release.Version, now)
-	if err != nil || !policy.allows(release.Version) || policy.paused() {
+	if err != nil || !policy.allows(release.Version) || policy.paused() || !policy.inWindow(now) {
 		return "", err
 	}
 	var attempt, state string
@@ -262,7 +275,7 @@ func (s *PostgresRepository) offerAgentUpdate(ctx context.Context, tx *sql.Tx, d
 	live := changed.After(now.Add(-agentUpdateLease))
 	switch {
 	case check.Installing != "":
-		if check.Installing != attempt || state != "offered" && state != "installing" {
+		if !live || check.Installing != attempt || state != "offered" && state != "installing" {
 			return "", nil
 		}
 		if state == "offered" {
@@ -329,6 +342,22 @@ func (c AgentUpdateConsole) SetAgentUpdatePolicy(ctx context.Context, automatic 
 	return nil
 }
 
+// SetAgentUpdateWindow leaves approvals and the failure pause untouched.
+func (c AgentUpdateConsole) SetAgentUpdateWindow(ctx context.Context, window, issuer, subject string) error {
+	if !auth.AgentUpdateWindowValid(window) {
+		return errors.New("invalid agent update window")
+	}
+	s := c.Repository
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_update_policy(deployment_id,automatic,window_utc,changed_at,changed_by_issuer,changed_by_subject)
+		VALUES($1,true,$2,$3,$4,$5)
+		ON CONFLICT (deployment_id) DO UPDATE SET window_utc=EXCLUDED.window_utc,changed_at=EXCLUDED.changed_at,
+		  changed_by_issuer=EXCLUDED.changed_by_issuer,changed_by_subject=EXCLUDED.changed_by_subject`, s.deploymentID, window, s.now().UTC(), issuer, subject)
+	if err != nil {
+		return repositoryUnavailable(err)
+	}
+	return nil
+}
+
 // RetryAgentUpdates lets every device that had trouble try again.
 func (c AgentUpdateConsole) RetryAgentUpdates(ctx context.Context, issuer, subject string) error {
 	s := c.Repository
@@ -361,6 +390,7 @@ func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateR
 	}
 	report.Automatic, report.ApprovedVersion, report.ChangedAt = policy.automatic, policy.approved, policy.changedAt
 	report.Paused = policy.paused()
+	report.WindowUTC, report.OutsideWindow = policy.window, !policy.inWindow(now)
 	rows, err := tx.QueryContext(ctx, `SELECT a.device_id,COALESCE(n.name,''),a.version,d.checked_at,COALESCE(u.state,''),COALESCE(u.reason,''),u.changed_at
 		FROM device_agents a JOIN device_enrollments e USING (deployment_id,device_id)
 		LEFT JOIN device_names n USING (deployment_id,device_id)
@@ -390,7 +420,7 @@ func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateR
 		case state == "installing" && !live && tried:
 			d.State, d.Reason = auth.AgentUpdateFailed, "unfinished"
 			report.Failed++
-		case (state == "offered" || state == "installing") && live:
+		case (state == "offered" && !report.OutsideWindow || state == "installing") && live:
 			d.State = auth.AgentUpdateUpdating
 			report.Updating++
 		case !checked.Valid:
