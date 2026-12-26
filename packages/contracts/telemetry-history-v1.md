@@ -12,7 +12,7 @@ Go types: `packages/contracts/telemetry_history_v1.go`; there is no JSON schema 
 - Each sample carries `sequence`, `source` (`fixture` or `endpoint`), `collected_at`,
   controller `received_at`, the signed request SHA-256, telemetry v2 `metrics`
   (explicit units, nullable values), optional `condition`
-  ([condition.v1](condition-v1.md)) when reported by the sample, and
+  ([condition.v1](condition-v1.md)), optional [Windows startup](startup-v1.md), and
   `log_references`: the digests, sizes and windows of error evidence. No log
   bodies are stored or returned.
 - `next_after` is an opaque cursor, null on the last page. An empty window returns

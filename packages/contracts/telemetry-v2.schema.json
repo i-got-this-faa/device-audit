@@ -194,6 +194,17 @@
     "condition": {
       "$ref": "#/$defs/condition"
     },
+    "startup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "started_at", "duration_ms", "restart"],
+      "properties": {
+        "schema_version": { "const": "device-audit.startup.v1" },
+        "started_at": { "type": "string", "format": "date-time", "pattern": "(Z|[+]00:00)$" },
+        "duration_ms": { "type": ["integer", "null"], "minimum": 1, "maximum": 86400000 },
+        "restart": { "enum": ["unclean", "unknown"] }
+      }
+    },
     "error_summaries": {
       "type": "array",
       "maxItems": 32,
