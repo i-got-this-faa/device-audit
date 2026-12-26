@@ -24,7 +24,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
@@ -66,26 +65,24 @@ func (r *upgradeMeshRepository) AcceptEvidence(_ context.Context, e contracts.Ev
 	return time.Now(), nil
 }
 
-// Backup and restore semantics are used only by the disposable fixture to
-// provision the private mesh address and snapshot encrypted identity state.
-func enableFixtureBackupPrivileges(t *testing.T) {
+// Backup semantics are used only by the disposable fixture to snapshot the
+// encrypted identity state.
+func enableFixtureBackupPrivilege(t *testing.T) {
 	t.Helper()
 	var token windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
 		t.Fatal(err)
 	}
 	defer token.Close()
-	for _, privilege := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
-		name, _ := windows.UTF16PtrFromString(privilege)
-		var state windows.Tokenprivileges
-		state.PrivilegeCount = 1
-		state.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
-		if err := windows.LookupPrivilegeValue(nil, name, &state.Privileges[0].Luid); err != nil {
-			t.Fatal(err)
-		}
-		if err := windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil); err != nil {
-			t.Fatalf("enable %s for package fixture: %v", privilege, err)
-		}
+	name, _ := windows.UTF16PtrFromString("SeBackupPrivilege")
+	var state windows.Tokenprivileges
+	state.PrivilegeCount = 1
+	state.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+	if err := windows.LookupPrivilegeValue(nil, name, &state.Privileges[0].Luid); err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil); err != nil {
+		t.Fatalf("enable SeBackupPrivilege for package fixture: %v", err)
 	}
 }
 
@@ -103,29 +100,40 @@ func fixtureBackupRead(t *testing.T, path string) *os.File {
 	return os.NewFile(uintptr(handle), path)
 }
 
-// Create the fixture address with restore privilege while the service is
-// stopped. Only the new file is written: robocopy /COPY:S would also replace
-// the identity directory's ACL, which the service then refuses.
-func provisionFixtureMeshAddress(t *testing.T, identityDir, serviceSID, address string) {
+// provisionFixtureMeshAddress adds the address while the service is stopped.
+// A one-shot SYSTEM task copies it, because the identity directory admits only
+// SYSTEM and the service. The file inherits that ACL and the directory keeps
+// its own. The staging directory is private to the fixture.
+func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, address string) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)")
-	if err != nil {
-		t.Fatal(err)
+	const filename = "mesh-address"
+	staged := filepath.Join(stagingDir, filename)
+	if err := os.WriteFile(staged, []byte(address), 0600); err != nil {
+		t.Fatal("stage private mesh fixture file")
 	}
-	name, err := windows.UTF16PtrFromString(filepath.Join(identityDir, "mesh-address"))
-	if err != nil {
-		t.Fatal(err)
+	defer os.Remove(staged)
+	cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+$task = 'DeviceAuditFixtureMeshAddress'
+$copy = '/d /c copy /b "{0}" "{1}"' -f $env:DEVICE_AUDIT_FIXTURE_SOURCE, $env:DEVICE_AUDIT_FIXTURE_TARGET
+$null = Register-ScheduledTask -TaskName $task -User 'SYSTEM' -Action (New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $copy)
+try {
+    Start-ScheduledTask -TaskName $task
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 200
+        $result = (Get-ScheduledTaskInfo -TaskName $task).LastTaskResult
+    } while ($result -in 267009, 267011 -and $deadline.Elapsed.TotalSeconds -lt 30) # running, not yet run
+    if ($result -ne 0) { throw "The SYSTEM copy ended with $result." }
+} finally { Unregister-ScheduledTask -TaskName $task -Confirm:$false }`)
+	cmd.Env = append(os.Environ(), "DEVICE_AUDIT_FIXTURE_SOURCE="+staged, "DEVICE_AUDIT_FIXTURE_TARGET="+filepath.Join(identityDir, filename))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("provision private mesh fixture file: %v %s", err, out)
 	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0,
-		&windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd},
-		windows.CREATE_NEW, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		t.Fatalf("create private mesh fixture file: %v", err)
-	}
-	file := os.NewFile(uintptr(handle), "mesh-address")
-	_, err = file.WriteString(address)
-	if err := errors.Join(err, file.Close()); err != nil {
-		t.Fatalf("write private mesh fixture file: %v", err)
+	file := fixtureBackupRead(t, filepath.Join(identityDir, filename))
+	defer file.Close()
+	if data, err := io.ReadAll(file); err != nil || string(data) != address {
+		t.Fatalf("private mesh fixture file was not provisioned: %v", err)
 	}
 }
 
@@ -234,7 +242,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 		}
 	})
 	stop()
-	enableFixtureBackupPrivileges(t)
+	enableFixtureBackupPrivilege(t)
 	identityDir := filepath.Join(root, "identity")
 	readPrivate := func(name string) []byte {
 		t.Helper()
@@ -319,11 +327,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 	go server.Serve(ln)
 	defer server.Close()
 
-	sid, _, _, err := windows.LookupSID("", `NT SERVICE\DeviceAuditEndpoint`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	provisionFixtureMeshAddress(t, identityDir, sid.String(), node.Addr())
+	provisionFixtureMeshAddress(t, private, identityDir, node.Addr())
 	configPath := filepath.Join(root, "service.json")
 	cfg, err := loadServiceConfig(configPath)
 	if err != nil {
