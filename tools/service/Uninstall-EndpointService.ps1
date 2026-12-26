@@ -121,6 +121,13 @@ Stop-EndpointWorker
 try { Remove-RatingPrompt } catch {
     Write-Warning "The rating prompt was not removed completely. Delete the scheduled task DeviceAuditPeripheralSurvey. $($_.Exception.Message)"
 }
+# An update that stopped before it changed the service leaves these until the
+# next startup. The pending journal was already refused above.
+if (Get-ScheduledTask -TaskName 'DeviceAuditUpdateRecovery' -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskName 'DeviceAuditUpdateRecovery' -Confirm:$false
+}
+$recovery = Join-Path $InstallDir 'update-recovery'
+if (Test-Path -LiteralPath $recovery) { Remove-Item -LiteralPath $recovery -Recurse -Force }
 $classified = (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)
 if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     $foreign = @(Get-ChildItem -LiteralPath $Root -Force -Name | Where-Object { $_ -notin $owned })
