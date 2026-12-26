@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net"
 	"net/http"
@@ -24,6 +26,8 @@ import (
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
+var updateControllerKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x45}, ed25519.SeedSize))
+var testAuthority = updateAuthority{"deployment:test", "device:test", updateControllerKey.Public().(ed25519.PublicKey)}
 var updateTestKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x61}, ed25519.SeedSize))
 
 func updateTestTrust() []ed25519.PublicKey {
@@ -85,6 +89,9 @@ func newUpdateHost(t *testing.T) *updateHost {
 			t.Fatal(err)
 		}
 	}
+	if err := replaceJSON(filepath.Join(h.updateDir(), updateAuthorityFile), testAuthority); err != nil {
+		t.Fatal(err)
+	}
 	h.write(h.agent, fakeAgentBinary("v1.2.0"))
 	h.write(h.updater(), fakeAgentBinary("v1.2.0"))
 	return h
@@ -105,7 +112,8 @@ func (h *updateHost) installed() string { return h.versionOf(h.agent) }
 
 func (h *updateHost) request(release contracts.AgentReleaseV1, agent []byte) {
 	h.t.Helper()
-	data, _ := json.Marshal(updateRequest{AttemptID: updateTestAttempt, Release: release})
+	permit := contracts.SignAgentInstall(updateControllerKey, time.Now(), testAuthority.Deployment, testAuthority.Device, runtime.GOOS+"-"+runtime.GOARCH, h.current, updateTestAttempt, release.Signature)
+	data, _ := json.Marshal(updateRequest{AttemptID: updateTestAttempt, Release: release, Permit: permit})
 	h.write(filepath.Join(h.stateDir, updateDownloadDir, updateAgentFile), agent)
 	h.write(filepath.Join(h.stateDir, updateDownloadDir, updateRequestFile), data)
 }
@@ -335,7 +343,11 @@ func (c *updateController) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(contracts.AgentUpdateOfferV1{SchemaVersion: contracts.AgentUpdateOfferV1Version, AttemptID: updateTestAttempt, Release: c.release})
+	offer := contracts.AgentUpdateOfferV1{SchemaVersion: contracts.AgentUpdateOfferV1Version, AttemptID: updateTestAttempt, Release: c.release}
+	if check.Installing != "" {
+		offer.Permit = contracts.SignAgentInstall(updateControllerKey, time.Now(), testAuthority.Deployment, testAuthority.Device, check.Target, check.Version, check.Installing, c.release.Signature)
+	}
+	_ = json.NewEncoder(w).Encode(offer)
 }
 
 func newTestUpdater(t *testing.T, c *updateController) *agentUpdater {
@@ -350,7 +362,7 @@ func newTestUpdater(t *testing.T, c *updateController) *agentUpdater {
 	if err := os.Mkdir(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	u := &agentUpdater{stateDir: stateDir, current: "v1.2.0", target: runtime.GOOS + "-" + runtime.GOARCH, trusted: updateTestTrust(), logf: t.Logf,
+	u := &agentUpdater{authority: testAuthority, stateDir: stateDir, current: "v1.2.0", target: runtime.GOOS + "-" + runtime.GOARCH, trusted: updateTestTrust(), logf: t.Logf,
 		client: func() *http.Client { return client }}
 	u.call = func(_ context.Context, path string, payload []byte) (int, []byte, bool) {
 		response, err := http.Post(server.URL+path, "application/json", bytes.NewReader(payload))
@@ -436,4 +448,72 @@ func TestAgentUpdaterReportsWhatItRefuses(t *testing.T) {
 			t.Fatalf("requested=%t err=%v checks=%+v", u.requested(t), err, c.checks)
 		}
 	})
+}
+
+func TestRootRequiresFreshControllerApproval(t *testing.T) {
+	agent := fakeAgentBinary("v1.3.0")
+	release := signedTestRelease(t, "v1.3.0", agent)
+	for _, name := range []string{"missing", "expired", "other device", "other release", "other attempt", "untrusted controller"} {
+		t.Run(name, func(t *testing.T) {
+			h := newUpdateHost(t)
+			h.request(release, agent)
+			path := filepath.Join(h.stateDir, updateDownloadDir, updateRequestFile)
+			device, key, at, sig := testAuthority.Device, updateControllerKey, time.Now(), release.Signature
+			switch name {
+			case "expired":
+				at = at.Add(-time.Minute)
+			case "other device":
+				device = "device:other"
+			case "other release":
+				sig = "another"
+			case "untrusted controller":
+				key = updateTestKey
+			}
+			permit := contracts.SignAgentInstall(key, at, testAuthority.Deployment, device, runtime.GOOS+"-"+runtime.GOARCH, h.current, updateTestAttempt, sig)
+			req := updateRequest{AttemptID: updateTestAttempt, Release: release, Permit: permit}
+			if name == "other attempt" {
+				req.AttemptID = strings.Repeat("b", 32)
+			}
+			if name == "missing" {
+				req.Permit = nil
+			}
+			data, _ := json.Marshal(req)
+			h.write(path, data)
+			if h.apply(t.Context()) == nil {
+				t.Fatal("installed without valid controller approval")
+			}
+			h.want("v1.2.0", "v1.2.0", contracts.AgentUpdateUntrusted)
+		})
+	}
+}
+
+func TestInstallPinsControllerOutsideServiceState(t *testing.T) {
+	store, state, _, receipt := admittedStore(t)
+	defer store.close()
+	l := linuxInstall{stateDir: state}
+	if err := os.Mkdir(l.updateDir(), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeKey := func(key ed25519.PublicKey) {
+		der, err := x509.MarshalPKIXPublicKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(state, provisionedAckKeyFile), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeKey(testAuthority.Controller)
+	if err := l.pinUpdateAuthority(); err != nil {
+		t.Fatal(err)
+	}
+	writeKey(updateTestTrust()[0])
+	if err := l.pinUpdateAuthority(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(l.updateDir(), updateAuthorityFile))
+	var a updateAuthority
+	if err != nil || json.Unmarshal(data, &a) != nil || a.Deployment != receipt.DeploymentID || a.Device != receipt.DeviceID || !a.Controller.Equal(testAuthority.Controller) {
+		t.Fatal("service state replaced controller authorization key")
+	}
 }

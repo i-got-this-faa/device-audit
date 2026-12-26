@@ -34,7 +34,14 @@ or `interrupted`) after an update did not work.
 The answer is 204, or `device-audit.agent-update-offer.v1` with an `attempt_id`
 and the signed `release`. The device downloads its payload in ranges from
 `GET /v1/agent-update/agents/{target}`. It installs only if the answer to
-`installing` repeats the attempt.
+`installing` repeats the attempt and carries a fresh `permit`. The controller acknowledgement
+key signs the canonical fields `device-audit.agent-install.v1`, deployment ID,
+device ID, target, current version, attempt ID, release signature and decimal
+`issued_at_unix` in seconds. The Ed25519 signature is hex-encoded in
+`signature`. An authorization lasts 60 seconds, allowing up to 10 seconds
+of forward clock skew. Once issued it authorizes that installation even if
+the policy subsequently changes. Linux pins the controller and device in
+root-owned storage at onboarding and verifies the permit again there.
 
 The release key is separate from device, mesh, TLS, acknowledgement, model
 publisher, diagnostic and chain keys.

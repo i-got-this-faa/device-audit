@@ -141,6 +141,9 @@ func (u updateInstaller) replaceAgent(ctx context.Context, request updateRequest
 	if err := release.Verify(u.trusted); err != nil {
 		return refuse(contracts.AgentUpdateUntrusted, err)
 	}
+	if err := u.verifyPermit(request); err != nil {
+		return refuse(contracts.AgentUpdateUntrusted, fmt.Errorf("check controller approval: %w", err))
+	}
 	if !version.Older(u.current, release.Version) {
 		return refuse(contracts.AgentUpdateUntrusted, fmt.Errorf("agent %s is not newer than %s", release.Version, u.current))
 	}
@@ -360,4 +363,58 @@ func serviceInvocation(ctx context.Context) (string, error) {
 		return "", errors.New("the agent service is not active")
 	}
 	return invocation, nil
+}
+
+const updateAuthorityFile = "authority.json"
+
+// pinUpdateAuthority takes the enrollment identity and controller key once
+// during privileged installation. The service cannot replace this snapshot
+// by changing its own delivery files later.
+func (l linuxInstall) pinUpdateAuthority() error {
+	path := filepath.Join(l.updateDir(), updateAuthorityFile)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	root, err := os.OpenRoot(l.stateDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	read := func(name string) ([]byte, error) {
+		f, err := openRegular(root, name)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return io.ReadAll(io.LimitReader(f, 64<<10))
+	}
+	data, err := read(receiptFile)
+	if err != nil {
+		return err
+	}
+	var receipt contracts.EnrollmentAcceptedV1
+	if json.Unmarshal(data, &receipt) != nil || receipt.Validate() != nil {
+		return errors.New("invalid update admission")
+	}
+	data, err = read(provisionedAckKeyFile)
+	if err != nil {
+		return err
+	}
+	controller, err := parsePinnedEd25519Key(data)
+	if err != nil {
+		return err
+	}
+	return replaceJSON(path, updateAuthority{receipt.DeploymentID, receipt.DeviceID, controller})
+}
+
+func (u updateInstaller) verifyPermit(request updateRequest) error {
+	data, err := os.ReadFile(filepath.Join(u.updateDir(), updateAuthorityFile))
+	if err != nil {
+		return err
+	}
+	var a updateAuthority
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	return request.Permit.Verify(a.Controller, time.Now(), a.Deployment, a.Device, runtime.GOOS+"-"+runtime.GOARCH, u.current, request.AttemptID, request.Release.Signature)
 }

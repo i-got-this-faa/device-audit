@@ -1,9 +1,13 @@
 package contracts
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
+	"time"
 )
 
 // The agent update exchange. A device asks, the controller answers with an
@@ -53,9 +57,10 @@ type AgentUpdateFailureV1 struct {
 // AgentUpdateOfferV1 lets one device try one release. The device trusts only
 // the signed release in it.
 type AgentUpdateOfferV1 struct {
-	SchemaVersion string         `json:"schema_version"`
-	AttemptID     string         `json:"attempt_id"`
-	Release       AgentReleaseV1 `json:"release"`
+	SchemaVersion string                `json:"schema_version"`
+	AttemptID     string                `json:"attempt_id"`
+	Release       AgentReleaseV1        `json:"release"`
+	Permit        *AgentInstallPermitV1 `json:"permit,omitempty"`
 }
 
 func ValidAgentUpdateAttemptV1(id string) bool { return agentUpdateAttempt.MatchString(id) }
@@ -74,6 +79,34 @@ func (c AgentUpdateCheckV1) Validate() error {
 
 func (o AgentUpdateOfferV1) Validate() error {
 	if o.SchemaVersion != AgentUpdateOfferV1Version || !ValidAgentUpdateAttemptV1(o.AttemptID) || o.Release.validateBody() != nil {
+		return ErrInvalidAgentUpdate
+	}
+	return nil
+}
+
+// AgentInstallPermitV1 is issued only on final confirmation, under the
+// controller acknowledgement key. The release signature commits to all files.
+type AgentInstallPermitV1 struct {
+	IssuedAt  int64  `json:"issued_at_unix"`
+	Signature string `json:"signature"`
+}
+
+func (p AgentInstallPermitV1) message(deployment, device, target, current, attempt, releaseSignature string) []byte {
+	return canonicalEnvelopeFields([]string{"device-audit.agent-install.v1", deployment, device, target, current, attempt, releaseSignature, strconv.FormatInt(p.IssuedAt, 10)})
+}
+
+func SignAgentInstall(key ed25519.PrivateKey, now time.Time, deployment, device, target, current, attempt, releaseSignature string) *AgentInstallPermitV1 {
+	p := &AgentInstallPermitV1{IssuedAt: now.Unix()}
+	p.Signature = hex.EncodeToString(ed25519.Sign(key, p.message(deployment, device, target, current, attempt, releaseSignature)))
+	return p
+}
+
+func (p *AgentInstallPermitV1) Verify(key ed25519.PublicKey, now time.Time, deployment, device, target, current, attempt, releaseSignature string) error {
+	if p == nil || len(key) != ed25519.PublicKeySize || p.IssuedAt <= now.Unix()-60 || p.IssuedAt > now.Unix()+10 {
+		return ErrInvalidAgentUpdate
+	}
+	sig, err := hex.DecodeString(p.Signature)
+	if err != nil || !ed25519.Verify(key, p.message(deployment, device, target, current, attempt, releaseSignature), sig) {
 		return ErrInvalidAgentUpdate
 	}
 	return nil

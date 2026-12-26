@@ -227,7 +227,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 		if trusted := releasekeys.Trusted(); len(trusted) == 0 {
 			logf("agent updates are off: this build trusts no release key")
 		} else {
-			go newAgentUpdater(stateDir, trusted, sender, logf).run(ctx)
+			go newAgentUpdater(stateDir, receipt, trusted, sender, logf).run(ctx)
 		}
 	}
 	inventoryReader := telemetry.NewInventoryReader()

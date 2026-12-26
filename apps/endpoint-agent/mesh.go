@@ -315,6 +315,10 @@ func loadPinnedEd25519Key(path string) (ed25519.PublicKey, error) {
 	if err != nil || len(data) > maxKey {
 		return nil, errors.New("key file is unreadable or too large")
 	}
+	return parsePinnedEd25519Key(data)
+}
+
+func parsePinnedEd25519Key(data []byte) (ed25519.PublicKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "PUBLIC KEY" {
 		return nil, errors.New("key file must be a PEM public key")

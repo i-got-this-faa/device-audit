@@ -83,6 +83,11 @@ func (l linuxInstall) installUnits(ctx context.Context, run commandRunner) error
 	if err := os.Chmod(l.updateDir(), 0o755); err != nil {
 		return err
 	}
+	if len(releasekeys.Trusted()) > 0 {
+		if err := l.pinUpdateAuthority(); err != nil {
+			return fmt.Errorf("pin update authority: %w", err)
+		}
+	}
 	protectHome := "yes"
 	for _, home := range []string{"/home/", "/root/", "/run/user/"} {
 		if strings.HasPrefix(l.stateDir, home) {

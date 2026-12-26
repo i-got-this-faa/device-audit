@@ -82,7 +82,13 @@ until recovery succeeds. Windows OTA still needs native SCM qualification.
   controller cannot make them run anything else, even if someone takes it over.
 - An agent never installs a version that is not newer than its own.
 - The Linux agent has no root rights. It can only ask for an installation. The root
-  command has no network access and trusts only the signature.
+  command has no network access. It checks both the release signature and
+  a 60-second installation permit signed by the controller for this device,
+  attempt and version. Withdrawal stops new permits. An issued permit can
+  still be used until it expires.
+- Linux pins the enrollment identity and controller acknowledgement key in
+  the root-owned update directory during installation. If either changes,
+  an administrator must verify the new enrollment and reinstall the updater.
 - Nothing but the Device Audit agent can be installed this way.
 
 A controller image that you build from source has no signed release, so its

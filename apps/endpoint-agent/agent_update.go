@@ -41,9 +41,16 @@ const (
 
 func updateResultDir(stateDir string) string { return filepath.Join(filepath.Dir(stateDir), "update") }
 
+type updateAuthority struct {
+	Deployment string
+	Device     string
+	Controller ed25519.PublicKey
+}
+
 type updateRequest struct {
-	AttemptID string                   `json:"attempt_id"`
-	Release   contracts.AgentReleaseV1 `json:"release"`
+	Permit    *contracts.AgentInstallPermitV1 `json:"permit"`
+	AttemptID string                          `json:"attempt_id"`
+	Release   contracts.AgentReleaseV1        `json:"release"`
 }
 
 // updateFailure is a reason that the console shows.
@@ -58,21 +65,22 @@ func (f *updateFailure) Unwrap() error { return f.err }
 // agentUpdater asks the controller for an approved release, downloads it and
 // hands it to the root updater. It installs nothing itself.
 type agentUpdater struct {
-	stateDir string
-	current  string
-	target   string
-	trusted  []ed25519.PublicKey
-	call     func(ctx context.Context, path string, payload []byte) (int, []byte, bool)
-	client   func() *http.Client
-	logf     func(string, ...any)
-	pause    time.Duration // between tries of one chunk
+	authority updateAuthority
+	stateDir  string
+	current   string
+	target    string
+	trusted   []ed25519.PublicKey
+	call      func(ctx context.Context, path string, payload []byte) (int, []byte, bool)
+	client    func() *http.Client
+	logf      func(string, ...any)
+	pause     time.Duration // between tries of one chunk
 	// failure is one that the root updater did not see.
 	failure *contracts.AgentUpdateFailureV1
 	install func(*os.Root, updateRequest) error
 }
 
-func newAgentUpdater(stateDir string, trusted []ed25519.PublicKey, sender *meshEvidenceSender, logf func(string, ...any)) *agentUpdater {
-	return &agentUpdater{stateDir: stateDir, current: version.Current(), target: runtime.GOOS + "-" + runtime.GOARCH, trusted: trusted,
+func newAgentUpdater(stateDir string, receipt contracts.EnrollmentAcceptedV1, trusted []ed25519.PublicKey, sender *meshEvidenceSender, logf func(string, ...any)) *agentUpdater {
+	return &agentUpdater{authority: updateAuthority{receipt.DeploymentID, receipt.DeviceID, sender.controllerKey}, stateDir: stateDir, current: version.Current(), target: runtime.GOOS + "-" + runtime.GOARCH, trusted: trusted,
 		call: sender.sessionCall, client: sender.borrowHTTPClient, logf: logf, pause: 10 * time.Second}
 }
 
@@ -174,7 +182,11 @@ func (u *agentUpdater) prepare(ctx context.Context, offer *contracts.AgentUpdate
 	if confirmed == nil || confirmed.AttemptID != offer.AttemptID || confirmed.Release.Signature != release.Signature {
 		return errors.New("the update is no longer offered")
 	}
-	request := updateRequest{AttemptID: offer.AttemptID, Release: release}
+	a := u.authority
+	if err := confirmed.Permit.Verify(a.Controller, time.Now(), a.Deployment, a.Device, u.target, u.current, offer.AttemptID, release.Signature); err != nil {
+		return &updateFailure{contracts.AgentUpdateUntrusted, err}
+	}
+	request := updateRequest{AttemptID: offer.AttemptID, Release: release, Permit: confirmed.Permit}
 	if u.install != nil {
 		return u.install(dir, request)
 	}
