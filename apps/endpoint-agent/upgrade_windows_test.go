@@ -209,6 +209,18 @@ Stop-Service DeviceAuditEndpoint -Force
 	return true
 }
 
+// logServiceFailure records why the SCM or the service refused to run. The
+// service log holds fixed text and public identifiers only.
+func logServiceFailure(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	t.Logf("service.log (%v):\n%s", err, data[max(0, len(data)-8<<10):])
+	out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+		`Get-WinEvent -MaxEvents 15 -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} |
+    ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.Id, $_.Message }`).CombinedOutput()
+	t.Logf("service control events (%v):\n%s", err, out)
+}
+
 func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private string, signingKey ed25519.PublicKey, enrollments func() int32) {
 	t.Helper()
 	pwsh := func(args ...string) ([]byte, error) {
@@ -227,6 +239,12 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 		}
 		return
 	}
+	// Registered after the uninstall cleanup, so it runs while the log exists.
+	t.Cleanup(func() {
+		if t.Failed() {
+			logServiceFailure(t, filepath.Join(root, "evidence", serviceLogFile))
+		}
+	})
 	stop()
 	enableFixtureBackupPrivileges(t)
 	identityDir := filepath.Join(root, "identity")
