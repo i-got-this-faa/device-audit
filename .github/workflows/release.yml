@@ -171,7 +171,7 @@ jobs:
         with:
           name: windows-agent-update
           path: windows-agent-update
-      - run: cp windows-agent-update/endpoint-agent-windows-amd64 release-agents/
+      - run: test ! -d tools/release-sign || cp windows-agent-update/endpoint-agent-windows-amd64 release-agents/
       # Build before the key is present, so no build step can read it.
       # Tags before v1.3.0 have no signer.
       - run: test ! -d tools/release-sign || go build -o "$RUNNER_TEMP/release-sign" ./tools/release-sign
@@ -263,6 +263,11 @@ jobs:
         shell: pwsh
         run: |
           $pkg = Join-Path $env:RUNNER_TEMP 'win-pkg'
+          # Older tags can still be republished without OTA.
+          if (!(Test-Path 'packaging/windows/Start-AgentUpdate.ps1')) {
+            Set-Content "$env:RUNNER_TEMP\pre-ota.txt" 'No agent updates'
+            return
+          }
           foreach ($file in 'Distribution.ps1','Update-DeviceAudit.ps1','Start-AgentUpdate.ps1') {
             Copy-Item "packaging/windows/$file" $pkg
           }
@@ -270,7 +275,9 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-agent-update
-          path: ${{ runner.temp }}/endpoint-agent-windows-amd64
+          path: |
+            ${{ runner.temp }}/endpoint-agent-windows-amd64
+            ${{ runner.temp }}/pre-ota.txt
           if-no-files-found: error
 
   upload:

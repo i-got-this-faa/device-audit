@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/i-got-this-faa/device-audit/internal/releasekeys"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 )
 
@@ -26,13 +27,13 @@ func main() {
 	version := flag.String("version", "", "release tag, such as v1.3.0")
 	commit := flag.String("commit", "", "full source commit")
 	flag.Parse()
-	if err := run(*dir, *version, *commit, os.Getenv("RELEASE_SIGNING_KEY")); err != nil {
+	if err := run(*dir, *version, *commit, os.Getenv("RELEASE_SIGNING_KEY"), releasekeys.Trusted()); err != nil {
 		fmt.Fprintln(os.Stderr, "release-sign:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dir, version, commit, keyPEM string) error {
+func run(dir, version, commit, keyPEM string, trusted []ed25519.PublicKey) error {
 	block, _ := pem.Decode([]byte(keyPEM))
 	if block == nil {
 		return errors.New("RELEASE_SIGNING_KEY is not a PEM private key")
@@ -66,6 +67,9 @@ func run(dir, version, commit, keyPEM string) error {
 		return err
 	}
 	release.Signature = hex.EncodeToString(ed25519.Sign(key, message))
+	if err := release.Verify(trusted); err != nil {
+		return fmt.Errorf("the tagged agents do not trust the signing key: %w", err)
+	}
 	data, err := json.MarshalIndent(release, "", "  ")
 	if err != nil {
 		return err
