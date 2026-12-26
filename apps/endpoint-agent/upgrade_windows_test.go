@@ -220,7 +220,11 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 			t.Fatalf("stop: %v %s", err, out)
 		}
 	}
+	ota := os.Getenv("DEVICE_AUDIT_OTA_TEST_PACKAGE")
 	if refuseAccountChangeUpgrade(t, pwsh) {
+		if ota != "" {
+			t.Fatal("OTA qualification requires a LocalSystem prior package")
+		}
 		return
 	}
 	stop()
@@ -449,7 +453,14 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		}
 	}
 
-	if out, err := runUpdate(packageDir); err != nil || image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
+	installedPackage := packageDir
+	if ota != "" {
+		qualifyWindowsHandoff(t, private, program, ota, receipt, signer)
+		installedPackage = ota
+		if image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
+			t.Fatal("OTA did not commit the service image")
+		}
+	} else if out, err := runUpdate(packageDir); err != nil || image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
 		t.Fatalf("compatible upgrade did not commit: %v %s", err, out)
 	}
 	activeExe, _, ok := strings.Cut(strings.TrimPrefix(image(), `"`), `"`)
@@ -457,9 +468,9 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		t.Fatal("upgraded service did not register a release slot")
 	}
 	for _, name := range []string{"provenance.json", "provenance.p7s"} {
-		requireInstalledProvenance(t, packageDir, filepath.Dir(activeExe), name)
+		requireInstalledProvenance(t, installedPackage, filepath.Dir(activeExe), name)
 	}
-	logQualificationPackage(t, packageDir, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"))
+	logQualificationPackage(t, installedPackage, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"))
 	if version, err := os.ReadFile(filepath.Join(root, endpointStateFile)); err != nil || string(version) != "1\n" {
 		t.Fatalf("migration did not record state v1: %v", err)
 	}

@@ -18,7 +18,9 @@ permissions:
   contents: read
 
 env:
-  # First main commit carrying the signed Windows installer and spool delivery.
+  # v1.2.1 runs as LocalSystem and can exercise an in-place upgrade.
+  SYSTEM_PACKAGE_COMMIT: e2bc55f4eb2bd08785d6f67e807eac14f87fc28f
+  # Keep the LocalService upgrade-refusal case alongside the LocalSystem trial.
   PRIOR_PACKAGE_COMMIT: 792361a21bd696db605577bc1168893ba501d012
 
 jobs:
@@ -49,6 +51,9 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$PRIOR_PACKAGE_COMMIT"
           python3 packaging/windows/build.py --revision "$PRIOR_PACKAGE_COMMIT" --output "$RUNNER_TEMP/prior" --model-dir "$RUNNER_TEMP/model"
+          git fetch --no-tags --depth=1 origin "$SYSTEM_PACKAGE_COMMIT"
+          python3 packaging/windows/build.py --revision "$SYSTEM_PACKAGE_COMMIT" --version v1.2.1 --output "$RUNNER_TEMP/system" --model-dir "$RUNNER_TEMP/model"
+          python3 packaging/windows/build.py --revision "$GITHUB_SHA" --version v1.3.0 --output "$RUNNER_TEMP/ota"
           # Two deliberately invalid releases signed only with the ephemeral CI key.
           # The first has an unsupported declaration. The second carries a binary
           # that rejects trial startup despite declaring a compatible layout.
@@ -65,10 +70,13 @@ jobs:
           trap 'rm -f signer.key signer.crt' EXIT
           openssl req -x509 -newkey rsa:3072 -noenc -days 1 -subj '/CN=Device Audit CI fixture only' \
             -addext 'keyUsage=digitalSignature' -keyout signer.key -out signer.crt
-          for release in package prior incompatible start-failure; do
+          for release in package prior system ota incompatible start-failure; do
             openssl cms -sign -binary -md sha256 -nosmimecap -in "$release/provenance.json" \
               -signer signer.crt -inkey signer.key -outform DER -out "$release/provenance.p7s"
           done
+          openssl x509 -in signer.crt -outform DER | sha256sum | cut -d' ' -f1 | tr -d '\n' > ota/signer.sha256
+          cp "$GITHUB_WORKSPACE"/packaging/windows/{Distribution,Update-DeviceAudit,Start-AgentUpdate}.ps1 ota/
+          python3 -m zipfile -c ota.zip ota/*
           printf 'signer=%s\n' "$(openssl x509 -in signer.crt -outform DER | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           printf 'model=%s\n' "$(sha256sum model/publisher.pem | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -77,6 +85,9 @@ jobs:
           path: |
             ${{ runner.temp }}/package/
             ${{ runner.temp }}/prior/
+            ${{ runner.temp }}/system/
+            ${{ runner.temp }}/ota/
+            ${{ runner.temp }}/ota.zip
             ${{ runner.temp }}/incompatible/
             ${{ runner.temp }}/start-failure/
           if-no-files-found: error
@@ -124,6 +135,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "iscc failed ($LASTEXITCODE)" }
           if (-not (Test-Path -LiteralPath "$env:RUNNER_TEMP\setup-out\DeviceAuditSetup.exe")) { throw "DeviceAuditSetup.exe was not produced" }
   upgrade-lifecycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        prior: [prior, system]
     needs: build-package
     runs-on: windows-2025
     timeout-minutes: 15
@@ -145,8 +160,9 @@ jobs:
           DEVICE_AUDIT_INSTALLER_TEST_SIGNER: ${{ needs.build-package.outputs.signer }}
           DEVICE_AUDIT_INSTALLER_TEST_MODEL_PIN: ${{ needs.build-package.outputs.model }}
           DEVICE_AUDIT_INSTALLER_TEST_COMMIT: ${{ github.sha }}
-          DEVICE_AUDIT_UPGRADE_TEST_PRIOR_PACKAGE: ${{ runner.temp }}/releases/prior
-          DEVICE_AUDIT_UPGRADE_TEST_PRIOR_COMMIT: ${{ env.PRIOR_PACKAGE_COMMIT }}
+          DEVICE_AUDIT_OTA_TEST_PACKAGE: ${{ matrix.prior == 'system' && format('{0}/releases/ota', runner.temp) || '' }}
+          DEVICE_AUDIT_UPGRADE_TEST_PRIOR_PACKAGE: ${{ runner.temp }}/releases/${{ matrix.prior }}
+          DEVICE_AUDIT_UPGRADE_TEST_PRIOR_COMMIT: ${{ matrix.prior == 'system' && env.SYSTEM_PACKAGE_COMMIT || env.PRIOR_PACKAGE_COMMIT }}
           DEVICE_AUDIT_UPGRADE_TEST_INCOMPATIBLE_PACKAGE: ${{ runner.temp }}/releases/incompatible
           DEVICE_AUDIT_UPGRADE_TEST_START_FAILURE_PACKAGE: ${{ runner.temp }}/releases/start-failure
         run: go test -count=1 -v -run '^TestWindowsReleaseUpgrade$' ./apps/endpoint-agent
