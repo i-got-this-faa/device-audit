@@ -40,6 +40,9 @@ type upgradeMeshRepository struct {
 	mu      sync.Mutex
 	seen    map[uint64]contracts.EvidenceEnvelopeV1
 	high    uint64
+
+	permitted     bool
+	updateFailure *contracts.AgentUpdateFailureV1
 }
 
 func (r *upgradeMeshRepository) NetworkPeerBinding(_ context.Context, peer string) (controller.DeviceNetworkBinding, error) {
@@ -62,26 +65,24 @@ func (r *upgradeMeshRepository) AcceptEvidence(_ context.Context, e contracts.Ev
 	return time.Now(), nil
 }
 
-// Backup and restore semantics are used only by the disposable fixture to
-// provision the private mesh address and snapshot encrypted identity state.
-func enableFixtureBackupPrivileges(t *testing.T) {
+// Backup semantics are used only by the disposable fixture to snapshot the
+// encrypted identity state.
+func enableFixtureBackupPrivilege(t *testing.T) {
 	t.Helper()
 	var token windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
 		t.Fatal(err)
 	}
 	defer token.Close()
-	for _, privilege := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
-		name, _ := windows.UTF16PtrFromString(privilege)
-		var state windows.Tokenprivileges
-		state.PrivilegeCount = 1
-		state.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
-		if err := windows.LookupPrivilegeValue(nil, name, &state.Privileges[0].Luid); err != nil {
-			t.Fatal(err)
-		}
-		if err := windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil); err != nil {
-			t.Fatalf("enable %s for package fixture: %v", privilege, err)
-		}
+	name, _ := windows.UTF16PtrFromString("SeBackupPrivilege")
+	var state windows.Tokenprivileges
+	state.PrivilegeCount = 1
+	state.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+	if err := windows.LookupPrivilegeValue(nil, name, &state.Privileges[0].Luid); err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil); err != nil {
+		t.Fatalf("enable SeBackupPrivilege for package fixture: %v", err)
 	}
 }
 
@@ -99,10 +100,11 @@ func fixtureBackupRead(t *testing.T, path string) *os.File {
 	return os.NewFile(uintptr(handle), path)
 }
 
-// Restore the fixture address in backup mode while the service is stopped.
-// The staging directory is private to the package test. The installed
-// identity directory keeps its original ACL throughout provisioning.
-func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceSID, address string) {
+// provisionFixtureMeshAddress adds the address while the service is stopped.
+// A one-shot SYSTEM task copies it, because the identity directory admits only
+// SYSTEM and the service. The file inherits that ACL and the directory keeps
+// its own. The staging directory is private to the fixture.
+func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, address string) {
 	t.Helper()
 	const filename = "mesh-address"
 	staged := filepath.Join(stagingDir, filename)
@@ -110,36 +112,28 @@ func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceS
 		t.Fatal("stage private mesh fixture file")
 	}
 	defer os.Remove(staged)
-
-	protectFixtureMeshAddress(t, staged, serviceSID)
-	robocopy := filepath.Join(os.Getenv("SystemRoot"), "System32", "robocopy.exe")
-	out, err := exec.Command(robocopy, stagingDir, identityDir, filename,
-		"/B", "/COPY:DATSO", "/NODCOPY", "/R:0", "/W:0").CombinedOutput()
-	// The low bit records a copy and codes 8 and above report failures.
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode()&1 == 0 || exit.ExitCode() >= 8 {
-		t.Fatalf("restore private mesh fixture file: %v %s", err, out)
-	}
-}
-
-func protectFixtureMeshAddress(t *testing.T, path, serviceSID string) {
-	t.Helper()
-	icacls := filepath.Join(os.Getenv("SystemRoot"), "System32", "icacls.exe")
-	if out, err := exec.Command(icacls, path, "/setowner", "*S-1-5-32-544").CombinedOutput(); err != nil {
-		t.Fatalf("set private mesh fixture file owner: %v %s", err, out)
-	}
-	// Use the same split DACL operation as the service installer. The address
-	// is already in private staging, and the service never sees the staging path.
 	cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", `
 $ErrorActionPreference = 'Stop'
-$path = $env:DEVICE_AUDIT_FIXTURE_ADDRESS_PATH
-$sid = $env:DEVICE_AUDIT_FIXTURE_SERVICE_SID
-$acl = Get-Acl -LiteralPath $path
-$acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FA;;;$sid)(A;;RC;;;OW)", 'Access')
-Set-Acl -LiteralPath $path -AclObject $acl`)
-	cmd.Env = append(os.Environ(), "DEVICE_AUDIT_FIXTURE_ADDRESS_PATH="+path, "DEVICE_AUDIT_FIXTURE_SERVICE_SID="+serviceSID)
+$task = 'DeviceAuditFixtureMeshAddress'
+$copy = '/d /c copy /b "{0}" "{1}"' -f $env:DEVICE_AUDIT_FIXTURE_SOURCE, $env:DEVICE_AUDIT_FIXTURE_TARGET
+$null = Register-ScheduledTask -TaskName $task -User 'SYSTEM' -Action (New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $copy)
+try {
+    Start-ScheduledTask -TaskName $task
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 200
+        $result = (Get-ScheduledTaskInfo -TaskName $task).LastTaskResult
+    } while ($result -in 267009, 267011 -and $deadline.Elapsed.TotalSeconds -lt 30) # running, not yet run
+    if ($result -ne 0) { throw "The SYSTEM copy ended with $result." }
+} finally { Unregister-ScheduledTask -TaskName $task -Confirm:$false }`)
+	cmd.Env = append(os.Environ(), "DEVICE_AUDIT_FIXTURE_SOURCE="+staged, "DEVICE_AUDIT_FIXTURE_TARGET="+filepath.Join(identityDir, filename))
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("protect staged private mesh fixture file: %v %s", err, out)
+		t.Fatalf("provision private mesh fixture file: %v %s", err, out)
+	}
+	file := fixtureBackupRead(t, filepath.Join(identityDir, filename))
+	defer file.Close()
+	if data, err := io.ReadAll(file); err != nil || string(data) != address {
+		t.Fatalf("private mesh fixture file was not provisioned: %v", err)
 	}
 }
 
@@ -209,6 +203,20 @@ Stop-Service DeviceAuditEndpoint -Force
 	return true
 }
 
+// logServiceFailure records why the SCM or the service refused to run. The
+// service log holds fixed text and public identifiers only.
+func logServiceFailure(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	t.Logf("service.log (%v):\n%s", err, data[max(0, len(data)-8<<10):])
+	out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+		`Get-WinEvent -MaxEvents 15 -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} |
+    ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.Id, $_.Message }`).CombinedOutput()
+	t.Logf("service control events (%v):\n%s", err, out)
+	data, err = os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(path)), "update", "error.log"))
+	t.Logf("background updater error (%v):\n%s", err, data)
+}
+
 func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private string, signingKey ed25519.PublicKey, enrollments func() int32) {
 	t.Helper()
 	pwsh := func(args ...string) ([]byte, error) {
@@ -220,11 +228,21 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 			t.Fatalf("stop: %v %s", err, out)
 		}
 	}
+	ota := os.Getenv("DEVICE_AUDIT_OTA_TEST_PACKAGE")
 	if refuseAccountChangeUpgrade(t, pwsh) {
+		if ota != "" {
+			t.Fatal("OTA qualification requires a LocalSystem prior package")
+		}
 		return
 	}
+	// Registered after the uninstall cleanup, so it runs while the log exists.
+	t.Cleanup(func() {
+		if t.Failed() {
+			logServiceFailure(t, filepath.Join(root, "evidence", serviceLogFile))
+		}
+	})
 	stop()
-	enableFixtureBackupPrivileges(t)
+	enableFixtureBackupPrivilege(t)
 	identityDir := filepath.Join(root, "identity")
 	readPrivate := func(name string) []byte {
 		t.Helper()
@@ -283,31 +301,33 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 		DeploymentID: receipt.DeploymentID, DeviceID: receipt.DeviceID, SigningKeyID: receipt.SigningKeyID,
 		SigningPublicKey: signingKey, NetworkPublicKey: receipt.NetworkPublicKey,
 	}, seen: map[uint64]contracts.EvidenceEnvelopeV1{}}
-	server, err := controller.MeshHTTPServer(controller.MeshConfig{Node: node, Repository: repo, AcknowledgementKey: signer})
+	meshConfig := controller.MeshConfig{Node: node, Repository: repo, AcknowledgementKey: signer}
+	next := filepath.Join(filepath.Dir(ota), "next")
+	if ota != "" {
+		meshConfig.AgentRelease = windowsAgentRelease(t, next+"-agents", otaNextVersion)
+	}
+	server, err := controller.MeshHTTPServer(meshConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var online atomic.Bool
+	var reported atomic.Value // the agent version of the last delivery
+	reported.Store("")
 	handler := server.Handler
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !online.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if version := r.Header.Get(contracts.AgentVersionHeader); version != "" {
+			reported.Store(version)
+		}
 		handler.ServeHTTP(w, r)
 	})
 	go server.Serve(ln)
 	defer server.Close()
 
-	sid, _, _, err := windows.LookupSID("", `NT SERVICE\DeviceAuditEndpoint`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stagingDir := filepath.Join(private, "mesh")
-	if err := os.Mkdir(stagingDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	provisionFixtureMeshAddress(t, stagingDir, identityDir, sid.String(), node.Addr())
+	provisionFixtureMeshAddress(t, private, identityDir, node.Addr())
 	configPath := filepath.Join(root, "service.json")
 	cfg, err := loadServiceConfig(configPath)
 	if err != nil {
@@ -449,7 +469,15 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		}
 	}
 
-	if out, err := runUpdate(packageDir); err != nil || image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
+	installedPackage, installedCommit := packageDir, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT")
+	if ota != "" {
+		qualifyWindowsHandoff(t, private, program, ota, receipt, signer)
+		installedPackage = ota
+		installedCommit = windowsAgentRelease(t, ota+"-agents", otaHandoffVersion).SourceCommit
+		if image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
+			t.Fatal("OTA did not commit the service image")
+		}
+	} else if out, err := runUpdate(packageDir); err != nil || image() == prior || strings.Contains(image(), "--upgrade-readiness-token") {
 		t.Fatalf("compatible upgrade did not commit: %v %s", err, out)
 	}
 	activeExe, _, ok := strings.Cut(strings.TrimPrefix(image(), `"`), `"`)
@@ -457,9 +485,9 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		t.Fatal("upgraded service did not register a release slot")
 	}
 	for _, name := range []string{"provenance.json", "provenance.p7s"} {
-		requireInstalledProvenance(t, packageDir, filepath.Dir(activeExe), name)
+		requireInstalledProvenance(t, installedPackage, filepath.Dir(activeExe), name)
 	}
-	logQualificationPackage(t, packageDir, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_COMMIT"))
+	logQualificationPackage(t, installedPackage, os.Getenv("DEVICE_AUDIT_INSTALLER_TEST_SIGNER"), installedCommit)
 	if version, err := os.ReadFile(filepath.Join(root, endpointStateFile)); err != nil || string(version) != "1\n" {
 		t.Fatalf("migration did not record state v1: %v", err)
 	}
@@ -497,6 +525,22 @@ $null = Set-PSBreakpoint -Script $env:DEVICE_AUDIT_UPGRADE_SCRIPT -Line %d -Acti
 		return true
 	})
 	t.Log("upgraded the prior Windows package, recovered an interrupted trial without resetting sequence state, and drained original signed evidence through Tailcat and signed controller acknowledgements")
+
+	if ota != "" {
+		handoff := image()
+		qualifyWindowsSelfUpdate(t, repo, func() string { return reported.Load().(string) }, func() bool {
+			_, err := os.Stat(journal)
+			return errors.Is(err, os.ErrNotExist) && image() != handoff && !strings.Contains(image(), "--upgrade-readiness-token")
+		})
+		activeExe, _, _ = strings.Cut(strings.TrimPrefix(image(), `"`), `"`)
+		for _, name := range []string{"provenance.json", "provenance.p7s"} {
+			requireInstalledProvenance(t, next, filepath.Dir(activeExe), name)
+		}
+		if !bytes.Equal(keys, readPrivate(keyFile)) || !bytes.Equal(admission, readPrivate(receiptFile)) || enrollments() != 2 {
+			t.Fatal("self-update changed the admitted keys/receipt or enrolled again")
+		}
+		t.Logf("the installed service updated itself from %s to %s and kept its identity", otaHandoffVersion, otaNextVersion)
+	}
 
 	t.Run("offline retention after upgrade", func(t *testing.T) {
 		// Close both real fixture listeners before exercising uninstall and reinstall.
@@ -592,6 +636,15 @@ if (Get-CimInstance Win32_Process -Filter "Name = 'endpoint-agent.exe'" |
 			}
 		}
 		run("-Command", "Start-Service DeviceAuditEndpoint")
+		// A failed update leaves its report. Purge must still recognize the tree.
+		if err := os.MkdirAll(updateResultDir(cfg.StateDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{updateResultFile, "error.log"} {
+			if err := os.WriteFile(filepath.Join(updateResultDir(cfg.StateDir), name), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		for range 2 {
 			run("-File", uninstall, "-PurgeState")
 			requireRemoved()
