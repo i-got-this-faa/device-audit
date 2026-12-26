@@ -226,8 +226,10 @@ func (s *PostgresRepository) OfferAgentUpdate(ctx context.Context, device string
 		return "", repositoryUnavailable(err)
 	}
 	if check.Failure != nil {
+		// An agent can report once and then stop, so this also ends an update
+		// that looked installed.
 		if _, err := tx.ExecContext(ctx, `UPDATE agent_updates SET state='failed',reason=$4,changed_at=$5
-			WHERE deployment_id=$1 AND device_id=$2 AND attempt_id=$3 AND state IN ('offered','installing')`,
+			WHERE deployment_id=$1 AND device_id=$2 AND attempt_id=$3 AND state<>'failed'`,
 			s.deploymentID, device, check.Failure.AttemptID, check.Failure.Reason, now); err != nil {
 			return "", repositoryUnavailable(err)
 		}

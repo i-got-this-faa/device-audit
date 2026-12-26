@@ -12,10 +12,12 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/i-got-this-faa/device-audit/internal/releasekeys"
 	"github.com/i-got-this-faa/device-audit/internal/version"
@@ -197,5 +199,7 @@ func runInstallCommand(args []string) (handled bool, err error) {
 	}
 	u := updateInstaller{linuxInstall: install, trusted: releasekeys.Trusted(), current: version.Current(), run: runCommand,
 		logf: func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }}
-	return true, u.apply(context.Background())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return true, u.apply(ctx)
 }

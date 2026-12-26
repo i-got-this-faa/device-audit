@@ -232,6 +232,20 @@ func TestAgentUpdatesPauseAfterTwoDevicesHaveTrouble(t *testing.T) {
 	r.want("current=1 waiting=1 updating=1 failed=0 manual=1 paused=false")
 }
 
+func TestAgentUpdateThatReportsOnceAndStopsCountsAsFailed(t *testing.T) {
+	r := newAgentRollout(t, 2)
+	attempt := r.check(0)
+	r.check(0, installing(attempt))
+	r.report(0, "v1.3.0")
+	r.want("current=1 waiting=0 updating=0 failed=0 manual=1 paused=false")
+	// The device put the old agent back.
+	r.report(0, "v1.2.0")
+	if r.check(0, failed(attempt)) != "" {
+		t.Fatal("offered the same version again after a rollback")
+	}
+	r.want("current=0 waiting=0 updating=0 failed=1 manual=1 paused=false")
+}
+
 func TestAgentUpdatesWaitForApproval(t *testing.T) {
 	r := newAgentRollout(t, 2)
 	ctx := t.Context()

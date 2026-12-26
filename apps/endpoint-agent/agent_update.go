@@ -76,6 +76,8 @@ func newAgentUpdater(stateDir string, trusted []ed25519.PublicKey, sender *meshE
 }
 
 func (u *agentUpdater) run(ctx context.Context) {
+	// The root updater has its own copy by the time that it starts this agent.
+	_ = os.Remove(filepath.Join(u.stateDir, updateDownloadDir, updateAgentFile))
 	// Spread the checks of devices that started together.
 	wait := updateFirstCheck + rand.N(updateFirstCheck)
 	for {

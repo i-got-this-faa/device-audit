@@ -50,12 +50,14 @@ type updateInstaller struct {
 	run     commandRunner
 	running func(context.Context) (string, error) // the service's invocation, or an error if it is not active
 	settle  time.Duration
-	logf    func(string, ...any)
+	// stopping reports that the computer shuts down, which also ends a start.
+	stopping func(context.Context) bool
+	logf     func(string, ...any)
 }
 
 func (u updateInstaller) apply(ctx context.Context) error {
 	if u.running == nil {
-		u.running, u.settle = serviceInvocation, updateSettleTime
+		u.running, u.settle, u.stopping = serviceInvocation, updateSettleTime, systemStopping
 	}
 	journalPath := filepath.Join(u.updateDir(), updateJournalFile)
 	var journal updateJournal
@@ -212,6 +214,10 @@ func (u updateInstaller) finish(ctx context.Context, journal updateJournal) erro
 		return u.rollback(ctx, journal, contracts.AgentUpdateStorage)
 	}
 	if err := u.startAgent(ctx); err != nil {
+		if u.stopping(ctx) {
+			// The journal stays, so the next start of the computer continues.
+			return fmt.Errorf("the update to %s was interrupted: %w", journal.Version, err)
+		}
 		u.logf("agent %s did not start: %v", journal.Version, err)
 		return u.rollback(ctx, journal, contracts.AgentUpdateStartFailed)
 	}
@@ -314,6 +320,24 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// systemStopping tells a shutdown, or a stop of the update service, from an
+// agent that does not start. Both end the restart that this command waits for,
+// and the news of the stop can arrive a moment later.
+func systemStopping(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	case <-time.After(time.Second):
+	}
+	// It also exits with an error for a degraded system, which still runs.
+	out, _ := exec.CommandContext(ctx, "systemctl", "is-system-running").Output()
+	switch strings.TrimSpace(string(out)) {
+	case "initializing", "starting", "running", "degraded", "maintenance":
+		return ctx.Err() != nil
+	}
+	return true
 }
 
 func serviceInvocation(ctx context.Context) (string, error) {

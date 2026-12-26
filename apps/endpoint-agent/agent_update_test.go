@@ -60,6 +60,8 @@ type updateHost struct {
 	updateInstaller
 	calls  []string
 	broken string // the version whose service does not start
+	// shutdown makes that look like the computer being turned off.
+	shutdown bool
 }
 
 func newUpdateHost(t *testing.T) *updateHost {
@@ -77,6 +79,7 @@ func newUpdateHost(t *testing.T) *updateHost {
 		return nil
 	}
 	h.running = func(context.Context) (string, error) { return "invocation", nil }
+	h.stopping = func(context.Context) bool { return h.shutdown }
 	for _, dir := range []string{filepath.Dir(h.agent), filepath.Join(h.stateDir, updateDownloadDir), h.updateDir()} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -265,6 +268,17 @@ func TestApplyUpdateContinuesAfterAPowerCut(t *testing.T) {
 		h.broken = "v1.3.0"
 		apply(t, h)
 		h.want("v1.2.0", "v1.2.0", contracts.AgentUpdateStartFailed)
+	})
+	t.Run("a shutdown during the start is not a failure", func(t *testing.T) {
+		h := newUpdateHost(t)
+		h.broken, h.shutdown = "v1.3.0", true
+		h.request(signedTestRelease(t, "v1.3.0", agent), agent)
+		if h.apply(t.Context()) == nil || h.installed() != "v1.3.0" {
+			t.Fatalf("agent=%s", h.installed())
+		}
+		h.broken, h.shutdown = "", false
+		apply(t, h)
+		h.want("v1.3.0", "v1.3.0", "")
 	})
 	t.Run("again and again", func(t *testing.T) {
 		h := cut(t, maxUpdateTries)
