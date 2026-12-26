@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
@@ -99,47 +100,29 @@ func fixtureBackupRead(t *testing.T, path string) *os.File {
 	return os.NewFile(uintptr(handle), path)
 }
 
-// Restore the fixture address in backup mode while the service is stopped.
-// The staging directory is private to the package test. The installed
-// identity directory keeps its original ACL throughout provisioning.
-func provisionFixtureMeshAddress(t *testing.T, stagingDir, identityDir, serviceSID, address string) {
+// Create the fixture address with restore privilege while the service is
+// stopped. Only the new file is written: robocopy /COPY:S would also replace
+// the identity directory's ACL, which the service then refuses.
+func provisionFixtureMeshAddress(t *testing.T, identityDir, serviceSID, address string) {
 	t.Helper()
-	const filename = "mesh-address"
-	staged := filepath.Join(stagingDir, filename)
-	if err := os.WriteFile(staged, []byte(address), 0600); err != nil {
-		t.Fatal("stage private mesh fixture file")
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + serviceSID + ")(A;;RC;;;OW)")
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer os.Remove(staged)
-
-	protectFixtureMeshAddress(t, staged, serviceSID)
-	robocopy := filepath.Join(os.Getenv("SystemRoot"), "System32", "robocopy.exe")
-	out, err := exec.Command(robocopy, stagingDir, identityDir, filename,
-		"/B", "/COPY:DATSO", "/NODCOPY", "/R:0", "/W:0").CombinedOutput()
-	// The low bit records a copy and codes 8 and above report failures.
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode()&1 == 0 || exit.ExitCode() >= 8 {
-		t.Fatalf("restore private mesh fixture file: %v %s", err, out)
+	name, err := windows.UTF16PtrFromString(filepath.Join(identityDir, "mesh-address"))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func protectFixtureMeshAddress(t *testing.T, path, serviceSID string) {
-	t.Helper()
-	icacls := filepath.Join(os.Getenv("SystemRoot"), "System32", "icacls.exe")
-	if out, err := exec.Command(icacls, path, "/setowner", "*S-1-5-32-544").CombinedOutput(); err != nil {
-		t.Fatalf("set private mesh fixture file owner: %v %s", err, out)
+	handle, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0,
+		&windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd},
+		windows.CREATE_NEW, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatalf("create private mesh fixture file: %v", err)
 	}
-	// Use the same split DACL operation as the service installer. The address
-	// is already in private staging, and the service never sees the staging path.
-	cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", `
-$ErrorActionPreference = 'Stop'
-$path = $env:DEVICE_AUDIT_FIXTURE_ADDRESS_PATH
-$sid = $env:DEVICE_AUDIT_FIXTURE_SERVICE_SID
-$acl = Get-Acl -LiteralPath $path
-$acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FA;;;$sid)(A;;RC;;;OW)", 'Access')
-Set-Acl -LiteralPath $path -AclObject $acl`)
-	cmd.Env = append(os.Environ(), "DEVICE_AUDIT_FIXTURE_ADDRESS_PATH="+path, "DEVICE_AUDIT_FIXTURE_SERVICE_SID="+serviceSID)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("protect staged private mesh fixture file: %v %s", err, out)
+	file := os.NewFile(uintptr(handle), "mesh-address")
+	_, err = file.WriteString(address)
+	if err := errors.Join(err, file.Close()); err != nil {
+		t.Fatalf("write private mesh fixture file: %v", err)
 	}
 }
 
@@ -325,11 +308,7 @@ func verifyWindowsReleaseUpgrade(t *testing.T, root, program, uninstall, private
 	if err != nil {
 		t.Fatal(err)
 	}
-	stagingDir := filepath.Join(private, "mesh")
-	if err := os.Mkdir(stagingDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	provisionFixtureMeshAddress(t, stagingDir, identityDir, sid.String(), node.Addr())
+	provisionFixtureMeshAddress(t, identityDir, sid.String(), node.Addr())
 	configPath := filepath.Join(root, "service.json")
 	cfg, err := loadServiceConfig(configPath)
 	if err != nil {
