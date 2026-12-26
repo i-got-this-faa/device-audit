@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { SortingState } from "@tanstack/react-table";
 import { z } from "zod";
 import { useConsoleWorkspace } from "@/components/console-workspace";
 import { DataTable, columnsFor } from "@/components/data-table";
@@ -22,7 +23,7 @@ const device = z.object({ id: z.string(), name: z.string(), version: z.string(),
 const report = z.object({
   window_utc: z.string(), outside_window: z.boolean(),
   version: z.string(), problem: z.string(), automatic: z.boolean(), approved_version: z.string(), changed_at: z.string().nullable(),
-  paused: z.boolean(), current: count, waiting: count, updating: count, failed: count, manual: count, devices: device.array(),
+  matched: count, paused: z.boolean(), current: count, waiting: count, updating: count, failed: count, manual: count, devices: device.array(),
 });
 const readReport = (value: unknown) => report.safeParse(value).data;
 type Report = z.infer<typeof report>;
@@ -59,7 +60,15 @@ export function AgentUpdates() {
 }
 
 function AgentUpdatesAdmin() {
-  const { state, refresh } = useConsoleData(api, readReport);
+  const [filter, setFilter] = useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
+  const offset = pagination.pageIndex * pagination.pageSize;
+  const params = new URLSearchParams({ limit: String(pagination.pageSize), offset: String(offset) });
+  if (filter) params.set("state", filter);
+  if (sorting.length) params.set("sort", (sorting[0].desc ? "-" : "") + sorting[0].id);
+  const { state, refresh } = useConsoleData(api + "?" + params, readReport);
+  const firstPage = () => setPagination({ ...pagination, pageIndex: 0 });
   if (state.kind === "loading") return <p className="p-6" role="status">Loading agent updates…</p>;
   if (state.kind === "error") return <div className="p-6" role="alert">Couldn’t load agent updates. <Button onClick={refresh}>Retry</Button></div>;
   const data = state.value;
@@ -74,17 +83,31 @@ function AgentUpdatesAdmin() {
     <div className="flex min-w-0 flex-col gap-4 px-4 md:gap-6 lg:px-6">
       <Policy data={data} onChanged={refresh} />
       <section className="grid gap-2"><h2 className="font-medium">Devices with an older agent</h2>
-        <DataTable label="Devices with an older agent" data={data.devices} getRowId={d => d.id} empty="Every device runs the current agent."
+        <DataTable label="Devices with an older agent" data={data.devices} getRowId={d => d.id}
+          empty={offset ? <Button variant="outline" onClick={firstPage}>Return to first page</Button> : filter ? "No devices with this status." : "Every device runs the current agent."}
+          statusNote={data.matched ? `${data.matched} ${data.matched === 1 ? "device" : "devices"}` : undefined}
+          toolbar={<>
+            <Label htmlFor="update-state">Update status</Label>
+            <NativeSelect id="update-state" value={filter} onChange={e => { setFilter(e.target.value); firstPage(); }}>
+              <option value="">All older agents ({behind})</option>
+              <option value="failed">Failed ({data.failed})</option>
+              <option value="updating">Updating ({data.updating})</option>
+              <option value="waiting">Waiting ({data.waiting})</option>
+              <option value="manual">By hand ({data.manual})</option>
+            </NativeSelect>
+          </>}
+          server={{ total: data.matched, pagination, sorting, onPaginationChange: setPagination, onSortingChange: change => {
+            setSorting(change); firstPage();
+          } }}
           columns={[
             byDevice.accessor(d => d.name || d.id, { id: "device", header: "Device", cell: c => {
               const d = c.row.original;
               return <DeviceLink id={d.id} name={d.name} href={"/console/devices/" + encodeURIComponent(d.id)} />;
             } }),
             byDevice.accessor("version", { header: "Agent" }),
-            byDevice.accessor(d => status(d, data).text, { id: "status", header: "Status", cell: c => <StatusText tone={status(c.row.original, data).tone}>{c.getValue()}</StatusText> }),
-            byDevice.accessor(d => status(d, data).detail, { id: "detail", header: "What happens next", cell: c => <span className="whitespace-normal">{c.getValue()}</span> }),
+            byDevice.accessor(d => status(d, data).text, { id: "status", enableSorting: false, header: "Status", cell: c => <StatusText tone={status(c.row.original, data).tone}>{c.getValue()}</StatusText> }),
+            byDevice.accessor(d => status(d, data).detail, { id: "detail", enableSorting: false, header: "What happens next", cell: c => <span className="whitespace-normal">{c.getValue()}</span> }),
           ]} />
-        {data.devices.length < behind && <p className="text-xs text-muted-foreground">Showing the first {data.devices.length} of {behind} devices.</p>}
       </section>
     </div>
   </div>;
