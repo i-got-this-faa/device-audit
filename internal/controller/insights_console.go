@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	webconsole "github.com/i-got-this-faa/device-audit/apps/web-console"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
@@ -56,4 +57,19 @@ func (c consoleInsights) FleetReliability(ctx context.Context, request contracts
 		return report, webconsole.ErrInsightsTooLarge
 	}
 	return report, err
+}
+
+func (c consoleInsights) StartupSummary(ctx context.Context, from, to time.Time) (webconsole.StartupSummary, error) {
+	var summary webconsole.StartupSummary
+	err := c.repository.db.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT device_id),
+ count(*) FILTER (WHERE restart='unclean'),count(duration_ms),
+ percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms),
+ percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms)
+ FROM windows_startups JOIN device_enrollments USING(deployment_id,device_id)
+ WHERE deployment_id=$1 AND started_at >= $2 AND started_at < $3 AND revoked_at IS NULL`,
+		c.repository.deploymentID, from, to).Scan(&summary.Starts, &summary.Devices, &summary.Unclean, &summary.Timed, &summary.MedianMS, &summary.P95MS)
+	if err != nil {
+		return summary, repositoryUnavailable(err)
+	}
+	return summary, nil
 }

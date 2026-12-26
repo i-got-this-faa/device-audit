@@ -198,7 +198,7 @@ func runDaemon(ctx context.Context, stateDir string, interval time.Duration, log
 	}
 	defer spool.close()
 	var sequenceMu sync.Mutex
-	recoverHead := dropRefusedHeads(spool, newSpoolDowngradeRecovery(store, &sequenceMu, spool, ackKey, &allowPartNumber, time.Now, logf), logf)
+	recoverHead := dropRefusedHeads(spool, newSpoolDowngradeRecovery(store, &sequenceMu, spool, ackKey, &allowPartNumber, nil, time.Now, logf), logf)
 	send := func(ctx context.Context, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
 		if err := store.requireNoDiagnosticJob(); err != nil {
 			return contracts.AcknowledgementV1{}, fmt.Errorf("%w: %w", errDeliveryRetry, err)
