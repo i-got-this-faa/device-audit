@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { acceptsInstallers, installCommand, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
+import { acceptsInstallers, installCommand, shortInstallCommand, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
 import { adminRejectionFix, adminRejectionFixes } from "../dashboard/src/lib/admin-request";
 import {
   defaultMarketFor, formatPartPriceError, partPriceErrorFixes, partPriceReadinessFixes,
@@ -251,7 +251,7 @@ cp "$MOCK_SERVED" "$out"
 
 // Runs the console's command in a real sh with a fake curl that records its
 // arguments and standard input and serves a script only from `serving`.
-function runCommand(command: string, serving: string, script: string) {
+function runCommand(command: string, serving: string, script: string, args = " --automatic", curlExit = 0) {
   const root = mkdtempSync(join(tmpdir(), "device-audit-command-test-"));
   try {
     const bin = join(root, "bin");
@@ -263,14 +263,32 @@ cat >> "${root}/stdin"
 for a; do url="$a"; done
 [ "$url" = "${serving}/v1/enrollment/install.sh" ] || { echo "curl: (7) refused $url" >&2; exit 7; }
 cat "${root}/script"
+exit ${curlExit}
 `, { mode: 0o755 });
-    const result = Bun.spawnSync(["sh", "-c", command + " --automatic"], { env: { PATH: `${bin}:/usr/bin:/bin` } });
+    const result = Bun.spawnSync(["sh", "-c", command + args], { env: { PATH: `${bin}:/usr/bin:/bin` } });
     const read = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : "";
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString(), argv: read("argv"), stdin: read("stdin") };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test("short install uses one address, sends the key privately and rejects partial downloads", () => {
+  const command = shortInstallCommand({ ...config, origins: [...config.origins, "https://other.example"] });
+  expect(command.length).toBeLessThan(200);
+  expect(command).not.toMatch(/other\.example|sh -c|\n/);
+  const ok = runCommand(command, config.origins[0], "echo installed; exit 3", "");
+  expect(ok.stdout).toBe("installed\n");
+  expect(ok.code).toBe(3);
+  expect(ok.argv).not.toContain(config.installer_key);
+  expect(ok.stdin).toBe(`Authorization: Bearer ${config.installer_key}\n`);
+  const pin = "A".repeat(43) + "=";
+  const partial = runCommand(shortInstallCommand(config, pin), config.origins[0], "echo unsafe", "", 18);
+  expect(partial.code).toBe(18);
+  expect(partial.stdout).toBe("");
+  expect(partial.argv).toContain(`-k --pinnedpubkey sha256//${pin}`);
+  expect(() => shortInstallCommand({ ...config, origins: ["https://x';id;'x"] })).toThrow();
+});
 
 test("the copied command tries each controller, keeps the key out of process arguments and fails when no script arrives", () => {
   const key = "ab".repeat(32);

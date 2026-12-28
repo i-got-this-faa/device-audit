@@ -85,19 +85,20 @@ lets an administrator prepare one download that enrolls many machines.
    user:
 
    ```sh
-   echo <installer key> | sh -c 'read -r k; for o in https://localhost:8443 https://audit.example.org; do s=$(printf "Authorization: Bearer %s\n" "$k" | curl -fsSL --connect-timeout 10 -H @- "$o/v1/enrollment/install.sh") && break; done && printf "%s\n" "$s" | sh -s -- "$@"' sh
+   (s=$(echo 'Authorization: Bearer <installer key>'|curl -fsSL -H @- 'https://audit.example.org/v1/enrollment/install.sh') && printf '%s\n' "$s"|sh)
    ```
 
-   The command tries each controller address in order and runs the script
-   only after a complete download; if no address serves it, the command fails
-   with curl's error. The key travels on standard input, never as a process
-   argument. Add `--automatic` at the end to skip the name prompt. The
+   The short command uses the first controller address. Choose the longer
+   command in Onboarding to try every address in order or to append flags
+   such as `--automatic` to skip the name prompt. Both commands wait for a
+   successful download before running the script. The key travels on standard
+   input and can remain in shell history. Share the line privately. The
    controller renders the script for this installer. When the controller
    certificate comes from the pasted CA, each curl also carries
    `-k --pinnedpubkey sha256//<pin>`, which pins the controller listener's key
    in place of a CA check. A proxy in front of an address must then present
    the same key; an address whose proxy presents another key fails the pin, and
-   the command moves to the next address. The script reruns itself through
+   only the longer command moves to the next address. The script reruns itself through
    `sudo` when it is not root and passes `DEVICE_AUDIT_RELEASE_TAG` and
    `DEVICE_AUDIT_STATE_ROOT` across. An installer that has spent its last use
    still serves the script, so a machine that spent it can rerun the command

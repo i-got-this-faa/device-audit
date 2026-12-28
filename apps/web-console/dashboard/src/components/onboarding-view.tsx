@@ -17,7 +17,7 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
-import { acceptsInstallers, download, installCommand, installScriptPath, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
+import { acceptsInstallers, download, installCommand, shortInstallCommand, shellSafeOrigin, installScriptPath, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
 import { adminRequest } from "@/lib/admin-request";
 import { groupIDPattern } from "@/lib/format";
 import { isRecord, useConsoleData, type RequestState } from "@/lib/use-console-data";
@@ -56,7 +56,7 @@ function readIssued(raw: unknown): Issued | undefined {
   if (!isRecord(raw) || !isInstaller(raw.installer) || !isRecord(raw.config) || raw.config.schema_version !== "device-audit.enrollment-config.v1") return;
   // The key and origins go into a shell command; accept only the shapes the controller issues.
   const { installer_key: key, origins } = raw.config;
-  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key) || !Array.isArray(origins) || origins.length === 0 || !origins.every((o) => typeof o === "string")) return;
+  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key) || !Array.isArray(origins) || origins.length === 0 || !origins.every((o) => typeof o === "string" && shellSafeOrigin.test(o))) return;
   const pin = raw.tls_pin_sha256;
   if (pin !== undefined && (typeof pin !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(pin))) return;
   return { installer: raw.installer, config: raw.config as EnrollmentConfig, tlsPin: pin };
@@ -368,7 +368,8 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
   const { config, installer, tlsPin } = issued;
   const [copied, setCopied] = useState(false);
   const [scriptProblem, setScriptProblem] = useState<string>();
-  const command = installCommand(config, tlsPin);
+  const [advanced, setAdvanced] = useState(false);
+  const command = advanced ? installCommand(config, tlsPin) : shortInstallCommand(config, tlsPin);
   const script = linuxScriptName(config.device_prefix);
   async function copy() {
     await navigator.clipboard?.writeText(command);
@@ -392,11 +393,15 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
       <span>The command and files hold the installer key. The controller shows it only now, so copy or download what you need before you close this.</span>
       <section aria-labelledby="issued-unix" className="grid min-w-0 gap-2">
         <h3 id="issued-unix" className="text-sm font-medium text-foreground">Linux and macOS</h3>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={advanced} onChange={(event) => { setAdvanced(event.target.checked); setCopied(false); }} />
+          Use the longer command for address fallback or extra flags
+        </label>
         <div className="flex min-w-0 items-start gap-2 rounded-md border bg-muted/40 p-2">
           <code className="min-w-0 flex-1 font-mono text-xs leading-5 text-foreground select-all [overflow-wrap:anywhere]">{command}</code>
           <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
         </div>
-        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. It tries each controller address in order. To skip the name prompt and number it automatically, add <code className="font-mono text-foreground">--automatic</code> at the end.</p>
+        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. {advanced ? <>It tries each address in order. Append <code className="font-mono text-foreground">--automatic</code> to skip the name prompt.</> : <>If the first address is unreachable, switch to the longer command.</>}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="secondary" onClick={() => void downloadScript()}>Download script</Button>
           <span className="text-xs text-muted-foreground">Or copy <code className="font-mono">{script}</code> to the machine and run <code className="font-mono">sh {script}</code>.</span>

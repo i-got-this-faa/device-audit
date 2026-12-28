@@ -2819,7 +2819,7 @@ fallback.
 - `curl … | sh` cannot verify a private CA before the CA arrives. The console
   pins the controller's public key (`tls_pin_sha256`, base64 SHA-256 of the
   SPKI) with `--pinnedpubkey`, which curl checks even with `-k`. A publicly
-  trusted controller gets a plain `curl -fsSL`.
+  trusted controller uses curl’s normal certificate verification.
 - The script writes its body to a private temp file and reruns that file
   through `sudo` when not root, so the same command works for any user. A
   piped script cannot re-execute itself from standard input.
@@ -2827,7 +2827,8 @@ fallback.
   used-up installer still serves it, so the device that spent the last use can
   finish after an interruption; redemption refuses new identities. Revoked and
   expired installers serve nothing.
-- The command tries every controller origin in order and runs the script only
+- The short command uses the first origin. The optional longer command tries
+  every controller origin in order. Both run the script only
   after a complete download, so a refused or failed download fails the
   command rather than leaving `sh` to exit 0 on empty input.
 - Origins are rendered into shell code, so the origin contract accepts only a

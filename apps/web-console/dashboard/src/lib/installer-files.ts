@@ -35,7 +35,16 @@ export const installScriptPath = "/v1/enrollment/install.sh";
 
 // Origins the controller accepts: https://host[:port] with a DNS name or IP.
 // Anything else could change the command's shell syntax, so it is left out.
-const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
+export const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
+
+// Keep the downloaded config in a subshell and wait for curl to succeed
+// before passing any bytes to sh. The key goes to curl over stdin.
+export function shortInstallCommand(config: EnrollmentConfig, tlsPin?: string) {
+  const origin = config.origins.find((value) => shellSafeOrigin.test(value));
+  if (!origin) throw new Error("No valid installer origin");
+  const trust = tlsPin ? ` -k --pinnedpubkey sha256//${tlsPin}` : "";
+  return `(s=$(echo 'Authorization: Bearer ${config.installer_key}'|curl -fsSL${trust} -H @- '${origin}${installScriptPath}') && printf '%s\\n' "$s"|sh)`;
+}
 
 // installCommand is the one line an administrator runs on each Linux or macOS
 // machine, as any user: the script asks sudo for root itself.
