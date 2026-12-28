@@ -88,7 +88,8 @@ lets an administrator prepare one download that enrolls many machines.
    (s=$(echo 'Authorization: Bearer <installer key>'|curl -fsSL -H @- 'https://audit.example.org/v1/enrollment/install.sh') && printf '%s\n' "$s"|sh)
    ```
 
-   The short command uses the first controller address. Choose the longer
+   The short command uses the first controller address that is not
+   `localhost` or another loopback address. Choose the longer
    command in Onboarding to try every address in order or to append flags
    such as `--automatic` to skip the name prompt. Both commands wait for a
    successful download before running the script. The key travels on standard

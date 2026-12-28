@@ -2827,7 +2827,8 @@ fallback.
   used-up installer still serves it, so the device that spent the last use can
   finish after an interruption; redemption refuses new identities. Revoked and
   expired installers serve nothing.
-- The short command uses the first origin. The optional longer command tries
+- The short command uses the first origin that is not a loopback address, or
+  the first origin when all are loopback. The optional longer command tries
   every controller origin in order. Both run the script only
   after a complete download, so a refused or failed download fails the
   command rather than leaving `sh` to exit 0 on empty input.

@@ -273,6 +273,15 @@ exit ${curlExit}
   }
 }
 
+test("short install skips addresses that only the controller can reach", () => {
+  const command = (...origins: string[]) => shortInstallCommand({ ...config, origins });
+  for (const local of ["https://localhost:8443", "https://localhost", "https://127.0.0.1:8443", "https://[::1]:8443"]) {
+    expect(command(local, "https://audit.example")).toContain("'https://audit.example/v1/");
+    expect(command(local)).toContain(`'${local}/v1/`);
+  }
+  expect(command("https://localhost.example", "https://audit.example")).toContain("'https://localhost.example/v1/");
+});
+
 test("short install uses one address, sends the key privately and rejects partial downloads", () => {
   const command = shortInstallCommand({ ...config, origins: [...config.origins, "https://other.example"] });
   expect(command.length).toBeLessThan(200);

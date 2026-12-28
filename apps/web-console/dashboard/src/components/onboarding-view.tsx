@@ -401,7 +401,7 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
           <code className="min-w-0 flex-1 font-mono text-xs leading-5 text-foreground select-all [overflow-wrap:anywhere]">{command}</code>
           <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
         </div>
-        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. {advanced ? <>It tries each address in order. Append <code className="font-mono text-foreground">--automatic</code> to skip the name prompt.</> : <>If the first address is unreachable, switch to the longer command.</>}</p>
+        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. {advanced ? <>It tries each address in order. Append <code className="font-mono text-foreground">--automatic</code> to skip the name prompt.</> : <>If the address in it is unreachable, switch to the longer command.</>}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="secondary" onClick={() => void downloadScript()}>Download script</Button>
           <span className="text-xs text-muted-foreground">Or copy <code className="font-mono">{script}</code> to the machine and run <code className="font-mono">sh {script}</code>.</span>
