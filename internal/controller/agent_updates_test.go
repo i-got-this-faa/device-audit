@@ -130,7 +130,7 @@ func failed(attempt string) func(*contracts.AgentUpdateCheckV1) {
 
 func (r agentRollout) summary() string {
 	r.t.Helper()
-	report, err := r.console.AgentUpdates(r.t.Context())
+	report, err := r.console.AgentUpdates(r.t.Context(), auth.AgentUpdateQuery{Limit: 200})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestAgentUpdateWindowChecksApprovalAgain(t *testing.T) {
 	if r.check(0, installing(attempt)) != "" || r.check(1) != "" {
 		t.Fatal("allowed install outside window")
 	}
-	report, err := r.console.AgentUpdates(ctx)
+	report, err := r.console.AgentUpdates(ctx, auth.AgentUpdateQuery{Limit: 200})
 	if err != nil || !report.OutsideWindow || report.WindowUTC != window || report.Updating != 0 {
 		t.Fatalf("%+v %v", report, err)
 	}
@@ -390,5 +390,109 @@ func TestAgentUpdateWindowChecksApprovalAgain(t *testing.T) {
 	}
 	if r.check(0, installing(attempt)) != attempt {
 		t.Fatal("could not resume")
+	}
+}
+
+func TestAgentUpdatesPageAcrossFleet(t *testing.T) {
+	r := newAgentRollout(t, 202)
+	for _, i := range []int{98, 99} {
+		attempt := r.check(i)
+		if attempt == "" {
+			t.Fatal("missing offer")
+		}
+		r.check(i, failed(attempt))
+	}
+	page := func(q auth.AgentUpdateQuery) auth.AgentUpdateReport {
+		t.Helper()
+		got, err := r.console.AgentUpdates(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Paused || got.Failed != 2 || got.Manual != 200 {
+			t.Fatalf("incorrect totals: paused=%t failed=%d manual=%d", got.Paused, got.Failed, got.Manual)
+		}
+		return got
+	}
+	first := page(auth.AgentUpdateQuery{Limit: 200})
+	if first.Matched != 202 || len(first.Devices) != 200 || first.Devices[199].ID != rolloutDevice(97) {
+		t.Fatal("first page incorrect")
+	}
+	last := page(auth.AgentUpdateQuery{Limit: 200, Offset: 200})
+	if last.Matched != 202 || len(last.Devices) != 2 || last.Devices[0].ID != rolloutDevice(98) {
+		t.Fatal("second page incorrect")
+	}
+	failures := page(auth.AgentUpdateQuery{State: auth.AgentUpdateFailed, Sort: "-device", Limit: 1})
+	if failures.Matched != 2 || len(failures.Devices) != 1 || failures.Devices[0].ID != rolloutDevice(99) || failures.Devices[0].Reason == "" {
+		t.Fatalf("failures: %+v", failures)
+	}
+}
+
+func TestAgentUpdateRevocationReleasesReservation(t *testing.T) {
+	for _, state := range []string{"offered", "installing"} {
+		t.Run(state, func(t *testing.T) {
+			r := newAgentRollout(t, 2)
+			attempt := r.check(0)
+			if attempt == "" || r.check(1) != "" {
+				t.Fatal("expected exactly one reservation")
+			}
+			if state == "installing" && r.check(0, installing(attempt)) != attempt {
+				t.Fatal("could not confirm installation")
+			}
+			if _, created, err := r.repo.RevokeDevice(t.Context(), revocationRequest(rolloutDevice(0), "reason:test"), "https://id.example.test", "admin:test"); err != nil || !created {
+				t.Fatalf("revoke: created=%t err=%v", created, err)
+			}
+			// A check already admitted by the mesh may reach the repository after revocation.
+			r.clock.Advance(time.Second)
+			if r.check(0, installing(attempt)) != "" {
+				t.Error("confirmed a revoked device")
+			}
+			if r.check(1) == "" {
+				t.Error("revoked device still holds the only slot")
+			}
+			if r.check(0, failed(attempt)) != "" {
+				t.Error("offered a revoked device another attempt")
+			}
+			var got string
+			var checked time.Time
+			if err := r.db.QueryRow(`SELECT u.state,d.checked_at FROM agent_updates u JOIN agent_update_devices d USING(deployment_id,device_id) WHERE u.deployment_id=$1 AND u.attempt_id=$2`, r.repo.deploymentID, attempt).Scan(&got, &checked); err != nil {
+				t.Fatal(err)
+			}
+			if got != state || !checked.Before(r.repo.now()) {
+				t.Errorf("revoked check changed rollout state: %s at %s", got, checked)
+			}
+		})
+	}
+}
+
+func TestAgentUpdateLeaseExpiresWhileWaitingForRolloutLock(t *testing.T) {
+	r := newAgentRollout(t, 1)
+	attempt := r.check(0)
+	if attempt == "" {
+		t.Fatal("expected an offer")
+	}
+	tx, err := r.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('agent-update:'||$1,0))`, r.repo.deploymentID); err != nil {
+		t.Fatal(err)
+	}
+	check := contracts.AgentUpdateCheckV1{SchemaVersion: contracts.AgentUpdateCheckV1Version, Target: "linux-amd64", Version: "v1.2.0", Installing: attempt}
+	done := make(chan error, 1)
+	go func() {
+		got, err := r.repo.OfferAgentUpdate(t.Context(), rolloutDevice(0), check, r.release)
+		if got != "" {
+			err = fmt.Errorf("confirmed expired attempt %s", got)
+		}
+		done <- err
+	}()
+	waitForLockedQuery(t, r.db, "SELECT pg_advisory_xact_lock(hashtextextended('agent-update:")
+	r.clock.Advance(agentUpdateLease)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

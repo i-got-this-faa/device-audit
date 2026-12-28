@@ -69,10 +69,13 @@ func runSpoolCommand(ctx context.Context, configPath, controllerKeyPath string, 
 			}
 			defer sender.close()
 			logf := func(format string, args ...any) { fmt.Fprintf(warnings, format+"\n", args...) }
-			recoverDowngrade := newSpoolDowngradeRecovery(store, nil, spool, sender.controllerKey, nil, time.Now, logf)
+			recoverDowngrade := newSpoolDowngradeRecovery(store, nil, spool, sender.controllerKey, nil, nil, time.Now, logf)
 			return drainEvidenceWithRecovery(ctx, spool, sender.controllerKey, sender.send, nil, logf, recoverDowngrade)
 		case spoolShowHead:
-			data, _, err := spool.head()
+			data, envelope, err := spool.head()
+			if err == nil {
+				_, err = spool.markStartupAttempt(envelope)
+			}
 			outputAfterUnlock = data
 			return err
 		default:
@@ -123,11 +126,14 @@ func withEvidenceSpool(configPath string, warnings io.Writer, run func(serviceCo
 func drainSpoolSession(spool *evidenceSpool, key ed25519.PublicKey, input io.Reader, output io.Writer) error {
 	reader := bufio.NewReaderSize(input, maxSpoolAckBytes+1)
 	for {
-		data, _, err := spool.head()
+		data, envelope, err := spool.head()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		if _, err := spool.markStartupAttempt(envelope); err != nil {
 			return err
 		}
 		if _, err := output.Write(data); err != nil {

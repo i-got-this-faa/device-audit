@@ -52,8 +52,19 @@ type HardwareCatalogEntry struct {
 	Devices         int    `json:"devices"`
 }
 
+// StartupSummary counts observed kernel starts across active devices.
+type StartupSummary struct {
+	Starts   int    `json:"starts"`
+	Devices  int    `json:"devices"`
+	Unclean  int    `json:"unclean"`
+	Timed    int    `json:"timed"`
+	MedianMS *int64 `json:"median_ms"`
+	P95MS    *int64 `json:"p95_ms"`
+}
+
 // InsightsConsole reads filter options and reliability reports for one deployment.
 type InsightsConsole interface {
+	StartupSummary(ctx context.Context, from, to time.Time) (StartupSummary, error)
 	HardwareCatalog(ctx context.Context, limit int) ([]HardwareCatalogEntry, error)
 	FleetReliability(ctx context.Context, request contracts.FleetReliabilityRequestV1) (contracts.FleetReliabilityV1, error)
 }
@@ -112,6 +123,7 @@ func (f InsightsFilters) window(now time.Time) (contracts.ReliabilityWindowV1, b
 // InsightsView is the console read model. State is one of ready, invalid,
 // not-configured, pending, too-large or error.
 type InsightsView struct {
+	Startup       *StartupSummary        `json:"startup,omitempty"`
 	State         string                 `json:"state"`
 	Filters       InsightsFilters        `json:"filters"`
 	WindowOptions []int                  `json:"window_options"`
@@ -174,6 +186,11 @@ func Insights(ctx context.Context, console InsightsConsole, rawQuery string, now
 		catalog, view.CatalogTruncated = catalog[:maxInsightsCatalogEntries], true
 	}
 	view.Catalog = catalog
+	// The startup panel is fleet-wide, independent of hardware cohort filters.
+	startup, err := console.StartupSummary(ctx, now.UTC().AddDate(0, 0, -30), now.UTC())
+	if err == nil {
+		view.Startup = &startup
+	}
 	report, err := console.FleetReliability(ctx, request)
 	switch {
 	case errors.Is(err, ErrInsightsPending):

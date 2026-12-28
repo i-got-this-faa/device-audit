@@ -183,7 +183,7 @@ func (d *diagnosticDelivery) step(ctx context.Context, spool *evidenceSpool, ack
 	if errors.Is(err, io.EOF) {
 		return time.Until(d.nextPoll), nil
 	}
-	ack, err := send(ctx, data, envelope)
+	ack, err := spool.sendHead(ctx, send, data, envelope)
 	if err != nil {
 		if !errors.Is(err, errDeliveryRetry) && d.recoverDowngrade != nil {
 			recovered, recErr := d.recoverDowngrade(envelope, ack, err)

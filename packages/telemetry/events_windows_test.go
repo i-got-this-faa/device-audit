@@ -124,3 +124,16 @@ func TestWindowsEventLogDenialIsPermissionDenied(t *testing.T) {
 		t.Fatalf("absent log err=%v reason=%s detail=%s", err, reason, detail)
 	}
 }
+
+func TestWindowsStartupObservation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	observed := LatestStartup(ctx)
+	if observed == nil {
+		t.Skip("no readable kernel start in System log")
+	}
+	if err := observed.Validate(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("startup duration available=%t, restart category=%s", observed.DurationMS != nil, observed.Restart)
+}

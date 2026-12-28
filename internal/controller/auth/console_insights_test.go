@@ -167,3 +167,8 @@ func browserBackcast(node browserNode, daysBefore float64) *contracts.ConditionV
 	}
 	return &condition
 }
+
+func (browserInsights) StartupSummary(context.Context, time.Time, time.Time) (webconsole.StartupSummary, error) {
+	median, p95 := int64(32000), int64(90400)
+	return webconsole.StartupSummary{Starts: 12, Devices: 6, Unclean: 2, Timed: 10, MedianMS: &median, P95MS: &p95}, nil
+}

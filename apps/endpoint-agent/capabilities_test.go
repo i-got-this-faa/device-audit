@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -262,6 +263,14 @@ func TestMeshEvidenceAndDiscoveryCapabilityLearning(t *testing.T) {
 }
 
 func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.T) {
+	testQueuedDowngrade(t, false)
+}
+
+func TestStartupDowngradePreservesQueuedPartsWithoutRejectionHeader(t *testing.T) {
+	testQueuedDowngrade(t, true)
+}
+
+func testQueuedDowngrade(t *testing.T, supportsParts bool) {
 	_, controllerKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -296,6 +305,9 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 			Inventory:     contracts.InventoryV2{Components: comps},
 			LogReferences: []contracts.LogReferenceV2{},
 		}
+		if supportsParts && withPartNumber {
+			p.Startup = &contracts.StartupV1{SchemaVersion: contracts.StartupV1Version, StartedAt: collectedAt.Add(-time.Hour), Restart: "unknown"}
+		}
 		b, err := json.Marshal(p)
 		if err != nil {
 			t.Fatal(err)
@@ -326,9 +338,12 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 		}
 	}
 
-	// Simulate a downgraded pre-WP6 strict controller: rejects any payload
-	// containing "part_number" with HTTP 400 + controller-signed invalid_payload,
-	// enforces strictly increasing sequences, and omits X-Device-Audit-Capabilities.
+	// Both generations omit capabilities on rejection. Only the newer
+	// controller accepts part numbers and advertises them on success.
+	unsupported := `"part_number"`
+	if supportsParts {
+		unsupported = `"startup"`
+	}
 	var lastAcceptedSeq uint64 = 1
 	var acceptedPayloads []contracts.TelemetryV2
 	var acceptedSeqs []uint64
@@ -369,7 +384,7 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(string(rawPayload), `"part_number"`) {
+		if strings.Contains(string(rawPayload), unsupported) {
 			rejectedSeqs = append(rejectedSeqs, env.Sequence)
 			reason := contracts.EnvelopeRejectionInvalidPayload
 			w.WriteHeader(http.StatusBadRequest)
@@ -386,6 +401,9 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 		var payload contracts.TelemetryV2
 		if err := json.Unmarshal(rawPayload, &payload); err != nil {
 			t.Fatalf("downgraded server decode failed: %v", err)
+		}
+		if supportsParts {
+			w.Header().Set(contracts.ControllerCapabilitiesHeader, contracts.CapabilityComponentPartNumber)
 		}
 		lastAcceptedSeq = env.Sequence
 		acceptedSeqs = append(acceptedSeqs, env.Sequence)
@@ -405,11 +423,12 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 		return origTransport.RoundTrip(clone)
 	})
 
-	var emitComponents atomic.Bool
+	var emitComponents, emitStartup atomic.Bool
+	emitStartup.Store(supportsParts)
 	emitComponents.Store(true)
 	var seqMu sync.Mutex
 	recoverNow := baseNow.Add(3 * time.Minute)
-	recoverDowngrade := newSpoolDowngradeRecovery(s, &seqMu, spool, controllerPub, &emitComponents, func() time.Time { return recoverNow }, func(string, ...any) {})
+	recoverDowngrade := newSpoolDowngradeRecovery(s, &seqMu, spool, controllerPub, &emitComponents, &emitStartup, func() time.Time { return recoverNow }, func(string, ...any) {})
 
 	send := func(ctx context.Context, data []byte, env contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
 		ack, _, err := postMeshEvidenceWithCaps(ctx, client, controllerPub, data, env)
@@ -420,8 +439,11 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 		t.Fatalf("drainEvidenceWithRecovery failed during downgrade: %v", err)
 	}
 
-	if emitComponents.Load() {
-		t.Fatal("emitComponents should be disabled after downgrade invalid_payload rejection")
+	if emitStartup.Load() {
+		t.Fatal("startup emission still enabled")
+	}
+	if emitComponents.Load() != supportsParts {
+		t.Fatal("component emission disagrees with controller support")
 	}
 	if len(rejectedSeqs) != 2 || rejectedSeqs[0] != 2 || rejectedSeqs[1] != 3 {
 		t.Fatalf("rejectedSeqs = %v, want [2 3]", rejectedSeqs)
@@ -430,13 +452,20 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 	if len(acceptedSeqs) != 3 || acceptedSeqs[0] != 4 || acceptedSeqs[1] != 5 || acceptedSeqs[2] != 6 {
 		t.Fatalf("acceptedSeqs = %v, want [4 5 6]", acceptedSeqs)
 	}
-	// All three original telemetry snapshots must be delivered with original CollectedAt and no part_number.
+	// All three original telemetry snapshots must be delivered with their original collection time.
 	wantTimes := []time.Time{t3, t1, t2}
 	for idx, got := range acceptedPayloads {
 		if !got.CollectedAt.Equal(wantTimes[idx]) {
 			t.Fatalf("accepted[%d].CollectedAt = %v, want %v", idx, got.CollectedAt, wantTimes[idx])
 		}
-		if len(got.Inventory.Components) != 0 {
+		if got.Startup != nil {
+			t.Fatal("unsupported startup remained")
+		}
+		if supportsParts && idx > 0 {
+			if len(got.Inventory.Components) != 2 || got.Inventory.Components[0].PartNumber != "CT16G4SFRA32A.M8FR" {
+				t.Fatal("lost supported components")
+			}
+		} else if len(got.Inventory.Components) != 0 {
 			t.Fatalf("accepted[%d] still had components: %+v", idx, got.Inventory.Components)
 		}
 	}
@@ -465,9 +494,9 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 	}
 	alwaysRejectSend := func(ctx context.Context, data []byte, env contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
 		reason := contracts.EnvelopeRejectionInvalidPayload
-		return signAck(env, "rejected", &reason, nil), errDeliveryBlocked
+		return signAck(env, "rejected", &reason, nil), &telemetryRejection{cause: errDeliveryBlocked}
 	}
-	boundedRecover := newSpoolDowngradeRecovery(s, &seqMu, reopened, controllerPub, &emitComponents, func() time.Time { return recoverNow }, func(string, ...any) {})
+	boundedRecover := newSpoolDowngradeRecovery(s, &seqMu, reopened, controllerPub, &emitComponents, &emitStartup, func() time.Time { return recoverNow }, func(string, ...any) {})
 	if err := drainEvidenceWithRecovery(context.Background(), reopened, controllerPub, alwaysRejectSend, nil, func(string, ...any) {}, boundedRecover); !errors.Is(err, errDeliveryBlocked) {
 		t.Fatalf("non-MPN invalid_payload should block without re-signing, got err=%v", err)
 	}
@@ -477,11 +506,154 @@ func TestControllerDowngradeRecoversQueuedSpoolAndDisablesCapability(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, replaced, err := reSignWithoutComponents(s, expiredEnv, baseNow.Add(2*evidenceLifetime)); err != nil || replaced {
-		t.Fatalf("expired envelope should not be re-signed: replaced=%v err=%v", replaced, err)
+	if _, replaced, err := reSignCompatibleTelemetry(s, expiredEnv, baseNow.Add(2*evidenceLifetime), nil); err != nil || replaced != (telemetryRemoval{}) {
+		t.Fatalf("expired envelope should not be re-signed: removed=%v err=%v", replaced, err)
 	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestStartupOnlyDowngradeKeepsMetricsAndInventory(t *testing.T) {
+	now := time.Now().UTC()
+	mem := 33.0
+	payload := contracts.TelemetryV2{SchemaVersion: contracts.TelemetryV2Version, DeviceID: "device:startup", CollectedAt: now, Source: "endpoint",
+		Metrics:       contracts.MetricsV2{MemoryPercent: &contracts.MetricV2{Value: &mem, Unit: "percent"}},
+		Inventory:     contracts.InventoryV2{Components: []contracts.ComponentV2{{ID: "memory:dimm-0", Type: "memory", Manufacturer: "crucial", PartNumber: "CT16G4SFRA32A.M8FR"}}},
+		LogReferences: []contracts.LogReferenceV2{}, Startup: &contracts.StartupV1{SchemaVersion: contracts.StartupV1Version, StartedAt: now.Add(-time.Hour), Restart: "unknown"}}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := contracts.EvidenceEnvelopeV1{PayloadBase64: base64.StdEncoding.EncodeToString(raw)}
+	if _, changed := stripOptionalTelemetry(env, []string{contracts.CapabilityComponentPartNumber, contracts.CapabilityStartupV1}); changed != (telemetryRemoval{}) {
+		t.Fatal("stripped supported telemetry")
+	}
+	startupOnly, changed := stripOptionalTelemetry(env, []string{contracts.CapabilityStartupV1})
+	var recovered contracts.TelemetryV2
+	if !changed.components || changed.startup || json.Unmarshal(startupOnly, &recovered) != nil || recovered.Startup == nil || len(recovered.Inventory.Components) != 0 {
+		t.Fatal("lost supported startup or retained unsupported components")
+	}
+	stripped, ok := stripOptionalTelemetry(env, []string{contracts.CapabilityComponentPartNumber})
+	if !ok.startup || ok.components {
+		t.Fatal("did not strip startup observation")
+	}
+	payload.Startup = nil
+	want, err := json.Marshal(payload)
+	if err != nil || string(want) != string(stripped) {
+		t.Fatalf("changed unrelated fields: %s %v", stripped, err)
+	}
+	env.PayloadBase64 = base64.StdEncoding.EncodeToString(stripped)
+	if _, changed := stripOptionalTelemetry(env, []string{contracts.CapabilityComponentPartNumber}); changed != (telemetryRemoval{}) {
+		t.Fatal("unbounded downgrade retry")
+	}
+}
+
+func TestStartupReceiptUncertainAfterRestart(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(map[bool]string{false: "recover receipt", true: "archive expired"}[expired], func(t *testing.T) {
+			store, state, id, receipt := admittedStore(t)
+			defer store.close()
+			cfg := testServiceConfig(t, state)
+			open := func() *evidenceSpool {
+				s, err := openEvidenceSpool(cfg.EvidenceDir, cfg.MaxEvidenceBytes, cfg.MaxEvidenceRecords, id.signing.Public().(ed25519.PublicKey), receipt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			s := open()
+			at := time.Now().UTC().Truncate(time.Second)
+			mem := 33.0
+			p := contracts.TelemetryV2{SchemaVersion: contracts.TelemetryV2Version, DeviceID: receipt.DeviceID, CollectedAt: at, Source: "endpoint",
+				Metrics:   contracts.MetricsV2{MemoryPercent: &contracts.MetricV2{Value: &mem, Unit: "percent"}},
+				Inventory: contracts.InventoryV2{Components: []contracts.ComponentV2{}}, LogReferences: []contracts.LogReferenceV2{},
+				Startup: &contracts.StartupV1{SchemaVersion: contracts.StartupV1Version, StartedAt: at.Add(-time.Hour), Restart: "unknown"}}
+			raw, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := store.signEvidence(raw, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.append(e); err != nil {
+				t.Fatal(err)
+			}
+			original, _, err := s.head()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pub, priv, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			accepted := spoolTestAck(t, priv, e)
+			_, err = s.sendHead(t.Context(), func(context.Context, []byte, contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+				return contracts.AcknowledgementV1{}, errDeliveryRetry
+			}, original, e)
+			if !errors.Is(err, errDeliveryRetry) {
+				t.Fatal(err)
+			}
+			s.close()
+			s = open()
+			defer s.close()
+			reject := func(context.Context, []byte, contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
+				a := accepted
+				reason := contracts.EnvelopeRejectionInvalidPayload
+				a.Status, a.LastSequence, a.RejectionReason = "rejected", nil, &reason
+				b, err := a.SigningBytes()
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.Signature = hex.EncodeToString(ed25519.Sign(priv, b))
+				return a, &telemetryRejection{cause: errDeliveryBlocked}
+			}
+			now := at.Add(time.Minute)
+			recoverHead := newSpoolDowngradeRecovery(store, nil, s, pub, nil, nil, func() time.Time { return now }, t.Logf)
+			ack, sendErr := s.sendHead(t.Context(), reject, original, e)
+			if ok, err := recoverHead(e, ack, sendErr); ok || !errors.Is(err, errDeliveryRetry) {
+				t.Fatalf("uncertain outcome: %v %v", ok, err)
+			}
+			if data, _, err := s.head(); err != nil || string(data) != string(original) || s.lastSequence() != e.Sequence {
+				t.Fatal("changed uncertain head")
+			}
+			if expired {
+				now = at.Add(2 * evidenceLifetime)
+				if err := drainEvidenceWithRecovery(t.Context(), s, pub, reject, nil, t.Logf, recoverHead); err != nil {
+					t.Fatal(err)
+				}
+				archived, err := os.ReadFile(filepath.Join(cfg.EvidenceDir, fmt.Sprintf("expired-%016d.json", e.Sequence)))
+				if err != nil || string(archived) != string(original) {
+					t.Fatalf("archive changed: %v", err)
+				}
+			} else if err := s.acknowledge(pub, accepted); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.head(); !errors.Is(err, io.EOF) {
+				t.Fatalf("head still queued: %v", err)
+			}
+		})
+	}
+}
+
+func TestStartupJournalAndRefresh(t *testing.T) {
+	dir := t.TempDir()
+	if upgradeJournalPending(dir) {
+		t.Fatal("clean install has pending journal")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "upgrade-pending.json"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !upgradeJournalPending(dir) {
+		t.Fatal("missed upgrade journal")
+	}
+	var pending atomic.Pointer[contracts.StartupV1]
+	boot := &contracts.StartupV1{Restart: "unknown"}
+	retainStartup(&pending, boot)
+	retainStartup(&pending, nil)
+	if pending.Load() != boot {
+		t.Fatal("nil refresh discarded pending observation")
+	}
+}

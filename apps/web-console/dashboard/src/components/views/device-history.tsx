@@ -21,6 +21,7 @@ import {
 import { DeviceTimeChart, type TimeSeries } from "./device-time-chart";
 
 type HistorySample = {
+  Startup?: { started_at: string; duration_ms: number | null; restart: "unknown" | "unclean" } | null;
   Sequence: number | string;
   Source: string;
   FixtureSource: boolean;
@@ -120,6 +121,29 @@ function SampleSheet({ sample }: { sample: HistorySample }) {
 type SampleRow = HistorySample & { at: number };
 const sampleColumn = columnsFor<SampleRow>();
 
+function ObservedStarts({ samples }: { samples: HistorySample[] }) {
+  const starts = new Map<string, NonNullable<HistorySample["Startup"]>>();
+  for (const { Startup: boot, FixtureSource } of samples) {
+    if (!boot || FixtureSource) continue;
+    const prior = starts.get(boot.started_at);
+    starts.set(boot.started_at, {
+      ...boot, duration_ms: prior?.duration_ms ?? boot.duration_ms,
+      restart: prior?.restart === "unclean" ? "unclean" : boot.restart,
+    });
+  }
+  if (!starts.size) return null;
+  return <Card>
+    <CardHeader><CardTitle>Windows starts</CardTitle><CardDescription>Distinct starts observed in the samples on this page.</CardDescription></CardHeader>
+    <CardContent><ul className="divide-y">
+      {Array.from(starts.values()).map(boot => <li key={boot.started_at} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
+        <time dateTime={boot.started_at}>{new Date(boot.started_at).toUTCString()}</time>
+        <span>{boot.duration_ms == null ? "Duration unknown" : `${(boot.duration_ms / 1000).toFixed(1)} s`}</span>
+        <span>{boot.restart === "unclean" ? "After unclean shutdown" : "Previous shutdown unknown"}</span>
+      </li>)}
+    </ul></CardContent>
+  </Card>;
+}
+
 function SamplesTable({ samples }: { samples: HistorySample[] }) {
   const data = useMemo<SampleRow[]>(() => samples.map((sample) => ({ ...sample, at: Date.parse(sample.ObservedAt) })), [samples]);
   const sensorNames = useMemo(() => {
@@ -173,6 +197,7 @@ export function HistoryView({ history }: { history: DeviceHistory }) {
       No signed sample was observed in this window. Try a wider window.
     </DeviceEmpty> : <>
       <DeviceTimeChart title="Measurements over time" selector="Measurement unit" series={telemetrySeries(samples)} />
+      <ObservedStarts samples={samples} />
       <SamplesTable samples={samples} />
       <NextPage href={history.NextURL} />
     </>}
