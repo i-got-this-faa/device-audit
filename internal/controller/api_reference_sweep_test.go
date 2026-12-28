@@ -363,6 +363,7 @@ func runAPISweep(t *testing.T, ref apiReference, obs apiObserved) {
 		post("POST /v1/enrollment/installer-tokens", "/v1/enrollment/installer-tokens", "anon", `{}`, 403),
 		get("GET /v1/enrollment/mesh-delivery", "/v1/enrollment/mesh-delivery", "anon", 403),
 		get("GET /v1/enrollment/install.sh", "/v1/enrollment/install.sh", "anon", 401),
+		get("GET /i/{code}", "/i/ABCD-1234", "anon", 404),
 		get("GET /v1/enrollment/agents/{file}", "/v1/enrollment/agents/endpoint-agent-linux-amd64", "anon", 404),
 		get("GET /admin/enrollment-progress", "/admin/enrollment-progress", "admin", 200),
 		get("GET /admin/enrollment-settings", "/admin/enrollment-settings", "admin", 404),

@@ -115,6 +115,7 @@ func (s *EnrollmentService) registerInstallers(mux *http.ServeMux) {
 	mux.Handle("GET /v1/enrollment/discovery", enrollmentTLS(http.HandlerFunc(s.discovery)))
 	mux.Handle("POST /v1/enrollment/installer-tokens", enrollmentTLS(http.HandlerFunc(s.redeemInstaller)))
 	mux.Handle("GET /v1/enrollment/install.sh", enrollmentTLS(http.HandlerFunc(s.installScript)))
+	mux.Handle("GET /i/{code}", enrollmentTLS(http.HandlerFunc(s.installScriptByCode)))
 	mux.Handle("GET /v1/enrollment/agents/{file}", enrollmentTLS(http.HandlerFunc(s.downloadAgent)))
 	mux.Handle("GET /admin/enrollment-progress", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.enrollmentProgress))))
 	mux.Handle("GET /admin/enrollment-settings", enrollmentTLS(s.admin.RequireRole(auth.RoleAdmin, http.HandlerFunc(s.readSettings))))
@@ -295,6 +296,8 @@ func (s *EnrollmentService) createInstaller(w http.ResponseWriter, r *http.Reque
 	if result.Config.CAPEM != nil {
 		result.TLSPinSHA256 = s.tlsPin
 	}
+	code, expires := s.installCodes.issue(result.Config.InstallerKey, s.repository.now())
+	result.InstallCode, result.InstallCodeExpiresAt = code, expires.UTC().Format(time.RFC3339)
 	writeJSON(w, http.StatusCreated, result)
 }
 
@@ -307,6 +310,10 @@ func (s *EnrollmentService) installScript(w http.ResponseWriter, r *http.Request
 		enrollmentError(w, contracts.EnvelopeRejectionBootstrapInvalid, http.StatusUnauthorized)
 		return
 	}
+	s.writeInstallScript(w, r, key)
+}
+
+func (s *EnrollmentService) writeInstallScript(w http.ResponseWriter, r *http.Request, key string) {
 	installer, err := s.repository.ScriptInstaller(r.Context(), key)
 	if err != nil {
 		enrollmentRepositoryError(w, err)

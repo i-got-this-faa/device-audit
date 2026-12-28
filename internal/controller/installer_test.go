@@ -683,6 +683,9 @@ func TestInstallerScriptAndAgents(t *testing.T) {
 	if bytes.Contains(script, []byte("@@")) {
 		t.Error("script has an unfilled placeholder")
 	}
+	if status, _, byCode := get("/i/"+issued.InstallCode, nil); status != http.StatusOK || !bytes.Equal(byCode, script) {
+		t.Errorf("script by code: status=%d", status)
+	}
 	status, _, served := get("/v1/enrollment/agents/endpoint-agent-linux-amd64", nil)
 	if status != http.StatusOK || !bytes.Equal(served, binary) {
 		t.Fatalf("agent download: status=%d", status)
@@ -723,6 +726,9 @@ func TestInstallerScriptAndAgents(t *testing.T) {
 	other := b.createInstaller(t, "other", 5, 1)
 	if status, data := b.do(t, http.MethodPost, "/admin/enrollment-installers/"+other.Installer.ID+"/revocation", nil, b.adminHeaders()); status != http.StatusOK {
 		t.Fatalf("revoke status=%d body=%s", status, data)
+	}
+	if status, _, data := get("/i/"+other.InstallCode, nil); reason(status, data) != "403 installer_revoked" {
+		t.Errorf("revoked code: %s", reason(status, data))
 	}
 	if status, _, data := get("/v1/enrollment/install.sh", map[string]string{"Authorization": "Bearer " + other.Config.InstallerKey}); reason(status, data) != "403 installer_revoked" {
 		t.Errorf("revoked: %s", reason(status, data))

@@ -85,17 +85,21 @@ lets an administrator prepare one download that enrolls many machines.
    user:
 
    ```sh
-   (s=$(echo 'Authorization: Bearer <installer key>'|curl -fsSL -H @- 'https://audit.example.org/v1/enrollment/install.sh') && printf '%s\n' "$s"|sh)
+   curl -fsSL https://audit.example.org/i/K7QM-4TXP | sh
    ```
 
-   The short command uses the first controller address that is not
-   `localhost` or another loopback address. Choose the longer
-   command in Onboarding to try every address in order or to append flags
-   such as `--automatic` to skip the name prompt. Both commands wait for a
-   successful download before running the script. The key travels on standard
-   input and can remain in shell history. Share the line privately. The
+   The code works for 15 minutes, on as many machines as the installer allows,
+   and stops working if the controller restarts. Letter case and the hyphen do
+   not matter. Share it privately: anyone who has it can enroll a device until
+   it expires. The address is the first one that is not `localhost` or another
+   loopback address. To skip the name prompt, end the command with
+   `| sh -s -- --automatic`.
+
+   The longer command in Onboarding works until the installer expires. It
+   tries every address in order and accepts `--automatic` at the end. It holds
+   the installer key, which can remain in shell history. The
    controller renders the script for this installer. When the controller
-   certificate comes from the pasted CA, each curl also carries
+   certificate comes from the pasted CA, each command also carries
    `-k --pinnedpubkey sha256//<pin>`, which pins the controller listener's key
    in place of a CA check. A proxy in front of an address must then present
    the same key; an address whose proxy presents another key fails the pin, and

@@ -37,17 +37,21 @@ export const installScriptPath = "/v1/enrollment/install.sh";
 // Anything else could change the command's shell syntax, so it is left out.
 export const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
 
+export const installCodePattern = /^[0-9A-Z]{4}-[0-9A-Z]{4}$/;
+
 // A loopback address reaches the controller only from the controller itself.
 const loopbackOrigin = /^https:\/\/(localhost|127\.[0-9.]+|\[::1\])(:|$)/;
 
-// Keep the downloaded config in a subshell and wait for curl to succeed
-// before passing any bytes to sh. The key goes to curl over stdin.
-export function shortInstallCommand(config: EnrollmentConfig, tlsPin?: string) {
-  const safe = config.origins.filter((value) => shellSafeOrigin.test(value));
+// codeCommand is short enough to type. The code stands in for the installer
+// key for a few minutes. The script starts work only on its last lines, so a
+// download that stops early installs nothing.
+export function codeCommand(origins: string[], code: string, tlsPin?: string) {
+  const safe = origins.filter((value) => shellSafeOrigin.test(value));
   const origin = safe.find((value) => !loopbackOrigin.test(value)) ?? safe[0];
-  if (!origin) throw new Error("No valid installer origin");
-  const trust = tlsPin ? ` -k --pinnedpubkey sha256//${tlsPin}` : "";
-  return `(s=$(echo 'Authorization: Bearer ${config.installer_key}'|curl -fsSL${trust} -H @- '${origin}${installScriptPath}') && printf '%s\\n' "$s"|sh)`;
+  if (!origin || !installCodePattern.test(code)) throw new Error("No valid installer address or code");
+  const url = `${origin}/i/${code}`;
+  // zsh treats the brackets of an IPv6 address as a file pattern.
+  return `curl -fsSL${tlsPin ? `k --pinnedpubkey sha256//${tlsPin}` : ""} ${url.includes("[") ? `'${url}'` : url} | sh`;
 }
 
 // installCommand is the one line an administrator runs on each Linux or macOS

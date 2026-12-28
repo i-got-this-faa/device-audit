@@ -2827,11 +2827,19 @@ fallback.
   used-up installer still serves it, so the device that spent the last use can
   finish after an interruption; redemption refuses new identities. Revoked and
   expired installers serve nothing.
-- The short command uses the first origin that is not a loopback address, or
-  the first origin when all are loopback. The optional longer command tries
-  every controller origin in order. Both run the script only
-  after a complete download, so a refused or failed download fails the
-  command rather than leaving `sh` to exit 0 on empty input.
+- On 29 December 2026 the owner asked for a command short enough to type. A
+  new installer also gets an eight-character code, and
+  `curl -fsSL https://<controller>/i/<code> | sh` serves the same script. The
+  code is in the URL, so it can reach proxy logs and process lists. It
+  therefore works for only 15 minutes. It stays valid for several machines and
+  for a retry in that time. The controller keeps the code and key in memory
+  only, and refuses all codes for the rest of a minute after 300 wrong ones.
+  The command uses the first origin that is not a loopback address. A failed
+  download prints curl's error, but `sh` then exits 0. The script does its work
+  in its last lines, so a partial download installs nothing.
+- The longer command tries every controller origin in order. It runs the
+  script only after a complete download, so a refused or failed download fails
+  the command rather than leaving `sh` to exit 0 on empty input.
 - Origins are rendered into shell code, so the origin contract accepts only a
   DNS name or IP address as the host; URL sub-delimiters such as `'`, `;`,
   `$` and parentheses are refused before any script or command is built.

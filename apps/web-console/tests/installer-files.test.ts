@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { acceptsInstallers, installCommand, shortInstallCommand, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
+import { acceptsInstallers, installCommand, codeCommand, type EnrollmentConfig } from "../dashboard/src/lib/installer-files";
 import { adminRejectionFix, adminRejectionFixes } from "../dashboard/src/lib/admin-request";
 import {
   defaultMarketFor, formatPartPriceError, partPriceErrorFixes, partPriceReadinessFixes,
@@ -251,7 +251,7 @@ cp "$MOCK_SERVED" "$out"
 
 // Runs the console's command in a real sh with a fake curl that records its
 // arguments and standard input and serves a script only from `serving`.
-function runCommand(command: string, serving: string, script: string, args = " --automatic", curlExit = 0) {
+function runCommand(command: string, serving: string, script: string, args = " --automatic", curlExit = 0, path = "/v1/enrollment/install.sh") {
   const root = mkdtempSync(join(tmpdir(), "device-audit-command-test-"));
   try {
     const bin = join(root, "bin");
@@ -261,7 +261,7 @@ function runCommand(command: string, serving: string, script: string, args = " -
 printf '%s\n' "$*" >> "${root}/argv"
 cat >> "${root}/stdin"
 for a; do url="$a"; done
-[ "$url" = "${serving}/v1/enrollment/install.sh" ] || { echo "curl: (7) refused $url" >&2; exit 7; }
+[ "$url" = "${serving}${path}" ] || { echo "curl: (7) refused $url" >&2; exit 7; }
 cat "${root}/script"
 exit ${curlExit}
 `, { mode: 0o755 });
@@ -273,30 +273,47 @@ exit ${curlExit}
   }
 }
 
-test("short install skips addresses that only the controller can reach", () => {
-  const command = (...origins: string[]) => shortInstallCommand({ ...config, origins });
+test("the code command skips addresses that only the controller can reach", () => {
+  const command = (...origins: string[]) => codeCommand(origins, "K7QM-4TXP");
   for (const local of ["https://localhost:8443", "https://localhost", "https://127.0.0.1:8443", "https://[::1]:8443"]) {
-    expect(command(local, "https://audit.example")).toContain("'https://audit.example/v1/");
-    expect(command(local)).toContain(`'${local}/v1/`);
+    expect(command(local, "https://audit.example")).toBe("curl -fsSL https://audit.example/i/K7QM-4TXP | sh");
+    expect(command(local)).toContain(`${local}/i/K7QM-4TXP`);
   }
-  expect(command("https://localhost.example", "https://audit.example")).toContain("'https://localhost.example/v1/");
+  expect(command("https://localhost.example", "https://audit.example")).toContain("https://localhost.example/i/");
 });
 
-test("short install uses one address, sends the key privately and rejects partial downloads", () => {
-  const command = shortInstallCommand({ ...config, origins: [...config.origins, "https://other.example"] });
-  expect(command.length).toBeLessThan(200);
-  expect(command).not.toMatch(/other\.example|sh -c|\n/);
-  const ok = runCommand(command, config.origins[0], "echo installed; exit 3", "");
+test("the code command runs the script, pins a private certificate and refuses unsafe input", () => {
+  const origin = "https://audit.example";
+  const path = "/i/K7QM-4TXP";
+  const pin = "A".repeat(43) + "=";
+  const ok = runCommand(codeCommand([origin], "K7QM-4TXP", pin), origin, "echo installed; exit 3", "", 0, path);
   expect(ok.stdout).toBe("installed\n");
   expect(ok.code).toBe(3);
-  expect(ok.argv).not.toContain(config.installer_key);
-  expect(ok.stdin).toBe(`Authorization: Bearer ${config.installer_key}\n`);
-  const pin = "A".repeat(43) + "=";
-  const partial = runCommand(shortInstallCommand(config, pin), config.origins[0], "echo unsafe", "", 18);
-  expect(partial.code).toBe(18);
-  expect(partial.stdout).toBe("");
-  expect(partial.argv).toContain(`-k --pinnedpubkey sha256//${pin}`);
-  expect(() => shortInstallCommand({ ...config, origins: ["https://x';id;'x"] })).toThrow();
+  expect(ok.argv).toContain(`-fsSLk --pinnedpubkey sha256//${pin}`);
+  const automatic = runCommand(codeCommand([origin], "K7QM-4TXP"), origin, 'echo "$1"', " -s -- --automatic", 0, path);
+  expect(automatic.stdout).toBe("--automatic\n");
+  expect(() => codeCommand(["https://x';id;'x"], "K7QM-4TXP")).toThrow();
+  expect(() => codeCommand([origin], "K7QM;id")).toThrow();
+});
+
+test("an onboarding script that stops downloading early installs nothing", () => {
+  const source = readFileSync(join(import.meta.dir, "../../../internal/controller/onboard/onboard.sh"), "utf8");
+  const root = mkdtempSync(join(tmpdir(), "device-audit-partial-test-"));
+  try {
+    // Record any attempt to become root or start the installer body.
+    for (const name of ["id", "sudo", "sh"]) writeFileSync(join(root, name), `#!/bin/sh\necho ${name} >> "${root}/ran"\n[ ${name} != id ] || echo 0\n`, { mode: 0o755 });
+    const run = (script: string) => {
+      Bun.spawnSync(["/bin/sh"], { stdin: Buffer.from(script), env: { PATH: `${root}:/usr/bin:/bin:/run/current-system/sw/bin`, TMPDIR: root } });
+      return existsSync(join(root, "ran")) ? readFileSync(join(root, "ran"), "utf8") : "";
+    };
+    const start = source.lastIndexOf("\nstatus=0\n");
+    for (const end of [100, source.length >> 2, source.length >> 1, start, source.lastIndexOf('sh "$body"') + 5, source.lastIndexOf("\nfi\n")]) {
+      expect(run(source.slice(0, end))).toBe("");
+    }
+    expect(run(source)).toContain("sh");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the copied command tries each controller, keeps the key out of process arguments and fails when no script arrives", () => {
