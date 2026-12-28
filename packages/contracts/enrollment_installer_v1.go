@@ -68,6 +68,7 @@ const (
 
 var (
 	installerPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	installCodePattern     = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$`)
 	// ErrEnrollmentCAPEMTooLarge is returned when a CA PEM bundle exceeds MaxEnrollmentCAPEMBytesV1.
 	ErrEnrollmentCAPEMTooLarge = errors.New("CA PEM exceeds 16 KiB size limit")
 )
@@ -137,6 +138,10 @@ type EnrollmentInstallerIssuedV1 struct {
 	// public key, set when Config.CAPEM is. curl cannot trust the private CA
 	// before it downloads the script, so the command pins this key instead.
 	TLSPinSHA256 string `json:"tls_pin_sha256,omitempty"`
+	// InstallCode stands in for the key at GET /i/<code> until
+	// InstallCodeExpiresAt. The controller holds it only in memory.
+	InstallCode          string `json:"install_code,omitempty"`
+	InstallCodeExpiresAt string `json:"install_code_expires_at,omitempty"`
 }
 
 // EnrollmentConfigV1 is the file an installer places on the endpoint. It holds
@@ -225,7 +230,7 @@ func (v *EnrollmentInstallerListV1) UnmarshalJSON(data []byte) error {
 }
 func (v *EnrollmentInstallerIssuedV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentInstallerIssuedV1
-	return decodeEnvelopeJSON(data, (*wire)(v), withPresentFields(data, []string{"schema_version", "installer", "config"}, "tls_pin_sha256"))
+	return decodeEnvelopeJSON(data, (*wire)(v), withPresentFields(data, []string{"schema_version", "installer", "config"}, "tls_pin_sha256", "install_code", "install_code_expires_at"))
 }
 func (v *EnrollmentConfigV1) UnmarshalJSON(data []byte) error {
 	type wire EnrollmentConfigV1
@@ -444,6 +449,11 @@ func (v EnrollmentInstallerIssuedV1) Validate() error {
 		pin, err := base64.StdEncoding.DecodeString(v.TLSPinSHA256)
 		if err != nil || len(pin) != sha256.Size || v.Config.CAPEM == nil {
 			return fmt.Errorf("invalid installer TLS pin")
+		}
+	}
+	if v.InstallCode != "" || v.InstallCodeExpiresAt != "" {
+		if _, err := parseEnvelopeTime(v.InstallCodeExpiresAt); err != nil || !installCodePattern.MatchString(v.InstallCode) {
+			return fmt.Errorf("invalid install code")
 		}
 	}
 	return nil

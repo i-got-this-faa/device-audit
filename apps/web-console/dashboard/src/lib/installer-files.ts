@@ -35,7 +35,27 @@ export const installScriptPath = "/v1/enrollment/install.sh";
 
 // Origins the controller accepts: https://host[:port] with a DNS name or IP.
 // Anything else could change the command's shell syntax, so it is left out.
-const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
+export const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
+
+export const installCodePattern = /^[0-9A-Z]{5}-[0-9A-Z]{5}$/;
+
+// A loopback address reaches the controller only from the controller itself.
+// URL shortens each spelling of an IPv6 address to one form, in which
+// ::ffff:127.0.0.1 is ::ffff:7f00:1.
+const loopbackHost = /^(localhost|127\.[0-9.]+|\[::1\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/;
+const isLoopback = (origin: string) => URL.canParse(origin) && loopbackHost.test(new URL(origin).hostname);
+
+// codeCommand is short enough to type. The code stands in for the installer
+// key for a few minutes. The script starts work only on its last lines, so a
+// download that stops early installs nothing.
+export function codeCommand(origins: string[], code: string, tlsPin?: string) {
+  const safe = origins.filter((value) => shellSafeOrigin.test(value));
+  const origin = safe.find((value) => !isLoopback(value)) ?? safe[0];
+  if (!origin || !installCodePattern.test(code)) throw new Error("No valid installer address or code");
+  const url = `${origin}/i/${code}`;
+  // zsh treats the brackets of an IPv6 address as a file pattern.
+  return `curl -fsSL${tlsPin ? `k --pinnedpubkey sha256//${tlsPin}` : ""} ${url.includes("[") ? `'${url}'` : url} | sh`;
+}
 
 // installCommand is the one line an administrator runs on each Linux or macOS
 // machine, as any user: the script asks sudo for root itself.

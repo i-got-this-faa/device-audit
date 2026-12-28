@@ -114,6 +114,7 @@ var reviewedRoutes = map[string]string{
 	"GET /v1/enrollment/mesh-delivery":                                 classEnrollment,
 	"GET /v1/enrollment/install.sh":                                    classEnrollment,
 	"GET /v1/enrollment/agents/{file}":                                 classEnrollment,
+	"GET /i/{code}":                                                    classEnrollment,
 	"POST /v1/enrollment/challenges":                                   classEnrollment,
 	"POST /v1/enrollment":                                              classEnrollment,
 	"GET /console/api/devices":                                         classViewer,

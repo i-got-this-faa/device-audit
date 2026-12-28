@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowDownIcon, ArrowUpIcon, XIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,7 +17,7 @@ import { StatusText, type Tone } from "@/components/status-text";
 import { ConsoleHeader, useConsoleWorkspace } from "@/components/console-workspace";
 import { formatCount } from "@/lib/format";
 import { signInTarget } from "@/lib/console-routes";
-import { acceptsInstallers, download, installCommand, installScriptPath, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
+import { acceptsInstallers, download, installCommand, codeCommand, installCodePattern, shellSafeOrigin, installScriptPath, linuxScriptName, windowsConfig, windowsConfigName, type EnrollmentConfig } from "@/lib/installer-files";
 import { adminRequest } from "@/lib/admin-request";
 import { groupIDPattern } from "@/lib/format";
 import { isRecord, useConsoleData, type RequestState } from "@/lib/use-console-data";
@@ -27,7 +27,7 @@ type Installer = {
   id: string; label: string; device_prefix: string; max_uses: number; uses: number;
   created_by: string; created_at: string; expires_at: string; revoked_at: string | null; group_id?: string;
 };
-type Issued = { installer: Installer; config: EnrollmentConfig; tlsPin?: string };
+type Issued = { installer: Installer; config: EnrollmentConfig; tlsPin?: string; code?: { value: string; lifetimeMS: number } };
 
 const maxOrigins = 8;
 const lifetimes = [{ hours: 24, label: "1 day" }, { hours: 72, label: "3 days" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
@@ -56,10 +56,14 @@ function readIssued(raw: unknown): Issued | undefined {
   if (!isRecord(raw) || !isInstaller(raw.installer) || !isRecord(raw.config) || raw.config.schema_version !== "device-audit.enrollment-config.v1") return;
   // The key and origins go into a shell command; accept only the shapes the controller issues.
   const { installer_key: key, origins } = raw.config;
-  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key) || !Array.isArray(origins) || origins.length === 0 || !origins.every((o) => typeof o === "string")) return;
+  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key) || !Array.isArray(origins) || origins.length === 0 || !origins.every((o) => typeof o === "string" && shellSafeOrigin.test(o))) return;
   const pin = raw.tls_pin_sha256;
   if (pin !== undefined && (typeof pin !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(pin))) return;
-  return { installer: raw.installer, config: raw.config as EnrollmentConfig, tlsPin: pin };
+  const { install_code: value, install_code_expires_at: expires } = raw;
+  // Both times come from the controller, so a wrong clock here does not matter.
+  const lifetimeMS = typeof expires === "string" ? Date.parse(expires) - Date.parse(raw.installer.created_at) : NaN;
+  const code = typeof value === "string" && installCodePattern.test(value) && lifetimeMS > 0 ? { value, lifetimeMS } : undefined;
+  return { installer: raw.installer, config: raw.config as EnrollmentConfig, tlsPin: pin, code };
 }
 
 // canonicalOrigin returns https://host[:port] for an address, or undefined.
@@ -365,10 +369,18 @@ function CreateInstaller({ csrf, ready, onIssued }: { csrf: string; ready: boole
 }
 
 function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => void }) {
-  const { config, installer, tlsPin } = issued;
+  const { config, installer, tlsPin, code } = issued;
   const [copied, setCopied] = useState(false);
   const [scriptProblem, setScriptProblem] = useState<string>();
-  const command = installCommand(config, tlsPin);
+  const [advanced, setAdvanced] = useState(false);
+  const [codeExpired, setCodeExpired] = useState(false);
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(() => { setCodeExpired(true); setCopied(false); }, code.lifetimeMS);
+    return () => clearTimeout(timer);
+  }, [code]);
+  const short = code && !codeExpired;
+  const command = short && !advanced ? codeCommand(config.origins, code.value, tlsPin) : installCommand(config, tlsPin);
   const script = linuxScriptName(config.device_prefix);
   async function copy() {
     await navigator.clipboard?.writeText(command);
@@ -392,11 +404,15 @@ function IssuedInstaller({ issued, onDone }: { issued: Issued; onDone: () => voi
       <span>The command and files hold the installer key. The controller shows it only now, so copy or download what you need before you close this.</span>
       <section aria-labelledby="issued-unix" className="grid min-w-0 gap-2">
         <h3 id="issued-unix" className="text-sm font-medium text-foreground">Linux and macOS</h3>
+        {short && <label className="flex items-center gap-2">
+          <input type="checkbox" checked={advanced} onChange={(event) => { setAdvanced(event.target.checked); setCopied(false); }} />
+          Use the longer command, which works until the installer expires and tries every address
+        </label>}
         <div className="flex min-w-0 items-start gap-2 rounded-md border bg-muted/40 p-2">
           <code className="min-w-0 flex-1 font-mono text-xs leading-5 text-foreground select-all [overflow-wrap:anywhere]">{command}</code>
           <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</Button>
         </div>
-        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. It tries each controller address in order. To skip the name prompt and number it automatically, add <code className="font-mono text-foreground">--automatic</code> at the end.</p>
+        <p className="text-xs text-muted-foreground">Run it on each machine as any user. It asks for sudo, then for this device&apos;s name, installs the agent from this controller, enrolls, and starts the reporting service. macOS enrolls only. {short && !advanced ? <>The code works for {Math.round(code.lifetimeMS / 60_000)} minutes, on as many machines as the installer allows. Anyone who has it can enroll a device until then. To skip the name prompt, end the command with <code className="font-mono text-foreground">| sh -s -- --automatic</code>.</> : <>{codeExpired && "The short code expired, so this is the longer command. "}It tries each address in order. Append <code className="font-mono text-foreground">--automatic</code> to skip the name prompt.</>}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="secondary" onClick={() => void downloadScript()}>Download script</Button>
           <span className="text-xs text-muted-foreground">Or copy <code className="font-mono">{script}</code> to the machine and run <code className="font-mono">sh {script}</code>.</span>

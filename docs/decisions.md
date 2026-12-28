@@ -2819,7 +2819,7 @@ fallback.
 - `curl … | sh` cannot verify a private CA before the CA arrives. The console
   pins the controller's public key (`tls_pin_sha256`, base64 SHA-256 of the
   SPKI) with `--pinnedpubkey`, which curl checks even with `-k`. A publicly
-  trusted controller gets a plain `curl -fsSL`.
+  trusted controller uses curl’s normal certificate verification.
 - The script writes its body to a private temp file and reruns that file
   through `sudo` when not root, so the same command works for any user. A
   piped script cannot re-execute itself from standard input.
@@ -2827,9 +2827,20 @@ fallback.
   used-up installer still serves it, so the device that spent the last use can
   finish after an interruption; redemption refuses new identities. Revoked and
   expired installers serve nothing.
-- The command tries every controller origin in order and runs the script only
-  after a complete download, so a refused or failed download fails the
-  command rather than leaving `sh` to exit 0 on empty input.
+- On 29 December 2026 the owner asked for a command short enough to type. A
+  new installer also gets a ten-character code, and
+  `curl -fsSL https://<controller>/i/<code> | sh` serves the same script. The
+  code is in the URL, so it can reach proxy logs and process lists. It
+  therefore works for only 15 minutes. It stays valid for several machines and
+  for a retry in that time. The controller keeps the code and key in memory
+  only. A code has 50 random bits, too many to guess in its lifetime. There is
+  no lockout after wrong codes, because any caller could use it to block real ones.
+  The command uses the first origin that is not a loopback address. A failed
+  download prints curl's error, but `sh` then exits 0. The script does its work
+  in its last lines, so a partial download installs nothing.
+- The longer command tries every controller origin in order. It runs the
+  script only after a complete download, so a refused or failed download fails
+  the command rather than leaving `sh` to exit 0 on empty input.
 - Origins are rendered into shell code, so the origin contract accepts only a
   DNS name or IP address as the host; URL sub-delimiters such as `'`, `;`,
   `$` and parentheses are refused before any script or command is built.

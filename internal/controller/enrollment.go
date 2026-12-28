@@ -28,6 +28,7 @@ type EnrollmentService struct {
 	// agents are the endpoint-agent binaries the onboarding script downloads.
 	agents        []onboard.Agent
 	longDownloads atomic.Int64
+	installCodes  installCodes
 	// tlsPin is the base64 SHA-256 of the serving certificate's public key,
 	// which the console's curl command pins when the deployment CA is private.
 	tlsPin string

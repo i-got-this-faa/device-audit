@@ -85,19 +85,25 @@ lets an administrator prepare one download that enrolls many machines.
    user:
 
    ```sh
-   echo <installer key> | sh -c 'read -r k; for o in https://localhost:8443 https://audit.example.org; do s=$(printf "Authorization: Bearer %s\n" "$k" | curl -fsSL --connect-timeout 10 -H @- "$o/v1/enrollment/install.sh") && break; done && printf "%s\n" "$s" | sh -s -- "$@"' sh
+   curl -fsSL https://audit.example.org/i/K7QMR-4TXPD | sh
    ```
 
-   The command tries each controller address in order and runs the script
-   only after a complete download; if no address serves it, the command fails
-   with curl's error. The key travels on standard input, never as a process
-   argument. Add `--automatic` at the end to skip the name prompt. The
+   The code works for 15 minutes, on as many machines as the installer allows,
+   and stops working if the controller restarts. Letter case and the hyphen do
+   not matter. Share it privately: anyone who has it can enroll a device until
+   it expires. The address is the first one that is not `localhost` or another
+   loopback address. To skip the name prompt, end the command with
+   `| sh -s -- --automatic`.
+
+   The longer command in Onboarding works until the installer expires. It
+   tries every address in order and accepts `--automatic` at the end. It holds
+   the installer key, which can remain in shell history. The
    controller renders the script for this installer. When the controller
-   certificate comes from the pasted CA, each curl also carries
+   certificate comes from the pasted CA, each command also carries
    `-k --pinnedpubkey sha256//<pin>`, which pins the controller listener's key
    in place of a CA check. A proxy in front of an address must then present
    the same key; an address whose proxy presents another key fails the pin, and
-   the command moves to the next address. The script reruns itself through
+   only the longer command moves to the next address. The script reruns itself through
    `sudo` when it is not root and passes `DEVICE_AUDIT_RELEASE_TAG` and
    `DEVICE_AUDIT_STATE_ROOT` across. An installer that has spent its last use
    still serves the script, so a machine that spent it can rerun the command

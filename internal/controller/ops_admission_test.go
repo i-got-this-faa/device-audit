@@ -128,7 +128,7 @@ func TestAPIAdmissionCoversOnlyEnrollmentAndConsoleReads(t *testing.T) {
 	}
 	for _, c := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/enrollment"}, {http.MethodPost, "/v1/enrollment/challenges"},
-		{http.MethodGet, "/v1/enrollment/install.sh"},
+		{http.MethodGet, "/v1/enrollment/install.sh"}, {http.MethodGet, "/i/ABCDE-12345"},
 		{http.MethodGet, "/console/api/devices"}, {http.MethodGet, "/console/api/devices/x/history"},
 		{http.MethodGet, "/console/api/alerts"}, {http.MethodGet, "/v1/notifications"},
 	} {
