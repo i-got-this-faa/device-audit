@@ -188,6 +188,16 @@ func qualifyWindowsInterruptedUpdate(t *testing.T, repo *upgradeMeshRepository, 
 	if out, err := pwsh(`$ErrorActionPreference = 'Stop'
 $task = Get-ScheduledTask -TaskName DeviceAuditUpdateRecovery
 if ($task.Triggers.Count -ne 1 -or $task.Triggers[0].CimClass.CimClassName -ne 'MSFT_TaskBootTrigger') { throw 'The recovery task does not run at startup.' }
+$dir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'DeviceAudit\update-recovery'
+if ((Get-Acl -LiteralPath $dir).GetSecurityDescriptorSddlForm('Access') -cne 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') {
+    throw 'Recovery directory is not private.'
+}
+foreach ($name in 'Start-AgentUpdate.ps1', 'Update-DeviceAudit.ps1', 'Distribution.ps1') {
+    $acl = Get-Acl -LiteralPath (Join-Path $dir $name)
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.IdentityReference.Value -notin 'S-1-5-18', 'S-1-5-32-544') { throw "Unexpected access to $name" }
+    }
+}
 $task | Start-ScheduledTask`); err != nil {
 		t.Fatalf("start the recovery task: %v %s", err, out)
 	}
