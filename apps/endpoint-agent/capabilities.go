@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,7 @@ func isTelemetryDowngradeRejection(ack contracts.AcknowledgementV1, caps []strin
 // when the sender runs outside the service without a capability callback.
 type telemetryRejection struct {
 	cause        error
+	uncertain    bool
 	capabilities []string
 }
 
@@ -156,7 +158,28 @@ func newSpoolDowngradeRecovery(store *identityStore, sequenceMu *sync.Mutex, spo
 			sequenceMu.Lock()
 			defer sequenceMu.Unlock()
 		}
-		replacement, removed, err := reSignCompatibleTelemetry(store, envelope, now(), caps)
+		at := now()
+		if expiry, err := time.Parse(time.RFC3339, envelope.ExpiresAt); err == nil && !at.Before(expiry) {
+			_, unsupported := stripOptionalTelemetry(envelope, caps)
+			if !unsupported.startup {
+				return false, nil
+			}
+			name, err := spool.archiveExpiredSequence(at, envelope.Sequence)
+			if err != nil {
+				return false, err
+			}
+			if emitStartup != nil {
+				emitStartup.Store(false)
+			}
+			if logf != nil {
+				logf("expired incompatible startup sequence %d archived as %s; original commit status unknown", envelope.Sequence, name)
+			}
+			return true, nil
+		}
+		if rejection.uncertain {
+			return false, fmt.Errorf("%w: startup receipt uncertain; restore a startup-compatible controller", errDeliveryRetry)
+		}
+		replacement, removed, err := reSignCompatibleTelemetry(store, envelope, at, caps)
 		if err != nil || removed == (telemetryRemoval{}) {
 			return false, err
 		}

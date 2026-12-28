@@ -66,6 +66,7 @@ func (e serviceEnrollment) credentialFile() string {
 // serviceConfig is device-audit.endpoint-service.v1. Every path is absolute.
 type serviceConfig struct {
 	upgradeToken       string
+	upgradePending     bool
 	startUpdates       func(context.Context, string, contracts.EnrollmentAcceptedV1, *meshEvidenceSender, func(string, ...any))
 	SchemaVersion      string             `json:"schema_version"`
 	StateDir           string             `json:"state_dir"`
@@ -396,8 +397,8 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 		}
 		// An older agent refuses a spool with a field that it does not know. A
 		// trial can still be rolled back to one, so it leaves startup data out.
-		// The trial token is gone after the next service or kernel start.
-		if cfg.upgradeToken == "" {
+		// Registration can lose the trial token before the journal is removed.
+		if cfg.upgradeToken == "" && !cfg.upgradePending {
 			go func() {
 				timer := time.NewTimer(0)
 				defer timer.Stop()
@@ -407,7 +408,7 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 						return
 					case <-timer.C:
 						if emitStartup.Load() {
-							startup.Store(telemetry.LatestStartup(ctx))
+							retainStartup(&startup, telemetry.LatestStartup(ctx))
 						}
 						timer.Reset(5 * time.Minute)
 					}
@@ -729,4 +730,15 @@ func (l *serviceLog) printf(format string, args ...any) {
 	}
 	defer f.Close()
 	f.WriteString(line)
+}
+
+func retainStartup(pending *atomic.Pointer[contracts.StartupV1], observation *contracts.StartupV1) {
+	if observation != nil {
+		pending.Store(observation)
+	}
+}
+
+func upgradeJournalPending(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, "upgrade-pending.json"))
+	return !errors.Is(err, os.ErrNotExist)
 }

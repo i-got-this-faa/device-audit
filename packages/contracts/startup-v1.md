@@ -34,7 +34,11 @@ appear again on another page.
 
 ## Controller downgrade
 
-A queued sample can predate a controller rollback. After verifying a signed
+Before rolling back a controller, reconcile outstanding evidence with the
+startup-capable controller. A rollback cannot decode previously stored startup
+payloads. Do not rewrite signed evidence to make it readable.
+
+A queued sample can predate a controller rollback. On its first send, after verifying a signed
 `invalid_payload` rejection, the agent removes fields the controller cannot
 accept and signs a replacement with a new sequence. Collection time and
 expiry stay unchanged.
@@ -46,10 +50,25 @@ without capabilities, the agent retries without the part-number inventory.
 Each replacement removes at least one optional field. A controller that
 accepts the first replacement keeps the component inventory.
 
+Before sending or exporting a startup record, the endpoint durably records
+its sequence in `spool.startup-attempt`. If an earlier attempt might have
+committed, a subsequent signed `invalid_payload` cannot establish whether the
+original was accepted. The endpoint retries the original bytes with backoff.
+Restore a compatible controller to recover its receipt. This can delay later
+deliveries even if a crash occurred before the first send reached the network.
+
+Once the record has expired locally, a verified incompatible startup rejection
+moves the original signed bytes to `expired-<sequence>.json` and delivery can
+continue. The archive does not establish whether the controller committed it.
+
 ## Agent downgrade
 
-Agents before `startup_v1` refuse to open an evidence spool that contains this
-field. An upgrade trial therefore never writes it, so rollback always leaves a
-readable spool. Reporting starts when the service next starts, at the latest
-at the next kernel start. After that, deliver the queue before you install an older
-agent by hand, or it stops with a corrupt spool error.
+Agents before `startup_v1` refuse to open an evidence spool containing this
+field. The Windows service skips startup collection for the entire process
+if it starts in trial mode or cannot confirm that the upgrade journal is absent.
+Collection resumes on a subsequent service start after the journal is cleared.
+
+Draining the queue alone cannot make a manual downgrade safe. The last
+acknowledged envelope in `spool.acknowledged` and retained `expired-*.json`
+archives are validated on startup too. Keep a compatible agent installed if
+any retained envelope contains startup data. Do not delete or edit those files.

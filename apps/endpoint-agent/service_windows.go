@@ -71,6 +71,8 @@ func (h *endpointService) Execute(_ []string, requests <-chan svc.ChangeRequest,
 		log.printf("refusing to start: %s", err)
 		return true, exitConfig
 	}
+	programs, folderErr := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
+	cfg.upgradePending = folderErr != nil || upgradeJournalPending(filepath.Join(programs, "DeviceAudit"))
 	cfg.startUpdates = startWindowsUpdates
 	log.printf("starting: %s", token)
 	ctx, cancel := context.WithCancel(context.Background())
