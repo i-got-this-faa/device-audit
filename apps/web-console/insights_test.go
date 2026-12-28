@@ -146,3 +146,7 @@ func TestInsightsReportsUnavailableStates(t *testing.T) {
 		t.Fatalf("failure: %+v %d %v", view, status, err)
 	}
 }
+
+func (*fakeInsights) StartupSummary(context.Context, time.Time, time.Time) (StartupSummary, error) {
+	return StartupSummary{}, nil
+}

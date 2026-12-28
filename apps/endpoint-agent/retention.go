@@ -329,7 +329,7 @@ func identityClass(name string) (string, bool) {
 
 func evidenceClass(name string) (string, bool) {
 	switch name {
-	case "spool.pending", "spool.acknowledged", "spool.imported", "spool.legacy-tail", evidenceLogFile:
+	case startupAttempt, "spool.pending", "spool.acknowledged", "spool.imported", "spool.legacy-tail", evidenceLogFile:
 		return classQueued, true
 	case admissionEndedFile:
 		return classKeys, true

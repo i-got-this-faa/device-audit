@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ const (
 	spoolLegacyTail     = "spool.legacy-tail"
 	spoolImported       = "spool.imported"
 	spoolPending        = "spool.pending"
+	startupAttempt      = "spool.startup-attempt"
 	spoolRetired        = "spool.acknowledged"
 	defaultSpoolRecords = 4096
 	maxSpoolRecords     = 65536
@@ -450,11 +452,18 @@ func (s *evidenceSpool) acknowledge(key ed25519.PublicKey, ack contracts.Acknowl
 }
 
 func (s *evidenceSpool) archiveExpired(now time.Time) (string, error) {
+	return s.archiveExpiredSequence(now, 0)
+}
+
+func (s *evidenceSpool) archiveExpiredSequence(now time.Time, expected uint64) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	data, envelope, err := s.headLocked()
 	if err != nil {
 		return "", err
+	}
+	if expected != 0 && envelope.Sequence != expected {
+		return "", errors.New("expired spool head changed")
 	}
 	expiry, err := time.Parse(time.RFC3339, envelope.ExpiresAt)
 	if err != nil || now.Before(expiry) {
@@ -553,4 +562,48 @@ func (s *evidenceSpool) replaceIncompatibleHead(rejectedSeq uint64, replacement 
 	s.queue = append(s.queue[1:], spoolRecord{replacement.Sequence, int64(len(data))})
 	s.failed = false
 	return nil
+}
+
+// Only the head can be in flight. Persist its sequence before exposing a
+// startup sample to a sender. A crash before transmission is ambiguous too.
+func (s *evidenceSpool) markStartupAttempt(e contracts.EvidenceEnvelopeV1) (bool, error) {
+	raw, err := base64.StdEncoding.DecodeString(e.PayloadBase64)
+	if err != nil {
+		return false, err
+	}
+	var payload struct {
+		Startup json.RawMessage `json:"startup"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.Startup == nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed || len(s.queue) == 0 || s.queue[0].sequence != e.Sequence {
+		return false, errors.New("startup spool head changed")
+	}
+	f, err := s.openRegular(startupAttempt)
+	if err == nil {
+		b, err := io.ReadAll(io.LimitReader(f, 64))
+		f.Close()
+		body, valid := verifyChecksum(b)
+		last, parseErr := strconv.ParseUint(string(body), 10, 64)
+		if err != nil || !valid || parseErr != nil || last == 0 || last > e.Sequence {
+			return false, errors.New("invalid startup attempt sequence")
+		}
+		if last == e.Sequence {
+			return true, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	s.failed = true
+	if err := s.stageRecord(checksummed([]byte(strconv.FormatUint(e.Sequence, 10)))); err != nil {
+		return false, err
+	}
+	if err := commitSpoolRename(s.root, spoolPending, startupAttempt); err != nil {
+		return false, err
+	}
+	s.failed = false
+	return false, nil
 }

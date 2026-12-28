@@ -184,7 +184,7 @@ func (s *meshEvidenceSender) sendOnce(ctx context.Context, data []byte, envelope
 		return contracts.AcknowledgementV1{}, err
 	}
 	ack, caps, err := postMeshEvidenceWithCaps(ctx, s.client.HTTPClient(), s.controllerKey, data, envelope)
-	if s.onCapabilities != nil && (err == nil || isComponentDowngradeRejection(ack, caps)) {
+	if s.onCapabilities != nil && (err == nil || len(caps) > 0 && isTelemetryDowngradeRejection(ack, caps)) {
 		s.onCapabilities(caps)
 	}
 	s.resetOnRetry(err)
@@ -279,11 +279,15 @@ func postMeshEvidenceWithCaps(ctx context.Context, client *http.Client, key ed25
 			base = errAdmissionEnded
 		}
 		reason, detail := classifyControllerRejection(*ack.RejectionReason)
-		return ack, caps, withDeliveryReason(
+		deliveryErr := withDeliveryReason(
 			reason,
 			detail,
 			fmt.Errorf("%w: controller rejected evidence (%s)", base, *ack.RejectionReason),
 		)
+		if *ack.RejectionReason == contracts.EnvelopeRejectionInvalidPayload {
+			return ack, caps, &telemetryRejection{cause: deliveryErr, capabilities: caps}
+		}
+		return ack, caps, deliveryErr
 	}
 	if status != http.StatusOK {
 		return contracts.AcknowledgementV1{}, nil, withDeliveryReason(

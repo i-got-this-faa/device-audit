@@ -30,6 +30,8 @@ try {
   const { context, page, errors } = await login("viewer", "/console/insights");
   await page.getByRole("heading", { name: "Hardware insights" }).first().waitFor();
   await page.locator('[data-insights-console="true"]').waitFor();
+  const startup = page.getByText("Windows startup", { exact: true }).locator("..").locator("..");
+  assert.match(await startup.innerText(), /32.0 s[\s\S]*90.4 s[\s\S]*10 of 12 starts/);
   await page.screenshot({ path: resolve(artifacts, "insights-makers-1280.png"), fullPage: true });
 
   assert.equal(await page.locator("#insights-class").isVisible(), false);

@@ -66,6 +66,7 @@ func (e serviceEnrollment) credentialFile() string {
 // serviceConfig is device-audit.endpoint-service.v1. Every path is absolute.
 type serviceConfig struct {
 	upgradeToken       string
+	upgradePending     bool
 	startUpdates       func(context.Context, string, contracts.EnrollmentAcceptedV1, *meshEvidenceSender, func(string, ...any))
 	SchemaVersion      string             `json:"schema_version"`
 	StateDir           string             `json:"state_dir"`
@@ -366,7 +367,9 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			return err
 		}
 	}
-	var emitComponents atomic.Bool
+	var emitComponents, emitStartup atomic.Bool
+	var startup atomic.Pointer[contracts.StartupV1]
+	emitStartup.Store(slices.Contains(startupCaps, contracts.CapabilityStartupV1))
 	// Capabilities are never trusted from disk across restarts; they start from
 	// live TLS-verified discovery/enrollment in this process (or false until
 	// learned from a signature-verified mesh acknowledgement).
@@ -392,15 +395,36 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 		if cfg.startUpdates != nil {
 			cfg.startUpdates(ctx, cfg.StateDir, receipt, sender, logf)
 		}
+		// An older agent refuses a spool with a field that it does not know. A
+		// trial can still be rolled back to one, so it leaves startup data out.
+		// Registration can lose the trial token before the journal is removed.
+		if cfg.upgradeToken == "" && !cfg.upgradePending {
+			go func() {
+				timer := time.NewTimer(0)
+				defer timer.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-timer.C:
+						if emitStartup.Load() {
+							retainStartup(&startup, telemetry.LatestStartup(ctx))
+						}
+						timer.Reset(5 * time.Minute)
+					}
+				}
+			}()
+		}
 		hardware := startHardwareReporter(ctx, store, sender, startupCaps)
 		sender.onCapabilities = func(caps []string) {
 			hardware.observe(caps)
+			emitStartup.Store(slices.Contains(caps, contracts.CapabilityStartupV1))
 			supported := slices.Contains(caps, contracts.CapabilityComponentPartNumber)
 			if prev := emitComponents.Swap(supported); prev != supported {
 				logf("controller component_part_number capability=%v", supported)
 			}
 		}
-		recoverDowngrade := archiveExpiredHeads(sink, newSpoolDowngradeRecovery(store, &sequenceMu, sink, sender.controllerKey, &emitComponents, time.Now, logf), logf)
+		recoverDowngrade := archiveExpiredHeads(sink, newSpoolDowngradeRecovery(store, &sequenceMu, sink, sender.controllerKey, &emitComponents, &emitStartup, time.Now, logf), logf)
 		if cfg.upgradeToken == "" {
 			stopSurvey, err := startPeripheralSurveyBridge(ctx, sender, cfg.PeripheralSurveys)
 			if err != nil {
@@ -469,6 +493,9 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			}
 			return nil
 		}
+		if boot := startup.Load(); emitStartup.Load() && boot != nil && boot.Validate(payload.CollectedAt) == nil {
+			payload.Startup = boot
+		}
 		data, err := json.Marshal(payload)
 		if err != nil {
 			return errors.New("encode sampled telemetry")
@@ -488,6 +515,11 @@ func runServicePipelineWithComponents(ctx context.Context, cfg serviceConfig, ne
 			return nil
 		} else if err != nil {
 			return err
+		}
+		// Clear only the observation that reached the durable spool. A concurrent
+		// refresh or a failed append leaves the latest reading for the next sample.
+		if payload.Startup != nil {
+			startup.CompareAndSwap(payload.Startup, nil)
 		}
 		if commitErrors != nil {
 			if commitErr := commitErrors(); commitErr != nil {
@@ -698,4 +730,15 @@ func (l *serviceLog) printf(format string, args ...any) {
 	}
 	defer f.Close()
 	f.WriteString(line)
+}
+
+func retainStartup(pending *atomic.Pointer[contracts.StartupV1], observation *contracts.StartupV1) {
+	if observation != nil {
+		pending.Store(observation)
+	}
+}
+
+func upgradeJournalPending(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, "upgrade-pending.json"))
+	return !errors.Is(err, os.ErrNotExist)
 }
