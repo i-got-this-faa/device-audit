@@ -40,14 +40,17 @@ export const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
 export const installCodePattern = /^[0-9A-Z]{4}-[0-9A-Z]{4}$/;
 
 // A loopback address reaches the controller only from the controller itself.
-const loopbackOrigin = /^https:\/\/(localhost|127\.[0-9.]+|\[::1\])(:|$)/;
+// URL shortens each spelling of an IPv6 address to one form, in which
+// ::ffff:127.0.0.1 is ::ffff:7f00:1.
+const loopbackHost = /^(localhost|127\.[0-9.]+|\[::1\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/;
+const isLoopback = (origin: string) => URL.canParse(origin) && loopbackHost.test(new URL(origin).hostname);
 
 // codeCommand is short enough to type. The code stands in for the installer
 // key for a few minutes. The script starts work only on its last lines, so a
 // download that stops early installs nothing.
 export function codeCommand(origins: string[], code: string, tlsPin?: string) {
   const safe = origins.filter((value) => shellSafeOrigin.test(value));
-  const origin = safe.find((value) => !loopbackOrigin.test(value)) ?? safe[0];
+  const origin = safe.find((value) => !isLoopback(value)) ?? safe[0];
   if (!origin || !installCodePattern.test(code)) throw new Error("No valid installer address or code");
   const url = `${origin}/i/${code}`;
   // zsh treats the brackets of an IPv6 address as a file pattern.

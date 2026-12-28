@@ -275,10 +275,12 @@ exit ${curlExit}
 
 test("the code command skips addresses that only the controller can reach", () => {
   const command = (...origins: string[]) => codeCommand(origins, "K7QM-4TXP");
-  for (const local of ["https://localhost:8443", "https://localhost", "https://127.0.0.1:8443", "https://[::1]:8443"]) {
+  for (const local of ["https://localhost:8443", "https://localhost", "https://127.0.0.1:8443", "https://[::1]:8443",
+    "https://[0:0:0:0:0:0:0:1]:8443", "https://[::ffff:7f00:1]:8443", "https://[::ffff:127.0.0.1]"]) {
     expect(command(local, "https://audit.example")).toBe("curl -fsSL https://audit.example/i/K7QM-4TXP | sh");
     expect(command(local)).toContain(`${local}/i/K7QM-4TXP`);
   }
+  expect(command("https://[::ffff:a00:1]", "https://audit.example")).toContain("https://[::ffff:a00:1]/i/");
   expect(command("https://localhost.example", "https://audit.example")).toContain("https://localhost.example/i/");
 });
 
