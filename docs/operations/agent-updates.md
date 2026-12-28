@@ -44,8 +44,13 @@ not reported with the new version after an hour counts as failed.
 ## When an update pauses
 
 If two devices have trouble with a version, no other device gets it. The
-console shows an alert, and the page lists the devices and the reason. Look at
-one of them:
+console shows an alert. Under **Devices with an older agent**, choose **Failed**
+in **Update status** to see the affected devices and reasons across the entire
+deployment. Use the page controls to see more results. The summary cards
+always count the whole fleet. Filtering the list does not limit which devices
+retry.
+
+For a failed Linux device, check the service logs.
 
 ```sh
 journalctl -u device-audit-update.service -u device-audit-endpoint.service

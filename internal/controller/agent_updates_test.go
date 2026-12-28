@@ -130,7 +130,7 @@ func failed(attempt string) func(*contracts.AgentUpdateCheckV1) {
 
 func (r agentRollout) summary() string {
 	r.t.Helper()
-	report, err := r.console.AgentUpdates(r.t.Context())
+	report, err := r.console.AgentUpdates(r.t.Context(), auth.AgentUpdateQuery{Limit: 200})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestAgentUpdateWindowChecksApprovalAgain(t *testing.T) {
 	if r.check(0, installing(attempt)) != "" || r.check(1) != "" {
 		t.Fatal("allowed install outside window")
 	}
-	report, err := r.console.AgentUpdates(ctx)
+	report, err := r.console.AgentUpdates(ctx, auth.AgentUpdateQuery{Limit: 200})
 	if err != nil || !report.OutsideWindow || report.WindowUTC != window || report.Updating != 0 {
 		t.Fatalf("%+v %v", report, err)
 	}
@@ -390,5 +390,39 @@ func TestAgentUpdateWindowChecksApprovalAgain(t *testing.T) {
 	}
 	if r.check(0, installing(attempt)) != attempt {
 		t.Fatal("could not resume")
+	}
+}
+
+func TestAgentUpdatesPageAcrossFleet(t *testing.T) {
+	r := newAgentRollout(t, 202)
+	for _, i := range []int{98, 99} {
+		attempt := r.check(i)
+		if attempt == "" {
+			t.Fatal("missing offer")
+		}
+		r.check(i, failed(attempt))
+	}
+	page := func(q auth.AgentUpdateQuery) auth.AgentUpdateReport {
+		t.Helper()
+		got, err := r.console.AgentUpdates(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Paused || got.Failed != 2 || got.Manual != 200 {
+			t.Fatalf("incorrect totals: paused=%t failed=%d manual=%d", got.Paused, got.Failed, got.Manual)
+		}
+		return got
+	}
+	first := page(auth.AgentUpdateQuery{Limit: 200})
+	if first.Matched != 202 || len(first.Devices) != 200 || first.Devices[199].ID != rolloutDevice(97) {
+		t.Fatal("first page incorrect")
+	}
+	last := page(auth.AgentUpdateQuery{Limit: 200, Offset: 200})
+	if last.Matched != 202 || len(last.Devices) != 2 || last.Devices[0].ID != rolloutDevice(98) {
+		t.Fatal("second page incorrect")
+	}
+	failures := page(auth.AgentUpdateQuery{State: auth.AgentUpdateFailed, Sort: "-device", Limit: 1})
+	if failures.Matched != 2 || len(failures.Devices) != 1 || failures.Devices[0].ID != rolloutDevice(99) || failures.Devices[0].Reason == "" {
+		t.Fatalf("failures: %+v", failures)
 	}
 }

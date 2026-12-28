@@ -35,7 +35,6 @@ const (
 	agentUpdateMaxFailures = 2
 
 	agentUpdateChunkTimeout = time.Minute
-	maxAgentUpdateDevices   = 200
 )
 
 // AgentRelease is the signed release whose agents this controller serves.
@@ -375,7 +374,7 @@ func (c AgentUpdateConsole) RetryAgentUpdates(ctx context.Context, issuer, subje
 	return nil
 }
 
-func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateReport, error) {
+func (c AgentUpdateConsole) AgentUpdates(ctx context.Context, query auth.AgentUpdateQuery) (auth.AgentUpdateReport, error) {
 	s, now := c.Repository, c.Repository.now().UTC()
 	report := auth.AgentUpdateReport{Problem: c.Problem, Devices: []auth.AgentUpdateDevice{}}
 	target := version.Current()
@@ -395,12 +394,21 @@ func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateR
 	report.Automatic, report.ApprovedVersion, report.ChangedAt = policy.automatic, policy.approved, policy.changedAt
 	report.Paused = policy.paused()
 	report.WindowUTC, report.OutsideWindow = policy.window, !policy.inWindow(now)
+	order := "COALESCE(n.name,a.device_id),a.device_id"
+	switch query.Sort {
+	case "-device":
+		order = "COALESCE(n.name,a.device_id) DESC,a.device_id"
+	case "version":
+		order = "a.version," + order
+	case "-version":
+		order = "a.version DESC," + order
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.device_id,COALESCE(n.name,''),a.version,d.checked_at,COALESCE(u.state,''),COALESCE(u.reason,''),u.changed_at
 		FROM device_agents a JOIN device_enrollments e USING (deployment_id,device_id)
 		LEFT JOIN device_names n USING (deployment_id,device_id)
 		LEFT JOIN agent_update_devices d USING (deployment_id,device_id)
 		LEFT JOIN agent_updates u ON u.deployment_id=a.deployment_id AND u.device_id=a.device_id AND u.version=$2
-		WHERE a.deployment_id=$1 AND e.revoked_at IS NULL ORDER BY COALESCE(n.name,a.device_id),a.device_id`, s.deploymentID, target)
+		WHERE a.deployment_id=$1 AND e.revoked_at IS NULL ORDER BY `+order, s.deploymentID, target)
 	if err != nil {
 		return report, repositoryUnavailable(err)
 	}
@@ -437,7 +445,11 @@ func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateR
 		if d.State != auth.AgentUpdateFailed {
 			d.Reason = ""
 		}
-		if len(report.Devices) < maxAgentUpdateDevices {
+		if query.State != "" && d.State != query.State {
+			continue
+		}
+		report.Matched++
+		if report.Matched > query.Offset && len(report.Devices) < query.Limit {
 			report.Devices = append(report.Devices, d)
 		}
 	}
