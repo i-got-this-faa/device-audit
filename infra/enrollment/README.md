@@ -85,7 +85,7 @@ lets an administrator prepare one download that enrolls many machines.
    user:
 
    ```sh
-   curl -fsSL https://audit.example.org/i/K7QM-4TXP | sh
+   curl -fsSL https://audit.example.org/i/K7QMR-4TXPD | sh
    ```
 
    The code works for 15 minutes, on as many machines as the installer allows,

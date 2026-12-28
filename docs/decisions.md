@@ -2828,12 +2828,13 @@ fallback.
   finish after an interruption; redemption refuses new identities. Revoked and
   expired installers serve nothing.
 - On 29 December 2026 the owner asked for a command short enough to type. A
-  new installer also gets an eight-character code, and
+  new installer also gets a ten-character code, and
   `curl -fsSL https://<controller>/i/<code> | sh` serves the same script. The
   code is in the URL, so it can reach proxy logs and process lists. It
   therefore works for only 15 minutes. It stays valid for several machines and
   for a retry in that time. The controller keeps the code and key in memory
-  only, and refuses all codes for the rest of a minute after 300 wrong ones.
+  only. A code has 50 random bits, too many to guess in its lifetime. There is
+  no lockout after wrong codes, because any caller could use it to block real ones.
   The command uses the first origin that is not a loopback address. A failed
   download prints curl's error, but `sh` then exits 0. The script does its work
   in its last lines, so a partial download installs nothing.

@@ -37,7 +37,7 @@ export const installScriptPath = "/v1/enrollment/install.sh";
 // Anything else could change the command's shell syntax, so it is left out.
 export const shellSafeOrigin = /^https:\/\/[a-z0-9.:[\]-]+$/;
 
-export const installCodePattern = /^[0-9A-Z]{4}-[0-9A-Z]{4}$/;
+export const installCodePattern = /^[0-9A-Z]{5}-[0-9A-Z]{5}$/;
 
 // A loopback address reaches the controller only from the controller itself.
 // URL shortens each spelling of an IPv6 address to one form, in which

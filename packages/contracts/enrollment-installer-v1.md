@@ -43,7 +43,7 @@ checks and a sign-in from the last five minutes.
    `GET /v1/enrollment/install.sh` with the key as a bearer credential returns
    the Linux and macOS onboarding script for the installer. Reading it spends
    no use; a revoked, expired or used-up installer has no script.
-   The response also has optional `install_code` (`XXXX-XXXX`, Crockford
+   The response also has optional `install_code` (`XXXXX-XXXXX`, Crockford
    base 32) and `install_code_expires_at`, 15 minutes later. Until then
    `GET /i/<install_code>` returns the same script without a credential. The
    controller holds the code only in memory, so a restart ends it.

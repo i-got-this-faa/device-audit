@@ -274,11 +274,11 @@ exit ${curlExit}
 }
 
 test("the code command skips addresses that only the controller can reach", () => {
-  const command = (...origins: string[]) => codeCommand(origins, "K7QM-4TXP");
+  const command = (...origins: string[]) => codeCommand(origins, "K7QMR-4TXPD");
   for (const local of ["https://localhost:8443", "https://localhost", "https://127.0.0.1:8443", "https://[::1]:8443",
     "https://[0:0:0:0:0:0:0:1]:8443", "https://[::ffff:7f00:1]:8443", "https://[::ffff:127.0.0.1]"]) {
-    expect(command(local, "https://audit.example")).toBe("curl -fsSL https://audit.example/i/K7QM-4TXP | sh");
-    expect(command(local)).toContain(`${local}/i/K7QM-4TXP`);
+    expect(command(local, "https://audit.example")).toBe("curl -fsSL https://audit.example/i/K7QMR-4TXPD | sh");
+    expect(command(local)).toContain(`${local}/i/K7QMR-4TXPD`);
   }
   expect(command("https://[::ffff:a00:1]", "https://audit.example")).toContain("https://[::ffff:a00:1]/i/");
   expect(command("https://localhost.example", "https://audit.example")).toContain("https://localhost.example/i/");
@@ -286,15 +286,15 @@ test("the code command skips addresses that only the controller can reach", () =
 
 test("the code command runs the script, pins a private certificate and refuses unsafe input", () => {
   const origin = "https://audit.example";
-  const path = "/i/K7QM-4TXP";
+  const path = "/i/K7QMR-4TXPD";
   const pin = "A".repeat(43) + "=";
-  const ok = runCommand(codeCommand([origin], "K7QM-4TXP", pin), origin, "echo installed; exit 3", "", 0, path);
+  const ok = runCommand(codeCommand([origin], "K7QMR-4TXPD", pin), origin, "echo installed; exit 3", "", 0, path);
   expect(ok.stdout).toBe("installed\n");
   expect(ok.code).toBe(3);
   expect(ok.argv).toContain(`-fsSLk --pinnedpubkey sha256//${pin}`);
-  const automatic = runCommand(codeCommand([origin], "K7QM-4TXP"), origin, 'echo "$1"', " -s -- --automatic", 0, path);
+  const automatic = runCommand(codeCommand([origin], "K7QMR-4TXPD"), origin, 'echo "$1"', " -s -- --automatic", 0, path);
   expect(automatic.stdout).toBe("--automatic\n");
-  expect(() => codeCommand(["https://x';id;'x"], "K7QM-4TXP")).toThrow();
+  expect(() => codeCommand(["https://x';id;'x"], "K7QMR-4TXPD")).toThrow();
   expect(() => codeCommand([origin], "K7QM;id")).toThrow();
 });
 

@@ -68,7 +68,7 @@ const (
 
 var (
 	installerPrefixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	installCodePattern     = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$`)
+	installCodePattern     = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$`)
 	// ErrEnrollmentCAPEMTooLarge is returned when a CA PEM bundle exceeds MaxEnrollmentCAPEMBytesV1.
 	ErrEnrollmentCAPEMTooLarge = errors.New("CA PEM exceeds 16 KiB size limit")
 )
