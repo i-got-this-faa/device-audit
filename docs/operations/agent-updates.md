@@ -46,8 +46,13 @@ not reported with the new version after an hour counts as failed.
 ## When an update pauses
 
 If two devices have trouble with a version, no other device gets it. The
-console shows an alert, and the page lists the devices and the reason. Look at
-one of them:
+console shows an alert. Under **Devices with an older agent**, choose **Failed**
+in **Update status** to see the affected devices and reasons across the entire
+deployment. Use the page controls to see more results. The summary cards
+always count the whole fleet. Filtering the list does not limit which devices
+retry.
+
+For a failed Linux device, check the service logs.
 
 ```sh
 journalctl -u device-audit-update.service -u device-audit-endpoint.service
@@ -71,11 +76,21 @@ The page shows these devices as **By hand**.
 
 ### Recover a Windows upgrade
 
+If a background update fails, the console shows a short reason. The full error
+is in `C:\ProgramData\DeviceAudit\Endpoint\update\error.log` on the computer.
+Only administrators can read it.
+
 The updater preserves the service identity and queue. If the candidate fails
-the readiness check, the installer restores the prior service. If power is
-lost during the switch, rerun Setup or run `Update-DeviceAudit.ps1 -Recover`
-from an elevated PowerShell 7 session. Keep `upgrade-pending.json` in place
-until recovery succeeds. Windows OTA still needs native SCM qualification.
+the readiness check, the installer restores the prior service.
+
+If the computer stops during an automatic update, a startup task restores the
+prior service at the next boot. The console then shows the update as
+interrupted. The task, `DeviceAuditUpdateRecovery`, exists only during an update.
+
+If the computer stops while you upgrade by hand, or the startup task fails,
+rerun Setup or run `Update-DeviceAudit.ps1 -Recover` from an elevated
+PowerShell 7 session. Keep `upgrade-pending.json` in place until recovery
+succeeds. Windows OTA still needs native SCM qualification.
 
 ## What protects the devices
 

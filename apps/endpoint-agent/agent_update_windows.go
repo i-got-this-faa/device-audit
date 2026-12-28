@@ -45,16 +45,29 @@ func startWindowsUpdates(ctx context.Context, state string, receipt contracts.En
 		return
 	}
 	u := newAgentUpdater(state, receipt, trusted, sender, logf)
-	u.install = func(dir *os.Root, request updateRequest) error {
+	u.install = windowsPackageInstaller(state, base, shell)
+	go u.run(ctx)
+}
+
+func windowsPackageInstaller(state, base, shell string) func(*os.Root, updateRequest) error {
+	return func(dir *os.Root, request updateRequest) error {
 		if _, err := os.Stat(filepath.Join(base, "upgrade-pending.json")); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("another Windows upgrade is pending")
 		}
-		stage, err := os.MkdirTemp(filepath.Join(state, updateDownloadDir), "package-")
+		// No update is running, so these come from an interrupted one.
+		downloads := filepath.Join(state, updateDownloadDir)
+		old, _ := filepath.Glob(filepath.Join(downloads, "package-*"))
+		for _, path := range old {
+			if err := os.RemoveAll(path); err != nil {
+				return &updateFailure{contracts.AgentUpdateStorage, err}
+			}
+		}
+		stage, err := os.MkdirTemp(downloads, "package-")
 		if err != nil {
 			return &updateFailure{contracts.AgentUpdateStorage, err}
 		}
 		defer os.RemoveAll(stage)
-		listed, _ := request.Release.File(u.target)
+		listed, _ := request.Release.File("windows-amd64")
 		if err := unpackWindowsUpdate(dir, listed, stage); err != nil {
 			reason := contracts.AgentUpdateUntrusted
 			if _, ok := errors.AsType[*os.PathError](err); ok {
@@ -71,5 +84,4 @@ func startWindowsUpdates(ctx context.Context, state string, receipt contracts.En
 		}
 		return nil
 	}
-	go u.run(ctx)
 }
