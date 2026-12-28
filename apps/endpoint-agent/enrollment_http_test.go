@@ -86,7 +86,7 @@ func TestEnrollmentDiscoverySkewHTTPAndRedaction(t *testing.T) {
 			w.WriteHeader(404)
 			fmt.Fprint(w, marker)
 		}))
-		cfg := contracts.EnrollmentConfigV1{Origins: []string{closedOrigin(t), server.URL}}
+		cfg := contracts.EnrollmentConfigV1{Origins: []string{closedOrigin, server.URL}}
 		log := &testLog{}
 		_, _, err := discoverController(t.Context(), cfg, ca, true, log.logf)
 		want := clockFix
