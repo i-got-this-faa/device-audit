@@ -35,7 +35,6 @@ const (
 	agentUpdateMaxFailures = 2
 
 	agentUpdateChunkTimeout = time.Minute
-	maxAgentUpdateDevices   = 200
 )
 
 // AgentRelease is the signed release whose agents this controller serves.
@@ -228,16 +227,30 @@ func (s *PostgresRepository) agentUpdatePolicy(ctx context.Context, q rowQuerier
 // OfferAgentUpdate records what the device reports and returns the attempt it
 // may make now, or an empty string.
 func (s *PostgresRepository) OfferAgentUpdate(ctx context.Context, device string, check contracts.AgentUpdateCheckV1, release *AgentRelease) (string, error) {
-	now := s.now().UTC()
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
+	// Mesh admission precedes this transaction. Order the decision against
+	// revocation and retirement before recording even a failure or check-in.
+	var active bool
+	err = tx.QueryRowContext(ctx, `SELECT revoked_at IS NULL FROM device_enrollments
+		WHERE deployment_id=$1 AND device_id=$2 FOR SHARE`, s.deploymentID, device).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", repositoryUnavailable(err)
+	}
+	if !active {
+		return "", nil
+	}
 	// Checks run one at a time, so two devices cannot take the last place.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('agent-update:'||$1,0))`, s.deploymentID); err != nil {
 		return "", repositoryUnavailable(err)
 	}
+	now := s.now().UTC()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_update_devices(deployment_id,device_id,checked_at) VALUES($1,$2,$3)
 		ON CONFLICT (deployment_id,device_id) DO UPDATE SET checked_at=EXCLUDED.checked_at`, s.deploymentID, device, now); err != nil {
 		return "", repositoryUnavailable(err)
@@ -298,7 +311,9 @@ func (s *PostgresRepository) offerAgentUpdate(ctx context.Context, tx *sql.Tx, d
 	var devices, busy int
 	err = tx.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM device_enrollments WHERE deployment_id=$1 AND revoked_at IS NULL),
-		(SELECT count(*) FROM agent_updates WHERE deployment_id=$1 AND version=$2 AND state IN ('offered','installing') AND changed_at > $3)`,
+		(SELECT count(*) FROM agent_updates u JOIN device_enrollments e USING (deployment_id,device_id)
+		 WHERE u.deployment_id=$1 AND u.version=$2 AND e.revoked_at IS NULL
+		   AND u.state IN ('offered','installing') AND u.changed_at > $3)`,
 		s.deploymentID, release.Version, now.Add(-agentUpdateLease)).Scan(&devices, &busy)
 	if err != nil {
 		return "", repositoryUnavailable(err)
@@ -375,7 +390,7 @@ func (c AgentUpdateConsole) RetryAgentUpdates(ctx context.Context, issuer, subje
 	return nil
 }
 
-func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateReport, error) {
+func (c AgentUpdateConsole) AgentUpdates(ctx context.Context, query auth.AgentUpdateQuery) (auth.AgentUpdateReport, error) {
 	s, now := c.Repository, c.Repository.now().UTC()
 	report := auth.AgentUpdateReport{Problem: c.Problem, Devices: []auth.AgentUpdateDevice{}}
 	target := version.Current()
@@ -395,12 +410,21 @@ func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateR
 	report.Automatic, report.ApprovedVersion, report.ChangedAt = policy.automatic, policy.approved, policy.changedAt
 	report.Paused = policy.paused()
 	report.WindowUTC, report.OutsideWindow = policy.window, !policy.inWindow(now)
+	order := "COALESCE(n.name,a.device_id),a.device_id"
+	switch query.Sort {
+	case "-device":
+		order = "COALESCE(n.name,a.device_id) DESC,a.device_id"
+	case "version":
+		order = "a.version," + order
+	case "-version":
+		order = "a.version DESC," + order
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.device_id,COALESCE(n.name,''),a.version,d.checked_at,COALESCE(u.state,''),COALESCE(u.reason,''),u.changed_at
 		FROM device_agents a JOIN device_enrollments e USING (deployment_id,device_id)
 		LEFT JOIN device_names n USING (deployment_id,device_id)
 		LEFT JOIN agent_update_devices d USING (deployment_id,device_id)
 		LEFT JOIN agent_updates u ON u.deployment_id=a.deployment_id AND u.device_id=a.device_id AND u.version=$2
-		WHERE a.deployment_id=$1 AND e.revoked_at IS NULL ORDER BY COALESCE(n.name,a.device_id),a.device_id`, s.deploymentID, target)
+		WHERE a.deployment_id=$1 AND e.revoked_at IS NULL ORDER BY `+order, s.deploymentID, target)
 	if err != nil {
 		return report, repositoryUnavailable(err)
 	}
@@ -437,7 +461,11 @@ func (c AgentUpdateConsole) AgentUpdates(ctx context.Context) (auth.AgentUpdateR
 		if d.State != auth.AgentUpdateFailed {
 			d.Reason = ""
 		}
-		if len(report.Devices) < maxAgentUpdateDevices {
+		if query.State != "" && d.State != query.State {
+			continue
+		}
+		report.Matched++
+		if report.Matched > query.Offset && len(report.Devices) < query.Limit {
 			report.Devices = append(report.Devices, d)
 		}
 	}

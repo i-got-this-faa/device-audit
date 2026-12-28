@@ -135,17 +135,30 @@ func runWindowsProbeProcess(ctx context.Context, req workflows.Request, executab
 	return nil, probeWorkerError("worker_exited")
 }
 
+var getJobCompletion = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetQueuedCompletionStatus")
+
+// Job notifications put a process ID in the OVERLAPPED slot. A Go pointer
+// there would let the stack scanner interpret a small integer as an address.
+type jobNotification struct {
+	message        uint32
+	key, processID uintptr
+}
+
+func (n *jobNotification) receive(port windows.Handle, timeoutMS uint32) bool {
+	ok, _, _ := getJobCompletion.Call(uintptr(port), uintptr(unsafe.Pointer(&n.message)),
+		uintptr(unsafe.Pointer(&n.key)), uintptr(unsafe.Pointer(&n.processID)), uintptr(timeoutMS))
+	return ok != 0
+}
+
 // The kernel enforces the hard ceilings. Poll accounting as Windows checks
 // the CPU limit periodically, and use memory-limit notifications to report
 // denied allocations. Peak committed memory and optional working-set checks
 // also trigger termination independently of notifications.
 func waitForProbeJob(job, port windows.Handle, cpu time.Duration, memoryThreshold uintptr, workingSetExceeded func() bool, cancel context.CancelFunc, exited <-chan error) (error, string) {
 	const processMemoryLimitMessage = 9
+	var event jobNotification
 	for {
-		var msg uint32
-		var key uintptr
-		var overlapped *windows.Overlapped
-		if windows.GetQueuedCompletionStatus(port, &msg, &key, &overlapped, 50) == nil && memoryThreshold != 0 && key == 1 && msg == processMemoryLimitMessage {
+		if event.receive(port, 50) && memoryThreshold != 0 && event.key == 1 && event.message == processMemoryLimitMessage {
 			cancel()
 			return <-exited, "memory_budget"
 		}
@@ -174,8 +187,8 @@ func waitForProbeJob(job, port windows.Handle, cpu time.Duration, memoryThreshol
 		case err := <-exited:
 			// Drain events posted before process exit, including a denied
 			// allocation the worker had time to handle.
-			for windows.GetQueuedCompletionStatus(port, &msg, &key, &overlapped, 0) == nil {
-				if memoryThreshold != 0 && key == 1 && msg == processMemoryLimitMessage {
+			for event.receive(port, 0) {
+				if memoryThreshold != 0 && event.key == 1 && event.message == processMemoryLimitMessage {
 					return err, "memory_budget"
 				}
 			}

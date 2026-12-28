@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -24,8 +26,59 @@ type AgentUpdateDevice struct {
 	Reason  string `json:"reason"`
 }
 
-// AgentUpdateReport lists only devices that are behind, up to 200 of them.
+type AgentUpdateQuery struct {
+	State, Sort   string
+	Limit, Offset int
+}
+
+func parseAgentUpdateQuery(raw string) (AgentUpdateQuery, bool) {
+	q := AgentUpdateQuery{Limit: 200}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return q, false
+	}
+	for key, v := range values {
+		if len(v) != 1 || v[0] == "" {
+			return q, false
+		}
+		switch key {
+		case "state":
+			switch v[0] {
+			case AgentUpdateWaiting, AgentUpdateFailed, AgentUpdateUpdating, AgentUpdateManual:
+				q.State = v[0]
+			default:
+				return q, false
+			}
+		case "sort":
+			switch v[0] {
+			case "device", "-device", "version", "-version":
+				q.Sort = v[0]
+			default:
+				return q, false
+			}
+		case "limit", "offset":
+			n, err := strconv.ParseUint(v[0], 10, 31)
+			if err != nil {
+				return q, false
+			}
+			if key == "limit" {
+				if n == 0 || n > 200 {
+					return q, false
+				}
+				q.Limit = int(n)
+			} else {
+				q.Offset = int(n)
+			}
+		default:
+			return q, false
+		}
+	}
+	return q, true
+}
+
+// AgentUpdateReport keeps fleet totals independent of the selected page and state.
 type AgentUpdateReport struct {
+	Matched         int                 `json:"matched"`
 	WindowUTC       string              `json:"window_utc"`
 	OutsideWindow   bool                `json:"outside_window"`
 	Version         string              `json:"version"` // empty without a signed release
@@ -43,7 +96,7 @@ type AgentUpdateReport struct {
 }
 
 type AgentUpdateAdmin interface {
-	AgentUpdates(context.Context) (AgentUpdateReport, error)
+	AgentUpdates(context.Context, AgentUpdateQuery) (AgentUpdateReport, error)
 	SetAgentUpdatePolicy(ctx context.Context, automatic bool, approve string, issuer, subject string) error
 	SetAgentUpdateWindow(ctx context.Context, window, issuer, subject string) error
 	RetryAgentUpdates(ctx context.Context, issuer, subject string) error
@@ -60,13 +113,14 @@ func (s *Service) agentUpdateReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, agentUpdatesUnavailable, 503)
 		return
 	}
-	if r.URL.RawQuery != "" {
+	query, ok := parseAgentUpdateQuery(r.URL.RawQuery)
+	if !ok {
 		http.Error(w, "unexpected query", 400)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	report, err := s.agentUpdates.AgentUpdates(ctx)
+	report, err := s.agentUpdates.AgentUpdates(ctx, query)
 	if err != nil {
 		http.Error(w, agentUpdatesUnavailable, 503)
 		return
