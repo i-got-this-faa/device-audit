@@ -28,12 +28,34 @@ function Write-Failure([string]$Reason, [object]$Detail) {
 # The updater disables the service while it tries a new agent. If the computer
 # stops then, this startup task restores the prior agent without an administrator.
 function Register-Recovery {
-    [IO.Directory]::CreateDirectory($recovery) | Out-Null
+    . (Join-Path $PSScriptRoot 'Distribution.ps1')
+    $privateDacl = 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    $trustedAccounts = @('S-1-5-18', 'S-1-5-32-544')
+    $parent = Get-Item -LiteralPath $install -Force
+    $acl = Get-Acl -LiteralPath $install
+    if (($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        -not $acl.AreAccessRulesProtected -or
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trustedAccounts) {
+        throw 'Untrusted recovery parent directory.'
+    }
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trustedAccounts -and
+            ((ConvertTo-FileRightsMask $rule.FileSystemRights) -band $script:MutatingFileRightsMask)) {
+            throw 'Untrusted write access to the recovery parent directory.'
+        }
+    }
+    New-PrivateDirectory $recovery
+    $script:recoveryOwned = $true
     foreach ($file in 'Start-AgentUpdate.ps1', 'Update-DeviceAudit.ps1', 'Distribution.ps1') {
         $copy = Join-Path $recovery $file
-        [IO.File]::Copy((Join-Path $PSScriptRoot $file), $copy, $true)
-        $handle = [IO.File]::Open($copy, 'Open', 'ReadWrite', 'Read')
-        try { $handle.Flush($true) } finally { $handle.Dispose() }
+        # A stale copy may have its own ACL. Create a new file inheriting only the private directory ACL.
+        [IO.File]::Delete($copy)
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $file))
+        $handle = [IO.File]::Open($copy, 'CreateNew', 'Write', 'None')
+        try {
+            $handle.Write($bytes, 0, $bytes.Length)
+            $handle.Flush($true)
+        } finally { $handle.Dispose() }
     }
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Recover -Attempt {1}' -f (Join-Path $recovery 'Start-AgentUpdate.ps1'), $Attempt
     $null = Register-ScheduledTask -TaskName $task -User 'SYSTEM' -RunLevel Highest -Force `
@@ -66,6 +88,7 @@ if ($Recover) {
     return
 }
 
+$recoveryOwned = $false
 $reason = 'storage'
 try {
     # The report of an earlier attempt must not outlive this one.
@@ -80,7 +103,9 @@ try {
     Write-Failure $reason $_
     throw
 } finally {
-    try { Remove-Recovery } catch { Write-Warning "The update recovery task was not removed. $($_.Exception.Message)" }
+    if ($recoveryOwned) {
+        try { Remove-Recovery } catch { Write-Warning "The update recovery task was not removed. $($_.Exception.Message)" }
+    }
     # The original service can no longer clean up its private staging folder.
     $parent = Join-Path $state 'identity\update'
     if ((Split-Path $PSScriptRoot -Parent) -ieq $parent -and (Split-Path $PSScriptRoot -Leaf) -cmatch '^package-[0-9]+$') {

@@ -38,7 +38,9 @@ late waits for the next window. Installations already underway can finish.
 6. The update counts as done when the controller accepts a report from the new
    version.
 
-A device keeps its place for one hour. A device that began to install and has
+A device keeps its place for one hour. Revoking or retiring the device frees
+its place immediately. An install permit already issued remains valid for up
+to 60 seconds. A device that began to install and has
 not reported with the new version after an hour counts as failed.
 
 ## When an update pauses

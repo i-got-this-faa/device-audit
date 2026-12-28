@@ -198,3 +198,25 @@ func TestAssignedProbeWindowsCommand(t *testing.T) {
 		t.Fatalf("changed signed cap: exit %d, %s", code, out)
 	}
 }
+
+func TestJobNotificationProcessID(t *testing.T) {
+	port, err := windows.CreateIoCompletionPort(windows.InvalidHandle, 0, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(port)
+	post := windows.NewLazySystemDLL("kernel32.dll").NewProc("PostQueuedCompletionStatus")
+	const pid = 0x4c4
+	for _, timeout := range []uint32{50, 0} {
+		if ok, _, err := post.Call(uintptr(port), 9, 1, pid); ok == 0 {
+			t.Fatal(err)
+		}
+		var event jobNotification
+		if !event.receive(port, timeout) || event.processID != pid || event.key != 1 || event.message != 9 {
+			t.Fatalf("job event with timeout %d: %+v", timeout, event)
+		}
+		if event.receive(port, 0) {
+			t.Fatal("received an event on an empty port")
+		}
+	}
+}
