@@ -65,6 +65,10 @@ jobs:
         run: |
           mkdir -p "$ASSETS"
 
+          # The agents that the controller image serves and the release key signs.
+          agents="$RUNNER_TEMP/release-agents"
+          mkdir -p "$agents"
+
           archive_binary() {
             local os="$1" arch="$2" component="$3" binary="$4" executable="$5"
             local stem="device-audit-$component-$TAG-$os-$arch"
@@ -72,6 +76,9 @@ jobs:
               executable+=.exe
             fi
             install -m 755 "$binary" "$RUNNER_TEMP/$executable"
+            if [[ "$component" == endpoint-agent ]]; then
+              install -m 755 "$binary" "$agents/endpoint-agent-$os-$arch"
+            fi
             if [[ "$os" == windows ]]; then
               python3 -m zipfile -c "$ASSETS/$stem.zip" "$RUNNER_TEMP/$executable"
             else
@@ -134,6 +141,61 @@ jobs:
           path: ${{ env.ASSETS }}
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-agents
+          path: ${{ runner.temp }}/release-agents
+          if-no-files-found: error
+
+  # The release environment holds the key that agents trust for updates and
+  # asks a maintainer to approve each use. Only this job can read it.
+  sign-agents:
+    needs: [build, windows-setup]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-agents
+          path: release-agents
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-agent-update
+          path: windows-agent-update
+      - run: test ! -d tools/release-sign || cp windows-agent-update/endpoint-agent-windows-amd64 release-agents/
+      # Build before the key is present, so no build step can read it.
+      # Tags before v1.3.0 have no signer.
+      - run: test ! -d tools/release-sign || go build -o "$RUNNER_TEMP/release-sign" ./tools/release-sign
+      - name: Sign the agent release
+        # Enable only after the packaged Windows service passes native qualification.
+        if: vars.OTA_WINDOWS_QUALIFIED == 'true'
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          TAG: ${{ needs.build.outputs.tag }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || ! -x "$RUNNER_TEMP/release-sign" ]]; then
+            echo "::notice::Agents do not update to $TAG: it is not a plain version, or it is from before signed releases."
+          elif [[ -z "$RELEASE_SIGNING_KEY" ]]; then
+            echo "::warning::RELEASE_SIGNING_KEY is not set, so agents do not update to $TAG."
+          else
+            "$RUNNER_TEMP/release-sign" -dir release-agents -version "$TAG" -commit "$COMMIT"
+          fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: signed-agents
+          path: release-agents
+          if-no-files-found: error
+
   windows-setup:
     needs: build
     runs-on: windows-2025
@@ -176,6 +238,7 @@ jobs:
           openssl x509 -in $signerCrt -outform DER -out $derPath
           if ($LASTEXITCODE -ne 0) { throw "openssl x509 failed ($LASTEXITCODE)" }
           $signerSha = (Get-FileHash -LiteralPath $derPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$pkgDir\signer.sha256", $signerSha)
           Remove-Item -LiteralPath $signerKey, $signerCrt, $derPath -Force
 
           $appVersion = ($env:TAG -replace '^v', '') -replace '[^0-9.]', ''
@@ -196,6 +259,27 @@ jobs:
         with:
           name: windows-setup-exe
           path: ${{ runner.temp }}/setup-out/DeviceAuditSetup.exe
+          if-no-files-found: error
+
+      - name: Bundle the Windows updater with the signed package
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'win-pkg'
+          # Older tags can still be republished without OTA.
+          if (!(Test-Path 'packaging/windows/Start-AgentUpdate.ps1')) {
+            Set-Content "$env:RUNNER_TEMP\pre-ota.txt" 'No agent updates'
+            return
+          }
+          foreach ($file in 'Distribution.ps1','Update-DeviceAudit.ps1','Start-AgentUpdate.ps1') {
+            Copy-Item "packaging/windows/$file" $pkg
+          }
+          [IO.Compression.ZipFile]::CreateFromDirectory($pkg, "$env:RUNNER_TEMP\endpoint-agent-windows-amd64")
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-agent-update
+          path: |
+            ${{ runner.temp }}/endpoint-agent-windows-amd64
+            ${{ runner.temp }}/pre-ota.txt
           if-no-files-found: error
 
   upload:
@@ -221,7 +305,7 @@ jobs:
           gh release upload "$TAG" device-audit-* DeviceAuditSetup.exe SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
 
   images:
-    needs: build
+    needs: [build, sign-agents]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -238,6 +322,12 @@ jobs:
         with:
           ref: refs/tags/${{ needs.build.outputs.tag }}
           persist-credentials: false
+      # The controller image serves these exact files.
+      - uses: actions/download-artifact@v4
+        if: matrix.target == 'controller'
+        with:
+          name: signed-agents
+          path: release-agents
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:

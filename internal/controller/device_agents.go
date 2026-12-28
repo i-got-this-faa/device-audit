@@ -28,12 +28,15 @@ func recordAgentVersion(r *http.Request, cfg MeshConfig, deviceID string) {
 	}
 }
 
-// RecordAgentVersion writes only when the device's version changes.
+// RecordAgentVersion writes only when the device's version changes. A report
+// from the new version is the proof that an update worked.
 func (s *PostgresRepository) RecordAgentVersion(ctx context.Context, deviceID, reported string) error {
 	if !repositoryIDPattern.MatchString(deviceID) || !version.Valid(reported) {
 		return &RepositoryRejection{Reason: contracts.EnvelopeRejectionInvalidPayload}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO device_agents (deployment_id, device_id, version, since)
+	_, err := s.db.ExecContext(ctx, `WITH updated AS (UPDATE agent_updates SET state='installed', reason=NULL, changed_at=clock_timestamp()
+		  WHERE deployment_id=$1 AND device_id=$2 AND version=$3 AND state<>'installed')
+		INSERT INTO device_agents (deployment_id, device_id, version, since)
 		VALUES ($1, $2, $3, clock_timestamp())
 		ON CONFLICT (deployment_id, device_id) DO UPDATE SET version=EXCLUDED.version, since=EXCLUDED.since
 		WHERE device_agents.version<>EXCLUDED.version`, s.deploymentID, deviceID, reported)

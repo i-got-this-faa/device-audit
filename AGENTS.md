@@ -28,5 +28,9 @@ from device signatures and from smart-contract evidence anchoring. Do not put
 raw logs or device identifiers on a blockchain. Update wire contracts before
 dependent features and preserve nullable metrics and explicit units.
 
+Agents update only themselves, and only to signed releases approved on the
+controller (`docs/operations/agent-updates.md`). Do not extend that path to other
+files, commands or configuration.
+
 Use Conventional Commits. Do not expand into Shepherd's configuration manager,
 Nix build workers, MDM, package deployment, or unrestricted shell agents.

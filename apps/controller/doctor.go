@@ -19,6 +19,8 @@ import (
 	"github.com/i-got-this-faa/device-audit/infra/database"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/internal/controller/onboard"
+	"github.com/i-got-this-faa/device-audit/internal/releasekeys"
+	"github.com/i-got-this-faa/device-audit/internal/version"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/health"
@@ -273,6 +275,13 @@ func doctorChecks(ctx context.Context, cfg doctorConfig, now time.Time) []doctor
 				targets = append(targets, agent.Target)
 			}
 			add(doctorCheck{name: "Endpoint agents", detail: strings.Join(targets, ", ")})
+			release, err := controller.LoadAgentRelease(cfg.agentDir, releasekeys.Trusted(), version.Current())
+			if err != nil {
+				add(doctorCheck{name: "Agent updates", problem: err.Error(),
+					fix: "serve the agents and agent-release.json from this controller's own release image, or remove agent-release.json to turn agent updates off"})
+			} else if release != nil {
+				add(doctorCheck{name: "Agent updates", detail: "signed release " + release.Version})
+			}
 		}
 	}
 	if cfg.windowsSetupURL != "" {

@@ -18,7 +18,8 @@
 # that this script creates. If the controller has no agent for
 # this platform, it downloads the latest GitHub release instead and checks it
 # against the release's SHA256SUMS. Rerun it to upgrade the agent; the
-# enrolled identity is kept.
+# enrolled identity is kept. On Linux the agent then updates itself to
+# versions that are approved on the controller.
 # Pin a GitHub release with DEVICE_AUDIT_RELEASE_TAG=v1.2.3, or pass a local
 # endpoint-agent binary as the first argument. Without the controller agent
 # or GitHub, download the matching release archive and its SHA256SUMS
@@ -68,7 +69,10 @@ unit="device-audit-endpoint.service"
 hardware_unit="device-audit-hardware.service"
 storage_unit="device-audit-storage"
 prompt_unit="device-audit-prompt"
+update_unit="device-audit-update"
 uninstaller="$bin_dir/device-audit-uninstall"
+# The copy of the last agent that worked.
+updater="$bin_dir/device-audit-updater"
 svc_user="device-audit"
 created_user=no
 prefix='@@PREFIX@@'
@@ -108,12 +112,14 @@ bin_stage=
 unit_stage=
 config_stage=
 resume_service=
+resume_updates=
 cleanup() {
   [ -z "$bin_stage" ] || rm -f "$bin_stage"
   [ -z "$config_stage" ] || rm -f "$config_stage"
   [ -z "$unit_stage" ] || rm -f "$unit_stage"
   rm -rf "$tmpdir"
   [ -z "$resume_service" ] || systemctl start "$unit" || true
+  [ -z "$resume_updates" ] || systemctl start "$update_unit.path" || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -250,9 +256,10 @@ write_uninstaller() {
 #   --keep-identity  keep the enrolled identity and unsent reports
 set -eu
 agent='$agent'
+updater='$updater'
 uninstaller='$uninstaller'
 state_root='$state_root'
-units='$unit $storage_unit.timer $storage_unit.service $hardware_unit'
+units='$update_unit.path $update_unit.service $unit $storage_unit.timer $storage_unit.service $hardware_unit'
 prompt_unit='$prompt_unit'
 svc_user='$svc_user'
 created_user=$created_user
@@ -320,8 +327,8 @@ if [ "$(uname -s)" = "Linux" ]; then
   # Forget the state of units that no longer exist.
   systemctl reset-failed $units 2>/dev/null || true
 fi
-rm -f "$agent"
-rm -rf /run/device-audit
+rm -f "$agent" "$updater" "${agent%/*}/.${agent##*/}.update"
+rm -rf /run/device-audit "$state_root/update"
 if [ "$keep" = true ]; then
   # The uninstaller stays, so it can remove the identity and the user later.
   say "removed the endpoint agent and kept its identity in $state_root/identity. To remove that too, run: device-audit-uninstall"
@@ -386,144 +393,22 @@ as_service() {
   fi
 }
 
+# write_units has the agent write its own systemd units, so that a later agent
+# can change them when it updates itself.
 write_units() {
-  # The daemon runs without root. Only this short command reads the serial
-  # numbers and memory modules that Linux shows to root alone. It has no
-  # network and no capabilities, and writes files that the daemon's group can
-  # read.
-  put_file "$unit_dir/$hardware_unit" 0644 <<UNIT
-[Unit]
-Description=Device Audit hardware serial numbers
+  "$agent" --install-units --agent "$agent" --state-dir "$state_dir" --unit-dir "$unit_dir" \
+    --user "$svc_user" --group "$svc_gid" ||
+    die "this agent could not write its systemd units; install an agent of the controller's version"
+}
 
-[Service]
-Type=oneshot
-ExecStart=$agent --write-hardware-identity
-Group=$svc_gid
-RuntimeDirectory=device-audit
-RuntimeDirectoryMode=0750
-RuntimeDirectoryPreserve=yes
-UMask=0027
-CapabilityBoundingSet=
-NoNewPrivileges=yes
-PrivateNetwork=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-ProtectKernelLogs=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictNamespaces=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-UNIT
-  # The kernel accepts drive health requests only with these two capabilities:
-  # CAP_SYS_ADMIN for NVMe and CAP_SYS_RAWIO for SATA. The daemon must not hold
-  # them, so this command reads the drives, writes one file and exits.
-  put_file "$unit_dir/$storage_unit.service" 0644 <<UNIT
-[Unit]
-Description=Device Audit drive health
-
-[Service]
-Type=oneshot
-ExecStart=$agent --write-storage-health
-TimeoutStartSec=1min
-Group=$svc_gid
-RuntimeDirectory=device-audit
-RuntimeDirectoryMode=0750
-RuntimeDirectoryPreserve=yes
-UMask=0027
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO
-DevicePolicy=closed
-DeviceAllow=char-nvme r
-DeviceAllow=block-sd r
-NoNewPrivileges=yes
-PrivateNetwork=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-ProtectKernelTunables=yes
-ProtectKernelLogs=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictNamespaces=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-UNIT
-  put_file "$unit_dir/$storage_unit.timer" 0644 <<UNIT
-[Unit]
-Description=Read Device Audit drive health every hour
-PartOf=$unit
-
-[Timer]
-OnActiveSec=1h
-OnUnitInactiveSec=1h
-UNIT
-  # A custom state directory may be under /home.
-  case "$state_root/" in /home/*|/root/*|/run/user/*) protect_home=read-only ;; *) protect_home=yes ;; esac
-  put_file "$unit_dir/$unit" 0644 <<UNIT
-[Unit]
-Description=Device Audit endpoint agent
-Wants=network-online.target $hardware_unit $storage_unit.service $storage_unit.timer
-After=network-online.target $hardware_unit $storage_unit.service
-
-[Service]
-User=$svc_user
-Group=$svc_gid
-ExecStart=$agent --daemon --state-dir $state_dir
-Restart=always
-RestartSec=10
-UMask=0077
-CapabilityBoundingSet=
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=$protect_home
-ReadWritePaths=$state_dir
-RuntimeDirectory=device-audit-survey
-RuntimeDirectoryMode=0755
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-RestrictNamespaces=yes
-RestrictSUIDSGID=yes
-RestrictRealtime=yes
-LockPersonality=yes
-SystemCallArchitectures=native
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-  # Asks a desktop user for a performance rating when the controller wants one.
-  # It runs as that user and reaches the agent only through its local socket.
-  user_dir="$(dirname "$unit_dir")/user"
-  install -d -m 0755 "$user_dir/timers.target.wants"
-  put_file "$user_dir/$prompt_unit.service" 0644 <<UNIT
-[Unit]
-Description=Device Audit performance question
-ConditionEnvironment=|DISPLAY
-ConditionEnvironment=|WAYLAND_DISPLAY
-
-[Service]
-Type=oneshot
-ExecStart=$agent --session-prompt
-TimeoutStartSec=30min
-UNIT
-  put_file "$user_dir/$prompt_unit.timer" 0644 <<UNIT
-[Unit]
-Description=Check for a Device Audit performance question
-
-[Timer]
-OnActiveSec=2min
-OnUnitInactiveSec=5min
-
-[Install]
-WantedBy=timers.target
-UNIT
-  ln -sf "../$prompt_unit.timer" "$user_dir/timers.target.wants/$prompt_unit.timer"
-  systemctl daemon-reload
+# stop_updates ends a running update, which must not continue with this run's
+# files.
+stop_updates() {
+  if systemctl is-active "$update_unit.path" >/dev/null 2>&1; then resume_updates=1; fi
+  for name in "$update_unit.path" "$update_unit.service"; do
+    systemctl stop "$name" >/dev/null 2>&1 || true
+  done
+  rm -f "$state_root/update/journal.json" "$bin_dir/.endpoint-agent.update"
 }
 
 # claim_state gives the identity directory to the service user. The parent
@@ -705,13 +590,17 @@ if [ -z "${source_agent:-}" ]; then
   source_agent="$tmpdir/endpoint-agent"
 fi
 install -d -m 0755 "$bin_dir"
+[ "$os" != "Linux" ] || stop_updates
 bin_stage="$(mktemp "$bin_dir/.endpoint-agent.XXXXXX")"
 cp "$source_agent" "$bin_stage"
 chmod 0755 "$bin_stage"
 mv -f "$bin_stage" "$agent"
 bin_stage=
 say "installed $agent"
-[ "$os" != "Linux" ] || ensure_user
+if [ "$os" = "Linux" ]; then
+  put_file "$updater" 0755 < "$agent"
+  ensure_user
+fi
 write_uninstaller | put_file "$uninstaller" 0755
 
 # 2. Enroll. A rerun keeps the admitted identity and fetches any mesh
@@ -783,8 +672,10 @@ else
   systemctl daemon-reload
 fi
 previous_invocation="$(systemctl show --value --property=InvocationID "$unit" 2>/dev/null || true)"
-systemctl restart "$unit"
+# This waits until the agent is ready. If it fails, step 4 explains why.
+systemctl restart "$unit" || true
 resume_service=
+resume_updates=
 # People who are already logged in get the timer without a new login.
 user_units daemon-reload
 user_units start "$prompt_unit.timer"

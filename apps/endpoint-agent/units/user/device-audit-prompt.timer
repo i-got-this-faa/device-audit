@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for a Device Audit performance question
+
+[Timer]
+OnActiveSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

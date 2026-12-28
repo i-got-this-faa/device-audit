@@ -20,7 +20,8 @@ Wire contracts for the console alerts API (`device-audit.alerts.v1`,
   in `hardware_changes` (summarizes component ID and change kind only, never a
   serial). Remains open until an administrator acknowledges it, then resolves on
   the next evaluator pass.
-- `controller_ops`: an operational health alert from `OpsThresholds`. Visible to
+- `controller_ops`: an operational health alert from `OpsThresholds`, or a
+  paused agent rollout (component `agent_updates`). Visible to
   console administrators only on `/console/api/alerts`.
 
 ## Notification feed privacy boundary

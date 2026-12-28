@@ -63,7 +63,9 @@ var (
 
 // AlertEvaluatorConfig configures the background alert evaluator.
 type AlertEvaluatorConfig struct {
-	Ops                *OpsHealthService
+	Ops *OpsHealthService
+	// AgentRelease is watched for a paused rollout. Nil means no updates.
+	AgentRelease       *AgentRelease
 	SilentAfter        time.Duration
 	NeverReportedAfter time.Duration
 	EvalInterval       time.Duration
@@ -91,6 +93,7 @@ type AlertEvalResult struct {
 type AlertEvaluator struct {
 	repo               *PostgresRepository
 	ops                *OpsHealthService
+	agentRelease       *AgentRelease
 	silentAfter        time.Duration
 	neverReportedAfter time.Duration
 	evalInterval       time.Duration
@@ -173,6 +176,7 @@ func NewAlertEvaluator(repository *PostgresRepository, cfg AlertEvaluatorConfig)
 	e := &AlertEvaluator{
 		repo:               repository,
 		ops:                cfg.Ops,
+		agentRelease:       cfg.AgentRelease,
 		silentAfter:        silentAfter,
 		neverReportedAfter: neverReportedAfter,
 		evalInterval:       evalInterval,
@@ -652,6 +656,17 @@ func (e *AlertEvaluator) evaluateOps(ctx context.Context, now time.Time) (opened
 			Component: &comp,
 			Summary:   a.Summary,
 		})
+	}
+	if e.agentRelease != nil {
+		policy, err := e.repo.agentUpdatePolicy(ctx, e.repo.db, e.agentRelease.Version, now)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		if policy.paused() {
+			comp := "agent_updates"
+			desired = append(desired, desiredAlert{Kind: contracts.AlertKindControllerOps, Severity: contracts.AlertSeverityWarning, Component: &comp,
+				Summary: fmt.Sprintf("Agent updates to %s are paused: %d devices had trouble with it. Open Agent updates.", e.agentRelease.Version, policy.problems)})
+		}
 	}
 	return e.repo.reconcileScopedAlerts(ctx, now, nil, opsManagedAlertKinds, desired, false)
 }

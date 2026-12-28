@@ -61,7 +61,8 @@ Alert kinds:
 - `hardware_changed`: non-initial part `replaced` or `removed` change (component
   ID and kind only, never serials); remains open until acknowledged, then
   resolves on the next evaluator pass.
-- `controller_ops`: operational health signals from `OpsThresholds`.
+- `controller_ops`: operational health signals from `OpsThresholds`, and a
+  paused agent rollout (component `agent_updates`).
 
 Privacy boundary: responses never include hardware serial numbers, raw evidence
 contents, or user identities (for example, `acknowledged_by` is omitted).

@@ -1,0 +1,27 @@
+# The daemon downloads an update without root and cannot replace itself. This
+# command checks the signature again on its own copy, replaces the agent, and
+# puts the old agent back if the new one does not start. It runs from a copy of
+# the last agent that worked, so a broken update cannot break it.
+[Unit]
+Description=Device Audit agent update
+
+[Service]
+Type=oneshot
+ExecStart=@@UPDATER@@ --apply-update @@ARGUMENTS@@
+TimeoutStartSec=20min
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+UMask=0022
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@@AGENT_DIR@@ @@SYSTEMD_DIR@@ @@UPDATE_DIR@@ @@STATE_DIR@@
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

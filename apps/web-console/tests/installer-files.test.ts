@@ -29,6 +29,10 @@ const repoRoot = join(import.meta.dir, "../../..");
 const renderer = join(mkdtempSync(join(tmpdir(), "device-audit-onboard-render-")), "onboard-script");
 const build = Bun.spawnSync(["go", "build", "-o", renderer, "./tools/onboard-script"], { cwd: repoRoot });
 if (build.exitCode !== 0) throw new Error(`go build ./tools/onboard-script failed: ${build.stderr.toString()}`);
+// The real agent writes the systemd units, also in place of the fake agent.
+const realAgent = join(renderer, "../endpoint-agent");
+const agentBuild = Bun.spawnSync(["go", "build", "-o", realAgent, "./apps/endpoint-agent"], { cwd: repoRoot });
+if (agentBuild.exitCode !== 0) throw new Error(`go build ./apps/endpoint-agent failed: ${agentBuild.stderr.toString()}`);
 function linuxScript(value: EnrollmentConfig, label: string, agentDir?: string) {
   const result = Bun.spawnSync([renderer, "-label", label, ...(agentDir ? ["-agent-dir", agentDir] : [])], { stdin: Buffer.from(JSON.stringify(value)) });
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
@@ -66,6 +70,7 @@ exec "$@"
     // The fake agent refuses the ID "taken" the way the controller does, and
     // otherwise logs the assigned name like the real agent.
     writeFileSync(join(root, "endpoint-agent"), `#!/bin/sh
+[ "$1" != --install-units ] || exec ${realAgent} "$@"
 state="$3"
 case " $* " in
   *" --name-suffix taken "*) echo "endpoint identity operation failed: HTTP 409: device name taken. Choose another ID or leave it blank for automatic numbering." >&2; exit 1 ;;
@@ -386,7 +391,7 @@ function linuxHost(root: string, script: string, env: Record<string, string>) {
   put("systemctl", `echo "$*" >> "${root}/systemctl"
 case "$*" in
   "restart device-audit-endpoint.service"|"start device-audit-endpoint.service") echo x >> "${root}/started"; echo active > "${root}/active" ;;
-  "stop "*|"disable --now device-audit-endpoint.service") rm -f "${root}/active" ;;
+  "stop device-audit-endpoint.service") rm -f "${root}/active" ;;
   "is-active device-audit-endpoint.service") cat "${root}/active" 2>/dev/null || { echo inactive; exit 3; } ;;
   *FragmentPath*) for unit; do :; done; [ ! -f "${root}/units/$unit" ] || echo "${root}/units/$unit" ;;
   *InvocationID*) printf '%032d\\n' "$(cat "${root}/started" 2>/dev/null | wc -l)" ;;
@@ -431,14 +436,24 @@ test("runs the Linux agent as an unprivileged user it creates once", () => {
     expect(storage).toContain("--write-storage-health\n");
     expect(storage).toContain("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO\n");
     expect(storage).toContain("PrivateNetwork=yes\n");
-    expect(unit).toContain("device-audit-storage.service device-audit-storage.timer\n");
+    expect(unit).toContain("device-audit-storage.service device-audit-storage.timer device-audit-update.path\n");
     expect(host.read("units/device-audit-storage.timer")).toContain("OnUnitInactiveSec=1h\n");
     // The rating prompt runs in each user's session, now and after a login.
     expect(host.read("user/device-audit-prompt.service")).toContain("--session-prompt\n");
     expect(host.read("user/timers.target.wants/device-audit-prompt.timer")).toContain("WantedBy=timers.target");
     expect(host.read("systemctl")).toContain("--user --machine=1000@.host start device-audit-prompt.timer");
     // The enrollment config holds the installer key and must not stay behind.
-    expect(readdirSync(join(root, "state"))).toEqual(["identity"]);
+    expect(readdirSync(join(root, "state")).sort()).toEqual(["identity", "update"]);
+    // Updates install from a second copy of the agent, which root alone runs.
+    expect(host.read("installed/device-audit-updater")).toBe(host.read("installed/endpoint-agent"));
+    const update = host.read("units/device-audit-update.service");
+    expect(update).toContain(`ExecStart=${root}/installed/device-audit-updater --apply-update --agent ${root}/installed/endpoint-agent --state-dir ${root}/state/identity --unit-dir ${root}/units --user device-audit --group `);
+    expect(update).toContain(`ReadWritePaths=${root}/installed ${root} ${root}/state/update ${root}/state/identity\n`);
+    expect(update).toContain("PrivateNetwork=yes\n");
+    expect(host.read("units/device-audit-update.path")).toContain(`PathExists=${root}/state/identity/update/request.json\n`);
+    expect(unit).toContain("Type=notify\n");
+    expect(unit).toContain("device-audit-update.path\n");
+    for (const name of readdirSync(join(root, "units"))) expect(host.read("units/" + name)).not.toContain("@@");
 
     expect(host.run(host.agent).exitCode).toBe(0);
     expect(host.read("useradd").trim().split("\n")).toHaveLength(1);

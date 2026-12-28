@@ -1,0 +1,31 @@
+# The kernel accepts drive health requests only with these two capabilities:
+# CAP_SYS_ADMIN for NVMe and CAP_SYS_RAWIO for SATA. The daemon must not hold
+# them, so this command reads the drives, writes one file and exits.
+[Unit]
+Description=Device Audit drive health
+
+[Service]
+Type=oneshot
+ExecStart=@@AGENT@@ --write-storage-health
+TimeoutStartSec=1min
+Group=@@GROUP@@
+RuntimeDirectory=device-audit
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO
+DevicePolicy=closed
+DeviceAllow=char-nvme r
+DeviceAllow=block-sd r
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

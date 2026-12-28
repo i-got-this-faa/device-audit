@@ -142,6 +142,18 @@ func (s *meshEvidenceSender) close() {
 	}
 }
 
+// borrowHTTPClient returns the concurrent HTTP client, or nil without a
+// session. Only evidence owns reconnects, key fallback and teardown, and a
+// session reset can end a borrowed request.
+func (s *meshEvidenceSender) borrowHTTPClient() *http.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.client == nil {
+		return nil
+	}
+	return s.client.HTTPClient()
+}
+
 func (s *meshEvidenceSender) send(ctx context.Context, data []byte, envelope contracts.EvidenceEnvelopeV1) (contracts.AcknowledgementV1, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,6 +315,10 @@ func loadPinnedEd25519Key(path string) (ed25519.PublicKey, error) {
 	if err != nil || len(data) > maxKey {
 		return nil, errors.New("key file is unreadable or too large")
 	}
+	return parsePinnedEd25519Key(data)
+}
+
+func parsePinnedEd25519Key(data []byte) (ed25519.PublicKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "PUBLIC KEY" {
 		return nil, errors.New("key file must be a PEM public key")

@@ -27,7 +27,9 @@ import (
 	"github.com/i-got-this-faa/device-audit/internal/assistant"
 	"github.com/i-got-this-faa/device-audit/internal/controller"
 	"github.com/i-got-this-faa/device-audit/internal/controller/auth"
+	"github.com/i-got-this-faa/device-audit/internal/releasekeys"
 	"github.com/i-got-this-faa/device-audit/internal/revocationjournal"
+	"github.com/i-got-this-faa/device-audit/internal/version"
 	"github.com/i-got-this-faa/device-audit/networking/mesh"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/health"
@@ -277,6 +279,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 	}
 
 	authStatus := "not_configured"
+	agentRelease, agentReleaseProblem := loadAgentRelease(*agentDir)
 	var consoleAuth *auth.Service
 	authConfig := authFlags{
 		clientID:     *githubClientID,
@@ -383,7 +386,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 				schedule = pricing.NewSchedule(catalogue, repository, prices.market, prices.budget)
 			}
 		}
-		consoleAuth, err = configureAuth(db, authConfig, repository, roleJournal, catalogue, schedule)
+		consoleAuth, err = configureAuth(db, authConfig, repository, roleJournal, catalogue, schedule, agentRelease, agentReleaseProblem)
 		if err != nil {
 			return fmt.Errorf("console auth startup failed: %w", err)
 		}
@@ -594,6 +597,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 		}
 		if alertEvaluator, err = controller.NewAlertEvaluator(repository, controller.AlertEvaluatorConfig{
 			Ops:          ops,
+			AgentRelease: agentRelease,
 			SilentAfter:  *alertSilentAfter,
 			EvalInterval: *alertEvalInterval,
 		}); err != nil {
@@ -752,7 +756,7 @@ func run(ctx context.Context, args []string, defaults environment) error {
 			listener.Close()
 			return errors.New("listen on admitted mesh application port")
 		}
-		meshConfig := controller.MeshConfig{Node: node, Repository: repository, AcknowledgementKey: ackKey, EvidenceAdmission: limiters[controller.AdmissionEvidence]}
+		meshConfig := controller.MeshConfig{Node: node, Repository: repository, AcknowledgementKey: ackKey, EvidenceAdmission: limiters[controller.AdmissionEvidence], AgentRelease: agentRelease}
 		if modelRegistry != nil {
 			meshConfig.ModelDownloads = repository
 		}
@@ -848,9 +852,28 @@ func (f authFlags) configured() bool {
 	return f.clientID != "" || f.clientSecret != "" || f.org != "" || f.adminTeam != "" || f.redirectURL != "" || f.publicOrigin != ""
 }
 
+// loadAgentRelease returns the signed release for endpoint updates, or why
+// there is none. A bad release stops updates, never the controller.
+func loadAgentRelease(dir string) (*controller.AgentRelease, string) {
+	const unsigned = "This controller has no signed agent release, so agents do not update themselves."
+	if dir == "" {
+		return nil, unsigned
+	}
+	release, err := controller.LoadAgentRelease(dir, releasekeys.Trusted(), version.Current())
+	switch {
+	case err != nil:
+		slog.Warn("agent updates are off", "error", err)
+		return nil, "The signed agent release was refused: " + err.Error() + "."
+	case release == nil:
+		return nil, unsigned
+	}
+	slog.Info("agent updates ready", "version", release.Version, "agents", len(release.Agents))
+	return release, ""
+}
+
 // configureAuth builds console authentication. A nil repository means no
 // deployment is configured, so device pages have no enrolled inventory.
-func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRepository, roleJournal auth.RoleJournal, catalogue *pricing.Catalogue, schedule *pricing.Schedule) (*auth.Service, error) {
+func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRepository, roleJournal auth.RoleJournal, catalogue *pricing.Catalogue, schedule *pricing.Schedule, agentRelease *controller.AgentRelease, agentReleaseProblem string) (*auth.Service, error) {
 	required := []struct {
 		name  string
 		value string
@@ -920,6 +943,7 @@ func configureAuth(db *sql.DB, cfg authFlags, repository *controller.PostgresRep
 		authConfig.FleetParts = repository
 		authConfig.Surveys = repository
 		authConfig.Feedback = repository
+		authConfig.AgentUpdates = controller.AgentUpdateConsole{Repository: repository, Release: agentRelease, Problem: agentReleaseProblem}
 		authConfig.Federated = repository.ConsoleFederated()
 	}
 	return auth.NewService(authConfig)

@@ -1,0 +1,11 @@
+# Asks a desktop user for a performance rating when the controller wants one.
+# It runs as that user and reaches the agent only through its local socket.
+[Unit]
+Description=Device Audit performance question
+ConditionEnvironment=|DISPLAY
+ConditionEnvironment=|WAYLAND_DISPLAY
+
+[Service]
+Type=oneshot
+ExecStart=@@AGENT@@ --session-prompt
+TimeoutStartSec=30min

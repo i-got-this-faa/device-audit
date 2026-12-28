@@ -252,7 +252,9 @@ every device are not prerequisites.
 
 The source's OS tuning/self-repair examples conflict with retained exclusions.
 Automatic remediation, configuration management, MDM, package rollout,
-unrestricted shell agents and Jev remain excluded. General agent deployment,
+unrestricted shell agents and Jev remain excluded. The one exception is the
+Device Audit agent, which [updates itself](operations/agent-updates.md) to signed
+releases that are approved on the controller. General agent deployment,
 hierarchical controllers, gamification, vendor marketplaces, particular ML/XAI
 algorithms, additional platforms and asset adapters have unresolved or unmatched
 details in the [disposition register](source/patent-map.md#broader-embodiments-unmatched-passages-and-retained-exclusions).

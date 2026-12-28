@@ -17,12 +17,19 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/i-got-this-faa/device-audit/internal/version"
 	"github.com/i-got-this-faa/device-audit/packages/contracts"
 	"github.com/i-got-this-faa/device-audit/packages/telemetry"
 	"github.com/i-got-this-faa/device-audit/packages/workflows"
 )
 
 func main() {
+	if handled, err := runInstallCommand(os.Args[1:]); err != nil {
+		fail(err)
+	} else if handled {
+		return
+	}
+	showVersion := flag.Bool("version", false, "print the agent version")
 	controllerURL := flag.String("controller", "http://127.0.0.1:8080", "loopback development controller")
 	deviceID := flag.String("device-id", "demo-device", "device ID; collection modes require it explicitly, --fixture defaults to demo-device")
 	transport := flag.String("transport", "loopback", "loopback or mesh")
@@ -75,6 +82,10 @@ func main() {
 	writeIdentity := flag.Bool("write-hardware-identity", false, "publish the Linux root hardware snapshot")
 	writeStorage := flag.Bool("write-storage-health", false, "publish the Linux root drive health snapshot")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Current())
+		return
+	}
 	if *sessionPromptMode {
 		if flag.NFlag() != 1 || flag.NArg() != 0 {
 			fail(fmt.Errorf("--session-prompt runs alone"))
