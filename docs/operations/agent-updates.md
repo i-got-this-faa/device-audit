@@ -74,10 +74,16 @@ is in `C:\ProgramData\DeviceAudit\Endpoint\update\error.log` on the computer.
 Only administrators can read it.
 
 The updater preserves the service identity and queue. If the candidate fails
-the readiness check, the installer restores the prior service. If power is
-lost during the switch, rerun Setup or run `Update-DeviceAudit.ps1 -Recover`
-from an elevated PowerShell 7 session. Keep `upgrade-pending.json` in place
-until recovery succeeds. Windows OTA still needs native SCM qualification.
+the readiness check, the installer restores the prior service.
+
+If the computer stops during an automatic update, a startup task restores the
+prior service at the next boot. The console then shows the update as
+interrupted. The task, `DeviceAuditUpdateRecovery`, exists only during an update.
+
+If the computer stops while you upgrade by hand, or the startup task fails,
+rerun Setup or run `Update-DeviceAudit.ps1 -Recover` from an elevated
+PowerShell 7 session. Keep `upgrade-pending.json` in place until recovery
+succeeds. Windows OTA still needs native SCM qualification.
 
 ## What protects the devices
 

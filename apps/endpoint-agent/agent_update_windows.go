@@ -54,7 +54,15 @@ func windowsPackageInstaller(state, base, shell string) func(*os.Root, updateReq
 		if _, err := os.Stat(filepath.Join(base, "upgrade-pending.json")); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("another Windows upgrade is pending")
 		}
-		stage, err := os.MkdirTemp(filepath.Join(state, updateDownloadDir), "package-")
+		// No update is running, so these come from an interrupted one.
+		downloads := filepath.Join(state, updateDownloadDir)
+		old, _ := filepath.Glob(filepath.Join(downloads, "package-*"))
+		for _, path := range old {
+			if err := os.RemoveAll(path); err != nil {
+				return &updateFailure{contracts.AgentUpdateStorage, err}
+			}
+		}
+		stage, err := os.MkdirTemp(downloads, "package-")
 		if err != nil {
 			return &updateFailure{contracts.AgentUpdateStorage, err}
 		}
