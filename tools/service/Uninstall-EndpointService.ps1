@@ -30,7 +30,7 @@ Set-StrictMode -Version Latest
 $PSNativeCommandUseErrorActionPreference = $false
 if ($PurgeState) { $Retention = 'purge' }
 $name = 'DeviceAuditEndpoint'
-$owned = 'service.json', 'sampling.json', 'evidence', 'enrollment', 'identity', 'endpoint-state.version', 'retention.json', 'service-account'
+$owned = 'service.json', 'sampling.json', 'evidence', 'enrollment', 'identity', 'endpoint-state.version', 'retention.json', 'service-account', 'update'
 $Root = [IO.Path]::GetFullPath($Root)
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 $config = Join-Path $Root 'service.json'
@@ -124,6 +124,12 @@ try { Remove-RatingPrompt } catch {
 $classified = (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $config)
 if ($Retention -eq 'purge' -and (Test-Path -LiteralPath $Root)) {
     $foreign = @(Get-ChildItem -LiteralPath $Root -Force -Name | Where-Object { $_ -notin $owned })
+    # The agent updater reports a failed update here.
+    $updates = Join-Path $Root 'update'
+    if (Test-Path -LiteralPath $updates) {
+        $foreign += @(Get-ChildItem -LiteralPath $updates -Force -Name |
+            Where-Object { $_ -notin 'result.json', 'result.json.new', 'error.log' })
+    }
     if ($foreign.Count -gt 0) { throw "refusing to purge ${Root}: it is not a dedicated endpoint state directory" }
     if (-not $classified) {
         if (Test-Path -LiteralPath $keys) {

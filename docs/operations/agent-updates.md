@@ -69,6 +69,10 @@ The page shows these devices as **By hand**.
 
 ### Recover a Windows upgrade
 
+If a background update fails, the console shows a short reason. The full error
+is in `C:\ProgramData\DeviceAudit\Endpoint\update\error.log` on the computer.
+Only administrators can read it.
+
 The updater preserves the service identity and queue. If the candidate fails
 the readiness check, the installer restores the prior service. If power is
 lost during the switch, rerun Setup or run `Update-DeviceAudit.ps1 -Recover`

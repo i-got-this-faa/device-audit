@@ -148,6 +148,49 @@ func TestLocalRetentionRefusesRunningWorkerAndForeignFiles(t *testing.T) {
 	}
 }
 
+func TestPurgeAcceptsOnlyUpdaterDownloads(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		paths []string // a trailing slash marks a directory
+		ok    bool
+	}{
+		{"after an update", []string{"update/"}, true},
+		{"interrupted update", []string{"update/agent", "update/agent.part", "update/request.json", "update/request.json.new", "update/package-123/provenance.json"}, true},
+		{"foreign file", []string{"update/notes.txt"}, false},
+		{"foreign directory", []string{"update/photos/"}, false},
+		{"download name used by a directory", []string{"update/agent/"}, false},
+		{"update is a file", []string{"update"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configPath, _, _ := writeRetentionFixture(t, false)
+			state := readRetentionConfig(t, configPath).StateDir
+			for _, name := range tc.paths {
+				path := filepath.Join(state, name)
+				if strings.HasSuffix(name, "/") {
+					if err := os.MkdirAll(path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := applyLocalRetention(configPath, retentionPurge)
+			_, keyErr := os.Stat(keyPath(t, configPath))
+			if tc.ok && (err != nil || !errors.Is(keyErr, os.ErrNotExist)) {
+				t.Fatalf("purge refused updater files: %v, keys %v", err, keyErr)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "not an endpoint file") || keyErr != nil) {
+				t.Fatalf("purge accepted a foreign entry: %v, keys %v", err, keyErr)
+			}
+		})
+	}
+}
+
 func TestPurgeRemovesRotationJournalWithKeys(t *testing.T) {
 	configPath, _, _ := writeRetentionFixture(t, false)
 	cfg := readRetentionConfig(t, configPath)

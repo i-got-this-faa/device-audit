@@ -16,6 +16,8 @@ try {
     $failure = @{attempt_id=$Attempt; reason='start_failed'} | ConvertTo-Json -Compress
     [IO.File]::WriteAllText("$result.new", $failure)
     [IO.File]::Move("$result.new", $result, $true)
+    # The console shows only the reason. This stays on the computer.
+    [IO.File]::WriteAllText((Join-Path (Split-Path $result) 'error.log'), ($_ | Out-String))
     throw
 }
 finally {

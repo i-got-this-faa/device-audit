@@ -42,6 +42,7 @@ const (
 var admissionEndedBody = []byte("{\"schema_version\":\"" + admissionEndedSchema + "\",\"reason\":\"revoked_key\"}\n")
 
 var (
+	updatePackageRe  = regexp.MustCompile(`^package-[0-9]+$`)
 	slotFileRe       = regexp.MustCompile(`^inference-slot-[1-3]-(manifest|artifact|evaluation)\.json(\.tmp)?$`)
 	queuedIdentityRe = regexp.MustCompile(`^(?:diagnostic-(?:active|acknowledged)\.json(?:\.tmp)?|diagnostic-[0-9a-f]{64}\.(?:evidence|claim)(?:\.tmp)?|diagnostic-authority-(?:[0-9a-f]{64}|ed25519:[0-9a-f]{64})\.sequence(?:\.tmp)?|federated-update-[0-9a-f]{64}\.json(?:\.tmp)?)$`)
 )
@@ -289,11 +290,13 @@ func classifiedFiles(dir string, class func(string) (string, bool)) ([]string, e
 	var remove []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("refusing to purge %s: %s is not an endpoint file", dir, name)
-		}
 		kind, ok := class(name)
-		if !ok {
+		if name == updateDownloadDir {
+			ok = ok && entry.IsDir() && onlyUpdateDownloads(filepath.Join(dir, name))
+		} else {
+			ok = ok && !entry.IsDir()
+		}
+		if !ok || entry.Type()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("refusing to purge %s: %s is not an endpoint file", dir, name)
 		}
 		if kind == classOperational {
@@ -302,6 +305,28 @@ func classifiedFiles(dir string, class func(string) (string, bool)) ([]string, e
 		remove = append(remove, filepath.Join(dir, name))
 	}
 	return remove, nil
+}
+
+// onlyUpdateDownloads reports whether dir holds nothing but what the agent
+// updater leaves. The uninstaller deletes the directory with the state tree.
+func onlyUpdateDownloads(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		switch name := entry.Name(); name {
+		case updateAgentFile, updatePartFile, updateRequestFile, updateRequestFile + ".new":
+			if !entry.Type().IsRegular() {
+				return false
+			}
+		default:
+			if !entry.IsDir() || !updatePackageRe.MatchString(name) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func identityClass(name string) (string, bool) {
@@ -315,7 +340,7 @@ func identityClass(name string) (string, bool) {
 	case modelActivationFile, modelActivationFile + ".tmp", stagedModelFile, stagedModelFile + ".tmp",
 		"federated-training.state", "federated-training.state.tmp":
 		return classModel, true
-	case "identity.lock", "mesh-address", errorPositionsFile, errorPositionsTempFile:
+	case "identity.lock", "mesh-address", updateDownloadDir, errorPositionsFile, errorPositionsTempFile:
 		return classOperational, true
 	}
 	if slotFileRe.MatchString(name) {
