@@ -1,10 +1,12 @@
 # Install and verify the Windows endpoint
 
-Use the signed Windows amd64 ZIP and the release scripts. The selected V1
-qualification target is an HP Victus 15-fb0xxx with a Ryzen 5 5600H, 16 GB RAM,
-AMD integrated graphics and an RTX 3050 Laptop GPU, running Windows 11 Home
-Single Language 25H2 x64, baseline 26200.9711. Record the actual Windows build,
-including the cumulative update, and the package commits. See the
+Use the signed Windows amd64 ZIP and the release scripts. Installs are allowed
+on x64 Windows 10 1809 (build 17763) and later, and on x64 Windows 11. The
+selected V1 qualification target is an HP Victus 15-fb0xxx with a Ryzen 5 5600H,
+16 GB RAM, AMD integrated graphics and an RTX 3050 Laptop GPU, running Windows 11
+Home Single Language 25H2 x64, baseline 26200.9711. Other builds are allowed but
+unqualified. Record the actual Windows build, including the cumulative update,
+and the package commits. See the
 [release platform matrix](../roadmap/release-scope.md#endpoint-platform-matrix)
 for the scope of the claim.
 
