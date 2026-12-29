@@ -133,10 +133,12 @@ contract, cross-build or unsupported.
   fakes, the federated rounds, the console browser tests and the predictions
   used to exercise diagnostics run on synthetic or injected inputs. A passing
   fixture test shows the code path, not a measurement of any device.
-- **Platforms.** One Windows 11 laptop configuration is selected for
-  qualification. Linux, macOS, mobile and every other endpoint OS, other Windows
-  editions and architectures, and a second physical target are unsupported. The
-  Windows and macOS builds only prove that the code compiles.
+- **Platforms.** Installs are allowed on x64 Windows 10 1809 (build 17763) and
+  later, and on x64 Windows 11. One Windows 11 laptop configuration is selected
+  for qualification. Other allowed Windows builds are unqualified. Linux, macOS,
+  mobile and every other endpoint OS, other Windows architectures, and a second
+  physical target are unsupported. The Windows and macOS builds only prove that
+  the code compiles.
 - **Model.** The only trained baseline predicts hard-disk failure from a 2013
   public dataset and fails its predeclared held-out gates, so health from live
   telemetry stays `unknown`. No calibrated remaining-life, economic or emissions

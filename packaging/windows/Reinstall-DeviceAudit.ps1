@@ -31,8 +31,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 if (-not $IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64' -or
     [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64' -or
-    [Environment]::OSVersion.Version.Build -lt 26100) {
-    throw 'Use x64 PowerShell 7.4+ on Windows build 26100 or later. See the release support matrix.'
+    [Environment]::OSVersion.Version.Build -lt 17763) {
+    throw 'Use x64 PowerShell 7.4+ on Windows 10 1809 (build 17763) or later. See the release support matrix.'
 }
 
 $name = 'DeviceAuditEndpoint'

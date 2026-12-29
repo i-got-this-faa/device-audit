@@ -1,7 +1,9 @@
 # Windows endpoint package
 
-The package targets the selected Windows 11 25H2 x64 endpoint. Hosted Windows
-Server 2025 runs the clean-install test. The
+Installs are allowed on x64 Windows 10 1809 (build 17763) and later, and on
+x64 Windows 11. The qualified and tested target is still the Windows 11 25H2
+HP Victus configuration. Other builds are allowed but unqualified. Hosted
+Windows Server 2025 runs the clean-install test. The
 [release platform matrix](../../docs/roadmap/release-scope.md#endpoint-platform-matrix)
 governs support claims. An operator runs the installer once from an elevated,
 native x64 PowerShell 7.4+ session. The service and its inference worker run
